@@ -2,11 +2,11 @@
 import { changeClasses, colorName, tokens } from "tasweer/classes"
 
 import type { Changes, EditInput, ElementInfo, Slot, Theme, Way, Wish } from "@/lib/api"
-import type { PageRule } from "@/lib/cascade"
+import { split, type PageRule } from "@/lib/cascade"
 import { isClear } from "@/lib/colors"
 import { isAbout, isKept, wornFrom, type Own } from "@/lib/copies"
 import type { Look } from "@/lib/preview"
-import { chainTo, given, PROPERTIES, splitKey, stepBy, stepFor, stepsOf } from "@/lib/properties"
+import { chainTo, endsOf, given, PROPERTIES, splitKey, stepBy, stepFor, stepsOf } from "@/lib/properties"
 import { codesOf } from "@/lib/sides"
 import { lookOf, seenBy, speaks, typeOf, type Tree, type TreeNode } from "@/lib/tree"
 import type { Reach, Want, Written } from "@/lib/written"
@@ -195,6 +195,8 @@ const FRAME = ["bg", "radius", "borderWidth", "borderT", "borderR", "borderB", "
 const INSIDE = ["direction", "gap", "gapX", "gapY", "items", "justify", "wrap"]
 /** All that can be said of a part in one line of CSS. */
 const CAN = [...TEXT, ...FRAME, ...INSIDE, ...codesOf("p"), ...codesOf("m"), "opacity", "w", "h", "minW", "minH", "maxW", "maxH"]
+/** And of a block of the code besides that: how it holds what is in it, and how it stands among the others. */
+const MORE = ["display", "cols", "stretch", "grow", "shrink", "span", "aspect", "overflow", "fit", "self", "position", "top", "right", "bottom", "left", "z"]
 /** Stylesheets and themes are written for any screen, so the widest is what a part is changed on. */
 export const WIDE = 100_000
 /** States that a part can have another look in, wherever it is said. */
@@ -232,6 +234,21 @@ function cssOf(property: string, util: string, theme: Theme): string | null {
 }
 
 const ROUND = 999
+/** The names of sizes that classes have in other words. */
+const WORDS: Record<string, string> = { minW: "min-w", maxW: "max-w", minH: "min-h", maxH: "max-h" }
+/** So many columns of the same width, `repeat(3, 1fr)`. */
+const columnsIn = (value: string): number | null => {
+  const isEven = (one: string) => /^(minmax\(0(px)?, ?1fr\)|1fr)$/.test(one)
+  const [, count, one] = value.match(/^repeat\((\d+), ?(.+)\)$/) ?? []
+  if (count) return isEven(one) ? Number(count) : null
+  const all = split(value, " ")
+  return all.every(isEven) ? all.length : null
+}
+/** A part of the room around, the way that people write it: `50%`. */
+const shareOf = (css: string | undefined) => {
+  const [, part, whole] = css?.match(/^calc\(100% \* (\d+)\/(\d+)\)$/) ?? []
+  return part ? `${Math.round((Number(part) / Number(whole)) * 1e6) / 1e4}%` : null
+}
 
 /** A colour without what Tailwind adds to every one of them. */
 const plainColor = (value: string) => value.replace(/\s*\/\s*(var\(--tw-[\w-]+(,\s*[\d.]+)?\)|<alpha-value>|1|100%)\s*(?=\))/, "").replace(/\s+/g, " ").trim()
@@ -262,10 +279,17 @@ type Site = {
   reach: Reach
   /** The copy that this stands in, `<Button className="!px-0">`. */
   copy?: ElementInfo | null
+  /** Rules that only this one goes by, where the look of all others like it is meant. */
+  but?: PageRule[]
+  /** What on the page has a line of CSS from the same place. */
+  alikeBy?(name: string): HTMLElement[]
+  /** It is a tag of the code, and all that is said of such a one can be said of it. */
+  isBlock?: boolean
 }
 /** The look of a part, in the same words as that of any block, and how to write another one. */
 export function readPiece(piece: Piece, written: Written, site: Site) {
-  const { theme, colorValues, reach, copy = null } = site
+  const { theme, colorValues, reach, copy = null, but: apart = [], isBlock = false } = site
+  const can = isBlock ? [...CAN, ...MORE] : CAN
   const looks = new Map(piece.map((dom) => [dom, lookOf(dom)]))
   const styleOf = (dom: HTMLElement) => looks.get(dom)!
   const [outer, inner] = [piece[0], piece.at(-1)!]
@@ -299,12 +323,14 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
   }
   /** What its copy says itself by classes that win over all that a stylesheet says of the part. */
   const own: Own = {}
-  const but: PageRule[] = []
+  const but: PageRule[] = [...apart]
   for (const property of copy ? CAN : []) {
     const keys = wornFrom(copy, whose(property), theme)[property]
     const rules = keys && utilitiesOf(property)
     if (rules) (own[property] = keys), but.push(...rules)
   }
+  const isApart = (property: string) => lines(property).every(([, name]) => apart.includes(written.cascade.saidOn(whose(property), name)?.rule as PageRule))
+  for (const property of apart.length ? can : []) if (endsOf(property)[0] === property && isApart(property)) own[property] = [`/${property}`]
 
   /** The class that says the same as the project does. Nothing where the project says nothing itself. */
   const utilOf = (property: string, state: string): string | null => {
@@ -315,8 +341,10 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
     if (!first || all.some((one) => !one)) return null
     const now = !state && isKept(own, property) ? written.without(dom, names, but) : names.map((name) => styleOf(dom).getPropertyValue(name))
     if (!state && now.some((value) => value !== now[0])) return null
-    const said = state ? first.line.value : now[0]
     const def = PROPERTIES[property]
+    // How large it comes out is up to the room around it: `100%` and `auto` are what the code says.
+    const isLaid = /^(m[trbl]|[wh]|(min|max)[WH]|top|right|bottom|left)$/.test(property) && !/^(-?[\d.]+(px|rem|em)|0)$|var\(|calc\(|clamp\(/.test(first.line.value)
+    const said = state || (isLaid && first.theme === null) ? first.line.value : now[0]
     if (def.color) {
       const name = first.theme?.color ?? colorIn(first.line.value, colorValues)
       const hex = name ? null : hexOf(state ? "" : now[0])
@@ -327,13 +355,18 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
     // Nobody means the number, but corners that are as round as they can be.
     if (property === "radius" && Number.parseFloat(size) >= ROUND) return "rounded-full"
     if (/^-?[\d.]+px$/.test(size) && def.sized) return stepFor(property, String(Math.round(Number.parseFloat(size) * 100) / 100), theme)?.util ?? null
+    if (property === "cols") return PROPERTIES.cols.steps!(theme).find(({ name }) => Number(name) === columnsIn(first.line.value))?.util ?? null
     if (def.icons) return Object.entries(def.icons).find(([, [, , css]]) => css === (said === "start" ? "left" : said))?.[0] ?? null
-    return stepsOf(property, theme).find((step) => step.css === said || (property === "shadow" && SHADOWS[step.util] === said))?.util ?? null
+    const step = stepsOf(property, theme).find((step) => step.css === said || (property === "shadow" && SHADOWS[step.util] === said) || shareOf(step.css) === said)
+    return step?.util ?? (isLaid && /^[\d.]+(%|[a-z]+)$/.test(said) ? `${WORDS[property] ?? property}-[${said}]` : null)
   }
   const classes: string[] = []
   const put = (util: string | null, state: string) => util && classes.push(state ? `${state}:${util}` : util)
   for (const state of ["", ...WHENS]) {
-    for (const property of [...TEXT, "bg", "radius", "borderColor", "borderStyle", "shadow", ...(row ? ["direction", "items", "justify", "wrap"] : []), "opacity", "w", "h", "minW", "maxW"]) put(utilOf(property, state), state)
+    for (const property of [...TEXT, "bg", "radius", "borderColor", "borderStyle", "shadow", ...(row || isBlock ? ["direction", "items", "justify", "wrap"] : []), "opacity", "w", "h", "minW", "maxW", ...(isBlock ? ["minH", "maxH", ...MORE] : [])]) {
+      // One line says all three of them: how it grows, how it gives way, and from what size.
+      if (!/^(grow|shrink)$/.test(property) || !utilOf("stretch", state)) put(utilOf(property, state), state)
+    }
     // Sides that are the same are said together, as anyone would say it.
     for (const whole of ["p", "m", "borderWidth", ...(row ? ["gap"] : [])]) {
       const parts = whole === "borderWidth" ? ["borderT", "borderR", "borderB", "borderL"] : whole === "gap" ? ["gapY", "gapX"] : ["t", "r", "b", "l"].map((side) => whole + side)
@@ -353,7 +386,7 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
   const slot: Slot = { target: "", classes: classes.join(" "), ...(Object.keys(own).length > 0 && { own }) }
 
   /** Each thing as the element has it that it is about. */
-  const owners = new Map(CAN.flatMap((property) => (PROPERTIES[property].css ?? []).map((name) => [name, whose(property)] as const)).reverse())
+  const owners = new Map(can.flatMap((property) => (PROPERTIES[property].css ?? []).map((name) => [name, whose(property)] as const)).reverse())
   const style = new Proxy(styleOf(outer), {
     get: (whole, name: string) => (name === "getPropertyValue" ? (prop: string) => whole.getPropertyValue(prop) : name === "height" && isAtLeast ? styleOf(tall).height : (owners.has(name) ? styleOf(owners.get(name)!) : whole)[name as "color"]),
   })
@@ -361,7 +394,7 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
   const isDrawing = !hasWords && Boolean(inner.closest("svg") ?? inner.querySelector("svg"))
   const usual = [...(hasWords ? ["fontSize", "weight", "color"] : isDrawing ? ["color"] : []), "bg", "radius", ...(hasLine(styleOf(box)) ? ["borderWidth", "borderColor"] : []), ...(row && row.children.length > 1 ? ["gap"] : [])]
   const cell = /^(td|th|tr)$/.test(outer.localName)
-  const only = CAN.filter((property) => (row || !INSIDE.includes(property)) && !(cell && (/^m/.test(property) || property === "radius")))
+  const only = can.filter((property) => (row || isBlock || !INSIDE.includes(property)) && !(cell && (/^m/.test(property) || property === "radius")))
   const quick = fewOf({ hasWords, isDrawing, isCell: cell, isFramed: hasFrame(styleOf(box)), hasRoom: roomIn(styleOf(roomy)) > 0 }).filter((property) => !isKept(own, property))
 
   /** What each line is to be after a change, by the property that decides it then. */
@@ -379,6 +412,16 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
     }
     return wishes
   }
+  /** A size in the unit that the code has here now, as long as it comes out even there. */
+  const inUnits = (dom: HTMLElement, name: string, state: string, css: string): string => {
+    const px = Number(css.match(/^(-?[\d.]+)px$/)?.[1] ?? 0)
+    const unit = written.unitFor(name, written.cascade.saidOn(dom, name, state, but)?.value)
+    if (!px || unit === "px") return css
+    const by = unit === "rem" ? dom.ownerDocument.documentElement : name === "font-size" ? dom.parentElement! : dom
+    const size = Number.parseFloat(lookOf(by).fontSize)
+    const many = Math.round((px / size) * 1000) / 1000
+    return Math.abs(many * size - px) < 0.02 ? `${many}${unit}` : css
+  }
   const wantOf = (property: string, css: string | null): Want => (PROPERTIES[property].color ? { color: true } : css === null ? null : /^-?[\d.]+px$/.test(css) ? { px: Number.parseFloat(css) } : { text: css })
   /** The edit for a change that was made in these words. Null when a line of it has no place in the code. */
   const editOf = (changes: Changes, about: { name: string; piece: string; id?: string }): EditInput | null => {
@@ -388,7 +431,8 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
       const dom = whose(property)
       const ways: Way[] = written.waysTo({ ...reach, dom, names, state, want: util === null ? { gone: true } : wantOf(property, css), but })
       const line: Record<string, string> = property.startsWith("border") && util && /^border(Width|[TRBL])$/.test(property) && css !== "0px" && styleOf(box).borderTopStyle === "none" ? { "border-style": "solid" } : {}
-      return [key, { css: { ...Object.fromEntries(names.map((name) => [name, util === null ? null : (css ?? "")])), ...line }, util: util && (state ? `${state}:${util}` : util), ...(color !== undefined && { color }), ways }]
+      const inWords = (name: string) => (css === null ? "" : (shareOf(css) ?? inUnits(dom, name, state, css)))
+      return [key, { css: { ...Object.fromEntries(names.map((name) => [name, util === null ? null : inWords(name)])), ...line }, util: util && (state ? `${state}:${util}` : util), ...(color !== undefined && { color }), ways }]
     })
     // What nobody says does not have to go.
     const real = wishes.filter(([, { util, ways }]) => util !== null || ways.length)
@@ -399,6 +443,7 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
   const common = new Set(only.filter((property) => ["", ...WHENS].some((state) => written.isCommon({ ...reach, dom: whose(property), names: lines(property).map(([, name]) => name), state, but }))))
   /** The elements of the page that a line is about, wherever the same part stands. `copies` are those of what is open. */
   const alikeBy = (property: string, copies: Element[] | null): HTMLElement[] => {
+    if (site.alikeBy) return site.alikeBy(lines(property)[0][1])
     const dom = whose(property)
     const within = common.has(property) ? null : copies
     const [[, name]] = lines(property)
@@ -421,7 +466,7 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
   }
   /** A look to try on the page: each line of it with the element that it is for. */
   const tryOn = (look: Look, copies: Element[] | null) => {
-    const propertyBy = (name: string) => CAN.find((property) => PROPERTIES[property].css?.includes(name)) ?? "opacity"
+    const propertyBy = (name: string) => can.find((property) => PROPERTIES[property].css?.includes(name)) ?? "opacity"
     const lines = Object.keys(look).map((name) => ({ name: name === "height" && isAtLeast ? "minHeight" : name, value: look[name], doms: new Set(alikeBy(name === "height" ? "h" : propertyBy(name), copies)) }))
     const shown = Object.fromEntries(lines.map(({ name, value }) => [name, value]))
     // The page is asked about the first of them, and that is the one that was pressed.

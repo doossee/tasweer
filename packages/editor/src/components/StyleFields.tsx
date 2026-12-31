@@ -2,7 +2,7 @@ import { Fragment, useState, type ReactNode } from "react"
 import { ArrowDownToLine, ArrowLeftToLine, ArrowRightToLine, ArrowUpToLine, Maximize2, Minimize2, Plus, UnfoldHorizontal, UnfoldVertical, type LucideIcon } from "lucide-react"
 import { propertyOf, splitClass, tokens } from "tasweer/classes"
 
-import { ClassControl, KEPT, OffScale, OwnNote, WhenSelect } from "@/components/ClassFields"
+import { ClassControl, KEPT, OffScale, OWN, OwnNote, WhenSelect } from "@/components/ClassFields"
 import { Field } from "@/components/Field"
 import { StepField } from "@/components/StepField"
 import { Button } from "@/components/ui/button"
@@ -59,6 +59,8 @@ type Props = {
   only?: string[]
   /** The states that it can have another look in, where it does not ask about screens. */
   whens?: string[]
+  /** What it has of its own is that of a block among others like it, and not of a copy of a component. */
+  isBlock?: boolean
   onPreview(look: Look | null): void
   onChange(given: Given[]): void
   /** Claude is asked for what comes from somewhere else in the code. */
@@ -77,7 +79,7 @@ const ICONS: Record<string, (style: CSSStyleDeclaration) => string> = {
 }
 
 /** The look of an element, property by property, in groups. What is set stands there, and the rest is one press away. */
-export function StyleFields({ title, slots, theme, colors, resolveColor, width, style, usual, only, whens, onPreview, onChange, onAsk, onCopy, onReset }: Props) {
+export function StyleFields({ title, slots, theme, colors, resolveColor, width, style, usual, only, whens, isBlock, onPreview, onChange, onAsk, onCopy, onReset }: Props) {
   /** Null is the usual view: what works on this screen. Otherwise only what is given for one condition. */
   const [when, setWhen] = useState<string | null>(null)
   const [adding, setAdding] = useState<string[]>([])
@@ -113,6 +115,7 @@ export function StyleFields({ title, slots, theme, colors, resolveColor, width, 
   const isSaid = (property: string) => /^border([TRBL]|Color)$/.test(property) && elsewhere(property) && elsewhere("borderWidth")
   const varied = listOf(slots.flatMap(variesIn), slots[0])
   const own: Own = Object.assign({}, ...slots.map((slot) => slot.own))
+  const kept = isBlock ? OWN : KEPT
   const isAsked = (property: string) => slots.every((slot) => slot.busy?.includes(property) && slot.asks?.[property])
 
   const row = (property: string): ReactNode => {
@@ -143,7 +146,7 @@ export function StyleFields({ title, slots, theme, colors, resolveColor, width, 
             fresh={adding.includes(property)}
             kept={slots.some(({ classes }) => (find(classes, property)?.condition ?? placeOf(classes, property)) !== placeOf(classes, property))}
             faint={faint}
-            shown={differ ? MIXED : keeps ? KEPT : when === null ? shownNow(property, style, own) : undefined}
+            shown={differ ? MIXED : keeps ? kept : when === null ? shownNow(property, style, own) : undefined}
             theme={own}
             colors={colors}
             resolveColor={resolveColor}
@@ -195,7 +198,7 @@ export function StyleFields({ title, slots, theme, colors, resolveColor, width, 
             </Button>
           )}
       </header>
-      {visible.map((p) => (isBox(p) && !elsewhere(p) ? <SpaceFields key={p} box={p} slots={slots} theme={theme} style={when === null ? style : null} fresh={adding.includes(p)} find={find} placeOf={placeOf} onPreview={onPreview} give={give} onAsk={onAsk} onCopy={onCopy} /> : row(p)))}
+      {visible.map((p) => (isBox(p) && !elsewhere(p) ? <SpaceFields key={p} box={p} slots={slots} theme={theme} style={when === null ? style : null} fresh={adding.includes(p)} saidOwn={kept} find={find} placeOf={placeOf} onPreview={onPreview} give={give} onAsk={onAsk} onCopy={onCopy} /> : row(p)))}
     </section>
   )
 
@@ -225,7 +228,7 @@ export function StyleFields({ title, slots, theme, colors, resolveColor, width, 
           От состояния зависит: {varied}. Изменится то, что сейчас на экране.
         </PanelNote>
       )}
-      <OwnNote own={own} slot={slots[0]} className="-mt-1" onReset={onReset} />
+      <OwnNote own={own} slot={slots[0]} isBlock={isBlock} className="-mt-1" onReset={onReset} />
       {limit && <PanelNote className="-mt-1">Правки коснутся только экранов до {limit[1]} px.</PanelNote>}
       <div className="flex flex-col gap-1.5">{parts.filter(shows).map(group)}</div>
       {rest.length > 0 && (
@@ -268,6 +271,8 @@ type SpaceProps = {
   style: CSSStyleDeclaration | null
   /** It has just been asked for. */
   fresh: boolean
+  /** What stands there for a size that is only that of this one. */
+  saidOwn: string
   find: Find
   placeOf: PlaceOf
   onPreview(look: Look | null): void
@@ -275,7 +280,7 @@ type SpaceProps = {
 } & Pick<Props, "onAsk" | "onCopy">
 
 /** Room inside or outside of a block: by pairs of sides, or each side by itself. */
-function SpaceFields({ box, slots, theme, style, fresh, find, placeOf, onPreview, give, onAsk, onCopy }: SpaceProps) {
+function SpaceFields({ box, slots, theme, style, fresh, saidOwn, find, placeOf, onPreview, give, onAsk, onCopy }: SpaceProps) {
   const css = box === "p" ? "padding" : "margin"
   const sidesOf = (classes: string) => Object.fromEntries(ALL.map((code) => [code, find(classes, ...chainTo(box + code))])) as Record<Side, Acting | null>
   const stepOf = (at: Acting | null) => at && stepBy(at.property, at.util, theme)
@@ -290,7 +295,7 @@ function SpaceFields({ box, slots, theme, style, fresh, find, placeOf, onPreview
   const isAsked = (code: Side) => slots.every((slot) => slot.busy?.includes(box + code) && slot.asks?.[box + code])
   const keeps = (code: Side) => slots.some((slot) => isKept(slot.own, box + code))
   /** Why there is no size to show. These fields are too narrow for words. */
-  const whyNot = (code: Side) => (mixed(code) ? MIXED : !step(code) && keeps(code) ? KEPT : null)
+  const whyNot = (code: Side) => (mixed(code) ? MIXED : !step(code) && keeps(code) ? saidOwn : null)
   /** Two sides that nothing here sets may differ by themselves. */
   const differ = (one: Side, other: Side) => !isTaken(one) && !isTaken(other) && (isBusy(one) !== isBusy(other) || step(one)?.name !== step(other)?.name || (!step(one) && !mixed(one) && !mixed(other) && now(one) !== now(other)))
   const uneven = differ("l", "r") || differ("t", "b")

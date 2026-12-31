@@ -1,0 +1,361 @@
+// The look of a block of the code on a site without Tailwind. The stylesheets of the project say how it looks there: one rule is about this block alone, and another one about all that have the same class.
+import { useMemo, useState } from "react"
+import { classKey, propertyOf, splitClass, tokens } from "tasweer/classes"
+
+import type { Changes, EditInput, ElementInfo, Model, SheetRule, Way } from "@/lib/api"
+import { isStronger, posed, split, STATES, stepsOf, weigh, type PageRule, type Said, type Step } from "@/lib/cascade"
+import { inWords, useHeld, wordsIn } from "@/lib/design"
+import { quickOf, usualOf, wearerOf } from "@/lib/kinds"
+import { readPiece } from "@/lib/pieces"
+import { without, type Look } from "@/lib/preview"
+import { lookOf, type Tree, type TreeNode } from "@/lib/tree"
+import { nameOf, timesSeen } from "@/lib/words"
+import { asInCode, classesIn, isByName, isForState, marked, markIn, place, strongest, type Place, type Written } from "@/lib/written"
+
+/** Tags that components of frameworks put on the page. */
+const PUTS: Record<string, string> = { link: "a", navlink: "a", routerlink: "a", "router-link": "a", nuxtlink: "a", "nuxt-link": "a", image: "img", nuxtimg: "img", "nuxt-img": "img", form: "form", script: "script" }
+/** What shows a page of the site where it stands. */
+const OUTLETS = /^(router-?(outlet|view)|outlet|nuxt-?(page|layout)|slot|ng-content)$/i
+/** Such ones only hold others, and there may be nothing of them on the page. */
+const isClear = ({ tag, component }: ElementInfo) => component !== null || /^[A-Z]|-/.test(tag) || /^(template|slot)$/.test(tag)
+/** The tag that a block has on the page. Null where only that knows it. */
+const tagOf = ({ tag, component }: ElementInfo): string | null => {
+  // `motion.div` is a tag like any other.
+  const name = tag.replace(/^[a-z]\w*\./, "")
+  return component ? null : (PUTS[name.toLowerCase()] ?? (/^[a-z]/.test(name) ? name.toLowerCase() : null))
+}
+/** What a class goes by here: in every CSS module the same name is another one. */
+const keyOf = (file: string, name: string) => (isByName(file) ? `${file}#${name}` : name)
+
+const add = <K, V>(all: Map<K, V[]>, key: K, one: V) => void (all.has(key) ? all.get(key)!.push(one) : all.set(key, [one]))
+const codes = new WeakMap<Model["elements"], ReturnType<typeof readCode>>()
+const codeOf = (model: Pick<Model, "elements" | "components">) => {
+  if (!codes.has(model.elements)) codes.set(model.elements, readCode(model))
+  return codes.get(model.elements)!
+}
+/** The blocks of the code for whoever asks which of them a rule may be about, on whatever page they stand. Where that cannot be known, it may. */
+function readCode({ elements, components }: Pick<Model, "elements" | "components">) {
+  const all = Object.values(elements)
+  const [byClass, byTag, byOwner] = [new Map<string, ElementInfo[]>(), new Map<string, ElementInfo[]>(), new Map<string | null, ElementInfo[]>()]
+  /** Classes that stand in no tag of a component may come to any of those where the code decides about them. */
+  const loose = new Map(Object.values(components).map(({ key, cva, byName = [] }) => [key, [...byName, ...[cva?.base, ...Object.values(cva?.groups ?? {}).flatMap((values) => Object.values(values))].flatMap(wordsIn)]] as const))
+  const names = new Map<string, Set<string>>()
+  const ids = new Set<string>()
+  for (const el of all) {
+    const own = new Set([
+      ...wordsIn(el.className), ...Object.entries(el.props).flatMap(([prop, value]) => (/class/i.test(prop) ? (tokens(String(value)) as string[]) : [])),
+      ...(el.byName ?? []).map((name) => name.replace(/\?$/, "")), ...(el.hasClassName ? (loose.get(el.owner ?? "") ?? []) : []),
+    ])
+    names.set(el.id, own)
+    for (const name of own) add(byClass, name, el)
+    const tag = tagOf(el)
+    if (tag) add(byTag, tag, el)
+    add(byOwner, el.owner, el)
+    if (el.props.id !== undefined) ids.add(String(el.props.id))
+  }
+  const hosts = new Set(Object.values(components).flatMap(({ host }) => host ?? []))
+  const parentOf = (el: ElementInfo) => elements[el.parent ?? ""] as ElementInfo | undefined
+  const usagesOf = (owner: string | null) => (components[owner ?? ""]?.usages ?? []).flatMap((id) => elements[id] ?? [])
+  /** What may stand around a page: a layout is used by no tag of the code. */
+  const frames = (() => {
+    const outer = new Set(Object.values(components).flatMap(({ key, takesChildren, usages }) => (takesChildren && !usages.length ? [key] : [])))
+    for (const el of all) if (OUTLETS.test(el.tag) && el.owner) outer.add(el.owner)
+    return [...outer].flatMap((key) => byOwner.get(key) ?? [])
+  })()
+  const known = new Map<string | null, ElementInfo[]>()
+  /** All that the first blocks of a component may stand in. */
+  const beyond = (owner: string | null): ElementInfo[] => {
+    if (!known.has(owner)) {
+      // One that stands in itself asks for this once more.
+      known.set(owner, [])
+      const usages = usagesOf(owner)
+      known.set(owner, [...new Set(usages.length ? usages.flatMap((one) => [one, ...around(one)]) : frames)])
+    }
+    return known.get(owner)!
+  }
+  /** All that a block may stand in. A component has blocks of its own around what is put into it. */
+  const around = (el: ElementInfo): ElementInfo[] => {
+    const found: ElementInfo[] = []
+    for (let at = parentOf(el); at; at = parentOf(at)) found.push(at, ...(at.component ? (byOwner.get(at.component) ?? []) : []))
+    return [...found, ...beyond(el.owner)]
+  }
+  /** What it may stand in right away. */
+  const parents = (el: ElementInfo, seen = new Set<string>()): ElementInfo[] => {
+    if (seen.has(el.id)) return []
+    seen.add(el.id)
+    const at = parentOf(el)
+    if (at) return isClear(at) ? [at, ...(at.component ? (byOwner.get(at.component) ?? []) : []), ...parents(at, seen)] : [at]
+    const usages = usagesOf(el.owner)
+    return usages.length ? usages.flatMap((one) => parents(one, seen)) : frames
+  }
+
+  const wears = (el: ElementInfo, name: string) => {
+    const own = names.get(el.id)!
+    return own.has(name) || own.has(name.replace(/#.*$/, "#*"))
+  }
+  const wearers = (name: string) => [...(byClass.get(name) ?? []), ...(name.includes("#") ? (byClass.get(name.replace(/#.*$/, "#*")) ?? []) : [])]
+  const fits = (el: ElementInfo, step: Step, file: string) => {
+    const tag = tagOf(el)
+    const isNamed = step.classes.length > 0 || step.ids.length > 0
+    if (step.tag !== null && step.tag !== tag && (tag !== null || !isNamed)) return false
+    return (!step.isHost || hosts.has(el.id)) && step.ids.every((id) => el.props.id === id || el.dynamic.includes("id")) && step.classes.every((name) => wears(el, keyOf(file, name)))
+  }
+  /** Something that no block of the code is: a script or a library may put it anywhere around, `.dark`. */
+  const isBeyond = ({ tag, ids: wanted, classes, isHost }: Step, file: string) =>
+    /^(html|body)$/.test(tag ?? "") || (!tag && !wanted.length && !classes.length && !isHost) || wanted.some((id) => !ids.has(id)) || classes.some((name) => !wearers(keyOf(file, name)).length)
+
+  /** The blocks that a selector may be about. `scope` are the files or the keys of the components that it goes for, where those are not all. */
+  const about = (selector: string, file: string, scope: string[] | null): ElementInfo[] => {
+    const steps = stepsOf(selector)
+    const last = steps.at(-1)
+    if (!last) return []
+    const known = new Map<string, boolean>()
+    /** Whether what is around a block fits all that the selector asks for before a step. */
+    const stands = (el: ElementInfo, i: number): boolean => {
+      if (i < 0) return true
+      const key = `${i} ${el.id}`
+      if (!known.has(key)) {
+        known.set(key, false)
+        // Of what stands beside it only that is asked which is around them both.
+        const isSkipped = /[+~]/.test(steps[i + 1].by) || isBeyond(steps[i], file)
+        known.set(key, isSkipped ? stands(el, i - 1) : (steps[i + 1].by === ">" ? parents(el) : around(el)).some((one) => fits(one, steps[i], file) && stands(one, i - 1)))
+      }
+      return known.get(key)!
+    }
+    const some = last.classes.length ? wearers(keyOf(file, last.classes[0])) : last.tag ? (byTag.get(last.tag) ?? []) : all
+    return some.filter((el) => (!scope || scope.includes(el.file) || scope.includes(el.owner ?? "")) && fits(el, last, file) && stands(el, steps.length - 2))
+  }
+  return { about, wearers, hasId: (id: string) => ids.has(id), inFile: (file: string) => all.filter((el) => el.file === file).flatMap((el) => [...names.get(el.id)!]) }
+}
+
+/** What stands for the mark of a component that the page does not have yet: it weighs as much. */
+const MARK = "[data-v]"
+/** Tailwind has such names for one thing each, and a site may write some of them by hand: `text-center`. */
+const isWord = (name: string) => Boolean(propertyOf(splitClass(name).util))
+/** A rule that says one thing of everybody with its only class. */
+const isSmall = ({ selector, says }: SheetRule) => says.length === 1 && /^\.(?:\\.|[\w-]|[^\x00-\x7f])+$/u.test(selector)
+
+/** A block of the code as it stands on this page: `dom` is the copy that is looked at, and `doms` are all of them. */
+export type Block = { el: ElementInfo; dom: HTMLElement; doms: Element[] }
+export type Own = ReturnType<typeof ownOn>
+/** Which rules of the project are about a block alone and which about others as well, and where another look of it is written: for this one, or for all that go by the same. */
+export function ownOn(written: Written, model: Model, { el, dom, doms }: Block) {
+  const { cascade, sourceOf, isSigned, takes, rooms } = written
+  const code = codeOf(model)
+  const copies = new Set(doms)
+  /** Whom a rule of the project may be about. Null for one about everything of a kind on all of the site, `h1`, which is no look of single blocks. */
+  const whom = (source: SheetRule, mark: string | null): Set<string> | null => {
+    const plain = asInCode(source.selector)
+    // What goes beyond the component by a word of its own is not only about that.
+    const scope = mark !== null && plain === source.selector ? written.holdersOf(source) : null
+    const all = split(plain)
+    const isWide = (one: string) => {
+      const steps = stepsOf(one)
+      const { tag, ids, classes, isHost } = steps.at(-1)!
+      if (/^(html|body)$/.test(tag ?? "")) return tag !== el.tag
+      if (tag === null && !ids.length && !classes.length && !isHost) return true
+      return !scope && !steps.some((step) => step.isHost || step.ids.some(code.hasId) || step.classes.some((name) => code.wearers(keyOf(source.file, name)).length))
+    }
+    return all.some(isWide) ? null : new Set(all.flatMap((one) => code.about(one, source.file, scope).map(({ id }) => id)))
+  }
+  /** The page shows more than what the code has a block for: an article, or what a library makes. */
+  const isElsewhere = ({ each }: PageRule) =>
+    each.some(({ text }) => {
+      try {
+        return [...written.doc.querySelectorAll(STATES.reduce(posed, text).replaceAll(":not(*)", ":where(*)"))].some((one) => !copies.has(one))
+      } catch {
+        return false
+      }
+    })
+
+  type Kind = { source: SheetRule; whom: Set<string>; isMine: boolean }
+  const kinds = new Map<PageRule, Kind>()
+  for (const state of ["", ...STATES])
+    for (const [rule] of cascade.about(dom, state)) {
+      const source = kinds.has(rule) ? null : sourceOf(rule)
+      const all = source && whom(source, markIn(rule.selector))
+      if (all && !(isSmall(source) && isWord(classesIn(source.selector)[0]))) kinds.set(rule, { source, whom: all, isMine: all.size === 1 && all.has(el.id) && !isElsewhere(rule) })
+    }
+  // A class for one thing beside others, `.muted`, says nothing of what the block is.
+  const others = [...kinds].filter(([, { isMine }]) => !isMine)
+  const isAlone = others.every(([, { source }]) => isSmall(source))
+  for (const [rule, { source }] of others) if (isSmall(source) && (!isAlone || others.length > 1 || [...kinds.values()].some(({ isMine }) => isMine))) kinds.delete(rule)
+
+  /** Those that are easier to read and say more go first. */
+  const ranked = (list: Kind[]) => {
+    const long = ({ source }: Kind) => Math.min(...split(source.selector).map((one) => stepsOf(one).length))
+    return list.toSorted((a, b) => Number(a.source.at.length > 0) - Number(b.source.at.length > 0) || long(a) - long(b) || b.source.says.length - a.source.says.length)
+  }
+  const mine = [...kinds].filter(([, { isMine }]) => isMine)
+  const shared = ranked([...kinds.values()].filter(({ isMine, source }) => !isMine && !/:(hover|active|focus|disabled)/.test(source.selector)))
+  const main = shared[0] ?? null
+
+  /** Classes that it has at all times and nobody else has, those first that something is said about already. */
+  const names = (() => {
+    const isOnly = (key: string) => code.wearers(key).every(({ id }) => id === el.id)
+    const plain = (tokens(el.className?.classes ?? "") as string[]).filter((name) => !isWord(name) && !/^js-/.test(name) && [...written.doc.querySelectorAll(`.${CSS.escape(name)}`)].every((one) => copies.has(one)))
+    const own = [...plain.map((name) => ({ name, key: name, file: null as string | null })), ...(el.byName ?? []).filter((one) => !/[*?]$/.test(one)).map((key) => ({ name: key.slice(key.indexOf("#") + 1), key, file: key.slice(0, key.indexOf("#")) }))].filter(({ key }) => isOnly(key))
+    const about = (one: (typeof own)[number]) => written.rules.filter(({ file, selector }) => (one.file === null ? !isByName(file) : file === one.file) && classesIn(selector).includes(one.name))
+    return own.map((one) => ({ ...one, last: about(one).at(-1) ?? null })).toSorted((a, b) => Number(b.last !== null) - Number(a.last !== null))
+  })()
+
+  /** Where a rule about the block alone may go, the best place first. */
+  const homes = (): Place[] => {
+    const { file, owner } = el
+    const at = (one: string, sheet?: number): Place => ({ file: one, ...(sheet && { sheet }), order: written.endOf(one) })
+    if (/\.(vue|svelte|astro)$/.test(file)) {
+      const room = rooms[file]
+      if (room && "isNone" in room) return []
+      return [{ ...at(file), mark: room?.isOpen ? null : (written.markOf({ file }) ?? MARK) }]
+    }
+    const common = written.homes.map((one) => at(one))
+    if (isSigned) return [...(takes[owner ?? ""] ?? []).map((one) => { const [, name, sheet] = one.match(/^(.*?)(?:\?(\d+))?$/)!; return { ...at(name, Number(sheet ?? 0)), mark: MARK } }), ...common]
+    const its = takes[file] ?? []
+    // Code that brings no styles along has them from a sheet that others bring.
+    const words = new Set(code.inFile(file))
+    const counts = new Map<string, number>()
+    for (const { file: sheet, selector } of written.rules) if (classesIn(selector).some((name) => words.has(keyOf(sheet, name)))) counts.set(sheet, (counts.get(sheet) ?? 0) + 1)
+    const often = (list: string[]) => list.toSorted((a, b) => (counts.get(b) ?? 0) - (counts.get(a) ?? 0))
+    const near = often([...counts.keys()].filter((sheet) => written.isThere({ file: sheet }, { home: owner, file })))
+    return [...new Set([...often(its.filter(isByName)), ...often(its.filter((sheet) => !isByName(sheet))), ...near, ...written.homes])].map((one) => at(one))
+  }
+
+  /** Words for a rule about a class, the simplest first. `rival` is what it has to win over, and what that names around the block may help. */
+  function* wordings(base: string, { file }: Place, rival: Said | null) {
+    yield base
+    yield dom.localName + base
+    yield base + base
+    const source = rival && sourceOf(rival.rule)
+    if (source && (source.file === file || (!isByName(source.file) && !isByName(file ?? "")))) {
+      const outer = split(asInCode(split(source.selector)[0]), " >+~").slice(0, -1)
+      for (const one of [...outer.filter((one) => one.includes("#")), ...outer.slice(-1)]) yield `${one} ${base}`
+      if (outer.length > 1) yield `${outer.join(" ")} ${base}`
+    }
+    for (const times of [3, 4, 5]) yield base.repeat(times)
+  }
+
+  /** The places for another look, the best one first. With `isAll` it is one of all that go by the same rule, and otherwise of this block alone. */
+  const waysTo = (isAll: boolean, { names: lines, state, want }: Parameters<Written["waysTo"]>[0]): Way[] => {
+    const but = isAll ? mine.map(([rule]) => rule) : []
+    const isIts = (rule: PageRule | null | undefined) => Boolean(rule && kinds.get(rule)?.isMine === !isAll)
+    const rival = strongest(lines.map((name) => cascade.saidOn(dom, name, state, but)))
+    // What stands in the `style` of the element itself wins over everything.
+    if (rival && !rival.rule) return []
+    const now = rival && isIts(rival.rule) && isForState(rival, state) ? sourceOf(rival.rule) : null
+    if (want && "gone" in want) return now ? [place(now)] : []
+    if (rival?.important && !now) return []
+    const like = cascade.about(dom, state).flatMap(([rule, by]) => {
+      const kind = kinds.get(rule)
+      const line = { dom, rule, by, name: lines[0], value: "", important: false }
+      return kind && kind.source !== now && isIts(rule) && !rule.at.length && isForState(line, state) && (!rival || isStronger(line, rival)) ? [kind] : []
+    })
+    const wins = (weight: number, order: number) => !rival?.rule || rival.rule.layer.length > 1 || weight > rival.by.weight || (weight === rival.by.weight && order >= rival.rule.order)
+    const end = state && `:${state}`
+    const fresh = (base: string, at: Place): string | null => {
+      for (const one of wordings(base, at, rival)) if (wins(weigh(marked(at, one.replaceAll("&", ".a") + end)), at.order)) return one + end
+      return null
+    }
+    const behind = (rule: SheetRule): Place => written.placeAfter(rule) ?? { file: rule.file, ...(rule.sheet && { sheet: rule.sheet }), after: rule.selector, order: written.endOf(rule.file) }
+    const made = (base: string, some: Place[]): Way[] =>
+      some.flatMap((at) => {
+        const selector = fresh(base, at)
+        const { order, mark, ...where } = at
+        return selector ? [{ to: "new", selector, ...where } satisfies Way] : []
+      })
+    const known = [...(now ? [place(now)] : []), ...ranked(like).slice(0, 1).map(({ source }) => place(source))]
+    if (isAll) return [...known, ...(main ? made(split(main.source.selector)[0], [behind(main.source)]) : [])]
+    const rooms = homes()
+    const called = names.flatMap(({ name, file, last }) => made(`.${CSS.escape(name)}`, last ? [behind(last)] : file ? rooms.filter((at) => at.file === file) : rooms.filter((at) => !isByName(at.file!))))
+    const own = made("&", rooms).flatMap((way): Way[] => (way.to === "new" ? [{ to: "own", selector: way.selector, file: way.file!, ...(way.sheet && { sheet: way.sheet }) }] : []))
+    return [...known, ...called.slice(0, 2), ...own.slice(0, 3)]
+  }
+
+  /** All on the page that go by a rule. */
+  const goingBy = (rule: PageRule) => [...written.doc.querySelectorAll<HTMLElement>(rule.each.map(({ text }) => posed(text, "")).join())]
+  const mains = [...kinds].flatMap(([rule, kind]) => (kind === main ? [rule] : []))
+  /** The look of the block alone, or of all that go by the same rule. */
+  const read = (isAll: boolean) => {
+    const but = isAll ? mine.map(([rule]) => rule) : []
+    const isIts = (rule: PageRule | null) => rule !== null && kinds.get(rule)?.isMine === !isAll
+    const saidBy: Written["saidBy"] = (_, name, _tops, state = "", without) => {
+      const line = cascade.saidOn(dom, name, state, without)
+      const source = line && isIts(line.rule) && isForState(line, state) ? sourceOf(line.rule) : null
+      return source && { line: line!, source, theme: null }
+    }
+    /** All on the page that another look of a line is seen at. */
+    const alikeBy = (name: string): HTMLElement[] => {
+      if (!isAll) return doms as HTMLElement[]
+      const now = cascade.saidOn(dom, name, "", but)?.rule ?? null
+      const isGiven = (one: HTMLElement, rule: PageRule) => {
+        const line = cascade.saidOn(one, name)
+        const by = cascade.about(one).find(([its]) => its === rule)?.[1]
+        return line?.rule === rule || (rule !== now && by !== undefined && (!line || isStronger({ dom: one, rule, by, name, value: "", important: false }, line)))
+      }
+      return [...new Set([...(doms as HTMLElement[]), ...(isIts(now) ? [now!] : mains).flatMap((rule) => goingBy(rule).filter((one) => isGiven(one, rule)))])]
+    }
+    const its: Written = { ...written, saidBy, waysTo: (goal) => waysTo(isAll, goal), isCommon: () => isAll }
+    return readPiece([dom], its, { theme: model.theme, colorValues: model.colorValues, reach: { tops: doms, isOwn: () => true }, but, alikeBy, isBlock: true })
+  }
+  return {
+    doms, read,
+    /** What else on the page looks the same by the same rule. */
+    alike: () => [...new Set(mains.flatMap(goingBy))].filter((one) => !copies.has(one)),
+    /** Others look the same by the same rules, in so many places of the site. */
+    places: main ? Math.max(2, [...new Set([...main.whom, el.id])].reduce((sum, id) => sum + timesSeen(model, model.elements[id].owner), 0)) : 0,
+    /** Something is said of the block alone already. */
+    hasOwn: mine.length > 0 || names.some(({ last }) => last !== null),
+  }
+}
+
+type Asked = {
+  model: Model
+  tree: Tree | undefined
+  chosen: TreeNode | undefined
+  written: Written | null
+  /** It is the block itself that is worked with, and no library has made it. */
+  isOn: boolean
+}
+export type OwnLook = NonNullable<ReturnType<typeof useOwn>>
+/** The words for how a block lays out what is in it, which classes would have. */
+const LAID: Record<string, string> = { flex: "flex", "inline-flex": "flex", grid: "grid", "inline-grid": "grid" }
+/** The look of the block that is selected, where the stylesheets of the project say it and no classes that are known here. Null for one that has none of its own. */
+export function useOwn({ model, tree, chosen, written, isOn }: Asked) {
+  const [dom] = chosen?.doms ?? []
+  const target = isOn && chosen && model.theme.mute ? wearerOf(model, model.elements[chosen.id], dom) : null
+  const el = target && !target.component && !target.chart ? target : null
+  const own = useMemo(
+    () => (el && written && dom?.isConnected && "style" in dom ? without(() => ownOn(written, model, { el, dom: dom as HTMLElement, doms: tree?.byId.get(el.id)?.flatMap((n) => n.doms) ?? [dom] })) : null),
+    [el, written, dom, tree, model]
+  )
+  const [picked, setPicked] = useState<{ id: string; isAll: boolean } | null>(null)
+  // One that has nothing of its own is changed together with all that look the same, unless the person says otherwise.
+  const isAll = Boolean(own?.places) && (picked?.id === el?.id ? picked!.isAll : !own!.hasOwn)
+  const look = useMemo(() => own && without(() => own.read(isAll)), [own, isAll])
+  const alike = useMemo(() => (own && isAll ? own.alike() : []), [own, isAll])
+  const { slot, hold } = useHeld(`${el?.id} ${isAll}`, look)
+  if (!el || !own || !look || !slot) return null
+  const label = nameOf(model, el)
+  // A component stands in several places, and in each of them it has the same block.
+  const home = timesSeen(model, el.owner) > 1 ? model.components[el.owner!].name : null
+  const about = { name: label, piece: "", id: el.id }
+  /** What it would be if classes said all of that. */
+  const dressed: ElementInfo = { ...el, className: { target: "", classes: `${LAID[lookOf(dom).display] ?? ""} ${slot.classes}` } }
+  const takenOff = (classes: string): Changes => Object.fromEntries((tokens(classes) as string[]).map((cls) => [classKey(cls)!, null]))
+  return {
+    el, dom, doms: own.doms, label, slot, hold, isAll, alike, only: look.only,
+    /** In how many places of the site others look the same. None where nothing else does. */
+    places: own.places,
+    /** Where it is seen what is changed in this block alone. */
+    here: home ? `Только в ${home}` : "Только здесь",
+    setAll: (isAll: boolean) => setPicked({ id: el.id, isAll }),
+    usual: usualOf(dressed, dom, false),
+    quick: quickOf(dressed, dom).filter((property) => look.only.includes(property) && !slot.own?.[property]),
+    tryOn: (shown: Look) => look.tryOn(shown, null),
+    /** The change as an edit, or null where the code has no place for it. */
+    editOf: (changes: Changes): EditInput | null => without(() => look.editOf(changes, about)),
+    /** The same for this block alone, and how to have it look like the others again. */
+    editHere: (changes: Changes): EditInput | null => without(() => own.read(false).editOf(changes, about)),
+    likeOthers: (): EditInput | null => without(() => { const its = own.read(false); return its.editOf(takenOff(its.slot.classes), about) }),
+    inWords: (changes: Changes) => inWords(changes, model),
+  }
+}

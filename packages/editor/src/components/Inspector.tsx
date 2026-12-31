@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, Columns2, Copy, ExternalLink, Paintbrush, Plus, Rep
 
 import type { Send } from "@/App"
 import { ClassFields, KEPT, OwnNote } from "@/components/ClassFields"
+import { OwnFields, type OwnDoing } from "@/components/OwnFields"
 import { Field, TextField } from "@/components/Field"
 import { IconField } from "@/components/IconField"
 import type { IconDoing } from "@/components/IconSwap"
@@ -29,9 +30,10 @@ import { lookHome, type Design } from "@/lib/design"
 import { isFlutter } from "@/lib/flutter"
 import { useKeyName } from "@/lib/keys"
 import { settledIn } from "@/lib/icons"
-import { fixedLook, hasOwnLook, isAfloat, isDeaf, isMuted, keysOf, MUTE, onlyIn, slotOf, usualOf, wearerOf } from "@/lib/kinds"
+import { fixedLook, hasOwnLook, isAfloat, isDeaf, keysOf, onlyIn, slotOf, usualOf, wearerOf } from "@/lib/kinds"
 import type { Match } from "@/lib/match"
 import { inCode, propName, valueName } from "@/lib/names"
+import type { OwnLook } from "@/lib/own"
 import { paintsIn, type Shown } from "@/lib/paints"
 import type { Within } from "@/lib/grips"
 import type { Look } from "@/lib/preview"
@@ -168,6 +170,10 @@ type ElementProps = {
   tree: Tree | undefined
   /** A library has made what is in it, and its look is changed part by part. */
   made: boolean
+  /** Its look, where no classes say it but a stylesheet. `isReading`: that is not known yet. */
+  own: OwnLook | null
+  isReading: boolean
+  onOwn: OwnDoing
   /** The icon that it is, or has. */
   icon: IconDoing | null
   /** Colours that its code gives it by themselves. */
@@ -188,7 +194,7 @@ type ElementProps = {
   onCopy?: (() => void) | null
 }
 
-export function ElementInspector({ model, id, block, match, dom, copies, width, shown, files, page, part, onCopy, picture, tree, made, icon, paints, things, onThing, actions, doing, send, onSelect, onSwap, onMove, onUnbend, onLighten, onTake }: ElementProps) {
+export function ElementInspector({ model, id, block, match, dom, copies, width, shown, files, page, part, onCopy, picture, tree, made, own, isReading, onOwn, icon, paints, things, onThing, actions, doing, send, onSelect, onSwap, onMove, onUnbend, onLighten, onTake }: ElementProps) {
   const keyName = useKeyName()
   const el = model.elements[id]
   const { stage } = actions
@@ -226,7 +232,7 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
     <>
       <InspectorHeader title={nameOf(model, el)} words={wordsOf(model, id)} copies={copies} kind={custom ? "custom" : instance ? "component" : undefined} file={el.file} line={el.line} />
 
-      {part && (
+      {part && !own?.isAll && (
         <PanelSection className="mx-2 rounded-xl bg-component-muted px-2">
           <p className="text-component">
             Вид изменится {part.reach}: это часть{" "}
@@ -289,17 +295,11 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
             </Field>
           ))}
           <PropFields el={el} props={settings} onChange={setProp} />
-          {isMuted(model, model.components[home!.key]) ? (
-            <FixedLook why={MUTE} ask={`Измени вид ${home!.name}: `} actions={actions} />
-          ) : (
-            <>
-              <Button variant="component" onClick={() => actions.open(home!.key, { look: home!.look })}>
-                <Paintbrush />
-                Изменить вид
-              </Button>
-              <PanelNote>{isOwn ? "Ниже меняется вид этой копии. Общее для всех копий меняется внутри компонента." : `Цвет, скругление и форма меняются в самом ${home!.name}, сразу везде, где он стоит.`}</PanelNote>
-            </>
-          )}
+          <Button variant="component" onClick={() => actions.open(home!.key, { look: home!.look })}>
+            <Paintbrush />
+            Изменить вид
+          </Button>
+          <PanelNote>{isOwn ? "Ниже меняется вид этой копии. Общее для всех копий меняется внутри компонента." : `Цвет, скругление и форма меняются в самом ${home!.name}, сразу везде, где он стоит.`}</PanelNote>
         </PanelSection>
       )}
 
@@ -363,11 +363,12 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
           />
         </PanelSection>
       )}
-      {!slot && !made && (mute ? !instance : !deaf || wraps) && el.chart !== "part" && (
+      {own && <OwnFields own={own} model={model} doing={onOwn} />}
+      {!slot && !made && !own && (mute ? !instance && !isReading : !deaf || wraps) && el.chart !== "part" && (
         <PanelSection>
           {isFlutter(model) ? (
             <PanelNote>У «{nameOf(model, el)}» нет своих отступов и фона. Оберните в блок, и их можно будет задать блоку.</PanelNote>
-          ) : mute ? <FixedLook why={MUTE} ask={`Измени вид ${nameOf(model, el)}: `} actions={actions} /> : deaf ? <PanelNote>{nameOf(model, el)} сам решает, сколько места занять. Оберните его в ряд, и размер и отступы можно будет задать ряду.</PanelNote> : <FixedLook why="Вид этого блока приходит из другого места кода." ask="Измени вид этого блока: " actions={actions} />}
+          ) : deaf && !mute ? <PanelNote>{nameOf(model, el)} сам решает, сколько места занять. Оберните его в ряд, и размер и отступы можно будет задать ряду.</PanelNote> : <FixedLook why="Вид этого блока приходит из другого места кода." ask="Измени вид этого блока: " actions={actions} />}
         </PanelSection>
       )}
 
@@ -495,16 +496,16 @@ export function ComponentInspector({ model, component, look, actions, onSite, on
   return (
     <>
       <InspectorHeader title={component.name} kind="component" file={component.file} line={component.line} />
-      {fixed && (!onSite || isMuted(model, component)) ? (
+      {fixed && !onSite ? (
         <PanelSection>
-          <FixedLook {...fixed} actions={actions} onChange={usages.length && !isMuted(model, component) ? () => actions.find(component.key) : undefined} />
+          <FixedLook {...fixed} actions={actions} onChange={usages.length ? () => actions.find(component.key) : undefined} />
         </PanelSection>
       ) : (
         <PanelSection className="mx-2 rounded-xl bg-component-muted px-2">
           <p className="text-component">{usages.length ? `Изменится в ${places(usages.length)}, в ${plural(files, "файле", "файлах", "файлах")}` : "Пока нигде не используется"}</p>
         </PanelSection>
       )}
-      {fixed && onSite && !isMuted(model, component) && (
+      {fixed && onSite && (
         <PanelSection>
           <PanelNote>Нажмите на любую часть {component.name}, и здесь появятся её цвет, размер, отступы и скругление.</PanelNote>
         </PanelSection>

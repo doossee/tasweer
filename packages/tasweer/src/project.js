@@ -1170,9 +1170,9 @@ export class Project {
   /** Classes that the code asks for by the names of their sheets, `src/card.module.css#title`. The star stands for any of them: only the running page knows which. */
   async askedIn(mod, asks) {
     const found = []
-    for (const { source, name } of asks) {
+    for (const { source, name, isMaybe } of asks) {
       const file = await this.resolveFile(source, mod.file)
-      if (file) found.push(`${file}#${name ?? '*'}`)
+      if (file) found.push(`${file}#${name ?? '*'}${isMaybe ? '?' : ''}`)
     }
     return found
   }

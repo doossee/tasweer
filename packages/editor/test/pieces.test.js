@@ -14,7 +14,7 @@ test('the words of a selected tab get their look where it is told, and the other
   const [label, other] = [dom('div.tab-label'), dom('div.tab-label')]
   const [on, off] = [dom('label.tab.tab-selected', [label]), dom('label.tab', [other])]
   const list = dom('div.tabs', [on, off])
-  const rules = ['.tab', '.tab-selected', '.tab-label'].map((selector) => ({ file: 'src/tabs.css', selector, at: [], nth: 0 }))
+  const rules = ['.tab', '.tab-selected', '.tab-label'].map((selector) => ({ file: 'src/tabs.css', selector, at: [], nth: 0, says: [] }))
   const page = pageOf(dom('body', [list]), { '/app/src/tabs.css': '.tab { color: gray } .tab-selected { color: black } .tab-label { font-size: 14px }' })
   page.defaultView.getComputedStyle = () => PLAIN
   const read = (...piece) => readPiece(piece, writtenOn(page, { rules, library: null }), { theme, colorValues: {}, reach: { tops: [list], isOwn: () => true } })
@@ -54,7 +54,7 @@ test('what one copy says itself is no look of the component, and a change from t
   const page = pageOf(dom('body', [list]), { '/app/src/app.css': String.raw`.kit-btn { padding-left: 20px; padding-right: 20px } .\!px-0 { padding-left: 0px !important; padding-right: 0px !important }` })
   const isRoom = (name) => /^padding-(left|right)$/.test(name)
   page.defaultView.getComputedStyle = (one) => ({ ...PLAIN, getPropertyValue: (name) => (isRoom(name) ? one.style.getPropertyValue(name) || (one === mine ? '0px' : '20px') : '') })
-  const rules = [{ file: 'src/app.css', selector: '.kit-btn', at: [], nth: 0 }]
+  const rules = [{ file: 'src/app.css', selector: '.kit-btn', at: [], nth: 0, says: [] }]
   const read = (one, copy) => readPiece([one], writtenOn(page, { rules, library: null }), { theme: { ...theme, on: true, spacing: { 5: 20, 6: 24 } }, colorValues: {}, reach: { tops: [one], isOwn: () => false }, copy })
   const copy = { className: { target: 'copy', classes: '!px-0' } }
   const [look, usual] = [read(mine, copy), read(other, { className: null })]

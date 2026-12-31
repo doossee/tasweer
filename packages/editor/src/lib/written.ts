@@ -34,26 +34,32 @@ const BEYOND = /\s*(?:::ng-deep|\/deep\/|>>>)\s*/g
 const AT_HOST = /:host\(((?:[^()]|\([^()]*\))*)\)/g
 /** A rule of the page and one of the code in the same words. */
 const asOnPage = (selector: string) => selector.replace(HOST, ":host").replace(SCOPE, "")
-const asInCode = (selector: string) => selector.replace(UNSCOPED, (_, within = "") => within).replace(BEYOND, " ").trim().replace(AT_HOST, "$1:host")
+export const asInCode = (selector: string) => selector.replace(UNSCOPED, (_, within = "") => within).replace(BEYOND, " ").trim().replace(AT_HOST, "$1:host")
 /** The mark that the tags of a component have, as its rules ask for it. */
-const markIn = (selector: string) => selector.replace(HOST, "[_ngcontent-$1]").match(SCOPE)?.[0] ?? null
+export const markIn = (selector: string) => selector.replace(HOST, "[_ngcontent-$1]").match(SCOPE)?.[0] ?? null
 
 /** Where a new rule can stand: after one of those that a sheet has, or at its end. `order` is the place that the page gives it then. */
-type Place = { file?: string; sheet?: number; after?: string; order: number; /** What the rules there are about has this mark. Null where nobody knows it. */ mark?: string | null }
+export type Place = { file?: string; sheet?: number; after?: string; order: number; /** What the rules there are about has this mark. Null where nobody knows it. */ mark?: string | null }
+const kindOf = (file = "") => file.match(/\.(vue|svelte|astro)$/)?.[1]
+/** A selector piece by piece. A name may begin with a digit, and that has a space of its own after it. */
+const partsOf = (selector: string) => selector.split(/(?<!\\[\da-f]{1,6})\s+/i)
+/** What the page has of a rule that is only about the tags of one component. */
+export function marked({ file, mark }: Pick<Place, "file" | "mark">, parts: string | string[]): string {
+  const some = typeof parts === "string" ? partsOf(parts) : parts
+  const kind = kindOf(file)
+  const last = some.findLastIndex((one) => one !== ">")
+  return some.map((one, i) => (!mark || one === ">" || (kind === "vue" && i !== last) ? one : kind === "svelte" && i ? `${one}:where(${mark})` : one + mark)).join(" ")
+}
 /** The ways to write a selector in a sheet, each with what the page has then. Rules of a component are only about its own tags, and most frameworks have a word for what is in there besides them. With `isBound` it may not be about anything outside of the component. */
-function* wordings({ file = "", mark }: Place, selector: string, isBound: boolean): Generator<{ text: string; onPage: string }> {
+function* wordings(place: Place, selector: string, isBound: boolean): Generator<{ text: string; onPage: string }> {
+  const { file, mark } = place
   if (mark === undefined) return yield { text: selector, onPage: selector }
-  const [, kind] = file.match(/\.(vue|svelte|astro)$/) ?? []
-  // A name may begin with a digit, and that has a space of its own after it.
-  const parts = selector.split(/(?<!\\[\da-f]{1,6})\s+/i)
-  const marked = (some: string[]) => {
-    const last = some.findLastIndex((one) => one !== ">")
-    return some.map((one, i) => (one === ">" || (kind === "vue" && i !== last) ? one : kind === "svelte" && i ? `${one}:where(${mark})` : one + mark)).join(" ")
-  }
-  if (mark) yield { text: selector, onPage: marked(parts) }
+  const kind = kindOf(file)
+  const parts = partsOf(selector)
+  if (mark) yield { text: selector, onPage: marked(place, parts) }
   // Angular has a word for it too, but wants nobody to use it any more.
   if (!kind) return
-  for (let i = parts.length - 1; mark && i > 0; i--) if (parts[i] !== ">") yield { text: `${parts.slice(0, i).join(" ")} ${kind === "vue" ? ":deep" : ":global"}(${parts.slice(i).join(" ")})`, onPage: `${marked(parts.slice(0, i))} ${parts.slice(i).join(" ")}` }
+  for (let i = parts.length - 1; mark && i > 0; i--) if (parts[i] !== ">") yield { text: `${parts.slice(0, i).join(" ")} ${kind === "vue" ? ":deep" : ":global"}(${parts.slice(i).join(" ")})`, onPage: `${marked(place, parts.slice(0, i))} ${parts.slice(i).join(" ")}` }
   if (!isBound) yield { text: `:global(${selector})`, onPage: selector }
   else if (mark && kind === "vue") yield { text: `:deep(${selector})`, onPage: `${mark} ${selector}` }
 }
@@ -64,10 +70,22 @@ const MADE = /^(css|sc|jss|emotion|makeStyles)-|^_|__[\w-]{5,}$|^[a-z]{1,2}[A-Z\
 /** Libraries of components call the parts of theirs so, even where they dress them by other classes. */
 const LIBRARIES = /^(Mui|mantine-|chakra-|p-|el-|v-|rs-|bp\d-|ant-|q-|mat-|mdc-)[\w-]*[A-Za-z]/
 const CLASSES = /\.((?:\\.|[\w-]|[^\x00-\x7f])+)/gu
-const classesIn = (selector: string) => [...selector.matchAll(CLASSES)].map(([, name]) => name.replace(/\\(.)/g, "$1"))
+export const classesIn = (selector: string) => [...selector.matchAll(CLASSES)].map(([, name]) => name.replace(/\\(.)/g, "$1"))
 /** What a selector asks to be there, without what it asks to be missing. */
 const asked = (selector: string) => selector.replace(/:not\((?:[^()]|\([^()]*\))*\)/g, "")
 const escaped = (name: string) => CSS.escape(name)
+/** The names of its classes are for the code alone, and the page has other ones. */
+export const isByName = (file: string) => /\.module\.\w+$/.test(file)
+/** How those who make the names of the page put them together: `_card_1a2b3_1`, `page-module__x1y2z__card` and `page_card__x1y2z`. */
+const MANGLED = [/^_(.+)_[\da-z]{5,}_\d+$/i, /-module__[\w-]+?__(.+)$/, /^[^_]+_(.+)__[\w-]{5}$/]
+/** Which of the names in the code a name on the page is made from. The longest of them are asked first. */
+export function nameFrom(made: string, names: string[]): string | null {
+  for (const way of MANGLED) {
+    const name = made.match(way)?.[1]
+    if (name && names.includes(name)) return name
+  }
+  return names.find((one) => new RegExp(`(^|_|-)${escaped(one)}(_|-|$)`).test(made)) ?? null
+}
 const isHere = (page: string, file: string) => `/${page.split("?")[0]}`.endsWith(`/${file}`)
 /** The number that the page has for a sheet in its file. Null where it tells the place that asks for the file instead. */
 const numberOn = (page: string) => (/[?&]src\b/.test(page) ? null : Number(page.match(/[?&]index=(\d+)/)?.[1] ?? 0))
@@ -153,9 +171,14 @@ function sheetsOn(rules: PageRule[], { alikeTo, fileOf, isSigned }: { alikeTo(ru
   return found
 }
 
+/** Whether a line is only about the state, and not about the element at all times. What is pressed is under the mouse too, and a line about that says nothing of being pressed. */
+export const isForState = ({ dom, rule, by }: Said, state: string) => !state || (rule !== null && !dom.matches(posed(by.text, state === "active" ? "hover" : "")))
+export const strongest = (lines: (Said | null)[]) => lines.filter((line) => line !== null).reduce<Said | null>((best, line) => (!best || isStronger(line, best) ? line : best), null)
+export const place = ({ file, selector, at, nth }: SheetRule): Way => ({ to: "rule", file, selector, at, nth })
+
 export type Written = ReturnType<typeof writtenOn>
 /** Reads the page together with the code that dresses it. Once one of them has changed, it has to be read anew. */
-export function writtenOn(doc: Document, { rules, library, homes = [], held = {}, isSigned = false }: Sheets) {
+export function writtenOn(doc: Document, { rules, library, homes = [], held = {}, takes = {}, rooms = {}, isSigned = false }: Sheets) {
   const cascade = cascadeOn(doc)
   const win = doc.defaultView!
   const bySelector = new Map<string, SheetRule[]>()
@@ -172,10 +195,15 @@ export function writtenOn(doc: Document, { rules, library, homes = [], held = {}
   }
   /** Rules of files whose classes get other names on the page: each is named by the one that it holds. */
   const moduleClasses = new Map<string, string[]>()
-  for (const { file, selector } of rules) if (/\.module\.\w+$/.test(file)) moduleClasses.set(file, [...new Set([...(moduleClasses.get(file) ?? []), ...classesIn(selector)])].sort((a, b) => b.length - a.length))
+  for (const { file, selector } of rules) if (isByName(file)) moduleClasses.set(file, [...new Set([...(moduleClasses.get(file) ?? []), ...classesIn(selector)])].sort((a, b) => b.length - a.length))
   const named = (page: string, selector: string) => {
     const names = moduleClasses.get(fileOf(page) ?? "")
-    return names ? selector.replace(CLASSES, (all, name: string) => `.${names.find((one) => new RegExp(`(^|_|-)${escaped(one)}(_|-|$)`).test(name)) ?? name}`) : selector
+    return names
+      ? selector.replace(CLASSES, (all, name: string) => {
+          const own = nameFrom(name.replace(/\\(.)/g, "$1"), names)
+          return own === null ? all : `.${escaped(own)}`
+        })
+      : selector
   }
 
   const sources = new Map<PageRule, SheetRule | null>()
@@ -242,8 +270,6 @@ export function writtenOn(doc: Document, { rules, library, homes = [], held = {}
     })
 
   const isInside = (dom: Element, tops: Element[]) => tops.some((top) => top.contains(dom))
-  /** Whether a line is only about the state, and not about the element at all times. What is pressed is under the mouse too, and a line about that says nothing of being pressed. */
-  const isForState = ({ dom, rule, by }: Said, state: string) => !state || (rule !== null && !dom.matches(posed(by.text, state === "active" ? "hover" : "")))
   /** A rule about all buttons or all text of the site is no place for the look of one part. */
   const isPrecise = ({ by }: Said) => by.weight >= 1000 && !/^\W*(html|:root|body)?[.[][\w-]*(light|dark|theme)[\w-]*\]?$/.test(by.text)
 
@@ -354,7 +380,7 @@ export function writtenOn(doc: Document, { rules, library, homes = [], held = {}
   /** The first of those that say the same. */
   const distinct = (some: Place[]) => some.filter((one, i) => some.findIndex((other) => other.file === one.file && other.mark === one.mark) === i)
   /** Whether a sheet is there wherever what is open stands. One that another component has brought may be missing on the next page, and in a CSS module every class is another one. */
-  const isThere = (rule: Pick<SheetRule, "file" | "sheet">, { home, file }: Reach) => !/\.module\.\w+$/.test(rule.file) && (holdersOf(rule)?.some((one) => one === "" || one === home || one === file) ?? (!homes.length || homes.includes(rule.file)))
+  const isThere = (rule: Pick<SheetRule, "file" | "sheet">, { home, file }: Pick<Reach, "home" | "file">) => !isByName(rule.file) && (holdersOf(rule)?.some((one) => one === "" || one === home || one === file) ?? (!homes.length || homes.includes(rule.file)))
   /** The sheets for a new rule about such a class, the best one first: where others are about it, then those for all of the site, and at last those of single components. */
   const placesFor = (name: string, reach: Reach, isAnchored: boolean): Place[] => {
     const about = rules.filter((rule) => classesIn(rule.selector).includes(name)).reverse()
@@ -462,8 +488,6 @@ export function writtenOn(doc: Document, { rules, library, homes = [], held = {}
     return null
   }
 
-  const strongest = (lines: (Said | null)[]) => lines.filter((line) => line !== null).reduce<Said | null>((best, line) => (!best || isStronger(line, best) ? line : best), null)
-  const place = ({ file, selector, at, nth }: SheetRule): Way => ({ to: "rule", file, selector, at, nth })
   /** The line that wins now, and the rule of the project that says it in that state. */
   const standing = ({ dom, names, state, tops, but }: Lines) => {
     const winner = strongest(names.map((name) => cascade.said(dom, name, state, but)))
@@ -527,5 +551,20 @@ export function writtenOn(doc: Document, { rules, library, homes = [], held = {}
     return !anchorsFor(lines.dom, lines).length || (isTall(lines.names) && themed(winner, lines.state).length > 0)
   }
 
-  return { cascade, sourceOf, componentAt, componentOf, nameOf, theirName, wordsFor, saidBy, without, waysTo, isCommon, isUtility, prefix, own }
+  /** What sizes are written in: as the line says it that is there now, or else as most of them are in this project. */
+  const units = new Map<string, number>()
+  for (const { says } of rules) for (const [name, value] of says) if (/^-?[\d.]+(px|rem)$/.test(value)) { const key = `${/font-size/.test(name) ? "text" : "room"} ${/rem$/.test(value)}`; units.set(key, (units.get(key) ?? 0) + 1) }
+  const unitFor = (name: string, value: string | undefined): "px" | "rem" | "em" => {
+    const [, unit] = value?.match(/^-?[\d.]+(px|r?em)$/) ?? []
+    if (unit) return unit as "px"
+    const count = (isRem: boolean) => units.get(`${name === "font-size" ? "text" : "room"} ${isRem}`) ?? 0
+    return !/^border|shadow/.test(name) && count(true) > count(false) ? "rem" : "px"
+  }
+
+  /** The mark of the styles in a file, as far as the page has any rule from there. */
+  const markOf = (sheet: Pick<SheetRule, "file" | "sheet">) => marks.get(componentIn(sheet)) ?? null
+  return {
+    cascade, sourceOf, componentAt, componentOf, nameOf, theirName, wordsFor, saidBy, without, waysTo, isCommon, isUtility, prefix, own,
+    doc, rules, homes, takes, rooms, isSigned, holdersOf, isThere, endOf, markOf, unitFor, placeAfter: (rule: SheetRule): Place | null => (places.has(rule) ? placeAfter(rule) : null),
+  }
 }

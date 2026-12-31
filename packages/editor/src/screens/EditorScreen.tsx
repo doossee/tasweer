@@ -26,6 +26,7 @@ import { PictureCheck } from "@/components/PictureCheck"
 import { PictureFraming } from "@/components/PictureFraming"
 import { PicturePicker } from "@/components/PicturePicker"
 import { DressBar, PieceBar } from "@/components/PieceBar"
+import type { OwnDoing } from "@/components/OwnFields"
 import { PartList, PieceInspector, type DesignDoing } from "@/components/PieceInspector"
 import { QuickBar } from "@/components/QuickBar"
 import { SelectionBar, SelectionInspector } from "@/components/Selection"
@@ -70,14 +71,15 @@ import { fixedLook, isStaged, onlyIn, propsIn, rootOf, slotOf } from "@/lib/kind
 import type { Area, List } from "@/lib/list"
 import { CHAT, chosenModel, type Chat } from "@/lib/chat"
 import { attend, CLOSED, hide, inSight, show as put, toggle, type Dock, type Tab } from "@/lib/dock"
-import { CLOSED as SHUT, isMade, isTaken, lineOf, mayBeMade, useDesign, type At, type Open } from "@/lib/design"
+import { CLOSED as SHUT, isMade, isTaken, lineOf, mayBeMade, useDesign, type At, type Design, type Open } from "@/lib/design"
 import { giveLook, takeLook, type Taken } from "@/lib/look"
 import { bestMatch, samples, type Match } from "@/lib/match"
 import { ASK, aroundAll, bearerOf, blockOf, buttonAround, chainOf, homeIn, homeOf, homesOf, isBox, isOpen, linesOf, neighbours, reachable, rectOf, shownBy, step, whyFixed, wholeOf, wordsOn, type Tree, type TreeNode } from "@/lib/tree"
 import { fileName, holderOf, pictureIn, sourceOf, spotOf, usePhotos, type Goal, type Spot } from "@/lib/photos"
 import { askClipboard, canAsk, isOpen as isClipboardOpen, SVG } from "@/lib/pasted"
 import { keep, usePictures } from "@/lib/pictures"
-import { fullName, groundOf, pathTo, pieceAt } from "@/lib/pieces"
+import { useOwn } from "@/lib/own"
+import { fullName, groundOf, pathTo, pieceAt, WIDE } from "@/lib/pieces"
 import { usePaints } from "@/lib/paints"
 import { keepPreview, preview } from "@/lib/preview"
 import { acting, limitOf, listOf, splitKey, stronger, turnsOf, worksOn } from "@/lib/properties"
@@ -138,6 +140,7 @@ const widthIn = (room: number) => Math.max(DESKTOP.width, Math.floor(room))
 
 const ignore = () => {}
 const NONE: string[] = []
+const NOBODY: HTMLElement[] = []
 
 /** Groups of commands as they are needed, most often first. */
 const USEFUL = ["Правка", "Панели", "Режимы", "Области"]
@@ -392,7 +395,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     const dom = chosen && !more.length ? pictureIn(chosen, draws) : null
     return dom && spotOf(dom, frame!.tree) ? dom : null
   }, [chosen, more, model, entered])
-  const design = useDesign({ model, frame, open, at, chosen, soon: Boolean(chosen && !more.length && frame && mayBeMade(model, model.elements[chosen.id])), isAway: Boolean(apart) && sampled.state !== "on" })
+  const design = useDesign({ model, frame, open, at, chosen, soon: Boolean(chosen && !more.length && frame && (model.theme.mute || mayBeMade(model, model.elements[chosen.id]))), isAway: Boolean(apart) && sampled.state !== "on" })
   // Whoever opens a component for the first times is told what to press there.
   useEffect(() => {
     if (!design.isOpen || taught >= TOLD) return
@@ -968,7 +971,35 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     },
   }
 
-  /** The part of a component that is selected: another look for it goes where the code says how it looks now. */
+  /** Shows a look on whatever goes by the same as what is meant. */
+  const tryOn = ({ tryOn }: Pick<Design, "tryOn">, wanted: Record<string, string> | null) => {
+    if (!wanted) return preview([], null)
+    const { doms, look, keeps } = tryOn(wanted)
+    preview(doms, look, keeps)
+  }
+  /** Another look goes where the code says how it is now. Returns what came of it, or nothing when it was refused. */
+  const dress = async ({ label, editOf, hold, inWords }: Pick<Design, "label" | "editOf" | "hold" | "inWords">, changes: Changes, within = ""): Promise<Model | null> => {
+    const edit = editOf(changes)
+    const claude = { label: "Поручить Claude", run: () => askClaude(`Измени вид: ${label}${within}. ${inWords(changes)}`) }
+    if (!edit) {
+      preview([], null)
+      say("Этот вид задан в коде самого блока, и стилями его не изменить", false, claude)
+      return null
+    }
+    const isNow = Object.keys(changes).some((key) => key.startsWith("/"))
+    hold(changes)
+    // What a part looks like only under the mouse is not on the page now.
+    if (!isNow) preview([], null)
+    let next: Model | null = null
+    const takeBack = keepPreview([], { isTaken: () => next !== null, onLost: () => say(`Правка записана, но ${CALLED.at} она не видна`, false, claude) })
+    next = await send("edit", { edit, title: here(label), page: onSite(path) })
+    if (next) return next
+    hold(null)
+    takeBack()
+    return null
+  }
+
+  /** The part of a component that is selected. */
   const onDesign: DesignDoing = {
     pick({ id, copy, path }) {
       if (path) return setPart({ id, copy, path })
@@ -977,29 +1008,9 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       select(id, { copy })
     },
     pickPiece: (piece) => at && setPart({ ...at, path: design.pathOf(piece) }),
-    preview(look) {
-      if (!look) return preview([], null)
-      const { doms, look: shown, keeps } = design.tryOn(look)
-      preview(doms, shown, keeps)
-    },
+    preview: (look) => tryOn(design, look),
     async give(changes) {
-      const edit = design.editOf(changes)
-      const wish = `Измени вид: ${design.label}${component ? ` в ${component.name}` : ""}. ${design.inWords(changes)}`
-      const claude = { label: "Поручить Claude", run: () => askClaude(wish) }
-      if (!edit) {
-        preview([], null)
-        return say("Этот вид задан в коде самого блока, и стилями его не изменить", false, claude)
-      }
-      const isNow = Object.keys(changes).some((key) => key.startsWith("/"))
-      design.hold(changes)
-      // What a part looks like only under the mouse is not on the page now.
-      if (!isNow) preview([], null)
-      let isTaken = false
-      const takeBack = keepPreview([], { isTaken: () => isTaken, onLost: () => say(`Правка записана, но ${CALLED.at} она не видна`, false, claude) })
-      isTaken = Boolean(await send("edit", { edit, title: here(design.label), page: onSite(path) }))
-      if (isTaken) return void sayOwn(design.look?.slot, changes)
-      design.hold(null)
-      takeBack()
+      if (await dress(design, changes, component ? ` в ${component.name}` : "")) sayOwn(design.look?.slot, changes)
     },
     previewWorn: (property, look) => preview(look ? design.worn(property) : [], look, design.keeps),
     previewIn(slot, key, look) {
@@ -1410,6 +1421,32 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const shown = chosen ? shownBy(model, frame.tree, chosen, home) : []
   /** Its look comes from a library, and is changed part by part. */
   const made = Boolean(chosen && frame && picks.length === 1 && isMade(model, frame.tree, chosen, design.written))
+  /** Its look comes from a stylesheet, and no classes that are known here say it. */
+  const own = useOwn({ model, tree: frame?.tree, chosen, written: design.written, isOn: picks.length === 1 && !made })
+  /** The block that the person has been told of already that others change together with it. */
+  const toldAll = useRef<string | null>(null)
+  const onOwn: OwnDoing = {
+    preview: (look, within) => own && (look && within ? preview(own.doms.flatMap(within), look) : tryOn(own, look)),
+    async give(changes) {
+      if (!own) return
+      const { isAll, places: times, el, setAll, editHere, label } = own
+      const alone = isAll ? editHere(changes) : null
+      const next = await dress(own, changes)
+      if (!next || !isAll || toldAll.current === el.id) return
+      toldAll.current = el.id
+      say(`Изменено в ${places(times)}`, false, alone ? { label: "Только здесь", run: async () => {
+        if (JSON.stringify(latestModel.current.edits) !== JSON.stringify(next.edits)) return say("После этого были другие правки. Отмените их, чтобы изменить только здесь")
+        setAll(false)
+        if (await send("undo")) await send("edit", { edit: alone, title: here(label), page: onSite(path) })
+      } } : undefined)
+    },
+    likeOthers() {
+      const edit = own?.likeOthers()
+      if (edit) void send("edit", { edit, title: here(own!.label), page: onSite(path) })
+    },
+    ask: (text) => askClaude(text),
+    resolveColor: actions.resolveColor,
+  }
   /** What the selected block is a part of. */
   const part = useMemo(() => (chosen && frame ? partOf(model, frame.tree, chosen) : null), [chosen, frame?.tree, model])
   /** The copy of a component that it is in. */
@@ -1777,7 +1814,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
               ) : picks.length > 1 ? (
                 <SelectionInspector model={model} picks={picks} blocks={blocks} count={picks.length} dom={chosen?.doms[0]} width={devices.find((d) => d.id === barOn)!.width} actions={actions} doing={doing} onSelect={setSelected} />
               ) : current ? (
-                <ElementInspector key={current} model={model} id={current} block={blocks[0]} made={made} match={matches[current] ?? null} dom={chosen?.doms[0]} copies={times.length} width={devices.find((d) => d.id === barOn)!.width} shown={shown} files={files} page={words} part={entered ? null : part} onCopy={standsIn && (() => revealNode(standsIn))} picture={picture} tree={frame?.tree} icon={iconDoing} paints={paints} things={things} onThing={onThings} actions={actions} doing={doing} send={send} onSelect={pick} onSwap={swapPicture} onMove={movePicture} onUnbend={() => unbend([picture!])} onLighten={(src, file) => void photos.lighten([{ src, file }])} onTake={() => photos.take([picture!])} />
+                <ElementInspector key={current} model={model} id={current} block={blocks[0]} made={made} own={own} isReading={!design.written} onOwn={onOwn} match={matches[current] ?? null} dom={chosen?.doms[0]} copies={times.length} width={devices.find((d) => d.id === barOn)!.width} shown={shown} files={files} page={words} part={entered ? null : part} onCopy={standsIn && (() => revealNode(standsIn))} picture={picture} tree={frame?.tree} icon={iconDoing} paints={paints} things={things} onThing={onThings} actions={actions} doing={doing} send={send} onSelect={pick} onSwap={swapPicture} onMove={movePicture} onUnbend={() => unbend([picture!])} onLighten={(src, file) => void photos.lighten([{ src, file }])} onTake={() => photos.take([picture!])} />
               ) : (
                 <div className="flex flex-col gap-2 p-2">
                   <PanelNote className="p-2">{tool === "view" ? `Включите правку${hint("edit")} и нажмите на элемент ${CALLED.of}.` : `Нажмите на элемент ${CALLED.of}, и здесь будут его свойства.`}</PanelNote>
@@ -2102,12 +2139,15 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                         <SelectionBar model={model} blocks={blocks} count={picks.length} doing={doing} full={seen("props")} onFull={() => toggleTab("props")} />
                       ) : (
                         <SkinContext value={openSkin}>
-                          <QuickBar key={current} model={model} id={current} dom={chosen?.doms[0]} copies={times.length} width={device.width} match={matches[current] ?? null} made={made} full={seen("props")} part={entered ? null : part} thing={thing?.own ? thing : null} onThing={onThing} onWhole={onThing.leave} actions={actions} outside={outside} onSelect={pick} picture={picture} icon={iconDoing} paints={paints} onSwap={swapPicture} onMove={movePicture} onFull={() => toggleTab("props")} />
+                          <QuickBar key={current} model={model} id={current} dom={chosen?.doms[0]} copies={times.length} width={device.width} match={matches[current] ?? null} made={made} own={own} onOwn={onOwn} full={seen("props")} part={entered ? null : part} thing={thing?.own ? thing : null} onThing={onThing} onWhole={onThing.leave} actions={actions} outside={outside} onSelect={pick} picture={picture} icon={iconDoing} paints={paints} onSwap={swapPicture} onMove={movePicture} onFull={() => toggleTab("props")} />
                         </SkinContext>
                       ))
                     }
+                    alike={own && !model.showOriginal ? own.alike : NOBODY}
                     handles={
-                      slot && !staged && !model.showOriginal && device.id === barOn
+                      own && !thing?.inner && !thing?.outer && !choosingNow && !staged && !model.showOriginal && device.id === barOn
+                        ? (view) => <Handles key={`${current} ${copy} ${own.isAll}`} view={view} slot={own.slot} theme={model.theme} width={WIDE} only={own.only.filter((property) => !own.slot.own?.[property])} onPreview={onOwn.preview} onChange={onOwn.give} />
+                        : slot && !staged && !model.showOriginal && device.id === barOn
                         ? (view) => <Handles key={`${current} ${copy}`} view={view} slot={slot} theme={model.theme} width={device.width} only={(slot.can ?? onlyIn(slot, isComponent(model, target!)))?.filter((property) => !slot.own?.[property]) ?? null} onPreview={actions.preview} onChange={(changes) => actions.stage({ type: "class", target: slot.target, picked: slot.picked, changes })} />
                         : undefined
                     }

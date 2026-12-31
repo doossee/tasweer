@@ -7,7 +7,8 @@ export const isByName = (file) => /\.module\.(css|scss|sass|less)$/i.test(file.r
 
 /**
  * @typedef {{ local: string, imported: string, source: string }} Taken what the code calls such a sheet, or one class of it
- * @typedef {{ source: string, name: string | null }} Ask a class that the code asks for. Null where only the running page knows which one: `styles[tone]`
+ * @typedef {{ source: string, name: string | null, isMaybe?: true }} Ask a class that the code asks for. Null where only the running page knows which one: `styles[tone]`. With `isMaybe` it is
+ *   not there at all times
  */
 
 /** The names that a file has for such sheets. */
@@ -17,6 +18,8 @@ export const sheetsTaken = (mod) => [...takenBy(mod).values()].filter(isWhole)
 const isWhole = ({ imported }) => /^(default|\*)$/.test(imported)
 const isType = ({ type }) => /^TS/.test(type) && !/Expression$/.test(type)
 
+/** Code that gives what is in it only in some cases: `isOn ? styles.on : ''`, and `{ [styles.on]: isOn }`. */
+const CASES = /^((Conditional|Logical)Expression|ObjectProperty)$|Function/
 const known = new WeakMap()
 /**
  * Which classes of such sheets each block of a file asks for, and which stand in the rest of its code: what is in a table there may come to any of its blocks.
@@ -32,14 +35,16 @@ export function classesAsked(mod) {
   const names = new Map([...mod.components.values()].map(({ fn, name }) => [fn, name]))
   const visit = (node, at) => {
     if (node.type === 'ImportDeclaration' || isType(node)) return
-    const here = names.has(node) ? { ...at, owner: names.get(node) } : at
+    const here = { ...at, ...(names.has(node) && { owner: names.get(node) }), isMaybe: at.isMaybe || CASES.test(node.type) }
     const add = ({ source }, name) => {
       const [all, key] = here.block ? [found.blocks, here.block] : [found.loose, here.owner]
       if (!all.has(key)) all.set(key, [])
-      if (!all.get(key).some((one) => one.source === source && one.name === name)) all.get(key).push({ source, name })
+      const there = all.get(key).find((one) => one.source === source && one.name === name)
+      if (!there) all.get(key).push({ source, name, ...(here.block && here.isMaybe && { isMaybe: true }) })
+      else if (!here.isMaybe) delete there.isMaybe
     }
     if (node.type === 'JSXElement') {
-      for (const attr of node.openingElement.attributes) visit(attr, { ...here, block: ids.get(node) ?? null })
+      for (const attr of node.openingElement.attributes) visit(attr, { ...here, block: ids.get(node) ?? null, isMaybe: false })
       for (const child of node.children) visit(child, { ...here, block: null })
       return
     }
@@ -58,7 +63,7 @@ export function classesAsked(mod) {
     const label = /^Object(Property|Method)$/.test(node.type) && !node.computed ? node.key : null
     for (const child of children(node)) if (child !== label) visit(child, here)
   }
-  visit(mod.ast.program, { block: null, owner: null })
+  visit(mod.ast.program, { block: null, owner: null, isMaybe: false })
   return found
 }
 

@@ -111,6 +111,8 @@ export type ElementInfo = {
   phrases: string[]
   className: Slot | null
   hasClassName: boolean
+  /** Classes that it asks for by the names of their sheets, `src/card.module.css#title`. A star is any of them, and with a question mark at the end it is not there at all times. */
+  byName?: string[]
   texts: { index: number; value: string }[]
   hasElements: boolean
   dynamicText: boolean
@@ -185,6 +187,8 @@ export type ComponentInfo = {
   face?: string
   /** A whole page, however many ways lead to it. */
   page?: boolean
+  /** Classes of such sheets that stand in its code outside of any tag, and may come to each of them. */
+  byName?: string[]
 }
 
 /** Something the insert menu offers: a component alone or a family that works together. */
@@ -361,6 +365,8 @@ export type Way =
   | { to: 'rule'; file: string; selector: string; at?: string[]; nth?: number }
   | { to: 'new'; selector: string; /** The rule that it goes behind. */ after?: string; file?: string; /** Which sheet of that file, where it has several. */ sheet?: number }
   | { to: 'library'; component: string; token: string; px?: number; text?: string | number }
+  /** A rule for a block of the code alone. It gets a class for that, and the sign `&` in the selector stands for this class. */
+  | { to: 'own'; selector: string; file: string; sheet?: number }
 /** What a property is to be: `css` has the lines for it, `util` is the class that means the same, and `color` a colour of the site that goes into the lines. The first of the places that has words for it gets it. */
 export type Wish = { css: Record<string, string | null>; util?: string | null; color?: string; ways: Way[] }
 
@@ -368,11 +374,14 @@ export type Wish = { css: Record<string, string | null>; util?: string | null; c
 export type SheetRule = { file: string; /** Which one of them in this file, where that has several. */ sheet?: number; line: number; selector: string; at: string[]; nth: number; says: [name: string, value: string, important?: true][]; applies: string }
 /** The theme of a library of components. `global` are its names for all of them, and `said` is what the project says there, with the name of a colour of the site where it goes by those. */
 export type Library = { name: string; global: string[]; components: Record<string, string[]>; file: string | null; said: { /** Empty for all of them. */ component: string; token: string; text: string; color?: string; px?: number }[] }
+/** Which sheet of a component the rules about its own blocks go to, where there is one, or a place for one. */
+export type Room = { sheet: number; /** Its rules are for all of the site. */ isOpen?: true } | { isNone: true }
 /**
  * `homes` are the stylesheets for all of the site, the main one first: a new rule goes into one of them. `held` tells who has a sheet, by its name: components, by their keys
- * or their files, and `""` for all of the site. `card.ts?1` is the second sheet in the file of a class.
+ * or their files, and `""` for all of the site. `card.ts?1` is the second sheet in the file of a class. `takes` is the other way round, with those alone that a file names itself,
+ * and `rooms` tells where in the file of a component the rules about its own blocks go: one that is not in there gets its first styles with them.
  */
-export type Sheets = { rules: SheetRule[]; library: Library | null; homes?: string[]; held?: Record<string, string[]>; /** The page is told by the server which file each of its rules is from. */ isSigned?: boolean }
+export type Sheets = { rules: SheetRule[]; library: Library | null; homes?: string[]; held?: Record<string, string[]>; takes?: Record<string, string[]>; rooms?: Record<string, Room>; /** The page is told by the server which file each of its rules is from. */ isSigned?: boolean }
 
 /** Edits the server makes itself: a block that was copied, or came from another file as one of a pair, and code written by Claude. */
 type ServerEdit =
@@ -386,6 +395,8 @@ type ServerEdit =
   /** What has become of another look for a part of a component: lines of a rule, or a name of the theme. With `made` the rule is a new one. */
   | { type: 'rule'; name: string; piece: string; id?: string; file: string; selector: string; at: string[]; nth: number; made?: true; after?: string; changes: Record<string, Pick<Wish, 'css' | 'util'>> }
   | { type: 'library'; name: string; piece: string; id?: string; key: string; file: string; component: string; token: string; value: string | null; css: Record<string, string | null>; util: string | null }
+  /** A block has got a class, so that a rule can be about it alone. */
+  | { type: 'wear'; id: string; name: string; sheet: string; nth?: number; from?: string }
 
 /** `stale`: it changes nothing now. Of those `present` ones are in the code already, and `waits` is set where the person can say what to do with it. `quiet`: it only comes along with another of its pair. `page` is where it was made, `was` holds the classes before an edit of classes, `left` the languages that still say what the phrase said before, `from` the words that a translation was made from, and `picture` the files of pictures that it shows. */
 export type Edit = (EditInput | ServerEdit) & { uid: string; /** Counts its later changes. */ v?: number; file: string; stale: boolean; present?: boolean; waits?: boolean; pair?: string; quiet?: boolean; page?: string; was?: string; left?: string[]; from?: string; picture?: { file?: string; files?: string[]; /** The address on the page of the one that was there. */ src?: string; /** What a drawing was called that is code now. */ name?: string; light?: boolean; whole?: Whole; /** Nothing but the part that is seen has changed. */ moved?: boolean; gone?: boolean } }

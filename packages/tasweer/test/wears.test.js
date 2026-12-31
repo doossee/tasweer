@@ -202,7 +202,7 @@ test('модель говорит, какие классы блок берёт �
   const { project, idOf } = await projectWith({ 'src/page.tsx': PAGE, 'src/page.module.css': MODULE, 'src/cn.ts': 'export const cn = (...all) => all.join(" ")\n' })
   const { elements, components } = await project.model()
   const of = (tag) => elements[idOf('src/page.tsx', tag)].byName?.map((one) => one.replace('src/page.module.css#', ''))
-  assert.deepEqual(['main', 'h1', 'p', 'a', 'b', 'i', 'u', 's'].map(of), [['page'], undefined, ['lead'], undefined, ['big'], ['a', '*'], ['on', 'off'], undefined])
+  assert.deepEqual(['main', 'h1', 'p', 'a', 'b', 'i', 'u', 's'].map(of), [['page'], undefined, ['lead'], undefined, ['big'], ['a', '*?'], ['on?', 'off?'], undefined])
   assert.deepEqual(components['src/page.tsx#Home'].byName, ['src/page.module.css#ok'], 'таблица видов может достаться любому блоку файла, а имя в типе ничего не значит')
   assert.deepEqual(sheetsOf(project).takes, { 'src/page.tsx': ['src/page.module.css'] })
   assert.equal(classesAsked(parseModule('a.tsx', 'export const A = () => <p className="b" />\n')).blocks.size, 0)

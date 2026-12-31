@@ -68,6 +68,8 @@ type Props = {
   entered: string | null
   /** The component that is open is worked with here, part by part, and the rest of the page steps back. */
   design: Design
+  /** What looks like the selected block and changes together with it. */
+  alike: HTMLElement[]
   selected: string | null
   /** The part of the selected block that is meant there. */
   way: number[] | null
@@ -1142,7 +1144,7 @@ export function DeviceFrame(props: Props) {
                 >
                   {marks && [...model.custom, ...model.strays].filter((c) => c.id !== selected).map((c) => outline(c.id, "mark"))}
                   {design.isOpen ? !tree?.samples && <Veil holes={scopes.flatMap((n) => { const r = partOf([n], openings); return r ? { ...place(r), radius: round(n) } : [] })} paper={paper} /> : entered && !design.open.stage && model.components[entered]?.usages.map((id) => outline(id, "scope"))}
-                  {!editing && design.alike.map((dom, i) => piece(dom, "twin", i))}
+                  {!editing && [...design.alike, ...props.alike].map((dom, i) => piece(dom, "twin", i))}
                   {!editing && !drop && !aimed && known(hover?.id) && (over && isTaken(hover) ? over[0] !== inside?.[0] && piece(over[0], "hover", "over", design.nameOf(over)) : (tree?.samples ? hover !== chosen[0] : !isPicked(hover.id)) && outline(hover.id, "hover", undefined, tree?.samples ? hover : undefined))}
                   {loose?.isConnected && !editing && !drop && !aimed && <Outline kind="hover" tone="plain" style={place(loose.getBoundingClientRect())} inside={false} />}
                   {known(pointed) && !isPicked(pointed) && outline(pointed, "hover", nameOf(model, model.elements[pointed]))}

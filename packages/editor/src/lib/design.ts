@@ -144,7 +144,7 @@ const scopeOf = (model: Model, node: TreeNode, { key, block }: Open): TreeNode =
 type User = { id: string | null; owner: string | null }
 const users = new WeakMap<Model["elements"], Map<string, User[]>>()
 /** All classes that code may put there, also those that depend on something. */
-const wordsIn = (slot: Slot | null | undefined): string[] => (slot ? [slot.classes, ...(slot.parts ?? []).flat()].flatMap((classes) => tokens(classes ?? "")) : [])
+export const wordsIn = (slot: Slot | null | undefined): string[] => (slot ? [slot.classes, ...(slot.parts ?? []).flat()].flatMap((classes) => tokens(classes ?? "")) : [])
 function usersOf({ elements, components }: Model, name: string): User[] {
   if (!users.has(elements)) {
     const all = new Map<string, User[]>()
@@ -246,6 +246,24 @@ const MOST = 14
 /** So long the page may take to get a new look from the code. */
 const PENDING = 4000
 
+/** What has been chosen and is not on the page yet, and the look with that. `of` is what it is about. */
+export function useHeld(of: string, look: PieceLook | null) {
+  const [pending, setPending] = useState<{ of: string; changes: Changes } | null>(null)
+  const held = pending?.of === of ? pending.changes : null
+  const classes: string = look ? (held ? changeClasses(look.slot.classes, held) : look.slot.classes) : ""
+  useEffect(() => {
+    if (held && classes === look?.slot.classes) setPending(null)
+  }, [look])
+  useEffect(() => {
+    if (!pending) return
+    const timer = setTimeout(() => setPending(null), PENDING)
+    return () => clearTimeout(timer)
+  }, [pending])
+  return { slot: look && { ...look.slot, classes }, hold: (changes: Changes | null) => setPending(changes && { of, changes: { ...held, ...changes } }) }
+}
+
+export const inWords = (changes: Changes, { theme }: Pick<Model, "theme">) => Object.entries(changes).map(([key, util]) => describeChange(key, util, theme)).join(", ")
+
 type Asked = {
   model: Model
   frame: { doc: Document; tree: Tree } | undefined
@@ -271,7 +289,7 @@ export function useDesign({ model, frame, open, at, chosen, soon, isAway }: Aske
     const inside = node ?? chosen
     return inside ? scopeOf(model, inside, open) : (tree.all.find((n) => model.elements[n.id]?.component === key && n.doms[0]?.isConnected) ?? null)
   }, [isOpen, tree, node, chosen, open, model])
-  const written = useWritten(doc, scope, model, (isOpen || soon) && Boolean(frame) && !isFlutter(model))
+  const written = useWritten(doc, scope ?? (model.theme.mute ? chosen : null) ?? null, model, (isOpen || soon) && Boolean(frame) && !isFlutter(model))
   const holds = (tree: Tree, node: TreeNode) => isOpen && isTaken(model, tree, node, open, written)
 
   const ground = node && tree && at?.path && written && holds(tree, node) ? groundOf(tree, node) : null
@@ -282,20 +300,7 @@ export function useDesign({ model, frame, open, at, chosen, soon, isAway }: Aske
     [piece?.[0], piece?.length, written, reach]
   )
 
-  /** What has been chosen and is not on the page yet. */
-  const [pending, setPending] = useState<{ of: string; changes: Changes } | null>(null)
-  const now = JSON.stringify(at)
-  const held = pending?.of === now ? pending.changes : null
-  const classes: string = look ? (held ? changeClasses(look.slot.classes, held) : look.slot.classes) : ""
-  useEffect(() => {
-    if (held && classes === look?.slot.classes) setPending(null)
-  }, [look])
-  useEffect(() => {
-    if (!pending) return
-    const timer = setTimeout(() => setPending(null), PENDING)
-    return () => clearTimeout(timer)
-  }, [pending])
-
+  const { slot, hold } = useHeld(JSON.stringify(at), look)
   const called = piece && written ? nameOf(piece, written) : null
   const [root] = (block !== null && tree?.byId.get(block)?.[0]?.doms) || []
   /** What is open, in a word. */
@@ -364,7 +369,7 @@ export function useDesign({ model, frame, open, at, chosen, soon, isAway }: Aske
     /** It is known what is meant, but not yet how that looks. */
     isReading: Boolean(node && at?.path && !written),
     /** The look of the part, with what has just been chosen. */
-    slot: look && { ...look.slot, classes },
+    slot,
     nameOf: (piece: Piece) => (written ? fullName(nameOf(piece, written)) : ""),
     /** What the page calls the part, for whoever looks for it in the code. */
     selector: (piece && written && piece.flatMap((dom) => written.wordsFor(dom) ?? []).join(" > ")) || "",
@@ -375,8 +380,8 @@ export function useDesign({ model, frame, open, at, chosen, soon, isAway }: Aske
     tryOn: (shown: Record<string, string>) => look!.tryOn(shown, spread),
     /** The change as an edit, or null where the code has no place for it. */
     editOf: (changes: Changes): EditInput | null => look && without(() => look.editOf(changes, { name: title, piece: label, id: at!.id })),
-    hold: (changes: Changes | null) => setPending(changes && { of: now, changes: { ...held, ...changes } }),
+    hold,
     /** The same change in words, for Claude. */
-    inWords: (changes: Changes) => Object.entries(changes).map(([key, util]) => describeChange(key, util, model.theme)).join(", "),
+    inWords: (changes: Changes) => inWords(changes, model),
   }
 }

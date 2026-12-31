@@ -269,6 +269,8 @@ function describe(model: Model, e: Edit): string {
       return `Claude: ${quote(e.name ?? "")}`
     case "piece":
       return `Вид ${e.name}`
+    case "wear":
+      return `Свой вид: ${name(e.id)}`
     case "rule":
       return changesOf(Object.fromEntries(Object.entries(e.changes).map(([key, { util = null }]) => [key, util]))).map(([key, value]) => describeChange(key, value, model.theme)).join(", ")
     case "library":

@@ -94,6 +94,36 @@ export function weigh(selector: string): number {
   return sum
 }
 
+/** What a selector asks of an element, or of one that this stands in. Without a tag, an id and a class it asks for nothing in particular. `by` tells how it hangs on the one before it, `>` or a space. */
+export type Step = { by: string; tag: string | null; ids: string[]; classes: string[]; /** It is the tag that a component of Angular stands in. */ isHost: boolean }
+const unescaped = (name: string) => name.replace(/\\(.)/g, "$1")
+/** A selector piece by piece, from the outside in. States and attributes are left out: they only make it be about less. */
+export function stepsOf(selector: string): Step[] {
+  const steps: Step[] = []
+  let [at, by] = [null as Step | null, ""]
+  PIECE.lastIndex = 0
+  for (let found = PIECE.exec(selector); found; found = PIECE.exec(selector)) {
+    const { id, cls, attr, element, state, tag } = found.groups!
+    const from = PIECE.lastIndex
+    if (/^[\s>+~]$/.test(found[0])) {
+      by = found[0].trim() || by || " "
+      at = null
+      continue
+    }
+    if (!at) steps.push((at = { by: steps.length ? by : "", tag: null, ids: [], classes: [], isHost: false }))
+    by = ""
+    if (id) at.ids.push(unescaped(id.slice(1)))
+    else if (cls) at.classes.push(unescaped(cls.slice(1)))
+    else if (tag) at.tag = tag.toLowerCase()
+    else if (attr) PIECE.lastIndex = endOf(selector, from - 1) + 1
+    else if (element || state) {
+      if (state === "host") at.isHost = true
+      if (selector[from] === "(") PIECE.lastIndex = endOf(selector, from) + 1
+    }
+  }
+  return steps
+}
+
 /** A selector with the one it is nested in. */
 export function nested(selector: string, parent: string): string {
   if (!parent) return selector
