@@ -11,7 +11,8 @@
   const unpack = (text) => (text ? JSON.parse(decodeURIComponent(text)) : null)
   /** From here come the letters and the parts of Flutter itself. Any page may read them, and the browser keeps them. */
   const OPEN = /^((fonts|www)\.gstatic|fonts\.googleapis)\.com$/
-  const mine = document.currentScript.src
+  /** The scripts of Tasweer itself. */
+  const mine = new URL('.', document.currentScript.src).href
   /** Whether the app itself asks. Scripts of other servers, such as those of Firebase or of maps, know what a browser is. */
   const isOurs = () => {
     const from = (new Error().stack?.match(/https?:\/\/[^\s)]+/g) ?? []).find((address) => !address.startsWith(mine))

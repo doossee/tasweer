@@ -51,7 +51,7 @@ beforeEach(async () => {
 })
 
 test('скрипты страницы приложения читаются браузером', () => {
-  for (const name of ['phone', 'mirror']) assert.doesNotThrow(() => new Script(code(name)), name)
+  for (const name of ['phone', 'mirror', 'starts']) assert.doesNotThrow(() => new Script(code(name)), name)
 })
 
 test('приложение находит файлы, которые сохранило прошлый раз, и знает, что оно здесь не впервые', async () => {
