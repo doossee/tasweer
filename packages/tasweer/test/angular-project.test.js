@@ -152,6 +152,54 @@ test('новое правило идёт в стили сайта или сво�
   assert.equal(at.project.current('src/app/pair.ts'), code.replace("red }'", "red } .box .mark { color: blue; }'"))
 })
 
+test('у пункта меню настройки из типа, который класс даёт списку, а цвета меняются прямо в шаблоне', async (t) => {
+  const MENU = 'src/app/menu.html'
+  const at = await shop(t, {
+    'src/app/menu.ts': `import { Component, signal } from '@angular/core';
+import { Row } from './types';
+
+type Line = { title: string; to: string; badge?: string; tone?: 'plain' | 'new' };
+
+@Component({ selector: 'app-menu', templateUrl: './menu.html' })
+export class Menu {
+  protected readonly lines: Line[] = [
+    { title: 'Чай', to: '/tea' },
+    { title: 'Кофе', to: '/coffee', tone: 'new' },
+  ];
+  protected readonly rows = signal<Row[]>([{ name: 'Набор' }, { name: 'Улун' }]);
+}
+`,
+    'src/app/types.ts': "export interface Row { name: string; state?: 'new' | 'done' }\n",
+    [MENU]: `<nav>@for (line of lines; track line.to) { <a [href]="line.to">{{ line.title }}</a> }</nav>
+<ul>@for (row of rows(); track row.name) { <li>{{ row.name }}</li> }</ul>
+<svg><path fill="#10b981" [attr.stroke]="on ? '#111' : '#222'" /><path fill="url(#fade)" /><linearGradient id="fade"><stop stop-color="#abc" /></linearGradient></svg>
+<p [style]="{ 'background-color': '#9c27b0' }">Вид</p>
+`,
+  })
+  const listOf = async (...names) => (await at.project.findLists({ groups: [{ items: names.map((name) => [name]), at: 0 }], files: [MENU] })).lists[0]
+  const settings = ({ settings }) => settings.map(({ name, kind, values }) => [name, values ?? kind])
+  const lines = await listOf('Чай', 'Кофе')
+  assert.deepEqual([settings(lines), settings(await listOf('Набор', 'Улун'))], [[['to', 'text'], ['badge', 'text'], ['tone', ['plain', 'new']]], [['state', ['new', 'done']]]])
+  await at.edit({ type: 'list', file: lines.file, path: lines.path, index: 0, was: lines.things[0].was, act: 'set', key: 'tone', value: 'new', name: 'Чай' })
+
+  const paint = async (id, name, n = 0) => {
+    const [place] = (await at.project.findPaints({ id })).paints.find((one) => one.name === name).colors[n].places
+    await at.edit({ type: 'paint', name, by: id, ...place, text: '#0b0b0b' })
+  }
+  for (const [name, n] of [['fill'], ['stroke', 1]]) await paint(at.id(MENU, 'path'), name, n)
+  await paint(at.id(MENU, 'path', 1), 'fill')
+  await paint(at.id(MENU, 'p'), 'style.background-color')
+  assert.deepEqual(await at.changes(), {
+    'src/app/menu.ts': ["- { title: 'Чай', to: '/tea' },", "+ { title: 'Чай', to: '/tea', tone: 'new' },"],
+    [MENU]: [
+      `- <svg><path fill="#10b981" [attr.stroke]="on ? '#111' : '#222'" /><path fill="url(#fade)" /><linearGradient id="fade"><stop stop-color="#abc" /></linearGradient></svg>`,
+      `- <p [style]="{ 'background-color': '#9c27b0' }">Вид</p>`,
+      `+ <svg><path fill="#0b0b0b" [attr.stroke]="on ? '#111' : '#0b0b0b'" /><path fill="url(#fade)" /><linearGradient id="fade"><stop stop-color="#0b0b0b" /></linearGradient></svg>`,
+      `+ <p [style]="{ 'background-color': '#0b0b0b' }">Вид</p>`,
+    ],
+  })
+})
+
 test('карточка встаёт вместе с заголовком и текстом, а её части по одной не предлагаются', async (t) => {
   const part = (name, selector) => `import { Component } from '@angular/core';\n\n@Component({ selector: '${selector}', host: { class: 'block' }, template: '<ng-content />' })\nexport class ${name} {}\n`
   const kit = { 'src/app/ui/card.ts': null, 'src/app/home.ts': SHOP['src/app/about.ts'].replaceAll('About', 'Home').replaceAll('about', 'home'), 'src/app/home.html': null }
@@ -511,7 +559,7 @@ export class Home {}
 test('блок из списка один на другую страницу не переходит, и причина названа', async (t) => {
   const site = await shop(t, { 'src/app/home.html': '<main>\n  <h1>Чай</h1>\n  @for (one of items; track one) {\n    <b>{{ one }}</b>\n  }\n  @for (one of items; track one) {\n    <i>и</i>\n  }\n</main>\n' })
   const move = (tag) => site.edit({ type: 'move', id: site.id('src/app/home.html', tag), place: { after: site.id('src/app/about.ts', 'p') } })
-  await assert.rejects(move('b'), /данные, которых в этом месте нет: one/)
+  await assert.rejects(move('b'), /показывает данные \(one\), а здесь их нет/)
   await assert.rejects(move('i'), /повторяется из списка/)
   assert.equal(site.project.edits.length, 0)
 })
@@ -759,7 +807,7 @@ test('блок не уходит оттуда, где есть его данны
   /** What is said to a move, and null when it is made. Nothing stays of it. */
   const said = async (tag, place) => site.project.refusal(() => site.project.stage({ type: 'move', id: id(tag), place }))
   const [below, away] = [{ after: id('ul') }, { after: site.id(THERE, 'h1') }]
-  const missing = (names) => `Блок использует данные, которых в этом месте нет: ${names}.`
+  const missing = (names) => `Этот блок показывает данные (${names}), а здесь их нет.`
   // What a class has from another one is there all over its template, and nowhere else.
   assert.equal(await said('h1', below), null)
   assert.equal(await said('h1', away), missing('title'))
@@ -809,7 +857,7 @@ test('копии двух блоков, которые знают друг др�
   const place = { after: site.id('src/app/about.ts', 'p') }
   await paste(['input', 'p'], place, 'c1')
   assert.deepEqual(await site.changes(), { 'src/app/about.ts': ['+ <input #field>', '+ <p><button (click)="field.focus()">Искать</button></p>'] })
-  await assert.rejects(paste(['p'], { after: site.id('src/app/ui/card.ts', 'h3') }, 'c2'), /нет: field/)
+  await assert.rejects(paste(['p'], { after: site.id('src/app/ui/card.ts', 'h3') }, 'c2'), /\(field\), а здесь их нет/)
   site.project.edits = []
   assert.equal((await paste(['s'], place, 'c3')).left, 'isOpen')
   assert.deepEqual(await site.changes(), { 'src/app/about.ts': ['+ <s>Открыто</s>'] })
@@ -949,7 +997,7 @@ test('блок с именем только для себя уходит сво�
   assert.match(await plural.text(), /<section>@let total2 = 1; <p i18n>\{total2, plural, =1 \{один\} other \{их \{\{ total2 \}\}\}\}<\/p><\/section>/)
   // Somebody is still writing this one.
   const half = await paper(t, '<main>\n  <section>@let total = 1; <p>{{ total + }}</p></section>\n</main>\n')
-  assert.match(await half.refused({ type: 'duplicate', id: half.id('section') }), /Имя total в этом месте уже занято/)
+  assert.match(await half.refused({ type: 'duplicate', id: half.id('section') }), /Имя total здесь уже занято/)
 })
 
 test('то, до чего ждёт @defer, остаётся на месте', async (t) => {
@@ -991,7 +1039,7 @@ test('то, до чего ждёт @defer, остаётся на месте', as
   assert.equal(await refused({ type: 'remove', id: id('small') }), null)
   assert.match(await refused({ type: 'remove', id: id('button') }), /К этому обращаются по имени more, и без него страница работать не будет/)
   assert.match(await refused({ type: 'remove', id: id('a') }), /К этому обращаются по имени far/)
-  assert.match(await refused({ type: 'move', id: id('section'), place: { after: site.elsewhere('src/app/about.ts', 'h1') } }), /нет: isOpen/)
+  assert.match(await refused({ type: 'move', id: id('section'), place: { after: site.elsewhere('src/app/about.ts', 'h1') } }), /\(isOpen\), а здесь их нет/)
 })
 
 test('то, что класс страницы просит у шаблона по имени, из него не уходит', async (t) => {
@@ -1018,7 +1066,7 @@ export class About {
   })
   const [ABOUT, HOME] = ['src/app/about.ts', 'src/app/home.html']
   const place = { after: site.id(HOME, 'h1') }
-  assert.match(await site.project.refusal(() => site.project.stage({ type: 'move', id: site.id(ABOUT, 'b'), place })), /нет: isNew/)
+  assert.match(await site.project.refusal(() => site.project.stage({ type: 'move', id: site.id(ABOUT, 'b'), place })), /\(isNew\), а здесь их нет/)
   await site.edit({ type: 'move', id: site.id(ABOUT, 'i'), place })
   const changes = await site.changes()
   assert.deepEqual(changes['src/app/home.html'], ["+ <i>{{ 5 | currency: 'EUR' }}</i>"])

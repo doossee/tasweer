@@ -48,7 +48,7 @@ export function slotOf(model: Model, of: ElementInfo, dom: Element | undefined):
     const own = el.className.asks && saidBy(copyAround(model, el, dom), el)
     return { ...wornBy(el.className, dom, Boolean(el.component)), ...(taken && { taken: taken.split(" ") }), ...(own && Object.keys(own).length > 0 && { own }) }
   }
-  return el.hasClassName || isDeaf(model, el) ? null : { target: el.id, classes: "" }
+  return el.hasClassName || el.chart === "part" || isDeaf(model, el) ? null : { target: el.id, classes: "" }
 }
 
 /** The names that the code asks for the texts of an element by. A component that is told none in its tag has its own. */

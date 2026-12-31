@@ -52,7 +52,7 @@ export function calledAs(text, names) {
   if (!names.size) return text
   const shown = shownIn(text)
   const hidden = [...names.keys()].find((name) => isHidden(shown, name))
-  if (hidden) throw new EditError(`Имя ${hidden} в этом месте уже занято, и блоку нужно другое, а отсюда его везде не поменять. Попросите Claude в чате.`)
+  if (hidden) throw new EditError(`Имя ${hidden} здесь уже занято, и блоку нужно другое, а отсюда его везде не поменять. Попросите Claude в чате.`)
   const places = new Map([...shown.called.map(({ name, at }) => ({ name, start: at })), ...askedIn(shown)].map((one) => [one.start, one]))
   let out = text
   for (const { name, start, short } of [...places.values()].sort((a, b) => b.start - a.start)) {

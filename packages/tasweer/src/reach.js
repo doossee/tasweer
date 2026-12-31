@@ -191,7 +191,7 @@ export function reach(from, node, to, place, along = new Set()) {
       }
       // An import finds a name of its own in another file.
       const hidden = top.has(name) ? theirs && from.file === to.file : theirs || (topNames(to.ast).has(name) && !isLent(to, name))
-      if (hidden) throw new EditError(`Блок использует ${name}, а в этом месте так называется другое.`)
+      if (hidden) throw new EditError(`Здесь именем ${name} названо другое, и блок показал бы не то.`)
       if (name === owner && from.file === to.file && !here.includes(from.components.get(owner)?.fn)) throw new EditError(`${name} нельзя положить внутрь него самого.`)
       take(used.filter((x) => x.name === name))
       continue
@@ -216,13 +216,13 @@ export function reach(from, node, to, place, along = new Set()) {
   const code = from.code.slice(node.start, node.end)
   // What a component of Astro is given, and the place for what is put into it, are there without a name of their own.
   if (langOf(from) === 'astro' && from.file !== to.file) missing.push(...(code.match(/\bAstro\.(props|slots|params)\b|<slot\b/g) ?? []).map((said) => said.replace('<slot', '<slot />')))
-  if (missing.length) throw new EditError(`Блок использует данные, которых в этом месте нет: ${[...new Set(missing)].join(', ')}.`)
+  if (missing.length) throw new EditError(`Этот блок показывает данные (${[...new Set(missing)].join(', ')}), а здесь их нет.`)
 
   const held = guardsOf(to, way)
   for (const [guard, names] of guardsOf(from, here)) {
     // Outside of the condition there may be no user to read from.
     const name = !held.has(guard) && names.find((x) => !held.has(`true ${x}`) && new RegExp(`(^|[^.\\w$])${x.replace(/\$/g, '\\$')}!?\\s*[.[]`).test(code))
-    if (name) throw new EditError(`Блок показывается, только когда есть ${name}, и берёт из него данные. Там, куда вы его несёте, этого условия нет.`)
+    if (name) throw new EditError(`Этот блок виден, только когда есть ${name}, а здесь этого никто не проверяет.`)
   }
   return { uses, hooks }
 }
@@ -235,7 +235,7 @@ export function addHooks(s, mod, place, hooks = []) {
   if (!lines.length || body?.type !== 'BlockStatement') return
   if (mod.sfc) {
     const { setup, importEnd } = mod.sfc
-    if (!setup) throw new EditError('Блок использует данные, которых в этом месте нет.')
+    if (!setup) throw new EditError('Этот блок показывает данные, которых здесь нет.')
     const inner = mod.code.slice(setup.start, setup.end)
     const indent = inner.match(/^([ \t]*)\S/m)?.[1] ?? ''
     return void s.appendRight(importEnd ?? setup.start, lines.map((line) => `\n${indent}${line}${/;\s*$/m.test(inner) ? ';' : ''}`).join(''))

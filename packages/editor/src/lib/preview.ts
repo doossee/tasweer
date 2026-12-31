@@ -63,7 +63,7 @@ export function without<T>(read: () => T, looks = all()): T {
 export function preview(doms: Element[], look: Look | null, keeps: (dom: Element, name: string) => boolean = () => false) {
   if (tried) release([tried])
   const names = Object.entries(look ?? {})
-  const elements = doms.filter((dom): dom is HTMLElement => "style" in dom && names.some(([name]) => name !== "transition" && !keeps(dom, name)))
+  const elements = [...new Set(doms)].filter((dom): dom is HTMLElement => "style" in dom && names.some(([name]) => name !== "transition" && !keeps(dom, name)))
   if (!elements.length) return
   const was = elements.map((dom) => names.map(([name]) => dom.style[name as "color"]))
   const set = elements.map((dom) => names.map(([name, value]) => (keeps(dom, name) ? null : ((dom.style[name as "color"] = value), dom.style[name as "color"]))))

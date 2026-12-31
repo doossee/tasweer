@@ -11,7 +11,8 @@ import { iconOf, saidIn, setsOf } from './icons.js'
 import { listsIn, thingAt, thingOf } from './lists.js'
 import { isAlike, outline, unitsOf } from './outline.js'
 import { pairs } from './pairs.js'
-import { ownKeys, parseModule } from './parse.js'
+import { paintAt } from './paints.js'
+import { ownKeys, parseModule, parseSource } from './parse.js'
 import { placeOf } from './prose.js'
 import { rebase } from './rebase.js'
 import { classesOf, sourceOf, unmarked } from './render.js'
@@ -51,15 +52,30 @@ function placesFor(place, old, ids) {
 
 /** An edit of a list for other code. The thing may stand elsewhere there and say something else, and where it goes to there may be more of them. */
 function* listed(edit, file, old, now) {
-  const { start } = thingAt(file, old, edit).node
-  const met = [...pairs(outline(file, old), outline(file, now)).to].find(([x]) => x.kind === 'item' && x.start === start)?.[1]
-  for (const { path, things } of listsIn(file, now).lists) {
-    const index = things.findIndex(({ node }) => node.start === met?.start)
-    if (index < 0) continue
-    const next = { ...edit, path, index, was: thingOf(now, things[index].node) }
-    yield next
-    if (edit.act === 'move') for (const to of things.keys()) yield { ...next, to }
+  const { to: met } = pairs(outline(file, old), outline(file, now))
+  const { lists } = listsIn(file, now)
+  /** Where a thing of the old code stands in the new one. */
+  const placeOf = (at) => {
+    const { start } = thingAt(file, old, at).node
+    const same = [...met].find(([x]) => x.kind === 'item' && x.start === start)?.[1]
+    for (const { path, things } of lists) {
+      const index = things.findIndex(({ node }) => node.start === same?.start)
+      if (index >= 0) return { path, index, was: thingOf(now, things[index].node), things }
+    }
   }
+  const own = placeOf(edit)
+  const into = edit.into && placeOf(edit.into)
+  if (!own || (edit.into && !into)) return
+  const at = ({ things: _, ...place }) => place
+  const next = { ...edit, ...at(own), ...(into && { into: at(into) }) }
+  yield next
+  if (edit.act === 'move') for (const to of (into ?? own).things.keys()) yield { ...next, to }
+}
+
+/** An edit of a colour that goes by a name of the file. The others may have another one there by now. */
+function* painted(edit, file, _, now) {
+  const was = paintAt(file, now, parseSource(now, file), edit)
+  if (was) yield { ...edit, was }
 }
 
 /** The same edit where another icon stands by now, maybe one of another set. */
@@ -127,6 +143,7 @@ function* placesOf(edit, old, now, disputes) {
   if (edit.type === 'locale') return yield edit
   // It only is seen at that block.
   if (edit.type === 'list') return yield* listed({ ...edit, ...(ids.has(edit.id) && { id: ids.get(edit.id) }) }, old.file, unmarked(old.code), unmarked(now.code))
+  if (edit.type === 'paint' && !edit.id) return yield* painted(edit, old.file, now.code, now.code)
   if (PICTURED[edit.type] && !edit.id) return yield* pictured(edit, old.file, unmarked(old.code), unmarked(now.code))
   const next = { ...edit }
   for (const key of ['id', 'last', 'target']) {
@@ -148,6 +165,7 @@ function* placesOf(edit, old, now, disputes) {
     yield { ...next, was }
   } else if (edit.type === 'phrase') for (const { value } of ownKeys(element)) yield { ...next, was: value }
   else if (now.dart && PICTURED[edit.type]) yield* overOneOf(next, now)
+  else if (edit.type === 'paint') yield { ...next, was: paintAt(now.file, now.code, now.ast, next, now.elements) ?? edit.was }
   else if (edit.type === 'icon') yield overIcon(next, iconOf(now, element.tag))
   else if (edit.type === 'remove' && edit.was !== undefined) yield { ...next, was: element.whole ? sourceOf(now, element.whole) : edit.was }
   else if (edit.place) for (const place of placesFor(edit.place, old, ids)) yield { ...next, place }
@@ -226,7 +244,7 @@ export function carry(edits, { file, before, after, onto = [], under = [] }, { i
     if (isMoot) done.moot.add(edit)
     if (isMoot && disputes.length) done.refused.add(edit)
     let next = null
-    const found = { list: listed, icon: pictured, picture: pictured }[edit.type]
+    const found = { list: listed, icon: pictured, picture: pictured, paint: painted }[edit.type]
     const tried = edit.type === 'patch' ? [edit] : isModule ? forms(edit, before, now, disputes) : !found ? [edit] : [before, now].every(({ code }) => outline(file, code)) ? found(edit, file, before.code, now.code) : []
     for (const form of tried) {
       try {

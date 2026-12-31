@@ -647,21 +647,31 @@ function kindOf(type, types, name, depth = 0) {
   const values = parts.map((t) => (t.type === 'TSLiteralType' ? t.literal.value : null))
   if (values.every((v) => ['string', 'number'].includes(typeof v))) return { kind: 'choice', values }
   const kinds = parts.map((t) => deeper(t)?.kind)
+  // `width: number | string` is a number, or one with its unit.
+  if (kinds.includes('text') && kinds.includes('number') && !kinds.includes('flag')) return { kind: 'text', numbers: true }
   return ['flag', 'text', 'number'].filter((kind) => kinds.includes(kind)).map((kind) => ({ kind }))[0] ?? null
 }
 
-/** What a copy of the component can be told: switches, words, numbers and choices, by its props type. */
-function readProps(component, types) {
+/** The only thing that a prop takes when it is there at all: `fixed?: 'left'`. */
+const onlyOne = ({ optional, typeAnnotation }) => {
+  const value = typeAnnotation?.typeAnnotation.literal?.value
+  return optional && ['string', 'number'].includes(typeof value) ? { kind: 'choice', values: [value] } : null
+}
+
+/** What can be told by the members of a type: switches, words, numbers and choices. */
+export function toldBy(members, types, fallbackOf = () => null) {
   const seen = new Set()
-  return membersOf(propsType(component, types), types).flatMap((m) => {
+  return members.flatMap((m) => {
     const name = m.key?.name
-    const found = m.type === 'TSPropertySignature' && name && !INNER.test(name) && !seen.has(name) && kindOf(m.typeAnnotation?.typeAnnotation, types, name)
+    const found = m.type === 'TSPropertySignature' && name && !INNER.test(name) && !seen.has(name) && (kindOf(m.typeAnnotation?.typeAnnotation, types, name) ?? onlyOne(m))
     if (!found) return []
     seen.add(name)
     const note = m.leadingComments?.at(-1)?.value.split('\n').map((l) => l.replace(/^[\s*]+/, '').trim()).find((l) => l && !l.startsWith('@'))
-    return [{ name, ...found, optional: Boolean(m.optional), fallback: fallbackOf(component, name), ...(note && { note }) }]
+    return [{ name, ...found, optional: Boolean(m.optional), fallback: fallbackOf(name), ...(note && { note }) }]
   })
 }
+/** The same for a copy of a component, by its props type. */
+const readProps = (component, types) => toldBy(membersOf(propsType(component, types), types), types, (name) => fallbackOf(component, name))
 
 /** Props that a new instance could not do without, and that nobody but the developer can fill in. */
 function requiredIn(component, types) {

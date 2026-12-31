@@ -18,6 +18,7 @@ import { classesNow, inQuotes, redress } from './looks.js'
 import { renamed } from './names.js'
 import { readMarkup } from './nodes.js'
 import { withOwnNames } from './ownnames.js'
+import { changePaint } from './paints.js'
 import { children, looksIn, MARK, namedIn, oneMore, ownKeys, tagName, VOID, ways } from './parse.js'
 import { outOfQuotes, penFor } from './pen.js'
 import { addHooks, reach } from './reach.js'
@@ -293,6 +294,7 @@ const change = {
   /** Another look for what a stylesheet dresses, or a library of components: both may stand in the file of a component. */
   rule: (s, mod, edit) => putsFor(mod.file, mod.code, edit).forEach((one) => write(s, one)),
   library: (s, mod, edit) => libraryPuts(mod.file, mod.code, edit).forEach((one) => write(s, one)),
+  paint: (s, mod, edit) => changePaint(s, mod.file, mod.code, mod.ast, edit, mod),
   prop(s, mod, edit) {
     const element = need(mod.elements, edit.id)
     // Without what it is known by, `<button appButton>`, it would be no component any more.
