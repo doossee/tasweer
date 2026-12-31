@@ -141,11 +141,11 @@ const DEEP = 8
  * A widget in the code of a component, as it is when nobody tells the component anything.
  * @param {object} call
  * @param {object[]} way from the file down to it
- * @param {{ widget: object | null, holds: RegExp, isWidget(call: object): boolean, isMade(call: object): boolean, but?: string | null }} about `widget` is the class whose state it stands in, or that itself, `holds` are the names of what a widget is told to have in it,
- *   `isMade` tells what is made of its parts from what is worked out of them, and `but` is something that is read in the other way: nobody knows it then where it has a usual value, and where it has none it stands there like any other name
+ * @param {{ widget: object | null, holds: RegExp, isWidget(call: object): boolean, isMade(call: object): boolean, isShare(node: object, way: object[]): boolean, but?: string | null }} about `widget` is the class whose state it stands in, or that itself, `holds` are the names of what a widget is told to have in it,
+ *   `isMade` tells what is made of its parts from what is worked out of them, `isShare` is a size that is one of the screen, `size.width * 0.5`, and `but` is something that is read in the other way: nobody knows it then where it has a usual value, and where it has none it stands there like any other name
  * @returns {{ call: object, names: Map<string, Told> }} `names` are those that a copy tells it by
  */
-export function untold(call, way, { widget, holds, isWidget, isMade, but = null }) {
+export function untold(call, way, { widget, holds, isWidget, isMade, isShare, but = null }) {
   const names = new Map()
   /** @returns {object | null} what stands for a name: null for something that may be missing */
   const known = (node, told) => {
@@ -167,7 +167,7 @@ export function untold(call, way, { widget, holds, isWidget, isMade, but = null 
     const made = deep < DEEP ? madeOnce(node.name, { way: at }) : null
     if (!made) return isWorkedOut(home, node.name) ? asked(node) : node
     const value = visit(made.node, made.way, deep + 1)
-    return value !== made.node ? under(value, node) : isPicked(value) ? asked(node) : node
+    return value !== made.node ? under(value, node) : isPicked(value) && !isShare(value, made.way) ? asked(node) : node
   }
   /** Something that comes out of others. Nobody can tell from it what they have to be. */
   const mixed = (node, at, deep) => ([...children(node)].some((child) => child.type !== 'Function' && visit(child, at, deep) !== child) ? asked(node) : node)

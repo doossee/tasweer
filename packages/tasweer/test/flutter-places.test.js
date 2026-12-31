@@ -309,7 +309,7 @@ test('там, где стиль нужен обязательно, код гов
     ['final TextStyle?', 'boldText.copyWith(fontSize: size)', `${letters}.bodyLarge?.copyWith(fontSize: size)`],
     ['final', `${letters}.bodyMedium?.copyWith(fontSize: size)`, `${letters}.bodyLarge?.copyWith(fontSize: size)`],
   ]) {
-    const own = await edited(`Column(children: [Text('а', style: title), SizedBox(height: title.fontSize)])`, dress('Text', { '/typo': 'textstyle-bodyLarge' }), { before: `    final size = MediaQuery.of(context).size.width / 20;\n    ${type} title = ${style};\n`, files: { 'lib/bold.dart': `import 'package:flutter/material.dart';\n\nfinal boldText = make();\nTextStyle make() => TextStyle(fontSize: 14);\n` }, imports: `import 'bold.dart';\n` })
+    const own = await edited(`Column(children: [Text('а', style: title), SizedBox(height: title.fontSize)])`, dress('Text', { '/typo': 'textstyle-bodyLarge' }), { before: `    final size = MediaQuery.of(context).size.width - 20;\n    ${type} title = ${style};\n`, files: { 'lib/bold.dart': `import 'package:flutter/material.dart';\n\nfinal boldText = make();\nTextStyle make() => TextStyle(fontSize: 14);\n` }, imports: `import 'bold.dart';\n` })
     assert.equal(own.code(PAGE).match(/ title = (.*);/)[1], after, `${type} ${style}`)
   }
   // In a text it may be missing, and then the one from around it stays.

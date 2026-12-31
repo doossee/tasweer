@@ -1,9 +1,9 @@
 // What the values of Dart code say of a look: sizes, colours, names out of a list. And the same the other way round.
-import { isOwn } from '../classes.js'
+import { isOwn, isShare } from '../classes.js'
 import { EditError } from '../errors.js'
 import { children } from '../nodes.js'
 import { isCounting } from './asserts.js'
-import { comesTo, knowsItself, madeBy } from './names.js'
+import { comesTo, freeNames, homeOf, knowsItself, madeBy } from './names.js'
 import { read } from './syntax.js'
 
 /**
@@ -128,8 +128,10 @@ export const BESIDE_SCHEME = new Set([
   'primaryColor', 'primaryColorLight', 'primaryColorDark', 'scaffoldBackgroundColor', 'cardColor', 'canvasColor', 'dividerColor', 'hintColor', 'disabledColor', 'unselectedWidgetColor', 'secondaryHeaderColor', 'shadowColor',
   'focusColor', 'hoverColor', 'highlightColor', 'splashColor',
 ])
-/** GetX has the theme at hand anywhere: `Get.theme.cardColor`. */
-const AT_HAND = { theme: ['Theme'], textTheme: ['Theme', 'textTheme'] }
+/** GetX has the theme at hand anywhere, `Get.theme.cardColor`, and the screen too: `Get.width`. */
+const AT_HAND = { theme: ['Theme'], textTheme: ['Theme', 'textTheme'], mediaQuery: ['MediaQuery'], size: ['MediaQuery', 'size'], width: ['MediaQuery', 'size', 'width'], height: ['MediaQuery', 'size', 'height'] }
+/** What the code may ask the screen, and what of it that is: `MediaQuery.sizeOf(context)` is the same as `MediaQuery.of(context).size`. */
+const OF_SCREEN = { of: [], sizeOf: ['size'], widthOf: ['size', 'width'], heightOf: ['size', 'height'] }
 
 /**
  * The names that lead to a value: `Theme.of(context).colorScheme.primary` is Theme, colorScheme, primary, whatever the code has called them on the way.
@@ -157,6 +159,7 @@ export function pathOf(node, at, deep = 0) {
     return added && !more.length && pathOf(e.callee.value, at, deep)?.join('.') === 'Theme' ? ['Theme', added.name] : null
   }
   if (e.callee.value.type !== 'Name') return null
+  if (e.callee.value.name === 'MediaQuery') return Object.hasOwn(OF_SCREEN, e.callee.name) ? ['MediaQuery', ...OF_SCREEN[e.callee.name]] : null
   if (e.callee.name !== 'of' || placesOf(e).length !== 1) return null
   const { name } = e.callee.value
   return { Theme: ['Theme'], ColorScheme: ['Theme', 'colorScheme'], TextTheme: ['Theme', 'textTheme'], CupertinoTheme: ['CupertinoTheme'] }[name] ?? (at.libraries?.heldBy(at.libraries.find(at.scope, name)) ? ['Theme', name] : null)
@@ -286,6 +289,108 @@ export function numberOf(node, at, deep = 0) {
 }
 
 const round = (n) => String(Math.round(n * 1000) / 1000)
+
+/** The two sides of the screen, and what a look counts a share of each in. */
+const SIDES = { width: 'vw', height: 'vh' }
+/** The side of the screen that a value is, whatever names lead to it. @returns {'vw' | 'vh' | null} */
+function sideOf(node, at, deep = 0) {
+  const e = bare(node)
+  const path = pathOf(e, at)
+  if (path?.[0] === 'MediaQuery') return path.length === 3 && path[1] === 'size' ? (SIDES[path[2]] ?? null) : null
+  return path && !(e.type === 'Name' && isTaken(e.name, at.way)) ? behind(path, at, sideOf, deep) : null
+}
+/**
+ * A share of a side in code.
+ * @param {string} side
+ * @param {number} n
+ * @param {{ isFirst?: boolean, isPart?: boolean, isBare?: boolean }} [how] whether the number stands first, `0.5 * width`, whether the code takes a part, `width / 3`, and whether it writes `.5`
+ */
+function shareAs(side, n, { isFirst = false, isPart = false, isBare = false } = {}) {
+  const [sign, size] = [n < 0 ? '-' : '', Math.abs(n)]
+  if (size === 100) return sign + side
+  const parts = Math.round(100 / size)
+  // Of `width / 3` a look has 33.3 per cent.
+  if (isPart && parts > 1 && Math.abs(size - 100 / parts) < 0.06) return `${sign}${side} / ${parts}`
+  const times = isBare ? round(size / 100).replace(/^0\./, '.') : round(size / 100)
+  return isFirst ? `${sign}${times} * ${side}` : `${sign}${side} * ${times}`
+}
+/** The package flutter_screenutil has a word of its own for it: `0.5.sw`. */
+const OF_SIDE = { vw: 'sw', vh: 'sh' }
+const ofSide = (unit) => (n) => `${round(n / 100)}.${OF_SIDE[unit]}`
+/**
+ * A share of the screen, `size.width * 0.5`.
+ * @typedef {{ n: number, unit: 'vw' | 'vh', side: string, as: ((n: number) => string) | null }} Share how many per cent it is, what the code there says for the whole side, and how it says another number of them. Null where it cannot say that
+ * @returns {Share | null}
+ */
+export function shareIn(node, at, deep = 0) {
+  const e = bare(node)
+  if (!e || deep > DEEP) return null
+  /** The whole side, or as much below nothing: `-size.width`. */
+  const sideIn = (one) => {
+    const inner = bare(one)
+    const isMinus = inner.type === 'Unary' && inner.sign === '-'
+    const side = isMinus ? inner.value : inner
+    const unit = /^(Name|Member|Call)$/.test(bare(side).type) ? sideOf(side, at) : null
+    return unit && { unit, by: isMinus ? -1 : 1, side: textOf(at, side) }
+  }
+  const told = ({ unit, by, side }, times, how) => ({ n: Math.round(by * times * 1000) / 10, unit, side, as: (n) => shareAs(side, n, how) })
+  const whole = sideIn(e)
+  if (whole) return told(whole, 1)
+  if (e.type === 'Binary' && (e.sign === '*' || e.sign === '/')) {
+    const isFirst = e.sign === '*' && !sideIn(e.left)
+    const [found, times] = isFirst ? [sideIn(e.right), bare(e.left)] : [sideIn(e.left), bare(e.right)]
+    const n = found && times.type === 'Number' ? numberOf(times, at) : null
+    return n ? told(found, e.sign === '/' ? 1 / n : n, { isFirst, isPart: e.sign === '/', isBare: textOf(at, times).startsWith('.') }) : null
+  }
+  const unit = e.type === 'Member' ? Object.keys(OF_SIDE).find((one) => OF_SIDE[one] === e.name) : null
+  if (unit) {
+    const n = /^(Number|Unary)$/.test(bare(e.value).type) && countsInUnits(at) ? numberOf(e.value, at) : null
+    return n === null ? null : { n: Math.round(n * 1000) / 10, unit, side: `1.${e.name}`, as: ofSide(unit) }
+  }
+  const said = behindContext(e, at)
+  if (said) return withoutWords(shareIn(said.node, said.at, deep + 1))
+  // What has a name is said anew in the place where that is used, as long as all that it is made of is known there.
+  const made = e.type === 'Name' ? madeOnce(e.name, at) : null
+  if (made) {
+    const found = shareIn(made.node, { ...at, way: made.way }, deep + 1)
+    const isKnown = found?.as && freeNames(valueOf(found.side).node).every((name) => homeOf(at.way, name) === homeOf(made.way, name))
+    return isKnown ? found : withoutWords(found)
+  }
+  const path = /^(Name|Member)$/.test(e.type) && !(e.type === 'Name' && isTaken(e.name, at.way)) ? pathOf(e, at) : null
+  return path && withoutWords(behind(path, at, shareIn, deep))
+}
+const withoutWords = (share) => share && { ...share, as: null }
+/** All of them in a piece of code. @returns {Share[]} */
+const sharesIn = (node, at) => {
+  const own = shareIn(node, at)
+  return own ? [own] : [...children(node)].flatMap((child) => sharesIn(child, at))
+}
+/** A share of the screen until it is known how the code says it, `50.$vw`. No code has such a word. */
+const SHARED = /(-?)(\d[\d.]*)\.\$(v[wh])(?![\w$])/g
+/** The one that all of a text is. @returns {{ n: number, unit: string } | null} */
+export function shareBy(text) {
+  const [, amount, unit] = text.match(/^(-?\d[\d.]*)\.\$(v[wh])$/) ?? []
+  return unit ? { n: Number(amount), unit } : null
+}
+/**
+ * The shares of the screen in a piece of new code, in words that are known in that place: those that have stood there until now, or by a name that the code around has for the size of the screen.
+ * @param {string} text
+ * @param {Place} at
+ * @param {object | null} [node] what the new code takes the place of
+ * @returns {string | null} null where the code does not know the screen
+ */
+export function withShares(text, at, node = null) {
+  if (!text.includes('.$v')) return text
+  const before = node ? sharesIn(node, at).filter((one) => one.as) : []
+  let isKnown = true
+  const said = text.replace(SHARED, (_, minus, amount, unit) => {
+    const as = before.find((one) => one.unit === unit)?.as ?? sharesBy(unit, at)
+    isKnown &&= Boolean(as)
+    return as?.(Number(minus + amount)) ?? ''
+  })
+  return isKnown ? said : null
+}
+
 /**
  * A size as the look has it: `16`, `16.w`, or the name of a constant. The numbers behind the names are kept in `sizes`.
  * @returns {string | null} null when only the page that runs knows it
@@ -294,7 +399,10 @@ export function sizeOf(node, at, sizes) {
   const counted = countedIn(node, at)
   if (counted) return counted.n ? `${round(counted.n)}.${counted.unit}` : '0'
   const n = numberOf(node, at)
-  if (n === null || Number.isNaN(n)) return null
+  if (n === null || Number.isNaN(n)) {
+    const share = shareIn(node, at)
+    return share && (share.n ? `${share.n}.${share.unit}` : '0')
+  }
   if (n === Infinity) return 'full'
   const e = bare(node)
   const path = e.type === 'Member' ? pathOf(e, at) : e.type === 'Name' ? [e.name] : null
@@ -312,12 +420,13 @@ export function sizeIn(value) {
   if (exact ?? /^-?[\d.]+$/.test(value)) return round(Number(exact ?? value))
   const [, amount, unit] = value.match(/^(-?\d[\d.]*?)\.([a-z]\w*)$/) ?? []
   if (UNITS.has(unit)) return `${round(Number(amount))}.${unit}`
+  if (isShare(unit)) return `${round(Number(amount))}.$${unit}`
   if (/^([A-Z_]|lib_)\w*\.\w+$/.test(value)) return value
   throw new EditError('Такого размера во Flutter нет.')
 }
 /** Whether a piece of a look is known before the app runs. A size that grows with the screen is not, and what goes by a name may be made each time that it is asked for. */
 export function isSettled(text, { libraries, scope, abroad }) {
-  if (isCounted(text)) return false
+  if (isCounted(text) || text.includes('.$v')) return false
   return [...text.matchAll(/(?<![\w$.])((?:[A-Z_]|lib_)\w*)\.(\w+)(?!\w*\()/g)].every(([, home, key]) => (libraries.find(scope, home) ?? abroad?.(home))?.fixed?.get(key)?.isConst ?? true)
 }
 
@@ -507,13 +616,18 @@ export function contextAt(way, isSure = true) {
   return null
 }
 
-/** The shortest way to something of the theme: by a name that the code around has for a part of it already, or from the beginning. */
-export function themed(parts, at) {
-  const wanted = ['Theme', ...parts]
+/**
+ * A name that the code around a place has for the longest part of a way: `colors` for the beginning of Theme, colorScheme, primary.
+ * @param {string[]} wanted
+ * @param {Place} at
+ * @param {number} most so many steps of the way it may stand for
+ * @returns {{ name: string, size: number, isSure: () => boolean } | null}
+ */
+function namedFor(wanted, at, most) {
   let best = null
   const offer = (name, node, place = at) => {
     const path = node && pathOf(node, place)
-    if (path && fits(path, wanted) && path.length > (best?.size ?? 0)) best = { name, size: path.length, isSure: () => isSure(node, place) }
+    if (path && path.length <= most && path.length > (best?.size ?? 0) && path.every((step, i) => step === wanted[i])) best = { name, size: path.length, isSure: () => isSure(node, place) }
   }
   for (let i = at.way.length - 1; i >= 0; i--) {
     const home = at.way[i]
@@ -531,18 +645,36 @@ export function themed(parts, at) {
   }
   const context = contextAt(at.way)
   if (context) for (const name of at.libraries?.ofContext(at.scope).keys() ?? []) offer(`${context}.${name}`, { type: 'Member', name, value: { type: 'Name', name: context } })
+  return best
+}
+/** The shortest way to something of the theme: by a name that the code around has for a part of it already, or from the beginning. */
+export function themed(parts, at) {
+  const wanted = ['Theme', ...parts]
+  const best = namedFor(wanted, at, parts.length)
   if (best) {
     // What an app has added may be missing, and the code has to say that it is not.
     const isOpen = isAdded(wanted[best.size - 1]) && best.size > 1 && !best.isSure()
     return [best.name + (isOpen ? '!' : ''), ...wanted.slice(best.size)].join('.')
   }
+  const context = contextAt(at.way)
   if (!context) throw new EditError('Здесь код не знает темы приложения. Выберите цвет или стиль, который не из неё.')
   const [first, ...rest] = parts
   const given = isAdded(first) && (at.libraries?.find(at.scope, first) ?? at.abroad?.(first))?.of
   if (given) return [`${first}.of(${context})${given.maybe ? '!' : ''}`, ...rest].join('.')
   return [`Theme.of(${context})`, isAdded(first) ? `extension<${first}>()!` : first, ...rest].join('.')
 }
-const fits = (path, wanted) => path[0] === 'Theme' && path.length < wanted.length && path.every((name, i) => name === wanted[i])
+/** GetX knows the screen anywhere, `Get.width`. */
+const hasGet = ({ libraries, scope }) => /\/get(-[\w.+-]+)?\/lib\//.test(libraries?.find(scope, 'Get')?.unit.path ?? '')
+/** The same for a share of the screen, by a name that the code around has for the size of that. @param {'vw' | 'vh'} unit @returns {((n: number) => string) | null} */
+function sharesBy(unit, at) {
+  const side = Object.keys(SIDES).find((one) => SIDES[one] === unit)
+  const wanted = ['MediaQuery', 'size', side]
+  const best = namedFor(wanted, at, wanted.length)
+  if (!best && countsInUnits(at)) return ofSide(unit)
+  const context = contextAt(at.way)
+  const words = best ? [best.name, ...wanted.slice(best.size)].join('.') : context ? `MediaQuery.sizeOf(${context}).${side}` : hasGet(at) ? `Get.${side}` : null
+  return words && ((n) => shareAs(words, n))
+}
 
 /** Newer Flutter tells the share of a colour in another way. */
 const shared = (at, share) => (at.libraries?.find(at.scope, 'Color') && !withValues(at) ? `.withOpacity(${round(share / 100)})` : `.withValues(alpha: ${round(share / 100)})`)

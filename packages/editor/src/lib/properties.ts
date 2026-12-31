@@ -1,5 +1,5 @@
 import { ALargeSmall, AlignCenter, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalJustifyCenter, AlignHorizontalJustifyEnd, AlignHorizontalJustifyStart, AlignHorizontalSpaceBetween, AlignLeft, AlignRight, AlignStartHorizontal, ArrowDown, ArrowRight, BetweenHorizontalStart, Columns3, FoldHorizontal, MoveHorizontal, Scaling, SquareDashed, SquareRoundCorner, StretchHorizontal, UnfoldHorizontal, UnfoldVertical, type LucideIcon } from "lucide-react"
-import { changeClasses, colorName, countOf, inUnit, listed, propertyOf, sizesOf, splitClass, strongly, tokens, unitFor } from "tasweer/classes"
+import { changeClasses, colorName, countOf, inUnit, isShare, listed, propertyOf, sizeKind, sizesOf, splitClass, strongly, tokens, unitFor } from "tasweer/classes"
 
 import type { Changes, Slot, Theme } from "@/lib/api"
 import { codeName, colorWords, typeWords } from "@/lib/names"
@@ -12,7 +12,10 @@ export type Step = {
   name: string
   /** What the design system calls it, when that is something else. */
   code?: string
+  /** So many pixels, or per cent for a share of the screen. */
   px?: number
+  /** What it is a share of. */
+  of?: string
   /** The same in CSS, to show it on the page before it is chosen. */
   css?: string
   /** One size for each of several things in turn: a row of an app may have an empty box between two of its blocks, and another one between the next two. */
@@ -75,6 +78,19 @@ const SHARES = [["1/4", "25%"], ["1/3", "33%"], ["1/2", "50%"], ["2/3", "67%"], 
 const shares = (prefix: string): Step[] => SHARES.map(([part, name]) => ({ util: `${prefix}-${part}`, name, css: `calc(100% * ${part})` }))
 const PADDING = 128
 const FAR = 256
+
+const SCREEN: Record<string, string> = { vw: "ширины экрана", vh: "высоты экрана" }
+/** How much of the screen a block takes as a rule, and how much the room around it does. */
+const LARGE = [5, 10, 15, 20, 25, 30, 33.3, 40, 50, 60, 66.7, 70, 75, 80, 90, 100]
+const LITTLE = [1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50]
+const isLarge = (property: string) => /^((min|max)?W|(min|max)?H|w|h)$/.test(property)
+/** What the class of a size begins with: "p-" of "p-16". */
+const prefixOf = (steps: Step[]) => {
+  const named = steps.find((s) => s.px !== undefined && s.code && s.util.endsWith(`-${s.code}`))
+  return named ? named.util.slice(0, -named.code!.length) : null
+}
+/** A share of the screen: "50%". */
+const shareOf = (util: string, n: number, unit: string): Step => ({ util, name: `${round(n)}%`, px: n, of: SCREEN[unit], css: n < 0 ? `calc(-1 * ${cssOf(-n, unit)})` : cssOf(n, unit) })
 
 const WEIGHTS: Record<string, string> = { thin: "Самый тонкий", extralight: "Очень тонкий", light: "Тонкий", normal: "Обычный", medium: "Средний", semibold: "Полужирный", bold: "Жирный", extrabold: "Очень жирный", black: "Самый жирный" }
 const FONTS: Record<string, string> = { sans: "Без засечек", serif: "С засечками", mono: "Как в коде" }
@@ -142,7 +158,7 @@ export const PROPERTIES: Record<string, Property> = {
   w: { label: "Ширина", group: "size", icon: MoveHorizontal, css: ["width"], steps: spacing("w", Infinity, [auto("w"), ...full("w"), ...shares("w")]), sized: true },
   h: { label: "Высота", group: "size", css: ["height"], steps: spacing("h", Infinity, [auto("h"), ...full("h"), screen("h")]), sized: true },
   size: { label: "Ширина и высота", group: "size", icon: Scaling, css: ["width", "height"], steps: spacing("size", FAR), sized: true },
-  maxW: { label: "Не шире", group: "size", icon: FoldHorizontal, css: ["maxWidth"], steps: (t) => [{ util: "max-w-none", name: "без предела", css: "none" }, { util: "max-w-full", name: "100%", css: "100%" }, ...sizes(t.maxW).filter(([code]) => !(code in t.spacing)).map(([code, px]) => ({ util: `max-w-${code}`, name: round(px), code, px, css: `${px}px` }))], sized: true },
+  maxW: { label: "Не шире", group: "size", icon: FoldHorizontal, css: ["maxWidth"], steps: (t) => t.plain ? spacing("max-w")(t) : [{ util: "max-w-none", name: "без предела", css: "none" }, { util: "max-w-full", name: "100%", css: "100%" }, ...sizes(t.maxW).filter(([code]) => !(code in t.spacing)).map(([code, px]) => ({ util: `max-w-${code}`, name: round(px), code, px, css: `${px}px` }))], sized: true },
   minW: { label: "Не уже", group: "size", css: ["minWidth"], steps: spacing("min-w", FAR, [{ util: "min-w-full", name: "100%", css: "100%" }]), sized: true },
   maxH: { label: "Не выше", group: "size", css: ["maxHeight"], steps: spacing("max-h", Infinity, [{ util: "max-h-full", name: "100%", css: "100%" }, screen("max-h")]), sized: true },
   minH: { label: "Не ниже", group: "size", css: ["minHeight"], steps: spacing("min-h", Infinity, [{ util: "min-h-full", name: "100%", css: "100%" }, screen("min-h")]), sized: true },
@@ -198,7 +214,7 @@ function leading(theme: Theme): Step[] {
 /** What this project has properties for, in the order that they are shown in. */
 export const propertiesOf = (theme: Theme) => Object.keys(PROPERTIES).filter((property) => PROPERTIES[property].isIn?.(theme) ?? true)
 
-/** Words of CSS that mean nothing where a look is only told in numbers: Flutter has no share of a width there, and nothing that is `auto`. */
+/** Words of CSS that mean nothing where a look is only told in numbers: Flutter has no share of the block around there, and nothing that is `auto`. */
 const WEBBY = /^(?!aspect-(square|video)$)(.*-(auto|fit|screen|\d\/\d)|(min|max)-[wh]-(none|full)|leading-none|flex-none|text-(balance|pretty)|whitespace-normal)$/
 const LOOSE = "flex-auto"
 
@@ -212,18 +228,28 @@ const scaled = new WeakMap<Theme, Map<string, Theme>>()
  * @param now the class that says the size now
  */
 export function themeFor(theme: Theme, property: string, now: string | null | undefined, { units, classes }: Pick<Slot, "units" | "classes">): Theme {
-  const unit = theme.plain ? unitFor(property, now, units, classes) : ""
-  if (!unit) return theme
+  const kind = theme.plain ? sizeKind(property, classes) : null
+  if (!kind) return theme
+  const [unit, usual, share] = [unitFor(property, now, units, classes), units?.[kind], kind === "along" ? ("vh" as const) : ("vw" as const)]
   if (!scaled.has(theme)) scaled.set(theme, new Map())
   const kept = scaled.get(theme)!
-  if (!kept.has(unit)) kept.set(unit, { ...theme, unit })
-  return kept.get(unit)!
+  const key = [unit, usual, share].join()
+  if (!kept.has(key)) kept.set(key, { ...theme, unit, usual, share })
+  return kept.get(key)!
 }
 /** How many pixels of the page one of the sizes of a theme is, where an element with this look stands. */
 export const unitIn = (theme: Theme, style: CSSStyleDeclaration | null) => (theme.unit && Number.parseFloat(style?.getPropertyValue(nameOfUnit(theme.unit)) ?? "")) || 1
 
 /** A plain step is counted in the unit. One that has a name says itself what it is. */
 const counted = (step: Step, unit: string): Step => (step.px && step.code === String(step.px) ? { ...step, util: inUnit(step.util, unit), code: `${step.code}.${unit}`, css: cssOf(step.px, unit) } : step)
+
+/** An app has shares of the screen instead of those of the block around: all of them where a size is one already, and where it is not some for blocks. */
+function sharesFor(property: string, given: Step[], { unit, share }: Theme): Step[] {
+  const prefix = share && PROPERTIES[property].sized ? prefixOf(given) : null
+  if (!prefix) return []
+  if (isShare(unit!)) return (isLarge(property) ? LARGE : LITTLE).map((n) => shareOf(`${prefix}${n}.${unit}`, n, unit!))
+  return isLarge(property) ? [25, 33.3, 50, 66.7, 75].map((n) => ({ ...shareOf(`${prefix}${n}.${share}`, n, share!), px: undefined })) : []
+}
 
 const known = new WeakMap<Theme, Map<string, { all: Step[]; list: Step[] }>>()
 function read(property: string, theme: Theme) {
@@ -232,14 +258,17 @@ function read(property: string, theme: Theme) {
   let steps = kept.get(property)
   if (!steps) {
     const given = PROPERTIES[property].steps?.(theme) ?? []
-    const all = theme.plain ? given.filter((s) => s.util === LOOSE || !WEBBY.test(s.util)).map((s) => ({ ...(theme.unit ? counted(s, theme.unit) : s), name: PLAIN[s.util] ?? s.name })) : given
+    const own = theme.plain ? given.filter((s) => s.util === LOOSE || !WEBBY.test(s.util)).map((s) => ({ ...(theme.unit ? counted(s, theme.unit) : s), name: PLAIN[s.util] ?? s.name })) : given
+    const shares = theme.plain ? sharesFor(property, given, theme) : []
+    const at = own.findIndex((s) => s.px !== undefined)
+    const all = !shares.length ? own : own.flatMap((s, i) => [...(i === at ? shares : []), ...(s.px === undefined || !isShare(theme.unit ?? "") ? [s] : [])])
     kept.set(property, (steps = { all, list: all.filter((s, i) => all.findIndex((o) => isSame(o, s)) === i) }))
   }
   return steps
 }
 /** What there is to choose from. Two names of one size would be two equal lines. */
 export const stepsOf = (property: string, theme: Theme) => read(property, theme).list
-export const isSame = (a: Step | null, b: Step | null) => a?.util === b?.util || (a?.px !== undefined && a.px === b?.px)
+export const isSame = (a: Step | null, b: Step | null) => a?.util === b?.util || (a?.px !== undefined && a.px === b?.px && a.of === b.of)
 /** What is chosen now has its place in the list, even when the design system does not know it. */
 export const stepsWith = (steps: Step[], now: Step | null) => (!now || steps.some((s) => isSame(s, now)) ? steps : steps.toSpliced(steps.findLastIndex((s) => s.px !== undefined && s.px < (now.px ?? -1)) + 1, 0, now))
 
@@ -253,8 +282,8 @@ export const goOn = (step: Step | null, usual: number, way: (from: number) => St
   step?.each ? severalOf(step.each.map((one) => [one.px ? way(one.px) : undefined].find((to) => to?.px) ?? one)) : way(step?.px ?? usual)
 /** What has been typed for each of several. A comma with one digit behind it is a part of a number: "8,5". */
 function severalIn(typed: string) {
-  const text = typed.replace(/(?<=\d)\s*(px|пикс[а-я]*\.?)/gi, "").trim()
-  return /^\d*,\d$/.test(text) ? [text] : text.split(/[\s,;]+/).filter(Boolean)
+  const text = typed.replace(/(?<=\d)\s+(?=%|px|пикс)/gi, "").trim()
+  return /^\d*,\d\D*$/.test(text) ? [text] : text.split(/[\s,;]+/).filter(Boolean)
 }
 
 /** What a class sets, in the words of its property. One that is not among the steps is named by its size, or as it is written. */
@@ -274,6 +303,7 @@ export function stepBy(property: string, util: string, theme: Theme): Step | nul
   if (theme.plain && property === "leading" && Number(tail)) return { util, name: `${round(Number(tail) * 100)}%`, code: tail, css: tail }
   if (theme.plain && property === "stretch" && tail) return { util, name: `Свободное место, долей: ${tail}` }
   const count = theme.plain && (PROPERTIES[property].sized || property.startsWith("border")) ? countOf(util) : null
+  if (count && isShare(count.unit)) return shareOf(util, sign ? -count.n : count.n, count.unit)
   if (count) return { util, name: sign + round(count.n), code: tail, px: sign ? -count.n : count.n, css: sign ? `calc(-1 * ${cssOf(count.n, count.unit)})` : cssOf(count.n, count.unit) }
   const [, size, unit] = tail?.match(/^\[(-?[\d.]+)(px|rem)\]$/) ?? []
   const named = tail && theme.spacing[tail]
@@ -282,6 +312,23 @@ export function stepBy(property: string, util: string, theme: Theme): Step | nul
   return { util, name: sign + round(px), code: size ? undefined : tail, px: sign ? -px : px, css: `${sign}${px}px` }
 }
 
+/** A share of the screen as it is typed: "50%", or "50" where there is one already. What is typed in pixels there is meant so. */
+function shareFor(property: string, typed: string, theme: Theme): Step | null {
+  const [, amount, sign] = (theme.share && PROPERTIES[property].sized && typed.replace(",", ".").match(/^(-?\d*\.?\d+)\s*(%|px|пикс\S*)?$/)) || []
+  const isOne = isShare(theme.unit ?? "")
+  const prefix = amount && (isOne || sign === "%") ? prefixOf(PROPERTIES[property].steps!(theme)) : null
+  if (!prefix) return null
+  if (sign && sign !== "%") {
+    const step = stepFor(property, amount, { ...theme, unit: theme.usual })
+    // A bare number would go on with what stands there now.
+    return step && { ...step, util: step.util.replace(/-(\d[\d.]*)$/, "-[$1px]") }
+  }
+  const named = isOne ? null : stepsOf(property, theme).find((s) => s.name === typed.replace(/\s/g, ""))
+  const n = Math.max(BACK.test(property) ? -Infinity : 0, Math.round(Number(amount) * 10) / 10)
+  return named ?? stepBy(property, n ? `${n < 0 ? "-" : ""}${prefix}${Math.abs(n)}.${isOne ? theme.unit : theme.share}` : `${prefix}0`, theme)
+}
+/** These may go below nothing. */
+const BACK = /^(m[xytrbl]?|top|right|bottom|left)$/
 /** The step that was asked for by its name, or a size exactly as it was typed: a step of the design system where there is one. The blocks of a row in an app may have a gap each, "8, 16, 8", and one that is said as it is now stays what it is. */
 export function stepFor(property: string, typed: string, theme: Theme, now?: Step | null): Step | null {
   const several = theme.plain && property === "gap" ? severalIn(typed) : []
@@ -290,12 +337,14 @@ export function stepFor(property: string, typed: string, theme: Theme, now?: Ste
     const each = several.map((one) => stepFor(property, one, theme)).map((step, i) => (step && step.name === was[i]?.name ? was[i] : step))
     return each.every((one) => one !== null) ? severalOf(each) : null
   }
+  const share = shareFor(property, typed.trim().toLowerCase(), theme)
+  if (share) return share
   const steps = stepsOf(property, theme)
   const text = typed.trim().toLowerCase()
   const size = Number(text.replace(",", ".").replace(/\s*(px|пикс\S*)$/, ""))
   if (!text) return null
   if (!Number.isFinite(size)) return steps.find((s) => [s.name, s.code ?? "", s.util].some((one) => codeName(one).toLowerCase() === text)) ?? null
-  const sign = size < 0 && /^(m[xytrbl]?|top|right|bottom|left)$/.test(property) ? "-" : ""
+  const sign = size < 0 && BACK.test(property) ? "-" : ""
   const px = sign ? -size : Math.max(0, size)
   const step = steps.find((s) => s.px === px)
   const named = steps.find((s) => s.util.endsWith(`-${s.code}`))

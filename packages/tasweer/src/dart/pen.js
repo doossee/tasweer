@@ -7,7 +7,7 @@ import { freeNames, homeOf } from './names.js'
 import { narrowAt, widen } from './narrow.js'
 import { cut, indented, insert, remove, rowOf } from './rows.js'
 import { isMixed, isPicked, isTold, markOf, openIn, real, typeOf, usesOf } from './told.js'
-import { argOf, bare, canBeConst, colorIn, constAt, fixedBy, inWordsOf, isLiving, isSettled, madeIn, placesOf, saysConst, solid, unfix, valueOf } from './values.js'
+import { argOf, bare, canBeConst, colorIn, constAt, fixedBy, inWordsOf, isLiving, isSettled, madeIn, placesOf, saysConst, shareBy, shareIn, solid, unfix, valueOf, withShares } from './values.js'
 
 export const elsewhere = () => new EditError('Это значение собирается в коде, здесь его не изменить. Попросите Claude.')
 export const apiece = () => new EditError('Это задаётся у каждой копии отдельно. Выберите копию и поменяйте у неё.')
@@ -41,7 +41,7 @@ export function follow(call, path) {
  */
 export function isPlain(node, at) {
   const e = bare(node)
-  if (isPicked(e)) return false
+  if (isPicked(e)) return e.type === 'Binary' && Boolean(shareIn(e, at))
   switch (e?.type) {
     case 'Name': case 'Member': return !isLiving(e, at)
     case 'Call': return (e.callee.type !== 'Member' || isPlain(e.callee.value, at)) && e.args.list.every((arg) => isPlain(arg.value, at))
@@ -74,23 +74,27 @@ function sameAs(text, isMixed = false) {
  * @param {string} text the code of what takes its place
  * @param {object} next what takes its place
  * @param {boolean} isConst
+ * @param {import('./values.js').Place} at
  * @returns {{ node: object, text: string }[] | null}
  */
-function changedIn(code, node, text, next, isConst) {
+function changedIn(code, node, text, next, isConst, at) {
   const [before, after] = [code.slice(node.start, node.end), text.slice(next.start, next.end)]
   if (before === after) return []
   if (node.type === 'Told') return null
+  // Two shares of the screen are the same when they come to that, in whatever words.
+  const [part, own] = [shareBy(after), isMixed(node) ? null : shareIn(node, at)]
+  if (part || own) return part?.unit === own?.unit && part?.n === own?.n ? [] : [{ node, text: after }]
   if (!isMixed(node)) {
     if (NUMBER.test(before) && NUMBER.test(after)) return Number(before) === Number(after) ? [] : [{ node, text: likeThat(before, after) }]
     if (/^[\w.]+$/.test(after) && /^[\w.]+$/.test(before)) return [{ node, text: after }]
-  } else if (node.type === 'Member' && next.type === 'Member' && node.name === next.name) return changedIn(code, node.value, text, next.value, isConst)
+  } else if (node.type === 'Member' && next.type === 'Member' && node.name === next.name) return changedIn(code, node.value, text, next.value, isConst, at)
   const [was, is] = [madeIn(node), madeIn(next)]
   if (!was || !is || was.way !== is.way || (was.name ?? is.name) !== is.name || (!isConst && saysConst(was.call))) return null
   const [told, wanted] = [was.call.args.list, is.call.args.list]
   if (told.length !== wanted.length) return null
   const parts = wanted.map((arg, i) => {
     const own = arg.name ? argOf(was.call, arg.name) : told[i]
-    return own && own.name === arg.name ? changedIn(code, own.value, text, arg.value, isConst) : null
+    return own && own.name === arg.name ? changedIn(code, own.value, text, arg.value, isConst, at) : null
   })
   return parts.includes(null) ? null : parts.flat()
 }
@@ -130,7 +134,20 @@ export class Pen {
   worded({ text, isConst }, way) {
     return isConst && ((MADE.test(text) && text.endsWith(')')) || (isUsual(way) && /^[[{]/.test(text))) && !fixedBy(way) ? `const ${text}` : text
   }
-  #over({ start, end }, text) {
+  /**
+   * New code as it can be said where it stands: a share of the screen in the words that are there for it.
+   * @param {string} text
+   * @param {object[]} [way] all that is around the place
+   * @param {object | null} [node] what it takes the place of
+   */
+  said(text, way = this.way, node = null) {
+    const said = withShares(text, { ...this.at, way }, node)
+    if (said === null) throw new EditError('Здесь код не знает размера экрана. Задайте размер в пикселях.')
+    return said
+  }
+  #over(node, written) {
+    const { start, end } = node
+    const text = written.includes('.$v') ? this.said(written, this.wayTo(node), node) : written
     const before = this.#done.get(start)
     // Two things that go by one setting cannot be told apart here.
     if (before !== undefined && before !== text) throw elsewhere()
@@ -169,7 +186,7 @@ export class Pen {
     if (text === null) return
     const isAlone = /^(Arg|Brackets|List|Made)$/.test(this.wayTo(asker).at(-2).type)
     if (!isAlone) this.s.appendRight(asker.start, '(')
-    this.s.appendLeft(asker.end, ` ?? ${text}${isAlone ? '' : ')'}`)
+    this.s.appendLeft(asker.end, ` ?? ${this.said(text)}${isAlone ? '' : ')'}`)
   }
   /** Whether a piece of code that is meant for this widget means the same in another place: names that the code has made on the way may not be there yet. */
   #isKnownAt(node, text) {
@@ -194,7 +211,7 @@ export class Pen {
     for (const text of isAlike ? [written.text, ...sameAs(written.text, isPart)] : []) {
       const next = valueOf(text)
       // It may be only the beginning of something: `style?` in `style?.copyWith(…)`.
-      const parts = next.node?.end === next.code.length - 1 ? changedIn(code, node, next.code, next.node, written.isConst) : null
+      const parts = next.node?.end === next.code.length - 1 ? changedIn(code, node, next.code, next.node, written.isConst, this.at) : null
       if (parts) return parts.forEach((part) => this.#write(part.node, { text: part.text, isConst: written.isConst || this.isOnce(part.text) }, this.wayTo(part.node)))
     }
     if (isPart && !value.isWhole) return this.#mend(node, written.text)
@@ -204,7 +221,7 @@ export class Pen {
   extend(node, text) {
     // What a setting usually is has to be known before the app runs, and a change of it is not.
     if (isUsual(this.wayTo(node))) throw settled()
-    this.s.appendLeft(node.end, text)
+    this.s.appendLeft(node.end, this.said(text))
   }
   /** Brings something that copies are told a part of to another value piece by piece, so what they are told goes on working. */
   #mend(node, text) {
@@ -217,7 +234,7 @@ export class Pen {
       const said = next.code.slice(arg.value.start, arg.value.end)
       const written = { text: said, isConst: this.isOnce(said) }
       if (!own) return [() => this.add(was.call, arg.name ?? '', written)]
-      return changedIn(this.mod.code, own.value, next.code, arg.value, written.isConst)?.length === 0 ? [] : [() => this.swap(own.value, written)]
+      return changedIn(this.mod.code, own.value, next.code, arg.value, written.isConst, this.at)?.length === 0 ? [] : [() => this.swap(own.value, written)]
     })
     for (const own of was.call.args.list) {
       if (!own.name || argOf(is.call, own.name)) continue
@@ -234,7 +251,7 @@ export class Pen {
     const way = this.wayTo(call)
     if (!written.isConst) unfix(this.s, this.mod, [...way, written])
     const row = rowOf(real(call).args)
-    insert(this.s, this.mod, row, HOLDS.test(name) ? row.items.length : this.#placeIn(row), `${name ? `${name}: ` : ''}${this.worded(written, way)}`)
+    insert(this.s, this.mod, row, HOLDS.test(name) ? row.items.length : this.#placeIn(row), `${name ? `${name}: ` : ''}${this.said(this.worded(written, way))}`)
   }
   /** Says what there is without something that a copy may be told or not. */
   #behind({ value }, written) {
@@ -304,7 +321,7 @@ export class Pen {
       else if (arg && isTold(arg.value)) text === undefined ? this.#unsay(call, arg, null) : this.swap(arg.value, { text, isConst: true })
       else if (arg && text !== undefined) this.#over(arg.value, likeThat(this.mod.code.slice(arg.value.start, arg.value.end), text))
       else if (arg) gone.push(real(arg))
-      else if (text !== undefined) fresh.push(`${name}: ${text}`)
+      else if (text !== undefined) fresh.push(`${name}: ${this.said(text)}`)
     }
     // What is new takes the place of what goes.
     while (gone.length && fresh.length) {

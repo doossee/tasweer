@@ -1,5 +1,5 @@
 // What can be pulled with the mouse right on the selected block: the room inside and outside of it, the gaps between its blocks, its corners and its size.
-import { changeClasses } from "tasweer/classes"
+import { changeClasses, isShare } from "tasweer/classes"
 
 import type { Changes, Theme, Units } from "@/lib/api"
 import { painted } from "@/lib/corners"
@@ -77,6 +77,8 @@ const MANY = 60
 const number = (value: string) => Number.parseFloat(value) || 0
 const px = (n: number) => `${n}px`
 const name = (n: number) => String(Math.round(n))
+/** A size of the page in the words of the panel. */
+const nameIn = (n: number, { steps, one }: { steps: Theme; one: number }) => (isShare(steps.unit ?? "") ? `${Math.round((n / one) * 10) / 10}%` : name(n / one))
 const rectOf = (dom: Element): Rect => {
   const { left, top, right, bottom } = dom.getBoundingClientRect()
   return { left, top, right, bottom }
@@ -90,7 +92,7 @@ const pageOf = (dom: Element): Rect => ({ left: 0, top: 0, right: dom.ownerDocum
 export function stepAt(property: string, size: number, theme: Theme, exact = false): Step {
   const own = stepsOf(property, theme).flatMap((s) => s.px ?? [])
   // A hair is for lines, and nobody means it by hand.
-  const list = property === "radius" || property === "maxW" ? own : Object.values(theme.spacing).filter((n): n is number => typeof n === "number" && n !== 1)
+  const list = property === "radius" || property === "maxW" || isShare(theme.unit ?? "") ? own : Object.values(theme.spacing).filter((n): n is number => typeof n === "number" && n !== 1)
   const near = exact || !list.length ? Math.round(size) : list.reduce((best, n) => (Math.abs(n - size) < Math.abs(best - size) ? n : best))
   return stepFor(property, String(Math.max(0, near)), theme)!
 }
@@ -102,7 +104,7 @@ const BIG = 256
 export function sizeAt(property: string, size: number, theme: Theme, exact = false): Step {
   const row = theme.any && size < BIG ? Number(theme.spacing["1"]) : ROW
   const most = Math.max(0, ...Object.values(theme.spacing).filter((n) => typeof n === "number"))
-  if (property === "maxW" || exact || (!theme.any && size < most)) return stepAt(property, size, theme, exact)
+  if (property === "maxW" || isShare(theme.unit ?? "") || exact || (!theme.any && size < most)) return stepAt(property, size, theme, exact)
   return stepFor(property, String(Math.max(0, Math.round(size / row) * row)), theme)!
 }
 
@@ -172,7 +174,7 @@ function rooms(subject: Subject, box: Box): Grip[] {
     if (box === "p" && now * shown < ASIDE * 2) spot[way] = area[EDGE[side]] - (OUT[side] * ASIDE) / shown
     return [
       {
-        key: property, kind: "room", way, label: PROPERTIES[property].label, name: name(now / one), at: spot, area, kin: [property], faint: !now,
+        key: property, kind: "room", way, label: PROPERTIES[property].label, name: nameIn(now, { steps, one }), at: spot, area, kin: [property], faint: !now,
         take() {
           const sign = signOf([dom], { [nameOfSide(box, side)]: px(now + NUDGE) }, () => middle(stripOf(dom, box, side))[way], OUT[side])
           return (by, wish) => {
@@ -249,7 +251,7 @@ function gaps(subject: Subject, way: Way): Grip[] {
   const kin = strips.map((_, i) => `${axis}${i}`)
   const { steps, one } = countedBy(subject, property)
   return strips.map((area, i) => ({
-    key: kin[i], kind: "gap", way, label: PROPERTIES[property].label, name: name(now / one), at: middleIn(area, page), area, kin, faint: now < 1, within,
+    key: kin[i], kind: "gap", way, label: PROPERTIES[property].label, name: nameIn(now, { steps, one }), at: middleIn(area, page), area, kin, faint: now < 1, within,
     take() {
       const sign = signOf(within ? within(dom) : [dom], lookAs(px(now + NUDGE)), () => {
         const next = stripsIn(dom, way)
@@ -297,7 +299,7 @@ function ownGaps(subject: Subject, way: Way): Grip[] {
     const at = all.indexOf(box)
     const key = `${GAPS[way].property}${i}`
     return [{
-      key, kind: "gap", way, label: PROPERTIES.gap.label, name: box.style[side] ? name(now / one) : told.name, at: middleIn(area, pageOf(dom)), area, kin: [key], faint: now < 1,
+      key, kind: "gap", way, label: PROPERTIES.gap.label, name: box.style[side] ? nameIn(now, { steps, one }) : told.name, at: middleIn(area, pageOf(dom)), area, kin: [key], faint: now < 1,
       within: (row) => [...row.children].filter(isApart).slice(at, at + 1),
       take: () => (by, wish) => {
         const step = stepAt("gap", (now + by[way]) / one, steps, wish.exact)
@@ -326,7 +328,7 @@ function corners(subject: Subject): Grip[] {
   const kin = CORNERS.map(([key]) => key)
   const { steps, one } = countedBy(subject, "radius")
   return CORNERS.map(([key, x, y]) => ({
-    key, kind: "corner", way: "both", label: PROPERTIES.radius.label, name: now === most ? "полное" : name(now / one), at: { x: (x > 0 ? area.left : area.right) + x * deep, y: (y > 0 ? area.top : area.bottom) + y * deep }, area, kin, faint: false,
+    key, kind: "corner", way: "both", label: PROPERTIES.radius.label, name: now === most ? "полное" : nameIn(now, { steps, one }), at: { x: (x > 0 ? area.left : area.right) + x * deep, y: (y > 0 ? area.top : area.bottom) + y * deep }, area, kin, faint: false,
     take: () => (by, wish) => {
       const size = now + (by.x * x + by.y * y) / 2
       const full = !wish.exact && size >= most && stepsOf("radius", theme).find((s) => s.util === "rounded-full")
@@ -441,7 +443,7 @@ function sides(subject: Subject, edges: Edges): Grip[] {
   const [w, h] = [rect.right - rect.left, rect.bottom - rect.top]
   const grip = (key: string, way: Grip["way"], label: string, at: Point, name: string, take: Grip["take"]): Grip => ({ key, kind: "edge", way, label, name, at, area: rect, kin: [], faint: false, take })
   /** A size in what the block counts in. */
-  const said = (property: string, n: number) => name(n / countedBy(subject, property === PAIR ? "w" : property).one)
+  const said = (property: string, n: number) => nameIn(n, countedBy(subject, property === PAIR ? "w" : property))
   const all = (Object.entries(edges) as [Side, { property: string; by: number }][]).map(([side, edge]) => {
     const x = side === "l" ? rect.left : side === "r" ? rect.right : (rect.left + rect.right) / 2
     const y = side === "t" ? rect.top : side === "b" ? rect.bottom : (rect.top + rect.bottom) / 2
