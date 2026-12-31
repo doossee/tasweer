@@ -1085,6 +1085,27 @@ test('известно, какому блоку компонент отдаёт 
   assert.equal(tagOf('return <Button {...ICON} />'), null)
 })
 
+test('известно, каким блокам внутри компонент отдаёт всё, и какой из них носит его вид', () => {
+  const about = (body, said = '{ label, className, ...props }', before = '') => {
+    const mod = parseModule('a.tsx', `${before}\nexport const One = (${said}) => { ${body} }`)
+    const { hands, passes, takes, face } = mod.components.get('One')
+    const tag = (id) => mod.elements.get(id)?.tag ?? null
+    return { hands: tag(hands), passes: passes.map(tag), takes, face: tag(face) }
+  }
+  // A field with a sign in it, a window over the page, rows that others show.
+  assert.deepEqual(about('return <div className="relative"><Search /><input className={cn("h-9", className)} {...props} /></div>'), { hands: null, passes: ['input'], takes: ['label', 'className'], face: null })
+  assert.deepEqual(about('return <Portal><Shade className="fixed" /><Content className={cn("fixed", className)} {...props} /></Portal>'), { hands: null, passes: ['Content'], takes: ['label', 'className'], face: 'Content' })
+  assert.deepEqual(about('return <Table render={(row) => <Row row={row} {...props} />} />', 'props').passes, ['Row'])
+  // The one that it starts with is no part of it, and a part of all is not all.
+  assert.deepEqual(about('const { label, ...rest } = props\n  return <Button {...rest}><Icon {...label} /></Button>', 'props'), { hands: 'Button', passes: [], takes: ['label'], face: null })
+  // It wears what it is given under another name, or as it is, and not where the first one has classes too.
+  const worn = (inside, said) => about(`return <Tip>${inside}</Tip>`, said).face
+  assert.deepEqual([worn('<b className={look} />', '{ className: look }'), worn('<b className={props.className} />', 'props'), worn('<b className="classNames" />'), about('return <p className="p-2"><b className={className} /></p>').face], ['b', 'b', null, null])
+  // Variants of its own are the look of the component itself, and so is the block that has them.
+  const looks = 'const looks = cva("px-4", { variants: { size: { sm: "h-8" } } })'
+  assert.deepEqual(about('return <Tip><button className={cn(looks({ size }), className)} {...props} /></Tip>', '{ size, className, ...props }', looks), { hands: null, passes: [], takes: ['size', 'className'], face: null })
+})
+
 test('блок не уезжает из условия, от которого зависят его данные', () => {
   const mod = parseModule('a.tsx', `export function A({ user, open }) {
   return (
