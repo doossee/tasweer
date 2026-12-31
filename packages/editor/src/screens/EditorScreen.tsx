@@ -27,6 +27,7 @@ import { SelectionBar, SelectionInspector } from "@/components/Selection"
 import { gistOf } from "@/components/SendPanel"
 import { SessionMenu } from "@/components/SessionMenu"
 import { ChatPanel } from "@/components/ChatPanel"
+import { UpdateButton } from "@/components/UpdateButton"
 import { SidePanel, type TabInfo } from "@/components/SidePanel"
 import { SkinPanel } from "@/components/SkinPanel"
 import { SiteEdge } from "@/components/SiteEdge"
@@ -73,7 +74,7 @@ import { isAmong, learnPages, learnRoutes, likeness, pageName, pageOf, placeName
 import { shootPage } from "@/lib/shot"
 import { withRoom } from "@/lib/sides"
 import { paintSkin, SkinContext, type Trial } from "@/lib/skin"
-import { useSlide } from "@/lib/slide"
+import { isGliding, useGlide, useMovingSite } from "@/lib/glide"
 import { useStage } from "@/lib/stage"
 import { itemOf, nameOfThing, stepsOf, useThings } from "@/lib/things"
 import { keepState, ORDER, STATES, type PageState } from "@/lib/states"
@@ -119,6 +120,9 @@ const EDGE = 8
 /** The width of the site stays as it is for so long after the room for it has last changed. */
 const SETTLE = 90
 
+/** Alone in so much room, the computer's screen is so wide. */
+const widthIn = (room: number) => Math.max(DESKTOP.width, Math.floor(room))
+
 const ignore = () => {}
 const NONE: string[] = []
 
@@ -142,7 +146,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const view = kept in VIEWS ? kept : String(readWidth(kept) ?? "desktop")
   const [tool, setTool] = useState<Tool>(start ? "select" : "view")
   const [panels, setPanels] = useState(true)
-  const { lights } = useFrame()
+  const { lights, update } = useFrame()
   /** Panels take room from the site, so there are none until one is asked for. */
   const [dock, setDock] = useKept<Dock>("panel", CLOSED)
   const [chat, setChat] = useKept<Chat>("chat", CHAT)
@@ -159,7 +163,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   }
   const docked = panels && dock.open
   const chatting = panels && !chat.hidden
-  const [dockDrawn, dockBox] = useSlide<HTMLDivElement>(docked, "right", 8)
+  const [dockDrawn, dockBox] = useGlide<HTMLDivElement>(docked, "right")
   const crowded = docked || (chatting && chat.place === "left")
   useEffect(() => void list.room(crowded), [crowded])
   /** The list and a panel take turns: a panel sends the list away, and the list, when it is asked for, a panel. */
@@ -294,10 +298,12 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const [allFrames, setFrames] = useState<Record<string, { doc: Document; tree: Tree }>>({})
   // Alone on a large display, the computer's screen takes all the room there is.
   const [wide, setWide] = useState(DESKTOP.width)
+  /** So many times more of the site than fits is drawn: it is about to grow smaller, and more of it will be seen. */
+  const [taller, setTaller] = useState(1)
   // The site is laid out anew once the panels have come to rest, and until then only its picture grows or shrinks.
   useEffect(() => {
     if (!size.width) return
-    const settle = () => setWide(Math.max(DESKTOP.width, Math.floor(size.width)))
+    const settle = () => setWide(widthIn(size.width))
     if (!measured.current) {
       measured.current = true
       return settle()
@@ -442,7 +448,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     const wanted = model.tasks.find((t) => t.group === choice && t.variant === n)
     if (!busy && (n === 0 || wanted?.status === "review")) sendVariant("variant-try", { group: choice, id: wanted?.id ?? null })
   }
-  const scale = Math.min(1, Math.max(1, size.width - GAP * (devices.length - 1)) / devices.reduce((sum, d) => sum + d.width, 0))
+  const scaleIn = (room: number) => Math.min(1, Math.max(1, room - GAP * (devices.length - 1)) / devices.reduce((sum, d) => sum + d.width, 0))
+  const scale = scaleIn(size.width)
   /** Where the site takes all the room, a panel beside it is pulled instead. */
   const whole = devices[0].width * scale > size.width - EDGE
   const edges = devices.length > 1 ? [] : (["left", "right"] as const).filter((side) => !whole || !(side === "right" ? docked : chatting && chat.place === "left"))
@@ -1095,10 +1102,39 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   useWindow({ keydown: onKey, keyup: onCompareKey, pointerdown: onTouch, focusin: onTouch, "tasweer-key": onWindow })
 
   useEffect(() => {
-    const observer = new ResizeObserver(([entry]) => setSize({ width: entry.contentRect.width, height: entry.contentRect.height }))
+    const observer = new ResizeObserver(([entry]) => isGliding() || setSize({ width: entry.contentRect.width, height: entry.contentRect.height }))
     observer.observe(canvas.current!)
     return () => observer.disconnect()
   }, [])
+  const measure = () => {
+    const { clientWidth: width, clientHeight: height } = canvas.current!
+    setTaller(1)
+    setSize({ width, height })
+    setWide(widthIn(width))
+  }
+  /** While panels come and go, the site keeps its layout, and only its picture moves. It is laid out anew once: at the end, or earlier where a part of it that has not been drawn yet comes into sight. */
+  const ahead = useRef<(() => void) | null>(null)
+  useMovingSite(canvas, {
+    frames(was, now) {
+      ahead.current = null
+      if (Math.abs(was.left - now.left) < 1 && Math.abs(size.width - now.width) < 1) return null
+      const next = scaleIn(now.width)
+      const isLaidAnew = view === "desktop" && widthIn(now.width) !== wide
+      canvas.current!.style.justifyContent = isLaidAnew ? "flex-start" : ""
+      if (isLaidAnew) {
+        if (now.width > size.width) ahead.current = measure
+        return [{ transform: `translateX(${was.left - now.left}px)` }, { transform: "none" }]
+      }
+      if (next < scale) ahead.current = () => setTaller(scale / next)
+      const from = was.left + was.width / 2 - now.left - now.width / 2
+      return [{ transform: `translateX(${from}px) scale(1)` }, { transform: `translateX(0px) scale(${next / scale})` }]
+    },
+    underway: () => ahead.current?.(),
+    rest() {
+      canvas.current!.style.justifyContent = ""
+      measure()
+    },
+  })
 
   // The lab is an unseen frame with every look of the system components, used for comparing.
   const lookalikes = [...new Set(model.custom.map((c) => c.component))]
@@ -1675,22 +1711,29 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   )
 
   return (
-    <div className="flex h-full min-w-0 flex-1 flex-col">
+    <div className="relative flex h-full min-w-0 flex-1">
+      <div className="relative isolate flex min-w-0 flex-1 flex-col">
+      {/* The sheet that all of it lies on, with the lines. It is wider than the window, so on the move it has no other edge. */}
+      <div aria-hidden data-glide="left" className="pointer-events-none absolute inset-y-0 -left-px -z-10 w-screen border-l bg-background">{panels && <div className="h-11 border-b" />}</div>
       {panels ? (
         <header data-bar="" className="app-drag @container h-11 shrink-0">
-          <div className={cn("flex h-full items-center gap-3 px-2 transition-[padding] duration-200 motion-reduce:transition-none @max-[800px]:gap-1.5", !list.shown && lights && "pl-20")}>
+          <div className={cn("flex h-full items-center gap-3 px-2 @max-[800px]:gap-1.5", !list.shown && lights && "pl-20")}>
             <div className="app-no-drag flex min-w-0 items-center gap-1">
               {!list.shown && (
                 <Tooltip label="Проекты и наборы правок" command="list">
-                  <Button variant="ghost" size="icon-sm" aria-label="Показать список" onClick={toggleList}>
+                  <Button data-glide="left" variant="ghost" size="icon-sm" aria-label="Показать список" onClick={toggleList}>
                     <PanelLeft />
                   </Button>
                 </Tooltip>
               )}
-              <SessionMenu model={model} send={send} say={say} onSwitch={leave} onBare={() => setPanels(false)} onChanges={() => showTab("changes")} />
-              {!low && modeTools}
+              <div data-glide="left" className="flex min-w-0 items-center gap-1">
+                {/* The list has a button of its own for it. */}
+                {!list.shown && update && <UpdateButton small update={update} onPress={() => tell("update")} />}
+                <SessionMenu model={model} send={send} say={say} onSwitch={leave} onBare={() => setPanels(false)} onChanges={() => showTab("changes")} />
+                {!low && modeTools}
+              </div>
             </div>
-            <div className="flex min-w-52 flex-1 justify-center">
+            <div data-glide="center" className="flex min-w-52 flex-1 justify-center">
               {component ? (
                 <div className="app-no-drag flex min-w-0 items-center gap-2">
                   <Button variant="component" size="sm" onClick={goBack}>
@@ -1715,7 +1758,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                 </div>
               )}
             </div>
-            <div className="app-no-drag flex shrink-0 items-center gap-0.5">
+            <div data-glide="right" className="app-no-drag flex shrink-0 items-center gap-0.5">
               {(model.canUndo || model.canRedo) && (
                 <Tooltip label="Отменить" command="undo">
                   <Button variant="ghost" size="icon-sm" aria-label="Отменить" disabled={!model.canUndo || busy} onClick={() => send("undo")}>
@@ -1738,11 +1781,6 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                   </Button>
                 </Tooltip>
               )}
-              <Tooltip label="Панель справа" command="panel">
-                <Button variant="ghost" size="icon-sm" aria-label="Панель справа" aria-pressed={docked} onClick={togglePanel}>
-                  <PanelRight />
-                </Button>
-              </Tooltip>
               {(model.edits.length > 0 || model.written.length > 0 || delivery || model.choice || (sent && !sent.merged) || isFinished) && (
                 <Tooltip label="Изменения" command="changes">
                   <Button variant="ghost" size="sm" className={cn("ml-1 gap-1.5 px-2 text-xs text-muted-foreground tabular-nums aria-pressed:text-foreground", model.choice ? "text-component" : delivery ? !underway && (delivery.passed ? "text-component" : "text-destructive") : sent?.needs && "text-custom")} aria-label="Изменения" aria-pressed={seen("changes")} onClick={() => toggleTab("changes")}>
@@ -1759,6 +1797,13 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
               {model.edits.length > 0 && (
                 <ApplyButton direct={!model.git.server || Boolean(delivery)} target={model.git.branch} checking={checking} disabled={!model.edits.some((e) => !e.stale) || busy || checking || Boolean(model.choice)} sent={session?.status === "merged" || (session?.status === "sent" && sent?.needs !== "sending")} onApply={() => tryApply()} onSend={() => tryApply("send")} />
               )}
+              {!docked && (
+                <Tooltip label="Панель справа" command="panel">
+                  <Button variant="ghost" size="icon-sm" className="ml-0.5" aria-label="Панель справа" aria-pressed={false} onClick={togglePanel}>
+                    <PanelRight />
+                  </Button>
+                </Tooltip>
+              )}
             </div>
           </div>
         </header>
@@ -1770,12 +1815,12 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
         </Tooltip>
       )}
 
-      <div className={cn("flex min-h-0 flex-1 gap-2 px-2 pb-2", !panels && "pt-2")}>
+      <div className="flex min-h-0 flex-1">
         {chat.place === "left" && talk}
-        <div className="flex min-w-0 flex-1 flex-col gap-2">
+        <div className="flex min-w-0 flex-1 flex-col">
           {/* Notes over the site stand above what the chat's line has there, and give way to the sign of a picture that is held. */}
           <div className={cn("relative min-h-0 flex-1", pictures.held && "**:data-[slot=canvas-note]:invisible")} style={{ "--lift": `${lift}px` } as CSSProperties}>
-            <div ref={canvas} data-canvas="" className={cn("flex h-full justify-center gap-4", staged && "invisible")}>
+            <div ref={canvas} data-canvas="" className={cn("flex h-full origin-top justify-center gap-4", staged && "invisible")}>
               {size.width > 0 &&
                 devices.map((device) => (
                   <DeviceFrame
@@ -1793,7 +1838,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                     pins={tool === "view" ? [] : busyTasks.flatMap((t) => t.element ?? [])}
                     marks={checkOn && tool !== "view" && !entered}
                     interactive={tool === "view"}
-                    height={Math.max(100, size.height - (devices.length > 1 ? CAPTION : 0))}
+                    height={Math.max(100, size.height - (devices.length > 1 ? CAPTION : 0)) * taller}
                     caption={devices.length > 1}
                     scale={scale}
                     bar={
@@ -1998,22 +2043,26 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
             )}
           </div>
           {low && (
-            <div data-tools="" className="@container">
-              <div className="grid grid-cols-[minmax(max-content,1fr)_minmax(0,42rem)_minmax(max-content,1fr)] items-center gap-2">
-                <div className="flex items-center gap-1">{modeTools}</div>
-                {talk}
-                <div className="flex items-center justify-end gap-0.5">{!staged && screenTools}</div>
+            <div data-tools="" className="@container relative isolate z-20 px-2.5 py-2">
+              {/* Hides what of the site is drawn below its place while it moves. */}
+              <div aria-hidden data-glide="left" className="pointer-events-none absolute inset-y-0 left-0 -z-10 w-screen border-t bg-background" />
+              {/* Both sides are given the same room, whatever stands in them, so the field is in the middle. */}
+              <div className="grid grid-cols-[minmax(var(--side-tools),1fr)_minmax(0,42rem)_minmax(var(--side-tools),1fr)] items-center gap-2 [--side-tools:11.5rem] @max-[1024px]:[--side-tools:7.5rem] @max-[540px]:grid-cols-2">
+                <div data-glide="left" className="flex items-center gap-1">{modeTools}</div>
+                <div data-glide="center" className="min-w-0 @max-[540px]:order-first @max-[540px]:col-span-2">{talk}</div>
+                <div data-glide="right" className="flex items-center justify-end gap-0.5">{!staged && screenTools}</div>
               </div>
             </div>
           )}
         </div>
-        {dockDrawn && (
-          <SidePanel box={dockBox} dock={dock} on={area === "panel"} onGrow={() => grow("panel")} tabs={tabs} onChange={setDock} onOpen={(tab) => (tab === "check" ? toggleCheck() : showTab(tab))}>
-            {pane}
-          </SidePanel>
-        )}
       </div>
       {chat.place === "bottom" && talk}
+      </div>
+      {dockDrawn && (
+        <SidePanel box={dockBox} dock={dock} on={area === "panel"} onGrow={() => grow("panel")} onHide={togglePanel} tabs={tabs} onChange={setDock} onOpen={(tab) => (tab === "check" ? toggleCheck() : showTab(tab))}>
+          {pane}
+        </SidePanel>
+      )}
 
       {searching && (
         <SiteSearch
