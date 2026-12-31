@@ -17,6 +17,10 @@ type Mirror = {
   go(path: string): void
   /** Lays a paragraph over the canvas, for its words to be written there, and the canvas shows each letter at once. What it returns ends that. */
   lift(dom: Element): (isSaved: boolean) => void
+  /** Shows the app in its dark theme, or in its light one, also when its `themeMode` says another. Null leaves it to the app. One that gives only the theme it has chosen stays as it is. */
+  dark(is: boolean | null): void
+  /** All colours that the app has painted its page with. Bars and switches of Flutter itself have no element there. */
+  seen: { grounds: string[]; inks: string[]; lines: string[] }
   /** Closes the menu that is open, when what has been pressed is not in it. */
   leave(dom: Element | null, at: { x: number; y: number }): void
   /** Why the page does not show the code as it is, or what has failed in it. */
@@ -46,6 +50,13 @@ export const conditionNow = (was: Condition, told: Condition | null = null): Con
 /** When its page opens the next time, the app begins as if it had just been installed: its databases, files and settings are gone. See packages/tasweer/src/flutter/app/phone.js. */
 export const forgetPast = () => sessionStorage.setItem('tasweer-forget', 'on')
 export const mirrorOf = (doc: Document | null | undefined) => (doc?.defaultView as { tasweerMirror?: Mirror } | null | undefined)?.tasweerMirror ?? null
+
+/** Whether the app is in its dark theme now, as it says itself, and an empty text before it has said that. */
+export const brightnessOn = (doc: Document) => doc.documentElement.style.getPropertyValue('--tasweer-brightness') as 'light' | 'dark' | ''
+/** The same on every open page. */
+export const turnDark = (is: boolean | null) => {
+  for (const { contentDocument } of document.querySelectorAll('iframe')) mirrorOf(contentDocument)?.dark(is)
+}
 
 /** Where these elements are. */
 export const mirrorRoot = (doc: Document) => (mirrorOf(doc) ? doc.getElementById('tasweer-mirror') : null)
@@ -91,7 +102,30 @@ export function placedLook(dom: Element, style: CSSStyleDeclaration): CSSStyleDe
   return look
 }
 
-/** What an app has stumbled over at its start, in plain words, or null when its own words have to do. */
+const isWide = (side: string) => side === 'width'
+/** What goes wrong while a page is drawn, by the words that Flutter has for it. */
+const FAULTS: [said: RegExp, plain: string | ((...found: string[]) => string)][] = [
+  [/children have non-zero flex but incoming (width|height)/, (side) => (isWide(side) ? 'Ряду не задана ширина, а блоки в нём её делят.' : 'Колонке не задана высота, а блоки в ней её делят.')],
+  [/viewport was given unbounded (width|height)/, (side) => `Списку не задана ${isWide(side) ? 'ширина' : 'высота'}.`],
+  [/InputDecorator.+cannot have an unbounded width/, 'Полю ввода не задана ширина.'],
+  [/forces an infinite (width|height)|given an infinite size/, (side) => `Блоку некуда растянуться${side ? (isWide(side) ? ' в ширину' : ' в высоту') : ''}.`],
+  [/(Leading|Trailing) widget consumes the entire tile/, (end) => `Блок в ${end === 'Leading' ? 'начале' : 'конце'} строки занял её целиком.`],
+  [/exactly one item with \[Dropdown/, 'В списке выбора нет выбранного пункта, или таких два.'],
+  [/length property .+ does not match the number of/, 'Вкладок и страниц под ними не поровну.'],
+  [/No TabController for/, 'Вкладки не связаны со страницами под ними.'],
+  [/selectedIndex < \w+\.length/, 'Открыт пункт меню, которого больше нет.'],
+  [/isSelected\.length must be equal/, 'Кнопок и отметок о нажатии не поровну.'],
+  [/irregular row lengths/, 'В строках таблицы не поровну ячеек.'],
+  [/No (?:Material|Scaffold) widget(?: ancestor)? found/, 'Этот блок может стоять только внутри страницы.'],
+  [/Duplicate keys found|used the same GlobalKey/, 'У двух блоков один и тот же ключ.'],
+  [/multiple heroes that share the same tag/, 'У двух блоков одинаковая метка плавного перехода.'],
+  [/Incorrect use of ParentDataWidget/, 'Блок делит место с другими там, где это не действует.'],
+  [/correct Provider<(.+?)> above|does not contain an? (?:repository of type )?([^\s.]+)/, (one, other) => `Блоку нужны данные ${one ?? other}, а здесь их нет.`],
+  [/RangeError|IndexError/, 'Код берёт из списка то, чего в нём нет.'],
+  [/Unexpected null value|Null check operator|type 'Null' is not a subtype/, 'Коду не хватает значения, которое он ждал.'],
+]
+
+/** What an app has stumbled over at its start or on a page, in plain words, or null when its own words have to do. */
 export function plainTrouble(problem: string): string | null {
   if (/DefaultFirebaseOptions have not been configured|FirebaseOptions cannot be null|\[core\/no-app\]/.test(problem)) return 'Firebase в этом проекте настроен только для телефона.'
   const [, file] = /Unable to load asset: "?([^"\n]+?)"?(?:\.?\n|\.?$)/.exec(problem) ?? []
@@ -101,6 +135,10 @@ export function plainTrouble(problem: string): string | null {
   if (/Failed to fetch|SocketException|Connection (refused|timed out)|connection error/i.test(problem)) {
     const [host] = /https?:\/\/[^/\s,]+/.exec(problem) ?? []
     return `Приложение не дождалось ответа сервера${host ? ` ${host}` : ''}.`
+  }
+  for (const [said, plain] of FAULTS) {
+    const found = said.exec(problem)
+    if (found) return typeof plain === 'string' ? plain : plain(...found.slice(1))
   }
   return null
 }
@@ -120,12 +158,23 @@ const WIDGETS: Record<string, string> = {
   InkWell: 'Нажимаемый блок', GestureDetector: 'Нажимаемый блок', InkResponse: 'Нажимаемый блок', Dismissible: 'Смахиваемая строка', Tooltip: 'Подсказка', Hero: 'Плавный переход',
   TextField: 'Поле', TextFormField: 'Поле', CupertinoTextField: 'Поле', SearchBar: 'Поиск', CupertinoSearchTextField: 'Поиск', DropdownButton: 'Список выбора', DropdownButtonFormField: 'Список выбора', DropdownMenu: 'Список выбора', Autocomplete: 'Поле с подсказками', Form: 'Форма',
   Checkbox: 'Галочка', CheckboxListTile: 'Строка с галочкой', Switch: 'Выключатель', CupertinoSwitch: 'Выключатель', SwitchListTile: 'Строка с выключателем', Radio: 'Кружок выбора', RadioListTile: 'Строка с выбором', Slider: 'Ползунок', RangeSlider: 'Ползунок', CupertinoSlider: 'Ползунок',
-  Card: 'Карточка', ListTile: 'Строка списка', CupertinoListTile: 'Строка списка', ExpansionTile: 'Раскрывающаяся строка', ExpansionPanelList: 'Раскрывающийся список', Chip: 'Метка', ActionChip: 'Метка', FilterChip: 'Метка', ChoiceChip: 'Метка', InputChip: 'Метка', Badge: 'Метка', Stepper: 'Шаги',
+  Card: 'Карточка', ListTile: 'Строка списка', CupertinoListTile: 'Строка списка', ExpansionTile: 'Аккордеон', ExpansionPanelList: 'Аккордеон', Chip: 'Метка', ActionChip: 'Метка', FilterChip: 'Метка', ChoiceChip: 'Метка', InputChip: 'Метка', Badge: 'Метка', Stepper: 'Шаги',
   AlertDialog: 'Окно', SimpleDialog: 'Окно', Dialog: 'Окно', CupertinoAlertDialog: 'Окно', BottomSheet: 'Нижнее окно', SnackBar: 'Сообщение', MaterialBanner: 'Сообщение', CircularProgressIndicator: 'Загрузка', LinearProgressIndicator: 'Полоса загрузки', CupertinoActivityIndicator: 'Загрузка',
   MaterialApp: 'Приложение', CupertinoApp: 'Приложение', WidgetsApp: 'Приложение', Theme: 'Тема', SliverToBoxAdapter: 'Часть страницы', SliverFillRemaining: 'Часть страницы',
 }
 /** Whether it is a button that holds whatever it is given. One with a place for an icon has got one there. */
 export const isButton = ({ tag }: Pick<ElementInfo, 'tag'>) => WIDGETS[tag] === 'Кнопка' || tag === 'CupertinoButton.filled'
+/** A row of a list shows several things that are pressed by themselves, while a button is pressed as one. */
+export const isTile = ({ tag }: Pick<ElementInfo, 'tag'>) => /Tile$/.test(tag.split('.')[0])
+/** What the places in `ElementInfo.spots` are for goes by the class of a widget, whatever way it is made, and an icon of any set by `icon`. @param what a widget of the page, or a new one */
+export function smallName(what: object): string | null {
+  if ('icon' in what && !('tag' in what)) return 'icon'
+  const name = 'tag' in what ? String(what.tag).split('.')[0] : 'block' in what ? String(what.block) : null
+  return name && /Icon$/.test(name) ? 'icon' : name
+}
+/** Some of what has a place of its own in a widget, in the words of a person: the rest is like that. */
+export const spotWords = (spots: string[]) =>
+  [['icon', 'иконка'], ['text', 'текст'], ['IconButton', 'кнопка с иконкой'], ['Checkbox', 'галочка'], ['CupertinoSwitch', 'выключатель']].flatMap(([name, words]) => (spots.includes(name) ? [words] : [])).slice(0, 4).join(', ')
 /** The name of a widget that is not one of the project. `ListView.builder` is a list like any other. */
 export function widgetName({ tag, hasElements }: Pick<ElementInfo, 'tag' | 'hasElements'>) {
   const [name] = tag.split('.')
@@ -133,3 +182,5 @@ export function widgetName({ tag, hasElements }: Pick<ElementInfo, 'tag' | 'hasE
   if (name === 'SizedBox' && !hasElements) return 'Промежуток'
   return Object.hasOwn(WIDGETS, name) ? WIDGETS[name] : /[a-z]Icon$/.test(name) ? WIDGETS.Icon : tag
 }
+/** What a new widget is called that Flutter has ready: `Model.ready`. */
+export const readyName = (tag: string) => widgetName({ tag, hasElements: true })

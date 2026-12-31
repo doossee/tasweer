@@ -15,7 +15,7 @@ import { itemOf, nameOfThing, settingsOf, type ThingDoing, type Things } from "@
 import { cn } from "@/lib/utils"
 
 const SIDES = { left: [AlignLeft, "Слева"], center: [AlignCenter, "По центру"], right: [AlignRight, "Справа"] } as const
-const isSide = (p: Prop) => p.kind === "choice" && /align$/i.test(p.name) && p.values!.length > 1 && p.values!.every((v) => v in SIDES)
+const isSide = (p: Prop) => p.kind === "choice" && /align$/i.test(p.name) && p.values!.length > 1 && p.values!.every((v) => String(v) in SIDES)
 /** How wide it is, in pixels or with a unit. */
 const isWidth = (p: Prop) => (p.kind === "number" || Boolean(p.numbers)) && /width$/i.test(p.name)
 
@@ -38,10 +38,10 @@ function Side({ p, things, index, doing, look }: One) {
   const faint = given ? undefined : (p.fallback as string | null) ?? seen
   return (
     <Segmented aria-label={propName(p.name)} value={given === undefined ? (faint ?? "") : String(given)} data-faint={faint || undefined} className="data-faint:*:data-[state=on]:bg-transparent" onValueChange={(side) => doing.set(index, p.name, side)}>
-      {p.values!.map((side) => {
+      {p.values!.map(String).map((side) => {
         const [Icon, name] = SIDES[side as keyof typeof SIDES]
         return (
-          <SegmentedItem key={side} value={String(side)} aria-label={name} title={name} className={look === "bare" ? "h-6 px-1.5" : "px-0"}>
+          <SegmentedItem key={side} value={side} aria-label={name} title={name} className={look === "bare" ? "h-6 px-1.5" : "px-0"}>
             <Icon />
           </SegmentedItem>
         )

@@ -3,19 +3,26 @@ import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { knowSizes, tokens } from '../classes.js'
-import { blockOf, parentAt, unitsIn } from '../dart/change.js'
+import { blockOf, unitsIn } from '../dart/change.js'
 import { fieldsIn } from '../dart/fields.js'
 import { wayOf } from '../dart/imports.js'
 import { iconNamed, isIconWidget, isSetOfIcons, placesIn, setBy, shownIn, stylesOf, takesFrom, widgetFor } from '../dart/icons.js'
-import { Libraries } from '../dart/libraries.js'
+import { Libraries, OF_FLUTTER } from '../dart/libraries.js'
 import { spokenIn } from '../dart/locales.js'
+import { gripOf, isLone } from '../dart/lone.js'
 import { isDart, keysIn, knowProject } from '../dart/module.js'
 import { askedOf, freeNames } from '../dart/names.js'
+import { itemFor } from '../dart/pairs.js'
 import { isAddress, packageOf, placesIn as picturesIn } from '../dart/pictures.js'
 import { reach } from '../dart/reach.js'
+import { readyCode, readyIn, settingsOf } from '../dart/ready.js'
+import { wideIn } from '../dart/room.js'
+import { isBar, spotFor, spotsOf } from '../dart/spots.js'
+import { asShares } from '../dart/stand.js'
+import { colorAt, skinIn } from '../dart/theme.js'
 import { countsOf, sizedAs, sumOf } from '../dart/units.js'
 import { isSame } from '../dart/uses.js'
-import { contextAt, themed, UNITS } from '../dart/values.js'
+import { contextAt, themed, UNITS, valueOf } from '../dart/values.js'
 import { EditError } from '../errors.js'
 import { letterOf } from '../glyphs.js'
 import { closest, LEVELS } from '../icons.js'
@@ -25,13 +32,12 @@ import { readLocales } from '../locales.js'
 import { parseModule } from '../parse.js'
 import { hash, newId, Project } from '../project.js'
 import { fileOf } from '../renames.js'
-import { readSkin } from '../skin.js'
 import { isPicture } from '../sources.js'
 import { assetsIn, isTaken, PUBSPEC, withAssets, withOther } from './assets.js'
 import { FlutterImages } from './images.js'
 import { packagesOf } from './packages.js'
 import { sampleOf } from './samples.js'
-import { usedOn } from './shadow.js'
+import { entryOf, usedOn } from './shadow.js'
 import { constantsOf, rareIn, rolesOf, rolesUsed, stockIn, themeOf } from './tokens.js'
 import { codeOf, isLeftOut, isWords, madeOfWords } from './words.js'
 
@@ -41,11 +47,13 @@ const MADE = /\.(g|gr|gen|freezed|config|mocks|pb|pbenum|pbjson|pbserver|chopper
 const PLATFORMS = new Set(['android', 'ios', 'macos', 'windows', 'linux', 'web'])
 /** Libraries that everything on a page is made of. Newer apps take Material from a package of its own. */
 const DRAWS = /^package:(flutter|material_ui|cupertino_ui)\/(material|material_ui|cupertino|cupertino_ui|widgets)\.dart$/
-const OF_FLUTTER = /\/(flutter|(material|cupertino)_ui(-[\w.+-]+)?)\/lib\//
 const USUAL = ['package:material_ui/material_ui.dart', 'package:flutter/material.dart', 'package:flutter/widgets.dart']
 
 /** Sizes that grow with the screen come from here. */
 export const SCREEN = 'package:flutter_screenutil/flutter_screenutil.dart'
+
+/** What the pubspec of an app says when it brings the letters of these icons along. */
+const LETTERED = { Icons: /^\s+uses-material-design:\s*true/m, CupertinoIcons: /^\s+cupertino_icons\s*:/m }
 
 /** Drawings of lines come from here. */
 export const SVG = 'package:flutter_svg/flutter_svg.dart'
@@ -142,9 +150,9 @@ export class FlutterProject extends Project {
     this.introduce()
   }
 
-  /** A file that the drafts have rewritten as a whole, by Claude for one, or that has a picture with a name for all of the app. Any other edit changes nothing that the rest of the project knows of. */
+  /** A file that the drafts have rewritten as a whole, by Claude for one, or that has a picture or a colour with a name for all of the app. Any other edit changes nothing that the rest of the project knows of. */
   drafts(file) {
-    if (!this.edits.some((e) => e.file === file && (e.type === 'patch' || (e.type === 'picture' && !e.id)))) return null
+    if (!this.edits.some((e) => e.file === file && (e.type === 'patch' || e.type === 'token' || (e.type === 'picture' && !e.id)))) return null
     const mod = this.isModule(file) ? this.readOrNull(file) : null
     return mod ? unmarked(this.live(mod).code) : null
   }
@@ -176,7 +184,7 @@ export class FlutterProject extends Project {
 
   /** The parser asks what is known of the project that it reads for. */
   introduce() {
-    knowProject({ libraries: this.libraries, root: this.root, name: this.name, way: this.takes.way, homes: (name) => this.home(name), addressOf: (set) => this.addressOfSet(set), isSliver: (thing) => this.isSliver(thing), counts: () => this.counts(), fields: () => this.fields() })
+    knowProject({ libraries: this.libraries, root: this.root, name: this.name, way: this.takes.way, homes: (name) => this.home(name), addressOf: (set) => this.addressOfSet(set), isSliver: (thing) => this.isSliver(thing), counts: () => this.counts(), fields: () => this.fields(), copiesOf: (thing, unit) => this.copiesOf(thing, unit), wide: () => this.wide() })
   }
   parse(rel, code) {
     this.introduce()
@@ -207,6 +215,19 @@ export class FlutterProject extends Project {
   /** How the sizes of the whole project are counted. */
   counts() {
     return sumOf([...this.cache.values()].filter((mod) => mod.dart).map(countsOf))
+  }
+
+  /** All places in the files where a widget of the project is used. One of them may be read as it is now, with its drafts. */
+  copiesOf({ name, unit }, now) {
+    const units = [...this.cache.values()].filter((mod) => mod.dart && mod.unit.path !== now.path).map((mod) => mod.unit)
+    const isSame = ({ thing }) => thing.name === name && thing.unit.path === unit.path
+    return [now, ...units].flatMap((unit) => [...unit.elements.values()].filter(isSame).map(({ way }) => ({ way, unit })))
+  }
+  /** The kinds of buttons that the theme makes as wide as they can be. */
+  wide() {
+    const mods = [...this.cache.values()].filter((mod) => mod.dart && mod.code.includes('ButtonThemeData('))
+    if (this.broad?.mods.length !== mods.length || mods.some((mod, i) => mod !== this.broad.mods[i])) this.broad = { mods, kinds: wideIn(mods) }
+    return this.broad.kinds
   }
 
   /** What a widget of the project shows first is a part of a page that scrolls. */
@@ -241,8 +262,14 @@ export class FlutterProject extends Project {
     const component = this.keyOfThing(thing)
     // One of several choices is a matter of the look of a widget from elsewhere, and a picture is chosen in its own way.
     const isChosen = (name) => Boolean(this.libraries.choicesOf(thing, told.find((t) => t.name === name)?.kind))
-    const props = component ? info.props : Object.fromEntries(Object.entries(info.props).filter(([name, value]) => typeof value !== 'string' || !(isAddress(value) || isChosen(name))))
-    return { ...info, props, className: info.className && { ...info.className, can, busy, asks, units: unitsIn(mod) ?? undefined }, component, icon: (set && this.addressOfSet(set)) || undefined }
+    const ready = component ? null : settingsOf(mod, element)
+    const props = component ? info.props : { ...Object.fromEntries(Object.entries(info.props).filter(([name, value]) => typeof value !== 'string' || !(isAddress(value) || isChosen(name)))), ...ready.props }
+    return {
+      ...info, props, settings: ready?.settings.length ? ready.settings : undefined, className: info.className && { ...info.className, can, busy, asks, units: unitsIn(mod) ?? undefined }, component, icon: (set && this.addressOfSet(set)) || undefined,
+      apart: (element.listNode && isLone(mod, element)) || undefined,
+      spots: spotsOf(element),
+      ...gripOf(element),
+    }
   }
 
   /** How the code gets a set of icons: `package:flutter/material.dart#Icons`. */
@@ -278,11 +305,17 @@ export class FlutterProject extends Project {
     const uses = new Map()
     for (const mod of this.cache.values()) if (mod.dart) for (const { thing } of placesIn(mod, this.libraries)) if (thing) uses.set(thing, (uses.get(thing) ?? 0) + 1)
     const used = [...uses].sort((a, b) => b[1] - a[1]).map(([thing]) => thing)
-    // An app that has no icons yet may have those of Material.
-    if (!used.length && this.drawn('Icons') && /^\s+uses-material-design:\s*true/m.test(readText(path.join(this.root, 'pubspec.yaml')) ?? '')) used.push(this.drawn('Icons'))
+    // An app that has no icons yet may have those that its pages are made with.
+    if (!used.length) used.push(...this.usualSets().slice(0, 1))
     const sets = new Map(used.flatMap((thing) => (this.addressOfSet(thing) ? [[this.addressOfSet(thing), thing]] : [])))
     for (const source of [...sets.keys()]) for (const thing of this.kinOfSet(source)) if (this.addressOfSet(thing)) sets.set(this.addressOfSet(thing), thing)
     return sets
+  }
+  /** Those of Material and of the iPhone, where the app brings their letters along: what most of its pages are made with first. */
+  usualSets() {
+    const { libraries } = this
+    const lettered = Object.entries(LETTERED).flatMap(([name, said]) => (said.test(this.pubspec()) ? [name] : []))
+    return this.takes.draws.flatMap((uri) => lettered.flatMap((name) => libraries.named(libraries.host.resolve(uri), name) ?? []))
   }
   iconsIn(source) {
     return this.iconSets().has(source) ? source : null
@@ -379,19 +412,21 @@ export class FlutterProject extends Project {
       }
     return [...uses].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null
   }
-  /** The code of a new icon, with all that it takes from elsewhere. */
-  iconCode({ name, source }) {
+  /** The code of a new icon, with all that it takes from elsewhere. In a place that a widget has for icons it is as large as that widget wants it, and in a bar over a page it is one to press. */
+  iconCode({ name, source }, goal) {
     const { libraries } = this
     const set = this.iconSets().get(source)
     const icon = set && iconNamed(set, name, libraries)
     const [uri] = source.split('#')
     const widget = icon && widgetFor(icon.kind, uri, libraries, (one) => this.home(one))
     if (!widget?.uri) throw new EditError('Такой иконки в наборе нет.')
-    const size = this.usualSize()
-    return {
-      code: `${widget.name}(${set.name}.${name}${set.gives?.has(name) ? '()' : ''}${size ? `, size: ${size}` : ''})`,
-      needs: [{ component: widget.name, importPath: widget.uri }, { component: set.name, importPath: uri }],
-    }
+    const isAtHome = Boolean(goal && spotFor(goal, widget.name))
+    const size = isAtHome ? null : this.usualSize()
+    const code = `${widget.name}(${set.name}.${name}${set.gives?.has(name) ? '()' : ''}${size ? `, size: ${size}` : ''})`
+    const needs = [{ component: widget.name, importPath: widget.uri }, { component: set.name, importPath: uri }]
+    if (!isAtHome || !isBar(goal.thing)) return { code, needs }
+    const [button, more, slot] = /^Cupertino/.test(goal.thing.name) ? ['CupertinoButton', 'padding: EdgeInsets.zero, ', 'child'] : ['IconButton', '', 'icon']
+    return { code: `${button}(${more}onPressed: () {}, ${slot}: ${code})`, needs: [...needs, ...[button, ...(more ? ['EdgeInsets'] : [])].map((component) => ({ component, importPath: this.home(component) }))] }
   }
 
   /** Flutter makes a function of a phrase that the code puts something in, and the code tells it only what it has told it until now. */
@@ -516,9 +551,20 @@ export class FlutterProject extends Project {
     return { ...own, ...(mods.some((mod) => rolesUsed(mod).colors) ? { ...theme, ...stock } : { ...stock, ...theme }) }
   }
 
-  /** Themes of an app are made in the code, and cannot be changed here yet. */
+  /** The colours of the whole app in each of its themes, and those that the code has names for. */
   skin() {
-    return (this.noSkin ??= readSkin({}, { files: [], text: () => '' }))
+    const mods = [...this.cache.values()].filter((mod) => mod.dart).map((mod) => (this.showOriginal ? mod : this.live(mod)))
+    const { version } = this.libraries
+    const last = this.skinned
+    if (last?.version !== version || last.mods.length !== mods.length || mods.some((mod, i) => mod !== last.mods[i])) {
+      const app = { root: this.root, main: entryOf(this.root, this.options), roles: Object.keys(rolesOf(this.drawn('ColorScheme'))), given: Object.keys(this.constants().given), rare: Object.keys(rareIn(mods)), isByRoles: this.goesByRoles('colors') }
+      this.skinned = { version, mods, value: skinIn({ mods, libraries: this.libraries, ...app }) }
+    }
+    return this.skinned.value
+  }
+  /** @override */
+  toldAt({ file, way }) {
+    return colorAt(this.live(this.read(file)), way, this.libraries) ?? undefined
   }
 
   /** An edit that the app cannot be made with is none: `compile` is there while the app runs, and throws. */
@@ -546,10 +592,12 @@ export class FlutterProject extends Project {
   async model() {
     const model = await super.model()
     const used = Object.fromEntries([...this.cache.values()].flatMap((mod) => [...this.tried(mod).colors].filter(([, value]) => value)))
-    return { ...model, colorValues: { ...used, ...model.colorValues }, icons: [...this.iconSets().keys()], onPhone: usedOn(this.root).isOnPhone }
+    const stands = (name) => Object.values(model.elements).some(({ tag }) => tag.split('.')[0] === name)
+    return { ...model, colorValues: { ...used, ...model.colorValues }, icons: [...this.iconSets().keys()], ready: readyIn(stands('CupertinoApp') && !stands('MaterialApp')), onPhone: usedOn(this.root).isOnPhone }
   }
 
   async prepare(edit, live, mods) {
+    if (edit.type === 'class' && live.elements.has(edit.target)) edit.changes = asShares(live, live.elements.get(edit.target), edit.changes)
     if (edit.type === 'text') edit.was = live.elements.get(edit.id)?.texts.find((t) => t.index === edit.index)?.value
     if (edit.type === 'wrap') {
       if (!Object.hasOwn(WRAPS, edit.direction)) throw new EditError('Неизвестное направление.')
@@ -557,9 +605,9 @@ export class FlutterProject extends Project {
     }
     // A block that comes from another place is ready.
     if (edit.type !== 'insert' || edit.needs) return
-    if (edit.icon) return void Object.assign(edit, this.iconCode(edit.icon))
+    if (edit.icon) return void Object.assign(edit, this.iconCode(edit.icon, live.elements.get(edit.place.into)))
     edit.needs = []
-    if (edit.block) edit.code = this.block(edit.block, live, live.elements.get(addressOf(edit.place)))
+    if (edit.block) edit.code = (/^(text|heading)$/.test(edit.block) && itemFor(live, edit.place)) || this.block(edit.block, live, live.elements.get(addressOf(edit.place)))
     else if (edit.componentKey) {
       const [file, name] = edit.componentKey.split('#')
       const component = mods.get(file)?.components.get(name)
@@ -569,6 +617,8 @@ export class FlutterProject extends Project {
       edit.needs.push({ component: name, importPath: file === live.file ? null : this.uriOf(file) })
     }
     if (!edit.code) throw new EditError('Это нельзя вставить само по себе. Попросите Claude.')
+    // A project may have a card of its own by the name that Flutter has for one.
+    if (edit.block && !edit.needs.length) edit.needs = freeNames(valueOf(edit.code).node).flatMap((name) => (/^[A-Z]/.test(name) && this.home(name) ? { component: name, importPath: this.home(name) } : []))
   }
 
   /** The project may have a name of its own for a size: `AppSpacing.md`. */
@@ -581,16 +631,16 @@ export class FlutterProject extends Project {
     const hasTheme = Boolean(goal && contextAt(goal.way) && this.drawn('Theme'))
     const units = unitsIn(live)
     const sized = (size, of) => sizedAs(size, of, units)
-    const style = () => (hasTheme ? themed(['textTheme', 'headlineSmall'], { code: live.code, scope: live.unit, libraries: this.libraries, way: goal.way }) : `TextStyle(fontSize: ${sized('24', 'text')}, fontWeight: FontWeight.w600)`)
+    const style = (name, px) => (hasTheme ? themed(['textTheme', name], { code: live.code, scope: live.unit, libraries: this.libraries, way: goal.way }) : `TextStyle(fontSize: ${sized(String(px), 'text')}, fontWeight: FontWeight.w600)`)
     const row = this.drawn('Row')
     const gap = (of) => (row && this.libraries.toldBy(row).some((t) => t.name === 'spacing') ? `  spacing: ${sized(this.nameOfRoom(ROOM), of)},\n` : '')
     const text = "Text('Текст')"
     return {
-      heading: () => `Text('Заголовок', style: ${style()})`,
+      heading: () => `Text('Заголовок', style: ${style('headlineSmall', 24)})`,
       text: () => text,
       row: () => `Row(\n  mainAxisSize: MainAxisSize.min,\n${gap('across')}  children: [${text}],\n)`,
       column: () => `Column(\n  mainAxisSize: MainAxisSize.min,\n  crossAxisAlignment: CrossAxisAlignment.start,\n${gap('along')}  children: [${text}],\n)`,
-    }[kind]?.()
+    }[kind]?.() ?? readyCode(kind, { style, size: (px, of) => sized(this.nameOfRoom(px), of) })
   }
 
   async packed(live, id, place, mods, bare = false) {
@@ -603,9 +653,9 @@ export class FlutterProject extends Project {
     const goal = there.elements.get(addressOf(place))
     if (!goal) throw missing(addressOf(place))
     const whole = (!bare && element.whole) || element.top
-    const { uses, names } = reach(live, whole, there, place)
+    const { uses, names, open } = reach(live, whole, there, place)
     const needs = [...[...uses.keys()].flatMap((name) => this.needed(name, live, there, goal)), ...this.extended(live, whole, there)]
-    const block = blockOf(live, whole === element.whole ? element : { ...element, whole, listNode: null }, parentAt(there, place), names)
+    const block = blockOf(live, whole === element.whole ? element : { ...element, whole, listNode: null }, { mod: there, place }, names, open)
     return { code: unmarked(block.code(false)), needs }
   }
 
@@ -618,7 +668,7 @@ export class FlutterProject extends Project {
     if (line) {
       const uri = this.wholeUri(line.uri, unit.path)
       const known = there.unit.imports.some((i) => i.as === name && libraries.where(i.uri, there.unit.path) === libraries.where(uri, unit.path))
-      return isSame || known ? [] : [{ component: name, importPath: uri, isPrefix: true }]
+      return isSame || known ? [] : [{ component: name, importPath: uri, isPrefix: true, isLater: line.isLater }]
     }
     const thing = libraries.find(unit, name)
     if (thing && thing.unit.path === there.unit.path && name === goal.owner && !isSame) throw new EditError(`${name} нельзя положить внутрь него самого.`)

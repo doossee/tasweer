@@ -154,8 +154,9 @@ function themeName(scopes) {
  * Where a value of the skin is written.
  * @typedef {{ file: string, way: string[], value: string }} Place
  * @typedef {Place & { name: string, was?: string }} Raw a colour that others point at by its name
- * @typedef {{ at: Place[], color: string, of?: string, was?: string }} Value `color` as CSS or as the numbers of it, and `of` is the name of the raw one that it points at
- * @typedef {{ name: string, prop: string, within: string | null, values: Record<string, Value> }} Token `prop` is the custom property that the page has it from, `values` are by theme
+ * @typedef {{ at: Place[], color: string, of?: string, was?: string, isMade?: boolean, free?: { file: string, way: string[] } }} Value `color` as CSS or as the numbers of it, and `of` is the name of the raw one that it points at.
+ *   A colour that Flutter makes itself `isMade`, only the page knows it, and `at` is where another one would be written. Where the code has said one instead, `free` is the place of that
+ * @typedef {{ name: string, prop: string, within: string | null, values: Record<string, Value>, isConst?: boolean }} Token `prop` is the custom property that the page has it from, `values` are by theme. One that `isConst` is not of the theme: the code of an app has a name for it, `AppColors.brand`
  * @typedef {{ themes: { id: string, name: string }[], colors: Token[], raw: Raw[], corners: (Place & { name: string, prop: string | null, theme: string, was?: string })[] }} Skin
  *   `was` is what the files on the disk say there, when that is something else
  */

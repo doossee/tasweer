@@ -1,6 +1,10 @@
 // What a block of Dart takes from the code around it, and whether another place has the same.
 import { EditError } from '../errors.js'
-import { freeNames, homeOf, madeBy, references, topNames } from './names.js'
+import { unmarked } from '../ids.js'
+import { children } from '../nodes.js'
+import { librariesNow } from './module.js'
+import { askedOf, freeNames, homeOf, isStatic, madeBy, references, topNames } from './names.js'
+import { heldBy, isDoubted } from './sure.js'
 import { bare, contextAt, textOf } from './values.js'
 
 const elementAt = (mod, place) => mod.elements.get(place.into ?? place.before ?? place.after)
@@ -14,15 +18,63 @@ export function wayToPlace(mod, place) {
 /** The same for a block that is in the file. */
 const wayToBlock = (mod, node) => [...mod.elements.values()].find((el) => el.whole === node || el.node === node)?.way ?? [mod.ast]
 
-/** Whether the name is there before the code that asks for it. */
+const gives = (node, name) => (node.type === 'Assign' && node.left.type === 'Name' && node.left.name === name) || [...children(node)].some((child) => gives(child, name))
+/** Whether the name is there before the code that asks for it, with its value. */
 function isReady(way, home, name) {
   if (home.type !== 'Block') return true
+  const here = way[way.indexOf(home) + 1]?.start ?? way.at(-1).start
   const line = home.list.find((l) => madeBy({ type: 'Block', list: [l] }).has(name))
-  return !line || line.end <= (way[way.indexOf(home) + 1]?.start ?? way.at(-1).start)
+  if (line?.end > here) return false
+  // `Widget tabs;` gets one further on, in the ways of a condition.
+  const isEmpty = line?.type === 'Making' && line.list.some((made) => made.name === name && !made.value)
+  return !isEmpty || !home.list.some((l) => l.end > here && gives(l, name))
 }
 
 /** The home of a name that not the whole file knows. */
 const isLocal = (home) => Boolean(home) && home.type !== 'File'
+
+const MEMBER = /^(Class|Method|NamedFunction|Getter|Setter|Constructor)$/
+/**
+ * What makes a name for the code at the end of a way, in the words of the code.
+ * @returns {{ words: string, asks: string[], around: object | null, isLine: boolean }} also the names that these words ask for, and the call that gives a function what it is told
+ */
+function makerOf(mod, way, home, name) {
+  const at = way.indexOf(home)
+  const said = (start, end) => unmarked(mod.code.slice(start, end)).replace(/\s+/g, ' ').trim()
+  const whose = way.slice(0, at + 1).filter((n) => MEMBER.test(n.type)).map((n) => n.name).join('.')
+  const made = (start, end, { asks = [], around = null, isLine = false } = {}) => ({ words: `${whose} ${said(start, end)}`, asks: asks.filter(Boolean).flatMap(freeNames), around, isLine })
+  const line = home.type === 'Class' ? null : home.list?.find((one) => madeBy({ type: 'Block', list: [one] }).has(name))
+  if (line) return made(line.start, line.type === 'NamedFunction' ? line.body.start : line.end, { asks: line.type === 'NamedFunction' ? [] : [line], isLine: true })
+  if (home.type !== 'Function') {
+    // A class has its names by itself, and a function by its own name.
+    if (MEMBER.test(home.type)) return made(0, 0)
+    const value = way.slice(0, at).findLast((n) => n.type === 'Switch' || n.type === 'SwitchLine')?.value
+    return made(home.start, (home.yes ?? home.body ?? home).start, { asks: [home.of, home.test, home.type === 'Case' ? value : null] })
+  }
+  const call = way.slice(0, at).findLast((n) => n.type === 'Call' || MEMBER.test(n.type))
+  const arg = way[at - 1]?.type === 'Arg' ? way[at - 1] : null
+  if (call?.type !== 'Call' || !arg) return made(home.start, home.body.start)
+  const told = `${said(call.callee.start, call.callee.end)} ${arg.name ?? ''}`
+  return { ...made(home.params.start, home.params.end, { asks: [call.callee], around: call }), told, rest: `${said(call.start, home.body.start)}…${said(home.body.end, call.end)}` }
+}
+/**
+ * Whether a name is the same thing in two versions of a file: then a block that asks for it may stand there as well.
+ * @param {object} from the file as it was, with the way to the block there
+ * @param {object} to the file as it is, with the way to the other place
+ */
+function isSame({ mod: from, way: here }, { mod: to, way: there }, name, known = new Set()) {
+  const [home, theirs] = [homeOf(here, name), homeOf(there, name)]
+  if (!isLocal(home) || !isLocal(theirs)) return !isLocal(home) && !isLocal(theirs)
+  if (from === to) return home === theirs
+  if (known.has(name) || home.type !== theirs.type) return known.has(name)
+  const [one, other] = [makerOf(from, here, home, name), makerOf(to, there, theirs, name)]
+  if (one.words !== other.words || one.told !== other.told) return false
+  // Two lists of a page may tell their rows apart by the same words. So it has to be the same list, or one that is written like it.
+  const idOf = (mod, node) => [...mod.elements.values()].find((element) => element.node === node)?.id
+  if (one.around && one.rest !== other.rest && (!idOf(from, one.around) || idOf(from, one.around) !== idOf(to, other.around))) return false
+  const [inner, outer] = [[from, here, home], [to, there, theirs]].map(([mod, way, node]) => ({ mod, way: way.slice(0, way.indexOf(node) + (one.isLine ? 1 : 0)) }))
+  return one.asks.every((ask) => ask === name || isSame(inner, outer, ask, new Set([...known, name])))
+}
 const isContext = (home, name) => name === 'context' || Boolean(home.params?.list.find((p) => p.name === name)?.of?.name === 'BuildContext')
 /** Ways to write a value that need no brackets before a dot. */
 const TIGHT = new Set(['Name', 'Member', 'Call', 'Index', 'Sure', 'Number', 'String', 'Bool', 'Null', 'This', 'Brackets', 'List', 'Table'])
@@ -44,63 +96,44 @@ function sameAnywhere(mod, name, home, way) {
   return { node: made.value, text: TIGHT.has(made.value.type) ? text : `(${text})` }
 }
 
-/** What a condition asks about: of `user != null` it is `user`, and of `items.isNotEmpty` it is `items`. */
-function askedBy(mod, test, holds) {
-  const e = bare(test)
-  if (!e) return []
-  if (e.type === 'Unary' && e.sign === '!') return askedBy(mod, e.value, !holds)
-  if (e.type === 'Binary' && e.sign === (holds ? '&&' : '||')) return [e.left, e.right].flatMap((part) => askedBy(mod, part, holds))
-  if (e.type === 'Binary' && e.sign === (holds ? '!=' : '==')) return [[e.left, e.right], [e.right, e.left]].flatMap(([one, other]) => (bare(other).type === 'Null' ? [mod.code.slice(one.start, one.end)] : []))
-  if (e.type === 'Is' && holds) return [mod.code.slice(e.value.start, e.value.end)]
-  return e.type === 'Member' && /^(isNotEmpty|has[A-Z]\w*)$/.test(e.name) === holds && /^(is(Not)?Empty|has[A-Z]\w*)$/.test(e.name) ? [mod.code.slice(e.value.start, e.value.end)] : []
-}
-const leaves = (line) => /^(Return|Leave)$/.test((line?.type === 'Block' ? line.list.at(-1) : line)?.type)
-/** Things that are there for sure at the end of the way: inside of `if (user != null) …`, and after `if (user == null) return …;`. */
-function heldBy(mod, way) {
-  const found = new Set()
-  const add = (test, holds) => { for (const one of askedBy(mod, test, holds)) found.add(one.replace(/\s+/g, '')) }
-  way.forEach((n, i) => {
-    const next = way[i + 1]
-    if (/^(Choice|If|IfElement)$/.test(n.type) && next && next !== n.test) add(n.test, next === n.yes)
-    if (n.type === 'Binary' && n.sign === '&&' && next === n.right) add(n.left, true)
-    if (n.type === 'Block') for (const line of n.list.slice(0, Math.max(n.list.indexOf(next), 0))) if (line.type === 'If' && !line.no && leaves(line.yes)) add(line.test, false)
-  })
-  return found
-}
-
 /**
  * @param {object} from the file the block is in, or was in when it was copied
  * @param {object} node the block
  * @param {object} to the file of the other place
  * @param {{ into?: string, before?: string, after?: string }} place
- * @returns {{ uses: Map<string, boolean>, hooks: [], names: Map<string, string> }} what the block takes from its file, and what stands there for names that are not known in the other place
+ * @returns {{ uses: Map<string, boolean>, hooks: [], names: Map<string, string>, open: Set<string> }} what the block takes from its file, what stands there for names that are not known in the other place, and which of these may be nothing
  */
 export function reach(from, node, to, place) {
   const top = topNames(from.ast)
   const here = wayToBlock(from, node)
   const there = wayToPlace(to, place)
-  // The same file a little earlier: the other place is known there under the same id.
-  const before = from.file === to.file ? wayToPlace(from, place) : []
   const goal = elementAt(to, place)
   const outer = here.slice(0, here.indexOf(node) < 0 ? undefined : here.indexOf(node))
   const uses = new Map()
   const names = new Map()
+  const open = new Set()
   const missing = []
   const context = contextAt(there)
+  // The block may be copied from the same file as it was a little earlier.
+  const isHome = from.file === to.file
+  const [ours, theirs] = [outer, there].map((way) => way.findLast((n) => n.type === 'Class'))
+  /** What a class has from the one that it is made of, `query` of a search, is written nowhere in its file. */
+  const isHeir = (name) => /^_?[a-z]/.test(name) && Boolean(ours?.parent) && !(isHome && ours.name === theirs?.name) && !librariesNow().libraries.find(from.unit, name)
   /** Names of the whole file, and of what it imports. */
   const take = (name) => {
     if (isLocal(homeOf(there, name))) throw new EditError(`Здесь именем ${name} названо другое, и блок показал бы не то.`)
-    if (name === goal?.owner && from.file === to.file && !here.includes(from.components.get(name)?.fn)) throw new EditError(`${name} нельзя положить внутрь него самого.`)
-    if (top.has(name) || from.file !== to.file) uses.set(name, false)
+    if (name === goal?.owner && isHome && !here.includes(from.components.get(name)?.fn)) throw new EditError(`${name} нельзя положить внутрь него самого.`)
+    if (top.has(name) || !isHome) uses.set(name, false)
   }
   for (const name of freeNames(node)) {
     const home = homeOf(outer, name)
     if (!isLocal(home)) {
-      take(name)
+      if (!home && isHeir(name)) missing.push(name)
+      else take(name)
       continue
     }
-    if (homeOf(before, name) === home) {
-      if (!isReady(before, home, name)) missing.push(name)
+    if (isHome && isSame({ mod: from, way: outer }, { mod: to, way: there }, name)) {
+      if (!isReady(there, homeOf(there, name), name)) missing.push(name)
       continue
     }
     if (isContext(home, name)) {
@@ -108,10 +141,9 @@ export function reach(from, node, to, place) {
       else if (context !== name) names.set(name, context)
       continue
     }
-    const own = home.type === 'Class' && home.list.find((m) => (m.words?.has('static')) && (m.name === name || m.list?.some((f) => f.name === name)))
-    if (own && home.name) {
+    if (home.type === 'Class' && home.name && isStatic(home, name)) {
       // What a class has once for all can be asked from anywhere, with the name of the class before it.
-      if (name.startsWith('_') && from.file !== to.file) missing.push(name)
+      if (name.startsWith('_') && !isHome) missing.push(name)
       else {
         names.set(name, `${home.name}.${name}`)
         take(home.name)
@@ -128,8 +160,11 @@ export function reach(from, node, to, place) {
     }
     for (const r of references(same.node)) if (!isLocal(homeOf(outer, r.name))) take(r.name)
     names.set(name, context && context !== 'context' ? same.text.replace(/\bcontext\b/g, context) : same.text)
+    if (isDoubted(home, name)) open.add(name)
   }
-  if (missing.length) throw new EditError(`Этот блок показывает данные (${missing.join(', ')}), а здесь их нет.`)
+  // `Shelf._title` is known in no other file, though the class before it is.
+  if (!isHome) missing.push(...[...askedOf(node).keys()].filter((name) => name.startsWith('_')))
+  if (missing.length) throw new EditError(`Этот блок показывает данные (${[...new Set(missing)].join(', ')}), а здесь их нет.`)
 
   const code = from.code.slice(node.start, node.end).replace(/\s+/g, '')
   const held = heldBy(to, there)
@@ -139,5 +174,5 @@ export function reach(from, node, to, place) {
       throw new EditError(`Этот блок виден, только когда есть ${thing}, а здесь этого никто не проверяет.`)
     }
   }
-  return { uses, hooks: [], names }
+  return { uses, hooks: [], names, open }
 }

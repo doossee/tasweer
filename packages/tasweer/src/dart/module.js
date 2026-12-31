@@ -6,6 +6,7 @@ import { AROUND, isDressed, lookOf } from './look.js'
 import { said } from './lex.js'
 import { topNames } from './names.js'
 import { askedIn, speakersIn } from './phrases.js'
+import { isBar } from './spots.js'
 import { read } from './syntax.js'
 import { hasUsual, untold } from './told.js'
 import { kindOf, wornBy } from './uses.js'
@@ -26,6 +27,8 @@ export const isDart = (file) => /\.dart$/.test(file)
  * @property {(thing: import('./libraries.js').Thing) => boolean} [isSliver] whether a widget of the project is a part of a page that scrolls
  * @property {() => import('./units.js').Counts} [counts] what the sizes of the project are counted in
  * @property {() => import('./fields.js').Fields} [fields] what the theme says of all fields to write in
+ * @property {(thing: import('./libraries.js').Thing, unit: import('./libraries.js').Unit) => { way: object[], unit: import('./libraries.js').Unit }[]} [copiesOf] all places where a widget of the project is used, with those of a file as they are in `unit`
+ * @property {() => Set<string>} [wide] the kinds of buttons that the theme makes as wide as they can be
  */
 /** @type {Known} */
 let known = { libraries: new Libraries({ resolve: () => null, read: () => null }), root: '', name: '' }
@@ -94,10 +97,11 @@ export function parseDart(file, code, draft = false) {
   const { file: tree, comments, errors } = found
   if (errors.length) throw refuse(errors[0])
   const path = `${root}/${file}`
-  const unit = Object.assign(unitOf(path, code, tree), { tree })
+  const elements = new Map()
+  const unit = Object.assign(unitOf(path, code, tree), { tree, elements })
   const mod = {
     file, code, ast: tree, sfc: null, dart: true, unit, notes: comments,
-    elements: new Map(), imports: [], importNodes: tree.list.filter((n) => n.type === 'Import'),
+    elements, imports: [], importNodes: tree.list.filter((n) => n.type === 'Import'),
     exports: new Map([...topNames(tree)].filter((name) => !name.startsWith('_')).map((name) => [name, name])), passed: new Map(), stars: [],
     names: topNames(tree), components: new Map(), cvas: new Map(),
     /** What the constants come to that the looks of this file name. */
@@ -179,7 +183,7 @@ export function parseDart(file, code, draft = false) {
     const { thing, way: how, tag, at } = found
     const args = node.args.list
     // One that only says where another stands is a part of that one.
-    const inner = AROUND.has(tag) ? args.find((a) => a.name === 'child') : null
+    const inner = AROUND.has(tag.split('.')[0]) ? args.find((a) => a.name === 'child') : null
     const held = inner && heldIn(inner.value)
     if (held) {
       const next = { ...ctx, way: { node, up: ctx.way }, around: [...ctx.around, node] }
@@ -240,7 +244,7 @@ export function parseDart(file, code, draft = false) {
       hasElements: false, dynamicText: Boolean(words) && (!pieces || pieces.some((p) => p.slot)),
       marked: true, node, mark, listNode: ctx.list, unitNode, whole, slot,
       thing, how, told, around: ctx.around, cover: coverOf(way), top: topOf(way), words, pieces, nameAt: found.nameAt, at: at.start, way, holds: ctx.holds ?? null,
-      takes: told.some((t) => CONTENT.test(t.name)) && !WHOLE.test(tag.split('.')[0]), alone: Boolean(slot) && !ctx.list,
+      takes: isBar(thing) || (told.some((t) => CONTENT.test(t.name)) && !WHOLE.test(tag.split('.')[0])), alone: Boolean(slot) && !ctx.list,
     }
     const inFlex = Boolean(ctx.around.length || (row && /^(Row|Column|Flex)$/.test(ctx.parent?.tag)))
     // Any widget stands somehow among others, also one that draws itself in its own way.
@@ -388,6 +392,13 @@ function isFilled(thing) {
   return [...thing.ways.keys()].some((way) => libraries.toldBy(thing, way).some((t) => shows(t.kind)))
 }
 
+/** What a person can tell a widget by one of its names: a choice, a switch, words or a number. Null for all that only the code can say. */
+export function settingBy(thing, t) {
+  const choice = known.libraries.choicesOf(thing, t.kind)
+  const kind = choice ? 'choice' : !t.kind?.makes && !t.kind?.args.length ? KINDS[t.kind?.name] : null
+  return kind && !INNER.test(t.name) ? { name: t.name, kind, ...(choice && { values: choice.values }), optional: !t.required, fallback: fallbackOf(t.value), ...(t.note && { note: t.note }) } : null
+}
+
 /** What can be done with a widget of the project: its choices, what it is told, and what it holds. */
 export function about(component, mod) {
   const { libraries } = known
@@ -401,10 +412,8 @@ export function about(component, mod) {
   const places = told.filter((t) => !t.named)
   const looks = new Set(wornBy(thing, '', known).parts.flatMap(({ ends }) => ends?.[0]?.way ?? []).map((way) => places[way]?.name ?? way))
   const props = told.flatMap((t) => {
-    const choice = choices.find((c) => c.name === t.name)
-    const kind = choice ? 'choice' : !t.kind?.makes && !t.kind?.args.length ? KINDS[t.kind?.name] : null
-    if (!kind || INNER.test(t.name)) return []
-    return [{ name: t.name, kind, ...(choice && { values: choice.values }), optional: !t.required, fallback: fallbackOf(t.value), ...(t.note && { note: t.note }), ...(looks.has(t.name) && { isLook: true }) }]
+    const setting = settingBy(thing, t)
+    return setting ? [{ ...setting, ...(looks.has(t.name) && { isLook: true }) }] : []
   })
   const holds = told.find((t) => /^(child|children)$/.test(t.name))
   const roots = [component.fn, ...component.states].flatMap(shownBy)

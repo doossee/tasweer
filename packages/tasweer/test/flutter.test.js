@@ -208,7 +208,7 @@ test('новое вставляется готовым: со словами дл
   await changes((at) => ({ type: 'insert', block: 'heading', place: { before: at(HOME, 'Text', 1) } }), [HOME, `          // The first`, `          Text('Заголовок', style: theme.textTheme.headlineSmall),\n          // The first`])
   await changes((at) => ({ type: 'insert', componentKey: `${CARD}#ProductCard`, place: { after: at(CART, 'Divider') } }),
     [CART, `import '../widgets/app_button.dart';`, `import '../widgets/app_button.dart';\nimport '../widgets/product_card.dart';`],
-    [CART, `const Divider(),\n`, `const Divider(),\n            ProductCard(title: 'Заголовок', price: '1 200 ₽'),\n`])
+    [CART, `const Divider(),\n`, `const Divider(),\n            const ProductCard(title: 'Заголовок', price: '1 200 ₽'),\n`])
   await changes((at) => ({ type: 'insert', block: 'text', place: { into: at(HOME, 'Scaffold') } }), [HOME, `            ],\n          ),\n        ],\n      ),`, `            ],\n          ),\n          const Text('Текст'),\n        ],\n      ),`])
   await assert.rejects(changes((at) => ({ type: 'insert', block: 'text', place: { after: at(HOME, 'AppBar') } })), /место только для одного блока/)
   await assert.rejects(changes((at) => ({ type: 'insert', componentKey: `${CARD}#ProductCard`, place: { after: at(CARD, 'Text', 1) } })), /внутрь него самого/)
@@ -262,7 +262,7 @@ test('правки складываются: новый блок можно ме
   await project.stage({ type: 'prop', id: select, name: 'title', value: 'Бородинский' })
   await project.stage({ type: 'move', id: select, place: { after: at(CART, 'AppButton') } })
   await project.stage({ type: 'text', id: at(CART, 'Text', 0), index: 0, value: 'Ваша корзина' })
-  assert.match(code(CART), /AppButton\(label: 'Оформить', onPressed: \(\) \{\}\),\n {12}ProductCard\(title: 'Бородинский', price: '1 200 ₽'\),\n/)
+  assert.match(code(CART), /AppButton\(label: 'Оформить', onPressed: \(\) \{\}\),\n {12}const ProductCard\(title: 'Бородинский', price: '1 200 ₽'\),\n/)
   assert.match(code(CART), /const Text\('Ваша корзина'\)/)
   assert.ok(!code(CART).includes('/*tsv'))
   // The same string is changed twice, and that is one edit. Put back, it is none.

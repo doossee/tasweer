@@ -202,15 +202,18 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
   const settled = settledIn(icon?.icon, el, Boolean(slot))
   const painted = paintsIn(model, el)
   const told = toldFor(model, el)
-  const props = propsOf(told, instance?.props).filter((p) => !(p.name in look) && !told.dynamic.includes(p.name) && !settled.includes(p.name) && !painted.includes(p.name))
+  const props = propsOf(told, instance?.props ?? el.settings).filter((p) => !(p.name in look) && !told.dynamic.includes(p.name) && !settled.includes(p.name) && !painted.includes(p.name))
   /** Words of a component stand with its content once there are any. Until then they are one more thing to add to its settings. */
   const words = props.filter((p) => p.kind === "text")
-  const spoken = !instance || el.texts.length > 0 || words.some((p) => p.name in el.props)
-  const content = el.chart ? [] : !instance ? props : spoken ? words : []
+  const spoken = el.texts.length > 0 || words.some((p) => p.name in el.props)
+  /** The kinds that a ready widget comes in stand where a component has its variants. */
+  const content = el.chart ? [] : !instance ? props.filter((p) => p.kind !== "choice") : spoken ? words : []
   const settings = props.filter((p) => !content.includes(p))
   const setProp = (name: string, value: string | number | boolean | null) => void stage({ type: "prop", id: told.id, name, value })
   const style = useStyle(dom, model)
   const deaf = isDeaf(model, el)
+  /** The words of a button or a row in an app are blocks of their own, and are changed here too. */
+  const texts = [el, ...Object.values(model.elements).filter((one) => one.grip === id)].flatMap((one) => one.texts.map((t) => ({ ...t, id: one.id })))
   const isOwn = !instance || hasOwnLook(model, el)
   const wraps = block.moves && !isAfloat(dom) && !isInChart(model, block)
 
@@ -299,6 +302,12 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
         </PanelSection>
       )}
 
+      {!instance && !el.chart && settings.length > 0 && (
+        <PanelSection>
+          <PropFields el={el} props={settings} onChange={setProp} />
+        </PanelSection>
+      )}
+
       {(paints.length > 0 || (el.chart && settings.length > 0)) && (
         <PanelSection data-section="paint">
           <PaintFields id={id} paints={paints} actions={actions} />
@@ -306,13 +315,13 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
         </PanelSection>
       )}
 
-      {(el.texts.length > 0 || content.length > 0 || picture || icon) && (
+      {(texts.length > 0 || content.length > 0 || picture || icon) && (
         <PanelSection>
           <PanelTitle>Содержимое</PanelTitle>
           {picture && <PictureField model={model} tree={tree} dom={picture} onSwap={onSwap} onMove={onMove} onUnbend={onUnbend} onLighten={onLighten} onTake={onTake} />}
           {icon && <IconField model={model} id={id} doing={icon} onStage={(edit) => void stage(edit)} />}
-          {el.texts.map((t) => (
-            <TextField key={t.index} label="Текст" value={t.value} required onCommit={(v) => stage({ type: "text", id, index: t.index, value: v.trim() })} />
+          {texts.map((t) => (
+            <TextField key={`${t.id} ${t.index}`} label="Текст" value={t.value} required onCommit={(v) => stage({ type: "text", id: t.id, index: t.index, value: v.trim() })} />
           ))}
           <PropFields el={el} props={content} onChange={setProp} />
         </PanelSection>

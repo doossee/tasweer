@@ -10,7 +10,7 @@ import { close, inSight, isBoth, isMain, MAIN, MIN, moreOf, show, type Dock, typ
 import { useKeyName, type CommandId } from "@/lib/keys"
 import { cn } from "@/lib/utils"
 
-export type TabInfo = { label: string; icon: LucideIcon; /** The site has nothing for it. */ hidden?: boolean }
+export type TabInfo = { label: string; /** What the tab itself says when there is no room for all of that. */ short?: string; icon: LucideIcon; /** The site has nothing for it. */ hidden?: boolean }
 
 type Props = {
   box: RefObject<HTMLDivElement | null>
@@ -62,14 +62,14 @@ export function SidePanel({ box, dock, on, onGrow, onHide, tabs, onChange, onOpe
       <header className="app-drag @container flex h-11 shrink-0 items-center gap-0.5 border-b px-2">
         <div role="tablist" className="app-no-drag flex min-w-0 items-center gap-0.5 overflow-hidden">
           {shown.map((t) => {
-            const { label, icon: Icon } = tabs[t]
+            const { label, short = label, icon: Icon } = tabs[t]
             const here = inSight(dock, t)
             return (
               <div key={t} className={cn("group flex h-7 min-w-0 items-center rounded-lg text-xs font-medium", here ? "bg-secondary text-foreground" : "text-muted-foreground hover:bg-accent hover:text-foreground")}>
                 <button type="button" role="tab" aria-selected={here} aria-label={label} title={label} className="flex h-full min-w-0 items-center gap-1.5 rounded-lg px-2 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset" onClick={() => onChange((d) => show(d, t))}>
                   <Icon className="size-4 shrink-0" />
                   {/* With more of them than there is room for, only the open one is called by its name. */}
-                  <span className={cn("truncate", !here && more.length > 0 && "@max-[480px]:hidden")}>{label}</span>
+                  <span className={cn("truncate", !here && more.length > 0 && "@max-[480px]:hidden")}>{short}</span>
                 </button>
                 {!isMain(t) && here && (
                   <Button variant="ghost" size="icon-xs" className="mr-1" aria-label={`Закрыть ${label}`} title="Закрыть вкладку" onClick={() => onChange((d) => close(d, t))}>

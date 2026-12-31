@@ -1149,8 +1149,10 @@ export class Project {
     this.edits = [...this.edits.filter((e) => !mine.includes(e)), ...next]
     this.settle(mod.file)
     const born = bornId(mod.file, edit.uid)
+    // What a block has left behind in its old place is not what the person has in hand.
+    const isNew = !/^(move|remove)$/.test(edit.type) && after.draft.elements.has(born)
     const uses = edit.type === 'class' ? restyled(live, after.draft) : 0
-    return { files: [mod.file], select: after.draft.elements.has(born) ? born : null, ...(uses > 1 && { shared: { uses, was: null } }) }
+    return { files: [mod.file], select: isNew ? born : null, ...(uses > 1 && { shared: { uses, was: null } }) }
   }
 
   /** Edits that leave a file as it was vanish. A block that came through several files does so only when all of them are. */
@@ -2075,17 +2077,17 @@ export class Project {
       if (mod) this.sources[mod.rev] = mod.code
       const edit = { type, uid: newId(), rev: mod?.rev ?? '', pair, ...more, file: at.file, way: at.way, ...(made.length && { quiet: true }) }
       this.edits = [...this.edits, edit]
-      if (this.stale().has(edit)) throw new EditError('Этого места в теме сайта больше нет.')
+      if (this.stale().has(edit)) throw new EditError(this.refusedBy(edit) ?? 'Этого места в теме сайта больше нет.')
       return edit
     }
     try {
       this.edits = before.filter((e) => !gone.includes(e))
       for (const spot of spots) {
-        const was = valueAt(spot.file, this.current(spot.file), spot.way)?.value
+        const was = this.toldAt(spot)
         // A theme that goes by the names of a palette cannot have a colour of its own.
         const raw = !STYLES.test(spot.file) && isColor(value) && !isColor(was ?? '') ? rawFor(this.skin().raw, was, value) : null
         const next = raw?.name ?? value
-        if (next === was) continue
+        if (next === (was ?? '')) continue
         made.push(put(spot, { value: next, was, name, ...(theme && { theme }), ...(!made.length && last && { uid: last.uid, v: (last.v ?? 0) + 1 }) }))
         if (raw?.beside) made.push(put(raw, { value, beside: raw.beside, name: raw.name, quiet: true }))
       }
@@ -2097,6 +2099,16 @@ export class Project {
       this.edits = before
       throw error
     }
+  }
+
+  /** What stands now at a place that the skin has told of. */
+  toldAt({ file, way }) {
+    return valueAt(file, this.current(file), way)?.value
+  }
+  /** The words by which the code has said no to an edit. A stylesheet has none. */
+  refusedBy(edit) {
+    const steps = this.isModule(edit.file) ? this.read(edit.file).steps : []
+    return steps?.find(({ json, error }) => error && json === JSON.stringify(edit))?.error.message ?? null
   }
 
   /** The copy of a thing has words of its own from the start: whoever calls it something else does not mean the other one. What many places say stays one phrase, unless it is the name of the thing. */
