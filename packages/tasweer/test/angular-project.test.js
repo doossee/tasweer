@@ -238,6 +238,80 @@ test('в проекте на модулях компонент подключа�
   await site.edit({ type: 'insert', componentKey: 'src/app/shared/tag.component.ts#TagComponent', name: 'Tag', place: { after: site.id('src/app/app.component.html', 'h1') } })
   assert.deepEqual((await site.changes())['src/app/app.module.ts'].at(-1), '+ imports: [BrowserModule, SharedModule, BadgeComponent],')
 })
+test('то, что модули держат в списках, находится, а чего модуль не отдаёт, на другую страницу не встаёт', async (t) => {
+  const TAG = { type: 'insert', componentKey: 'src/app/shared/tag.component.ts#TagComponent', name: 'Tag' }
+  const [app, shared] = ['src/app/app.module.ts', 'src/app/shared/shared.module.ts']
+  const put = async (files, edit) => {
+    const site = await shop(t, { ...MODULES, ...files })
+    await site.edit({ ...edit, place: { after: site.id('src/app/app.component.html', 'h1') } })
+    return (await site.changes())[app]
+  }
+  assert.equal((await put({ [shared]: MODULES[shared].replace('exports: [TagComponent]', 'exports: [...ALL]').replace('@NgModule(', 'const ALL = [TagComponent];\n\n@NgModule(') }, TAG)).at(-1), '+ imports: [BrowserModule, SharedModule],')
+  assert.equal((await put({ [app]: MODULES[app].replace('declarations: [AppComponent]', 'declarations: [...PAGES]').replace('@NgModule(', 'const PAGES = [AppComponent];\n\n@NgModule(') }, BADGE)).at(-1), '+ imports: [BrowserModule, BadgeComponent],')
+  await assert.rejects(put({ [shared]: MODULES[shared].replace(', exports: [TagComponent]', '') }, TAG), { message: 'Tag есть только внутри модуля SharedModule: другим страницам модуль его не отдаёт. Попросите Claude.' })
+  await assert.rejects(put({ [app]: MODULES[app].replace('declarations: [AppComponent]', 'declarations: pages()') }, BADGE), { message: 'По коду не видно, к какому модулю относится App, поэтому Badge сюда не подключить. Попросите Claude.' })
+})
+
+test('шаблон, который показывают два класса, приносит новый компонент обоим', async (t) => {
+  const made = (name) => `import { Component } from '@angular/core';\n\n@Component({ selector: 'app-${name.toLowerCase()}', templateUrl: './form.html' })\nexport class ${name} {}\n`
+  const site = await shop(t, { 'src/app/form.html': '<form>\n  <h2>Чай</h2>\n</form>\n', 'src/app/create.ts': made('Create'), 'src/app/edit.ts': made('Edit') })
+  await site.edit({ ...BADGE, place: { after: site.id('src/app/form.html', 'h2') } })
+  const changes = await site.changes()
+  assert.deepEqual(Object.keys(changes).toSorted(), ['src/app/create.ts', 'src/app/edit.ts', 'src/app/form.html'])
+  for (const name of ['create', 'edit']) assert.deepEqual(changes[`src/app/${name}.ts`].slice(1), ["+ import { BadgeComponent } from './ui/badge.component';", `+ @Component({ selector: 'app-${name}', imports: [BadgeComponent], templateUrl: './form.html' })`])
+  await site.edit({ type: 'remove', id: site.id('src/app/form.html', 'BadgeComponent') })
+  assert.deepEqual(await site.changes(), {})
+})
+
+test('компонент, который узнают по его же свойству, получает это свойство один раз и не теряет', async (t) => {
+  const file = 'src/app/ui/button.ts'
+  const button = (type, usual) => ({ [file]: `import { Component, input } from '@angular/core';\n\n@Component({ selector: 'button[appButton]', template: '<ng-content />' })\nexport class Button {\n  readonly appButton = input<${type}>(${usual});\n}\n`, 'src/app/about.ts': SHOP['src/app/about.ts'].replace('<p>С 1998 года.</p>', '<button class="p-2">Звонок</button>') })
+  const written = async (site) => (await site.changes())['src/app/about.ts'].filter((line) => /^\+ <button/.test(line))
+  const put = (site, props) => site.edit({ type: 'replace', id: site.id('src/app/about.ts', 'button'), componentKey: `${file}#Button`, name: 'Button', props })
+  const insert = (site) => site.edit({ type: 'insert', componentKey: `${file}#Button`, name: 'Button', place: { after: site.id('src/app/about.ts', 'h1') } })
+  const set = async (site, value) => {
+    await site.edit({ type: 'prop', id: site.id('src/app/about.ts', 'Button'), name: 'appButton', value })
+    return written(site)
+  }
+  // Its type leaves no place for nothing, so it comes with the value that it has when nobody gives one.
+  const strict = await shop(t, button("'primary' | 'plain'", "'plain'"))
+  await insert(strict)
+  assert.deepEqual(await written(strict), ['+ <button appButton="plain">Кнопка</button>'])
+  assert.deepEqual(await set(strict, 'primary'), ['+ <button appButton="primary">Кнопка</button>'])
+  assert.deepEqual(await set(strict, null), ['+ <button appButton="plain">Кнопка</button>'])
+  const loose = await shop(t, button("'' | 'primary'", "''"))
+  await insert(loose)
+  assert.deepEqual(await written(loose), ['+ <button appButton>Кнопка</button>'])
+  assert.deepEqual(await set(loose, 'primary'), ['+ <button appButton="primary">Кнопка</button>'])
+  assert.deepEqual(await set(loose, null), ['+ <button appButton>Кнопка</button>'])
+  for (const [props, said] of [[{ appButton: 'primary' }, 'primary'], [{}, 'plain']]) {
+    const site = await shop(t, button("'primary' | 'plain'", "'plain'"))
+    await put(site, props)
+    assert.deepEqual(await written(site), [`+ <button appButton="${said}">Звонок</button>`])
+  }
+})
+
+test('компонент не встаёт внутрь того, что показывает он сам, а дерево из самого себя остаётся деревом', async (t) => {
+  const made = (name, template, more = '') => `import { Component } from '@angular/core';\n${more}\n@Component({ selector: 'app-${name.toLowerCase()}', ${more && `imports: [${more.match(/\w+(?= \})/)[0]}], `}template: '${template}' })\nexport class ${name} {}\n`
+  const site = await shop(t, {
+    'src/app/ui/card.ts': made('Card', '<div><app-logo /></div>', "import { Logo } from './logo';\n"),
+    'src/app/ui/logo.ts': made('Logo', '<b>Чай</b>'),
+    'src/app/ui/tree.ts': made('Tree', '<ul><li>@if (false) {<app-tree />}</li></ul>'),
+    'src/app/home.html': '<main>\n  <h1>Чай</h1>\n  <app-card />\n</main>\n',
+  })
+  const [CARD, LOGO] = ['src/app/ui/card.ts', 'src/app/ui/logo.ts']
+  const insert = (key, place) => site.edit({ type: 'insert', componentKey: key, name: 'x', place })
+  const round = { message: 'Card сюда не положить: внутри него уже есть Logo, и они показывали бы друг друга без конца.' }
+  await assert.rejects(insert(`${CARD}#Card`, { after: site.id(CARD, 'Logo') }), { message: 'Card нельзя положить внутрь него самого.' })
+  await assert.rejects(insert(`${CARD}#Card`, { after: site.id(LOGO, 'b') }), round)
+  await assert.rejects(site.edit({ type: 'replace', id: site.id(LOGO, 'b'), componentKey: `${CARD}#Card`, name: 'Card', props: {} }), round)
+  await assert.rejects(site.edit({ type: 'move', id: site.id('src/app/home.html', 'Card'), place: { after: site.id(LOGO, 'b') } }), round)
+  assert.deepEqual(await site.changes(), {})
+  await insert('src/app/ui/tree.ts#Tree', { into: site.id('src/app/ui/tree.ts', 'ul') })
+  await insert(`${LOGO}#Logo`, { after: site.id('src/app/home.html', 'h1') })
+  assert.deepEqual(Object.keys(await site.changes()), ['src/app/ui/tree.ts', 'src/app/home.html', 'src/app/home.ts'])
+})
+
 /** What Claude has written, as a draft: whole files, null for one that was not there. */
 const wrote = (site, files) => {
   const changes = Object.entries(files).map(([file, after]) => ({ file, before: site.project.exists(file) || site.project.created().includes(file) ? site.project.current(file) : null, after }))
@@ -267,6 +341,20 @@ test('новый компонент от Claude, который объявлен
     'src/app/app.component.html': '<main>\n  <h1>Чай</h1>\n  <app-note>Новинка</app-note>\n</main>\n',
   })
   assert.equal(Object.fromEntries((await other.project.output()).map(({ file, after }) => [file, after]))['src/app/app.module.ts'], own)
+})
+
+test('написанное Claude не отвергается, даже если по коду не видно, откуда страница берёт компонент', async (t) => {
+  const html = '<main>\n  <h1>Чай</h1>\n  <app-tag>Новинка</app-tag>\n</main>\n'
+  const inside = await shop(t, { ...MODULES, 'src/app/app.module.ts': MODULES['src/app/app.module.ts'].replace('declarations: [AppComponent]', 'declarations: pages()') })
+  await wrote(inside, { 'src/app/app.component.html': html })
+  assert.deepEqual(await inside.changes(), { 'src/app/app.component.html': ['+ <app-tag>Новинка</app-tag>'] })
+  // What was missing before keeps nobody from going on with that template.
+  await inside.project.model()
+  await inside.edit({ type: 'text', id: inside.id('src/app/app.component.html', 'h1'), index: 0, value: 'Кофе' }).catch((error) => assert.fail(error.message))
+  // Settings of a class that are made elsewhere cannot be read, and what is there is there.
+  const made = await shop(t, { 'src/app/home.ts': "import { Component } from '@angular/core';\nimport { BadgeComponent } from './ui/badge.component';\n\nconst how = { selector: 'app-home', templateUrl: './home.html', imports: [BadgeComponent] };\n@Component(how)\nexport class Home {}\n" })
+  await wrote(made, { 'src/app/home.html': '<main>\n  <app-badge>Новинка</app-badge>\n</main>\n' })
+  assert.deepEqual(Object.keys(await made.changes()), ['src/app/home.html'])
 })
 
 test('компонент находится и по пути, который назван только в настройках самого сайта', async (t) => {

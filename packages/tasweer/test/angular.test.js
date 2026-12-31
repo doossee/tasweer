@@ -143,6 +143,14 @@ test('текст пишется так, чтобы Angular не принял е�
   assert.equal(edited('src/app/page.ts', parted, { type: 'remove', id: 'b' }), PAGE.replace('Page {{', () => '\\${{'))
 })
 
+test('знак &ngsp;, который бережёт пробел между словом и тегом, остаётся на своём месте', () => {
+  const html = '<p>Hello&ngsp;<b>x</b>&ngsp;and&ngsp;more&nbsp;</p>\n'
+  assert.deepEqual(only(parseModule('src/app/shelf.html', html), 'p').texts, [{ index: 0, value: 'Hello' }, { index: 2, value: 'and more' }])
+  const say = (index, value) => edited('src/app/shelf.html', html, { type: 'text', id: 'p', index, value })
+  assert.equal(say(0, 'Bye'), html.replace('Hello', 'Bye'))
+  assert.equal(say(2, 'so on'), html.replace('and&ngsp;more', 'so on'))
+})
+
 test('вид меняется в class, в условии внутри [class] и в [class.имя]', () => {
   change('"text-xl"', '"text-3xl"', { type: 'class', target: 'h1', changes: { '/fontSize': 'text-3xl' } })
   change('[class.font-bold]', '[class.font-semibold]', { type: 'class', target: 'h1', picked: [0], changes: { '/weight': 'font-semibold' } })
@@ -192,6 +200,14 @@ test('когда уходит одна из веток, условие оста�
   assert.equal(without('b'), html.replace('@if (on) {\n  <b *ngIf="off">A</b>\n} @else {', '@if (!(on)) {'))
   assert.equal(without('i'), html.replace(' @else {\n  <i *ngTemplateOutlet="b"></i>\n}', ''))
   assert.equal(without('em'), html.replace(' @empty {\n  <em *ngIf="on">C</em>\n}', ''))
+})
+
+test('ветка @switch, у которой несколько значений, знает их все и уходит целиком', () => {
+  const parts = ['    @case (1)\n    @case (2) {\n      <i>two</i>\n    }\n', '    @case (3) {\n      <b>three</b>\n    }\n', '    @case (4)\n    @default {\n      <u>rest</u>\n    }\n']
+  const html = `<main>\n  @switch (rows.length) {\n${parts.join('')}  }\n</main>\n`
+  for (const [i, tag] of ['i', 'b', 'u'].entries()) assert.equal(edited('src/app/shelf.html', html, { type: 'remove', id: tag }), html.replace(parts[i], ''))
+  const { test } = only(parseModule('src/app/shelf.html', html), 'i').unitNode.expression
+  assert.deepEqual([test.operator, test.left.right.value, test.right.right.value], ['||', 1, 2])
 })
 
 test('блок Angular переезжает, копируется и оборачивается', () => {

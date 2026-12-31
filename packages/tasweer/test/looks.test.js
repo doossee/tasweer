@@ -4,12 +4,19 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
+import * as angular from '@angular/compiler'
+import * as svelte from 'svelte/compiler'
+import { knowTags, readWith as readAngularWith } from '../src/angularfile.js'
 import { detect } from '../src/config.js'
+import { fold, output, play } from '../src/draft.js'
+import { EditError } from '../src/errors.js'
 import { everyClass } from '../src/looks.js'
 import { parseModule } from '../src/parse.js'
 import { Project } from '../src/project.js'
 import { rebase } from '../src/rebase.js'
 import { apply } from '../src/render.js'
+import { Selectors } from '../src/selectors.js'
+import { readWith } from '../src/sveltefile.js'
 
 const moduleOf = (value) => parseModule('Tab.tsx', `export const Tab = () => <i className=${value} />\n`)
 const only = (mod) => [...mod.elements.values()][0]
@@ -42,6 +49,56 @@ test('в сумме строк правка остаётся в кавычках
   assert.equal(change(SUM, { '/color': 'text-main' }, 1), '{"px-3 text-sm " + "gap-2 " + (on ? "font-bold" : "text-main")}')
   assert.equal(change('{"px-3" + " m-2 " + tone}', { '/m': null }, null), '{"px-3" + " " + tone}', 'слова рядом не слипаются')
   assert.equal(change('{(on ? "p-2" : "p-4") + (off ? " m-1" : "")}', { '/bg': 'bg-card' }, 0, 1), '{"bg-card " + (on ? "p-2" : "p-4") + (off ? " m-1" : "")}')
+})
+
+test('классы с кавычками внутри встают между другими, а где это невозможно, код остаётся целым', () => {
+  readWith(svelte)
+  readAngularWith(angular)
+  knowTags(new Selectors('/nowhere'))
+  const [ONE, TWO, BOTH] = ["content-['x']", 'content-["x"]', `content-['x"']`]
+  const page = (quote) => ['page.ts', `@Component({ selector: 'app-page', template: ${quote}<p CLASS>x</p>${quote} })\nexport class Page {}\n`]
+  const tagP = (mod) => [...mod.elements.values()].find((e) => e.tag === 'p')
+  /** What stands in place of `was` after an edit that adds such classes, or null when it is refused. */
+  const got = ([file, around], was, content) => {
+    const code = around.replace('CLASS', () => was)
+    const mod = parseModule(file, code)
+    const edit = { uid: 'u', type: 'class', target: tagP(mod).id, changes: { '/content': content } }
+    let next = null
+    try {
+      next = output(mod, play(fold(mod, []).draft, edit))
+    } catch (error) {
+      if (!(error instanceof EditError)) throw error
+      return null
+    }
+    assert.ok(tagP(parseModule(file, next)).className.classes.split(' ').includes(content), next)
+    const [head, tail] = around.split('CLASS')
+    return next.slice(head.length, -tail.length)
+  }
+  const jsx = ['Tab.tsx', 'export const Tab = () => <p CLASS>x</p>\n']
+  assert.equal(got(jsx, 'className="m-1"', ONE), `className="m-1 ${ONE}"`)
+  assert.equal(got(jsx, 'className="m-1"', TWO), `className='m-1 ${TWO}'`)
+  assert.equal(got(jsx, 'className="m-1"', BOTH), null, 'у свойства только два вида кавычек')
+  assert.equal(got(jsx, 'className={cn("m-1", on)}', BOTH), `className={cn(\`m-1 ${BOTH}\`, on)}`)
+  assert.equal(got(jsx, 'className={on}', ONE), null)
+  // A sign before a quote is a part of the class in an attribute. In the code it only keeps a string from its end.
+  assert.equal(got(jsx, String.raw`className="before:content-['\'']"`, 'p-4'), String.raw`className="before:content-['\''] p-4"`)
+  assert.equal(got(jsx, String.raw`className={cn('before:content-[\'x\']', on)}`, 'p-4'), `className={cn("before:content-['x'] p-4", on)}`)
+  const vue = ['Tab.vue', '<template>\n  <p CLASS>x</p>\n</template>\n']
+  assert.equal(got(vue, `:class="'m-1'"`, ONE), `:class="\`m-1 ${ONE}\`"`)
+  assert.equal(got(vue, `:class="'m-1'"`, TWO), null, 'это кавычки самого свойства')
+  assert.equal(got(vue, `:class="{ 'm-1': on }"`, TWO), `class='${TWO}' :class="{ 'm-1': on }"`)
+  const kit = ['Tab.svelte', '<p CLASS>x</p>\n']
+  assert.equal(got(kit, "class={'m-1'}", BOTH), `class={\`m-1 ${BOTH}\`}`)
+  assert.equal(got(kit, 'class="m-1"', TWO), `class='m-1 ${TWO}'`)
+  const astro = ['Tab.astro', '<p CLASS>x</p>\n']
+  assert.equal(got(astro, 'class={on}', TWO), `class:list={['${TWO}', on]}`)
+  assert.equal(got(astro, 'class="m-1"', TWO), `class='m-1 ${TWO}'`)
+  assert.equal(got(page('`'), 'class="m-1"', TWO), `class='m-1 ${TWO}'`)
+  assert.equal(got(page('`'), `[class]="'m-1'"`, ONE), null, 'такие кавычки стоят вокруг всего шаблона')
+  // Here the quotes of the template have a sign before them wherever they come in it, also in the classes that were there.
+  assert.equal(got(page('"'), 'class=\\"m-1\\"', 'p-4'), 'class=\\"m-1 p-4\\"')
+  assert.equal(got(page('"'), 'class=\\"m-1\\"', TWO), `class='m-1 content-[\\"x\\"]'`)
+  assert.equal(got(page("'"), 'class="m-1"', ONE), `class="m-1 content-[\\'x\\']"`)
 })
 
 test('слово, которое продолжается в выражении, ещё не класс', () => {

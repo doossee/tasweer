@@ -3,10 +3,17 @@ import { tags } from './angularfile.js'
 import { EditError } from './errors.js'
 import { addImports, used } from './imports.js'
 import { indentAt, lineStart } from './layout.js'
-import { classesIn, said } from './selectors.js'
+import { classesIn, plainName, said } from './selectors.js'
 
 const { compare } = new Intl.Collator('en', { caseFirst: 'upper', numeric: true })
 const keyOf = ({ file, source, name }) => `${file ?? source}#${name}`
+
+/** Why a template does not get something: the module of that keeps it to itself, or nobody can tell which module the class of the template belongs to. */
+function lackOf({ file, name }, wanted, known) {
+  if (wanted) return `По коду не видно, к какому модулю относится ${plainName(name)}, поэтому ${plainName(wanted.name)} сюда не подключить. Попросите Claude.`
+  const module = known.takerOf(known.classes.get(`${file}#${name}`))
+  return module ? `${plainName(name)} есть только внутри модуля ${module.name}: другим страницам модуль его не отдаёт. Попросите Claude.` : `По коду не видно, какой модуль отдаёт ${plainName(name)}. Попросите Claude.`
+}
 
 /**
  * What the templates of a file have come to use, and what they do no longer. A directive or a pipe is asked for only when the block that it stands in has brought it along (`mod.brought`):
@@ -16,6 +23,7 @@ const keyOf = ({ file, source, name }) => `${file ?? source}#${name}`
  * @property {string} owner
  * @property {{ component: string, imported: string, importPath: string | null }[]} add
  * @property {string[]} drop names in that file
+ * @property {string[]} [lacks] why the template will not get something that it uses
  * @param {object} mod the file with its drafts
  * @param {object | null} before the same file on the disk
  * @returns {Ask[]}
@@ -24,26 +32,34 @@ export function asksOf(mod, before) {
   const known = tags()
   const brought = new Map((mod.brought ?? []).map(({ key, by }) => [key, by]))
   return [...mod.components.values()].flatMap(({ name, fn }) => {
-    const by = known.classOf(mod.file, name)
-    const taker = known.takerOf(by)
-    if (!fn.helps || !taker) return []
+    if (!fn.helps) return []
     const [now, was] = [fn, before?.components.get(name)?.fn].map((one) => new Map((one?.helps ?? []).map((help) => [keyOf(help.one), help.one])))
     const meant = new Set(fn.helps.filter(({ isTag }) => isTag).map(({ one }) => keyOf(one)))
     // They keep the order that they had where they come from.
-    const fresh = [...new Set([...brought.keys(), ...now.keys()])].filter((key) => now.has(key) && key !== keyOf(by) && (brought.has(key) || (meant.has(key) && !was.has(key))))
+    const fresh = [...new Set([...brought.keys(), ...now.keys()])].filter((key) => now.has(key) && (brought.has(key) || (meant.has(key) && !was.has(key))))
     const gone = [...was.keys()].filter((key) => !now.has(key))
-    const reached = fresh.length ? known.reaches(by) : null
-    const add = []
-    for (const key of fresh) {
-      if (reached.has(key)) continue
-      const way = brought.get(key) ?? keyOf(known.giverOf(now.get(key)))
-      const [home, giver] = way.split('#')
-      add.push({ component: giver, imported: giver, importPath: home === taker.file ? null : known.pathTo(way, taker.file) })
-      known.comesWith(way, reached)
-    }
-    // A module may take them for its other components.
-    const drop = taker === by ? taker.uses.filter((local) => gone.includes(known.keyOf(taker.file, local))) : []
-    return add.length || drop.length ? [{ file: taker.file, owner: taker.name, add, drop }] : []
+    if (!fresh.length && !gone.length) return []
+    return known.allOf(mod.file, name).flatMap((by) => {
+      const taker = known.takerOf(by)
+      const reached = fresh.length ? known.reaches(by) : null
+      const [add, lacks] = [[], []]
+      for (const key of fresh) {
+        if (reached.has(key) || key === keyOf(by)) continue
+        const one = now.get(key)
+        const giver = known.giverOf(one)
+        const way = brought.get(key) ?? (giver && keyOf(giver))
+        if (!taker || !way) {
+          lacks.push(lackOf(taker ? one : by, taker ? null : one, known))
+          continue
+        }
+        const [home, local] = way.split('#')
+        add.push({ component: local, imported: local, importPath: home === taker.file ? null : known.pathTo(way, taker.file) })
+        known.comesWith(way, reached)
+      }
+      // A module may take them for its other components.
+      const drop = taker === by ? taker.uses.filter((local) => gone.includes(known.keyOf(taker.file, local))) : []
+      return add.length || drop.length || lacks.length ? [{ file: (taker ?? by).file, owner: (taker ?? by).name, add, drop, ...(lacks.length && { lacks }) }] : []
+    })
   })
 }
 
@@ -67,9 +83,9 @@ export function helpsIn(mod, { owner, node, whole }) {
 /** The same for an edit that puts such a block, or the part of it at `node`, into the template of another class. How packages write it has to be known before any class takes it. */
 export function bringing(helps, { start, end }, mod, owner) {
   const known = tags()
-  const reached = known.reaches(known.classOf(mod.file, owner))
+  const everywhere = known.allOf(mod.file, owner).map((by) => known.reaches(by))
   const all = new Map(helps.filter(({ at }) => at >= start && at < end).map(({ key, by }) => [key, { key, by }]))
-  if ([...all.values()].some(({ key, by }) => !by && !reached.has(key))) throw new EditError('Часть этого блока есть только на прежнем месте, поэтому сам он не переносится.')
+  if ([...all.values()].some(({ key, by }) => !by && !everywhere.every((reached) => reached.has(key)))) throw new EditError('Часть этого блока есть только на прежнем месте, поэтому сам он не переносится.')
   const brings = [...all.values()].filter(({ by }) => by)
   const takes = [...new Set(brings.flatMap(({ key, by }) => [by, key]))].filter((key) => known.taken.has(key)).map((key) => ({ source: key.split('#')[0], imported: key.split('#')[1] }))
   return { ...(brings.length && { brings }), ...(takes.length && { takes }) }

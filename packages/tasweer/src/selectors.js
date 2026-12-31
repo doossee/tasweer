@@ -252,7 +252,7 @@ export class Selectors {
     this.drafted = drafted
     const isThere = (full) => [codes, drafted].some((files) => files.has(path.relative(root, full).split(path.sep).join('/')))
     this.find = resolver(root, { isThere, configs })
-    /** @type {Map<string, object>} files of templates, each with the class that shows it */
+    /** @type {Map<string, object[]>} files of templates, each with the classes that show it: one as a rule */
     this.templates = new Map()
     /** Classes of the project: `src/app/ui/card.ts#Card`. */
     this.classes = new Map()
@@ -267,9 +267,9 @@ export class Selectors {
       for (const made of all) {
         const one = { ...made, rev, imports, types: () => typesIn(ast) }
         this.classes.set(`${file}#${made.name}`, one)
-        if (made.template && !this.templates.has(made.template)) {
-          this.templates.set(made.template, one)
-          this.halves.set(made.template, [file])
+        if (made.template) {
+          this.templates.set(made.template, [...(this.templates.get(made.template) ?? []), one])
+          this.halves.set(made.template, [...(this.halves.get(made.template) ?? []), file])
           this.halves.set(file, [...(this.halves.get(file) ?? []), made.template])
         }
         this.add(made.selector, { name: made.name, kind: made.kind, file, source: null })
@@ -317,7 +317,12 @@ export class Selectors {
 
   /** The class that shows a template. Null for a file that is none. */
   of(file) {
-    return this.templates.get(file) ?? null
+    return this.templates.get(file)?.[0] ?? null
+  }
+  /** All classes that show what a file has under a name. */
+  allOf(file, name) {
+    const own = this.classes.get(`${file}#${name}`)
+    return own ? [own] : (this.templates.get(file) ?? [])
   }
 
   /** The other half of a file: the templates of its classes, or the class that shows this template. */
@@ -375,15 +380,36 @@ export class Selectors {
     return null
   }
 
-  /** The class that says what a template may use: that of the template, or the module that it belongs to. */
-  takerOf(one) {
-    return one?.isApart ? ([...this.classes.values()].find(({ kind, holds }) => kind === 'NgModule' && holds.includes(one.name)) ?? null) : one
+  /** The modules by the classes that they hold, `declarations`, or that they give to others, `exports`: `src/app/ui/card.ts#Card`. Lists that are made elsewhere count too: `[App, ...PAGES]`. */
+  modulesBy(what) {
+    this.modules ??= Object.fromEntries(['holds', 'gives'].map((way) => {
+      const found = new Map()
+      for (const one of this.classes.values()) if (one.kind === 'NgModule') for (const key of this.listed(one.file, one[way])) if (!found.has(key)) found.set(key, one)
+      return [way, found]
+    }))
+    return this.modules[what]
+  }
+  /** What names of a file stand for, with all that is in a list where one of them is a list. */
+  listed(file, names, found = new Set()) {
+    for (const name of names) {
+      const key = this.keyOf(file, name)
+      if (!key || found.has(key)) continue
+      found.add(key)
+      const [home, own] = key.split('#')
+      if (/\.[cm]?ts$/.test(home)) this.listed(home, this.read(home)?.lists.get(own) ?? [], found)
+    }
+    return found
   }
 
-  /** What a class has to take for another one: that itself, or the module that gives it. */
+  /** The class that says what a template may use: that of the template, or the module that it belongs to. Null when no module says that it does. */
+  takerOf(one) {
+    return one?.isApart ? (this.modulesBy('holds').get(`${one.file}#${one.name}`) ?? null) : one
+  }
+
+  /** What a class has to take for another one: that itself, or the module that gives it. Null for one that its module keeps to itself. */
   giverOf(one) {
-    const made = one.file && this.classes.get(`${one.file}#${one.name}`)
-    return (made?.isApart && [...this.classes.values()].find(({ kind, gives }) => kind === 'NgModule' && gives.includes(one.name))) || one
+    const key = `${one.file}#${one.name}`
+    return one.file && this.classes.get(key)?.isApart ? (this.modulesBy('gives').get(key) ?? null) : one
   }
 
   /** All that a template knows once its class takes this. A module hands on what it gives, and `export const CARD = [Card, CardTitle]` all that it lists. */
@@ -411,7 +437,7 @@ export class Selectors {
     if (way) return way
     const made = this.classes.get(key)
     const giver = made && this.giverOf(made)
-    return giver && (giver !== made || !made.isApart) ? `${giver.file}#${giver.name}` : null
+    return giver ? `${giver.file}#${giver.name}` : null
   }
 
   /** How a file of the project gets something: the way that most of the others do it, or right from where it is made. */
@@ -436,9 +462,13 @@ export class Selectors {
     return `${this.stamp} ${this.of(file)?.rev ?? ''}`
   }
 
+  /** The class of the project that goes by a name, if any. */
+  madeAs(name) {
+    return [...this.classes.values()].find((one) => one.name === name && one.selector)
+  }
   /** All ways that a class of the project or of a package goes by. */
   waysOf(name) {
-    const own = [...this.classes.values()].find((one) => one.name === name && one.selector) ?? [...this.taken].find(([key, one]) => one && key.endsWith(`#${name}`))?.[1]
+    const own = this.madeAs(name) ?? [...this.taken].find(([key, one]) => one && key.endsWith(`#${name}`))?.[1]
     return readSelector(own?.selector)
   }
 
@@ -450,6 +480,10 @@ export class Selectors {
   written(name, tag) {
     const ways = this.waysOf(name)
     const way = ways.find((one) => one.tag === tag) ?? ways.find((one) => !one.tag) ?? ways[0]
-    return way ? { tag: way.tag ?? tag ?? usualTag(name), attrs: way.attrs, classes: way.classes } : null
+    if (!way) return null
+    // What it is known by may be something that it takes: `<button appButton="plain">`. Its type may leave no place for nothing then.
+    const takes = this.madeAs(name)?.params[0]?.properties ?? []
+    const usual = (attr) => textOf(takes.find(({ key }) => key.name === attr)?.value.right) ?? ''
+    return { tag: way.tag ?? tag ?? usualTag(name), attrs: way.attrs.map(([key, value]) => [key, value || usual(key)]), classes: way.classes }
   }
 }

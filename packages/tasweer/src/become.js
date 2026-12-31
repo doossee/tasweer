@@ -8,8 +8,8 @@ export function rename(s, { node: { openingElement: open, closingElement: close 
   for (const tag of [open, close]) if (tag) s.overwrite(tag.name.start, tag.name.end, name)
 }
 
-/** The tag becomes one of a component of Angular. */
-export function become(s, mod, element, name) {
+/** The tag becomes one of a component of Angular. `given` are attributes that it is about to get. */
+export function become(s, mod, element, name, given = []) {
   const { node, tag: was } = element
   const { openingElement: open, closingElement: close } = node
   const next = writtenAs(name, node.said)
@@ -22,7 +22,7 @@ export function become(s, mod, element, name) {
   }
   if (next.tag !== node.said) rename(s, element, next.tag)
   const at = element.mark?.end ?? open.name.end
-  for (const [key, value] of next.attrs) if (!open.attributes.some((a) => mod.code.slice(a.start, a.end).replace(/^\[|[\]=].*$/gs, '') === key)) s.appendLeft(at, ` ${key}${value ? `="${value}"` : ''}`)
+  for (const [key, value] of next.attrs) if (!given.includes(key) && !open.attributes.some((a) => mod.code.slice(a.start, a.end).replace(/^\[|[\]=].*$/gs, '') === key)) s.appendLeft(at, ` ${key}${value ? `="${value}"` : ''}`)
   // Only a tag that the browser does not know may end right away.
   if (open.selfClosing && !close && next.tag !== node.said && !next.tag.includes('-') && !VOID.has(next.tag)) s.overwrite(open.end - mod.code.slice(0, open.end).match(/\s*\/>$/)[0].length, open.end, `></${next.tag}>`)
 }

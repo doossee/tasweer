@@ -1,5 +1,6 @@
 // Applies one edit to a module. Drafts are a list of edits applied one after another (draft.js).
 import MagicString from 'magic-string'
+import { writtenAs } from './angularfile.js'
 import { become, rename } from './become.js'
 import { changeClasses, classKey, layoutClasses, tokens } from './classes.js'
 import { applyDart } from './dart/change.js'
@@ -12,10 +13,10 @@ import { addImports, tidied } from './imports.js'
 import { around, beside, cut, inside, pair, remove, startOf } from './layout.js'
 import { EditError } from './errors.js'
 import { changeList } from './lists.js'
-import { classesNow, redress } from './looks.js'
+import { classesNow, inQuotes, redress } from './looks.js'
 import { renamed } from './names.js'
 import { readMarkup } from './nodes.js'
-import { children, looksIn, MARK, ownKeys, tagName, VOID, ways } from './parse.js'
+import { children, looksIn, MARK, namedIn, ownKeys, tagName, VOID, ways } from './parse.js'
 import { outOfQuotes, penFor } from './pen.js'
 import { addHooks, reach } from './reach.js'
 import { changeOf } from './skin.js'
@@ -216,7 +217,7 @@ const change = {
     const child = node.children[placeOf(texts, edit)]
     if (child?.type !== 'JSXText') throw new EditError(edit.was === undefined ? 'Этот текст приходит из данных, а не из разметки.' : 'Этого текста здесь уже нет: код изменился.')
     const raw = mod.code.slice(child.start, child.end)
-    const [lead, tail] = [/^(\s|&(nbsp|ensp|emsp|thinsp|#160|#xa0);)*/i, /(\s|&(nbsp|ensp|emsp|thinsp|#160|#xa0);)*$/i].map((blank) => raw.match(blank)[0].length)
+    const [lead, tail] = [/^(\s|&(nbsp|ngsp|ensp|emsp|thinsp|#160|#xa0);)*/i, /(\s|&(nbsp|ngsp|ensp|emsp|thinsp|#160|#xa0);)*$/i].map((blank) => raw.match(blank)[0].length)
     s.overwrite(child.start + lead, child.end - tail, s.typed(child.start, dialectOf(mod).words(edit.value)))
   },
   /** The element asks for another phrase. */
@@ -234,7 +235,12 @@ const change = {
     else s.appendLeft(start, text)
   },
   prop(s, mod, edit) {
-    setAttr(s, mod, need(mod.elements, edit.id), edit.name, edit.value)
+    const element = need(mod.elements, edit.id)
+    // Without what it is known by, `<button appButton>`, it would be no component any more.
+    const own = edit.value === null && langOf(mod) === 'angular' && element.node.isComponent && writtenAs(element.tag, element.node.said)?.attrs.find(([name]) => name === edit.name)
+    const attr = own && !own[1] && attrNode(element, edit.name)
+    if (attr) s.overwrite(attr.start, attr.end, edit.name)
+    else setAttr(s, mod, element, edit.name, own ? own[1] : edit.value)
   },
   /** An attribute shows another picture. Whatever else named the old one, for other screens or in other kinds, goes. */
   picture(s, mod, edit) {
@@ -344,7 +350,7 @@ const change = {
       s.prependRight(element.node.start, `<${local}${attrs}>`)
       s.appendLeft(element.node.end, `</${local}>`)
     } else {
-      if (langOf(mod) === 'angular') become(s, mod, element, edit.component)
+      if (langOf(mod) === 'angular') become(s, mod, element, edit.component, props.map(([name]) => name))
       else rename(s, element, local)
       // A real button is focusable by itself: drop the props that imitated one.
       if ((langOf(mod) === 'angular' ? plainName(edit.component) : edit.component) === 'Button' && element.tag !== 'button') for (const p of ['role', 'tabIndex']) if (attrNode(element, p)) setAttr(s, mod, element, p, null)
@@ -358,10 +364,18 @@ const change = {
       ?.value.properties.find((p) => (p.key.name ?? p.key.value) === edit.group)?.value
     const last = group?.properties.at(-1)
     if (!last) throw new EditError('В компоненте нет группы вариантов.')
-    const lineStart = mod.code.lastIndexOf('\n', last.start) + 1
-    const indent = mod.code.slice(lineStart).match(/^\s*/)[0]
-    const key = /^[A-Za-z_$][\w$]*$/.test(edit.name) ? edit.name : JSON.stringify(edit.name)
-    s.appendLeft(last.end, `,\n${indent}${key}: "${edit.classes}"`)
+    const { code } = mod
+    const indent = code.slice(code.lastIndexOf('\n', last.start) + 1).match(/^\s*/)[0]
+    const quote = code.slice(last.start, last.end).match(/["']/)?.[0] ?? '"'
+    const key = /^[A-Za-z_$][\w$]*$/.test(edit.name) ? edit.name : quote + edit.name + quote
+    s.appendLeft(last.end, `,${code.slice(group.start, last.start).includes('\n') ? `\n${indent}` : ' '}${key}: ${inQuotes(edit.classes, quote, last.end, { code })}`)
+    // `tone?: 'sm' | 'md'` is asked for each value that a tag gives.
+    for (const all of namedIn(mod, cva, edit.group)) {
+      const [one, before = one] = all.toReversed()
+      const [between = ' | '] = code.slice(before.end, one.start).match(/^\s*\|\s*$/) ?? []
+      const sign = code[one.start]
+      s.appendLeft(one.end, between + sign + edit.name + sign)
+    }
   },
 }
 

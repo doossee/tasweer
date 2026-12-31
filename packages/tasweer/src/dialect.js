@@ -24,7 +24,7 @@ export const quotedIn = (value, quote = '"') => quote + (quote === '"' ? value.r
  * @property {(code: string) => string} code code for a place in an attribute
  * @property {(value: string) => string} words words between tags
  * @property {(jsx: string, theirs?: Set<string>) => string} markup markup that was made for React. `theirs` are names of components in it that are of React themselves
- * @property {(name: string) => { tag: string, text: string, ends: boolean }} [tag] how the tag of a component is written where it is not its name: all that it begins with, and whether it needs an end of its own when there is nothing in it
+ * @property {(name: string, given?: string[]) => { tag: string, text: string, ends: boolean }} [tag] how the tag of a component is written where it is not its name: all that it begins with, but for the attributes that stand in it already, and whether it needs an end of its own when there is nothing in it
  */
 
 /** @type {Dialect} */
@@ -64,7 +64,7 @@ function rewritten(jsx, { attr, bound, words, tag }, { spread, value, plain, the
     if (plain && node.type === 'JSXText') return put(node, plain(slice(node)))
     if (tag && /^JSX(Open|Clos)ingElement$/.test(node.type)) {
       const { name } = node.name
-      const own = tag(name)
+      const own = tag(name, (node.attributes ?? []).map((one) => one.name?.name))
       if (own.text !== name) put(node.name, node.type === 'JSXOpeningElement' ? own.text : own.tag)
       if (node.selfClosing && !isDrawn && own.ends) s.overwrite(node.end - 3 - jsx.slice(0, node.end - 3).match(/\s*\/>$/)[0].length, node.end - 3, `></${own.tag}>`)
     }
@@ -200,9 +200,11 @@ const angular = {
   },
   code: betweenQuotes,
   words: (value) => noSigns(value.replace(/&/g, '&amp;').replace(/</g, '&lt;')),
-  tag(name) {
+  tag(name, given = []) {
     if (!/^[A-Z]/.test(name)) return { tag: name, text: name, ends: !/-|^(svg|area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr)$/.test(name) }
-    const { tag = name, attrs = [], classes = [] } = writtenAs(name) ?? {}
+    const { tag = name, attrs: all = [], classes = [] } = writtenAs(name) ?? {}
+    // It may be known by something that it also takes: `<button appButton="primary">`.
+    const attrs = all.filter(([key]) => !given.includes(key))
     // Only a tag that the browser does not know may end right away.
     return { tag, text: [tag, ...attrs.map(([key, value]) => (value ? `${key}=${quotedIn(value)}` : key)), ...(classes.length ? [`class="${classes.join(' ')}"`] : [])].join(' '), ends: !/-|^(area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr)$/.test(tag) }
   },

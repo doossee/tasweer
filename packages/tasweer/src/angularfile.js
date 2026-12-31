@@ -374,7 +374,8 @@ class Markup extends Places {
         out.push(this.container(this.opaque(start, end, { values }), start, end))
       } else if (end > start) {
         from ??= start
-        value += parts[0]
+        // `&ngsp;` is a space that Angular is to keep.
+        value += parts[0].replaceAll('\uE500', ' ')
       }
       last = end
     }
@@ -442,6 +443,23 @@ class Markup extends Places {
     return { name, node, start, end, open, close, said: node.parameters.map(({ expression, sourceSpan }) => ({ text: expression, start: sourceSpan.start.offset, end: sourceSpan.end.offset })), nodes: node.children }
   }
 
+  /** The parts of `@switch`. One that ends without braces of its own, `@case (1) @case (2) {`, is there for the same as the next: `also` of that. */
+  casesOf({ nodes }) {
+    const cases = []
+    let also = []
+    for (const node of nodes.filter((n) => kindOf(n) === 'Block')) {
+      const part = this.part(node, node.name)
+      const [from, to] = node.endSourceSpan ? offsetOf(node.endSourceSpan) : [0, 0]
+      if (from === to && /^(case|default)$/.test(part.name)) {
+        also.push(part)
+        continue
+      }
+      cases.push({ ...part, start: (also[0] ?? part).start, also })
+      also = []
+    }
+    return cases
+  }
+
   /** What a part of a block shows: the only thing that stands in it, or all of them side by side. */
   shown(part, isRow = false) {
     return this.apart(() => this.shownIn(part, isRow))
@@ -471,9 +489,13 @@ class Markup extends Places {
     if (first.name === 'switch') {
       const [on] = first.said
       const by = on ? this.expression(on.start, on.end) : this.opaque(first.start, first.open)
-      const cases = first.nodes.filter((n) => kindOf(n) === 'Block').map((n) => this.part(n, n.name))
+      const cases = this.casesOf(first)
       if (!cases.length) return whole(by)
-      const asked = cases.map(({ name, said: [one] }) => ({ test: name === 'default' || !one ? null : { type: 'BinaryExpression', operator: '===', left: by, right: this.expression(one.start, one.end), ...this.at(one.start, one.end) }, names: [] }))
+      const fits = ({ name, said: [one] }) => (name === 'default' || !one ? null : { type: 'BinaryExpression', operator: '===', left: by, right: this.expression(one.start, one.end), ...this.at(one.start, one.end) })
+      const asked = cases.map((part) => {
+        const all = [...part.also, part].map(fits)
+        return { test: all.includes(null) ? null : all.reduce((left, right) => ({ type: 'LogicalExpression', operator: '||', left, right, ...this.at(left.start, right.end) })), names: [] }
+      })
       return this.choice(cases, whole, asked, true)
     }
     if (first.name === 'for') {

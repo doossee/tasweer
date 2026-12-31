@@ -560,6 +560,41 @@ export function Side() {
   await assert.rejects(paste({ into: id('aside') }, 'other'), /уже нет/)
 })
 
+test('компонент не встаёт внутрь того, что показывает он сам, и страница от этого не замирает', async () => {
+  const { p } = project({
+    'src/Home.tsx': 'import { Card } from "./parts/Card"\nimport { Tree } from "./parts/Tree"\n\nexport function Home() {\n  return (\n    <main>\n      <h1>Чай</h1>\n      <Card />\n      <Row />\n      <Tree />\n    </main>\n  )\n}\n\nfunction Row() {\n  return (\n    <section>\n      <p>Ряд</p>\n    </section>\n  )\n}\n',
+    'src/parts/Card.tsx': 'import { Logo } from "./Logo"\n\nexport const Card = () => (\n  <article>\n    {window.on && <Logo />}\n  </article>\n)\n',
+    'src/parts/Logo.tsx': 'export const Logo = () => (\n  <figure>\n    <b>Чай</b>\n  </figure>\n)\n',
+    'src/parts/Tree.tsx': 'export const Tree = ({ all = [] }) => (\n  <ul>\n    {all.map((one) => <Tree key={one.id} all={one.all} />)}\n    <li>Чай</li>\n  </ul>\n)\n',
+  })
+  const model = await p.model()
+  const id = (tag) => Object.values(model.elements).find((e) => e.tag === tag).id
+  const [card, tree] = ['src/parts/Card.tsx#Card', 'src/parts/Tree.tsx#Tree']
+  const itself = (name) => ({ message: `${name} нельзя положить внутрь него самого.` })
+  const round = (name, other) => ({ message: `${name} сюда не положить: внутри него уже есть ${other}, и они показывали бы друг друга без конца.` })
+  const insert = (componentKey, place) => stage(p, { type: 'insert', componentKey, name: 'x', place })
+  await assert.rejects(insert(card, { into: id('article') }), itself('Card'))
+  await assert.rejects(insert(card, { into: id('figure') }), round('Card', 'Logo'))
+  await assert.rejects(insert('src/Home.tsx#Home', { into: id('figure') }), round('Home', 'Logo'))
+  await assert.rejects(stage(p, { type: 'replace', id: id('b'), componentKey: card, props: {} }), round('Card', 'Logo'))
+  await assert.rejects(stage(p, { type: 'move', id: id('Card'), place: { into: id('figure') } }), round('Card', 'Logo'))
+  p.copy([id('Card')], 'one')
+  await assert.rejects(p.track(() => p.paste({ into: id('figure') }, 'one', 'copy')), round('Card', 'Logo'))
+  // Two components of one file: what goes from one of them to the other stays there, and is asked about as well.
+  await assert.rejects(stage(p, { type: 'move', id: id('Row'), place: { after: id('p') } }), itself('Row'))
+  assert.equal(p.edits.length, 0)
+  await stage(p, { type: 'move', id: id('Card'), place: { after: id('p') } })
+  // By now a row is in the drafts of a card, and so it is known before anything is written.
+  await assert.rejects(insert('src/Home.tsx#Home', { into: id('article') }), round('Home', 'Card'))
+  // One that shows itself already knows when to stop.
+  await insert(tree, { into: id('ul') })
+  assert.deepEqual(p.edits.map((e) => e.type), ['move', 'insert'])
+  const { p: vue } = project({ 'src/Card.vue': "<script setup>\nimport Logo from './Logo.vue'\n</script>\n\n<template>\n  <article><Logo /></article>\n</template>\n", 'src/Logo.vue': '<template>\n  <figure><b>Чай</b></figure>\n</template>\n' })
+  const figure = Object.values((await vue.model()).elements).find((e) => e.tag === 'figure').id
+  await assert.rejects(stage(vue, { type: 'insert', componentKey: 'src/Card.vue#Card', name: 'x', place: { into: figure } }), round('Card', 'Logo'))
+  await assert.rejects(stage(vue, { type: 'insert', componentKey: 'src/Logo.vue#Logo', name: 'x', place: { into: figure } }), itself('Logo'))
+})
+
 test('rewritten code keeps the ids of what stayed', async () => {
   const { p, read } = project(files)
   const h1 = Object.values((await p.model()).elements).find((e) => e.tag === 'h1').id

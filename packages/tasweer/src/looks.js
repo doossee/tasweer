@@ -12,7 +12,7 @@ import { bare, children } from './nodes.js'
  * @typedef {{ by: string, lines: [string, Place][] }} Table a table that they stand in, `TONES[tone]`: what picks one of them, and what there is for each value of it
  * @typedef {{ target: string, classes: string, parts: (Words | Choice)[], spare?: Words }} Look `target` is the address that
  *   edits use, `classes` those that are always there, and `spare` a place for some when the code has none
- * @typedef {{ code: string, way: import('@babel/types').Node[], quote?: string }} Place the code, and all that makes names around a piece of it. `quote` is there in a file that is one component: its `class` takes a list or an object too, and new words get such quotes, as others may stand around the code itself
+ * @typedef {{ code: string, way: import('@babel/types').Node[], quote?: string, quoted?: { start: number, end: number, quote: string }[], strings?: { start: number, end: number, quote: string }[] }} Place the code, and all that makes names around a piece of it. `quote` is there in a file that is one component: its `class` takes a list or an object too, and new words get such quotes, as others may stand around the code itself: `quoted` are the pieces of it that they do stand around, and `strings` templates of Angular that are strings of the code
  */
 
 /** Functions that make one string of all their classes. */
@@ -21,6 +21,25 @@ const JOINS = new Set(['cn', 'clsx', 'cx', 'classNames', 'classnames', 'twMerge'
 const words = (start, raw, put) => ({ start, raw, classes: raw.trim(), put })
 /** Words that are new stand in quotes like those beside them. */
 const quoteIn = ({ start, end }, { code, quote }) => code.slice(start, end).match(/["']/)?.[0] ?? quote ?? '"'
+/** The quotes of a piece of the code that a place is in. */
+const quotesAt = (all = [], at) => all.find((one) => at >= one.start && at <= one.end)?.quote ?? null
+const isAttribute = (code, start) => /=\s*$/.test(code.slice(Math.max(0, start - 9), start))
+/** Classes between quotes. Others go around those that have such a sign themselves, `content-['x']`, where the place leaves any: an attribute may have two kinds, and code in one cannot have those of the attribute. */
+export function inQuotes(classes, quote, start, { code, quoted, strings }, signs = isAttribute(code, start) ? ['"', "'"] : ['"', "'", '`']) {
+  const [outer, whole] = [quotesAt(quoted, start), quotesAt(strings, start)]
+  const sign = outer && classes.includes(outer) ? null : [quote, ...signs].find((one) => one !== outer && !(one === '`' && whole === '`') && !classes.includes(one))
+  if (!sign) throw new EditError('Такие кавычки в классах здесь не записать. Попросите Claude.')
+  return sign + classes + sign
+}
+/** The words of a string without the signs that keep its own quotes from ending it: `'content-[\'x\']'`. An attribute knows no such signs, and there they are a part of the class. */
+function wordsIn({ start, end }, { code, strings }) {
+  // In a template that is a string itself also the quotes around may have one: `class=\"p-4\"`.
+  const lead = code[start] === '\\' ? 2 : 1
+  const [text, own] = [code.slice(start + lead, end - lead), code[start + lead - 1]]
+  const quote = quotesAt(strings, start) ?? (isAttribute(code, start) ? null : own)
+  return { own, raw: quote && text.includes(`\\${quote}`) ? text.replace(new RegExp(`(?<!\\\\)((?:\\\\\\\\)*)\\\\${quote}`, 'g'), `$1${quote}`) : text }
+}
+const inAttribute = (classes) => `class=${inQuotes(classes, '"', 1, { code: '=' })}`
 const isString = ({ type, expressions }) => type === 'StringLiteral' || (type === 'TemplateLiteral' && !expressions.length)
 const isNothing = ({ type, name, value }) => type === 'NullLiteral' || name === 'undefined' || (type === 'BooleanLiteral' && !value)
 
@@ -115,14 +134,17 @@ function tableIn(node, at) {
 function waysOf(node, at, quote = quoteIn(node, at)) {
   const e = bare(node)
   const { code } = at
-  if (isString(e)) return [words(e.start, code.slice(e.start + 1, e.end - 1), (s, classes) => s.overwrite(e.start, e.end, code[e.start] + classes + code[e.start]))]
-  if (isNothing(e)) return [words(e.start, '', (s, classes) => s.overwrite(e.start, e.end, quote + classes + quote))]
+  if (isString(e)) {
+    const { own, raw } = wordsIn(e, at)
+    return [words(e.start, raw, (s, classes) => s.overwrite(e.start, e.end, inQuotes(classes, own, e.start, at)))]
+  }
+  if (isNothing(e)) return [words(e.start, '', (s, classes) => s.overwrite(e.start, e.end, inQuotes(classes, quote, e.start, at)))]
   if (e.type === 'ConditionalExpression') return [e.consequent, e.alternate].flatMap((way) => waysOf(way, at, quote))
   if (e.type !== 'LogicalExpression') return behind(e, at).flatMap((found) => (found ? waysOf(found.node, found) : null))
   if (e.operator !== '&&') return [e.left, e.right].flatMap((way) => (bare(way).type === 'LogicalExpression' ? null : waysOf(way, at, quote)))
   // `on && "bold"` has no words for the other case. It gets them as `on ? "bold" : "faint"`.
   const sign = code.indexOf('&&', e.left.end)
-  return [...waysOf(e.right, at, quote), words(e.end, '', (s, classes) => s.overwrite(sign, sign + 2, '?').appendLeft(e.end, ` : ${quote}${classes}${quote}`))]
+  return [...waysOf(e.right, at, quote), words(e.end, '', (s, classes) => s.overwrite(sign, sign + 2, '?').appendLeft(e.end, ` : ${inQuotes(classes, quote, e.end, at)}`))]
 }
 
 /** The items of `[…].filter(Boolean).join(" ")`. */
@@ -181,7 +203,7 @@ function inTemplate({ start, quasis, expressions, isOpen }, at) {
     return [words(from, own, put), ...(between[i] ?? [])]
   })
   // A sum that begins with code has no quotes yet.
-  if (isOpen) return { parts, spare: words(start - 0.5, '', (s, classes) => s.appendLeft(start, `${at.quote ?? '"'}${classes} ${at.quote ?? '"'} + `)) }
+  if (isOpen) return { parts, spare: words(start - 0.5, '', (s, classes) => s.appendLeft(start, `${inQuotes(`${classes} `, at.quote ?? '"', start, at)} + `)) }
   return { parts, spare: words(start, '', (s, classes) => s.appendLeft(start + 1, /^\s/.test(texts[0]) ? classes : `${classes} `)) }
 }
 
@@ -190,7 +212,7 @@ function switched({ type, computed, key, value, shorthand }, at) {
   const own = computed ? null : (key?.value ?? key?.name)
   if (type !== 'ObjectProperty' || typeof own !== 'string') return [null]
   const quote = quoteIn(key, at)
-  const put = (s, classes) => s.overwrite(key.start, key.end, `${quote}${classes}${quote}${shorthand ? `: ${at.code.slice(value.start, value.end)}` : ''}`)
+  const put = (s, classes) => s.overwrite(key.start, key.end, `${inQuotes(classes, quote, key.start, at, ['"', "'"])}${shorthand ? `: ${at.code.slice(value.start, value.end)}` : ''}`)
   const without = () => { throw lost() }
   return [words(key.start, own, put), words(key.end, '', without)]
 }
@@ -231,7 +253,7 @@ function read(node, at) {
     const [from, to] = i ? [items[i - 1].end, item.end] : [item.start, items[1].start]
     return [{ ...first, put: (s, classes) => (classes ? first.put(s, classes) : s.remove(from, to)) }]
   })
-  return { parts, spare: words(items[0].start, '', (s, classes) => s.appendLeft(items[0].start, `${quote}${classes}${quote}, `)) }
+  return { parts, spare: words(items[0].start, '', (s, classes) => s.appendLeft(items[0].start, `${inQuotes(classes, quote, items[0].start, at)}, `)) }
 }
 
 /**
@@ -257,7 +279,7 @@ export function lookOfTag(attrs, at, target) {
   const { start } = value ?? attrs[0]
   const isQuoted = value && /["']/.test(at.code[start])
   const made = words(start - 0.5, '', (s, classes) => {
-    if (!value) s.appendLeft(start, `class="${classes}" `)
+    if (!value) s.appendLeft(start, `${inAttribute(classes)} `)
     else if (isQuoted) s.appendLeft(start + 1, `${classes} `)
     else s.appendLeft(start, `"${classes} `).appendRight(value.end, '"')
   })
@@ -273,7 +295,7 @@ export function lookOfBoth(attrs, at, target) {
   const all = attrs.filter(({ value }) => value).sort((a, b) => isPlain(b) - isPlain(a))
   const parts = all.flatMap(({ value }) => read(value, at).parts)
   const { start } = attrs[0]
-  const spare = all.some(isPlain) ? undefined : words(start, '', (s, classes) => s.appendLeft(start, `class="${classes}" `))
+  const spare = all.some(isPlain) ? undefined : words(start, '', (s, classes) => s.appendLeft(start, `${inAttribute(classes)} `))
   // An address is known by its start, and code may begin right there.
   if (spare) spare.start = start - 0.5
   return { target, classes: parts.filter((part) => !part.ways).map((part) => part.classes).join(' '), parts, spare }
@@ -291,7 +313,7 @@ export function lookOfAll(attrs, at, target) {
   const parts = found.flatMap((one) => one.parts)
   const { start, isSetting } = attrs[0]
   // An address is known by its start, and code may begin right there.
-  const made = words(start - 0.5, '', (s, classes) => s.appendLeft(start, isSetting ? `class: '${classes}', ` : `class="${classes}" `))
+  const made = words(start - 0.5, '', (s, classes) => s.appendLeft(start, isSetting ? `class: ${inQuotes(classes, "'", start, at)}, ` : `${inAttribute(classes)} `))
   const own = attrs[0].isSetting === undefined ? null : found.map(({ spare }) => spare).find(Boolean)
   const spare = all.some(isPlain) ? undefined : (own ?? (isSetting === false ? undefined : made))
   // `classes(() => badge({ tone: this.tone() }))` has all of it from elsewhere.
@@ -310,9 +332,9 @@ export function lookOfList(attrs, at, target) {
   const { name, value, start, end } = all.at(-1) ?? attrs[0]
   // An address is known by its start, and code may begin right there.
   const made = words(start - 0.5, '', (s, classes) => {
-    if (!value) return s.overwrite(start, end, `class="${classes}"`)
-    const quote = quoteIn(value, at)
-    s.overwrite(name.start, name.end, 'class:list').appendRight(value.expression.start, `[${quote}${classes}${quote}, `).appendLeft(value.expression.end, ']')
+    if (!value) return s.overwrite(start, end, inAttribute(classes))
+    const list = `[${inQuotes(classes, quoteIn(value, at), value.expression.start, at)}, `
+    s.overwrite(name.start, name.end, 'class:list').appendRight(value.expression.start, list).appendLeft(value.expression.end, ']')
   })
   const spare = found.map((one) => one.spare).find(Boolean) ?? (value?.type === 'StringLiteral' ? undefined : made)
   return { target, classes: parts.filter((part) => !part.ways).map((part) => part.classes).join(' '), parts, spare }

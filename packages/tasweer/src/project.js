@@ -98,6 +98,8 @@ const textAt = (file) => {
 const MANY = 1 << 20
 
 const addressOf = (place) => place.into ?? place.before ?? place.after
+/** Tells which elements stand in a piece of the code. */
+const within = ({ start, end }) => ({ node }) => node.start >= start && node.end <= end
 const isVoid = new Set(['input', 'textarea', 'img', 'hr'])
 /** Undo steps kept with a session. */
 const HISTORY = 50
@@ -1465,7 +1467,7 @@ export class Project {
     if (doesAnswer(node) && this.known.still?.(target)) throw new EditError('Этот блок отвечает на действия человека, а на новом месте страницу собирает только сервер, и там он работать не будет. Перенести его сможет Claude: он сделает для него отдельный файл.')
     const needs = []
     const isAngular = langOf(live) === 'angular'
-    if (isAngular && this.standsIn(live, node, `${target}#${goal.owner}`)) throw new EditError(`${goal.owner} нельзя положить внутрь него самого.`)
+    await this.checkEnd(await this.keysIn(live, mods, within(node)), `${target}#${goal.owner}`, mods)
     // A template names no files, and what its class has to take is told to that.
     for (const [name, typeOnly] of isAngular ? [] : uses) {
       const i = live.imports.find((x) => x.local === name)
@@ -1498,12 +1500,30 @@ export class Project {
     return { code: text, ...(live.sfc && { lang: live.sfc.lang }), needs, ...(hooks.length && { hooks }) }
   }
 
-  /** Whether a component of Angular is somewhere in a piece of a template. */
-  standsIn(mod, node, key) {
-    return [...mod.elements.values()].some((el) => {
-      const one = el.node.start >= node.start && el.node.end <= node.end && mod.sfc.uses.get(el.tag)
-      return one && one.file && this.selectors.homeOf(one.file, one.name) === key
-    })
+  /** The components that stand in the markup of a file, by their keys: in what `isIn` says of its elements. */
+  async keysIn(mod, mods, isIn) {
+    const tags = new Set([...mod.elements.values()].filter(isIn).map((el) => el.tag))
+    return (await Promise.all([...tags].map((tag) => this.componentKey(tag, mod, mods)))).filter(Boolean)
+  }
+  /** All components that a component shows, by their keys: in its own markup, and in that of each of them. */
+  async shownBy(key, mods, found = new Set()) {
+    const [file, name] = key.split('#')
+    const mod = mods.get(file)
+    for (const next of mod ? await this.keysIn(this.live(mod), mods, (el) => el.owner === name) : []) if (!found.has(next)) await this.shownBy(next, mods, found.add(next))
+    return found
+  }
+  /**
+   * A component that shows itself, be it by way of others, would do so without end, and the page would stop. One that does already knows when to stop.
+   * @param {string[]} keys what is about to come into the markup of a component
+   * @param {string} own the key of that one
+   */
+  async checkEnd(keys, own, mods) {
+    for (const key of keys) {
+      if (key !== own && !(await this.shownBy(key, mods)).has(own)) continue
+      if ((await this.shownBy(own, mods)).has(own)) return
+      const [name, holder] = [key, own].map((one) => this.kindOf(one.split('#')[1]))
+      throw new EditError(key === own ? `${name} нельзя положить внутрь него самого.` : `${name} сюда не положить: внутри него уже есть ${holder}, и они показывали бы друг друга без конца.`)
+    }
   }
 
   /** Remember blocks as they are now. They can be put elsewhere even when they are gone from here by then. */
@@ -2327,9 +2347,13 @@ export class Project {
     // The first import of a page gives it a script, and that is to be one like those of the other files.
     if (live.sfc && !live.sfc.setup && this.isTyped(mods)) edit.typed = live.sfc.typed = true
     if (edit.type === 'text') edit.was = live.elements.get(edit.id)?.texts.find((t) => t.index === edit.index)?.value
-    // Two classes of Angular may stand in one file, and each of them knows only what it has taken.
     const [from, to] = [edit.id, edit.place && addressOf(edit.place)].map((id) => live.elements.get(id))
-    if (edit.type === 'move' && langOf(live) === 'angular' && from && to && from.owner !== to.owner) Object.assign(edit, bringing(helpsIn(live, from), from.whole ?? from.node, live, to.owner))
+    if (edit.type === 'move' && from && to && from.owner !== to.owner) {
+      const node = from.whole ?? from.node
+      await this.checkEnd(await this.keysIn(live, mods, within(node)), `${live.file}#${to.owner}`, mods)
+      // Two classes of Angular may stand in one file, and each of them knows only what it has taken.
+      if (langOf(live) === 'angular') Object.assign(edit, bringing(helpsIn(live, from), node, live, to.owner))
+    }
     const styled = edit.type === 'class' && live.elements.get(edit.target)
     if (styled && !styled.hasClassName) {
       const [file, name] = (await this.componentKey(styled.tag, live, mods))?.split('#') ?? []
@@ -2347,7 +2371,7 @@ export class Project {
       const cva = [...live.cvas.values()].find((c) => c.id === edit.cva)
       if (cva?.groups[edit.group]?.[edit.name]) throw new EditError(`Вариант «${edit.name}» уже есть.`)
       if (!/^[a-z][\w-]*$/i.test(edit.name)) throw new EditError('Имя варианта: латиница, цифры и дефис, начиная с буквы.')
-      if (/["\\]/.test(edit.classes)) throw new EditError('Недопустимые символы в классах.')
+      if (/[\\\n]|\$\{/.test(edit.classes)) throw new EditError('Недопустимые символы в классах.')
     }
     if (edit.type === 'wrap') {
       if (!Object.hasOwn(WRAPS, edit.direction)) throw new EditError('Неизвестное направление.')
@@ -2359,6 +2383,7 @@ export class Project {
       const component = mods.get(file)?.components.get(name)
       const element = live.elements.get(edit.id)
       if (!element || !component) throw new EditError('Элемент или компонент не найден.')
+      await this.checkEnd([edit.componentKey], `${live.file}#${element.owner}`, mods)
       Object.assign(edit, await this.wanted(edit.componentKey, live, mods))
       if (langOf(live) === 'astro') edit.kind = kindOfTag(file)
       // A button of shadcn-svelte is a link by itself as soon as it has an address, and so is many a one of Astro.
@@ -2393,7 +2418,9 @@ export class Project {
           for (const part of [...made.parts, 'Button']) theirs.add(part)
         }
         if (made?.button) edit.needs.push({ ...(await this.wanted(button.key, live, mods)), ...(button.looks && { component: button.looks, imported: button.looks }) })
-        for (const part of made?.parts ?? []) edit.needs.push(await this.wanted(`${home.home?.get(part) ?? file}#${part}`, live, mods))
+        const keys = (made?.parts ?? []).map((part) => `${home.home?.get(part) ?? file}#${part}`)
+        await this.checkEnd(keys, `${live.file}#${to?.owner}`, mods)
+        for (const key of keys) edit.needs.push(await this.wanted(key, live, mods))
       }
       if (!edit.code) throw new EditError('Этот компонент нельзя вставить сам по себе.')
       edit.code = dialectOf(live).markup(edit.code, theirs)
@@ -2521,10 +2548,20 @@ export class Project {
     if (last.size) ({ mods } = this.scan())
     /** What each class has to take for the templates that stand in other files. */
     const asks = new Map()
+    /** Why a template does not get something, by the file. */
+    const lacks = new Map()
     for (const file of new Set(this.edits.map((e) => e.file))) {
       const mod = mods.get(file)
       if (langOf(mod ?? {}) !== 'angular') continue
-      for (const { file: home, ...ask } of asksOf(this.live(mod), mod)) if (home !== file && mods.has(home)) asks.set(home, [...(asks.get(home) ?? []), ask])
+      for (const { file: home, lacks: why = [], ...ask } of asksOf(this.live(mod), mod)) {
+        if (why.length) lacks.set(file, [...(lacks.get(file) ?? []), ...why])
+        if (home !== file && mods.has(home)) asks.set(home, [...(asks.get(home) ?? []), ask])
+      }
+    }
+    // What Claude has written stays as it is, and Angular tells what is wrong with it.
+    for (const [file, all] of isStrict ? lacks : []) {
+      const why = this.edits.findLast((e) => e.file === file).type !== 'patch' && all.find((one) => !this.kept?.lacks.get(file)?.includes(one))
+      if (why) throw new EditError(why)
     }
     for (const [file, wanted] of asks) {
       const mod = mods.get(file)
@@ -2543,7 +2580,7 @@ export class Project {
       this.edits = [...this.edits, edit]
     }
     this.meetClasses(this.files())
-    this.kept = { print: print(), asks }
+    this.kept = { print: print(), asks, lacks }
     const [was, now] = [before, this.edits].map((edits) => (file) => JSON.stringify(edits.filter((e) => isUses(e) && e.file === file).map((e) => e.asks)))
     return [...new Set([...before, ...this.edits].filter(isUses).map((e) => e.file))].filter((file) => was(file) !== now(file))
   }

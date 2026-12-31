@@ -3,6 +3,7 @@ import { isDart, parseDart } from './dart/module.js'
 import { classIn, lookOf, lookOfAll, lookOfBoth, lookOfList, lookOfTag } from './looks.js'
 import { langOf } from './dialect.js'
 import { bare, children, isSfc, parseSource } from './nodes.js'
+import { classesIn, paramsOf } from './selectors.js'
 
 export { bare, children, isSfc, parseSource }
 
@@ -235,7 +236,7 @@ export function parseModule(file, code, draft = false) {
     let hasClassName = false
     // A component of React in a file of Astro has one attribute for them all, and that takes nothing but words.
     const own = mod.sfc && node.isComponent !== 'jsx' && OWN[langOf(mod)]
-    const here = { code, way: ctx.way, ...(own && { quote: own.quote }) }
+    const here = { code, way: ctx.way, ...(own && { quote: own.quote, quoted: mod.sfc.quoted, strings: mod.sfc.strings }) }
     const looks = []
     for (const attr of open.attributes) {
       if (attr.type === 'JSXSpreadAttribute') {
@@ -540,6 +541,30 @@ function stringsIn(type, types, depth = 0) {
   const values = type.type === 'TSUnionType' ? type.types.map((t) => (t.type === 'TSLiteralType' ? t.literal.value : null)) : keys
   return values.length && values.every((value) => typeof value === 'string') ? values : null
 }
+/** The values that a type names one by one, `'sm' | 'md' | undefined`, when nothing else fits it. */
+function saidBy(type, types, depth = 0) {
+  if (!type || depth > 6) return null
+  if (type.type === 'TSParenthesizedType') return saidBy(type.typeAnnotation, types, depth + 1)
+  if (type.type === 'TSTypeReference') return saidBy(types.get(typeName(type)), types, depth + 1)
+  const parts = (type.type === 'TSUnionType' ? type.types : [type]).filter((t) => !/^TS(Undefined|Null)Keyword$/.test(t.type))
+  if (parts.length === 1 && parts[0] !== type) return saidBy(parts[0], types, depth + 1)
+  return parts.every((t) => t.type === 'TSLiteralType') ? parts.filter((t) => t.literal.type === 'StringLiteral') : null
+}
+/**
+ * Where the types of a file name each look of a group, `tone?: 'sm' | 'md'`, for those components that take it from there. Whoever adds a look says it in them too.
+ * @returns {object[][]} the values that each of these types has
+ */
+export function namedIn(mod, { name, groups }, group) {
+  const types = mod.ast.types ?? typesIn(mod.ast)
+  // A class of Angular with its template in another file is no component here.
+  const classes = classesIn(mod.ast).map((one) => ({ name: one.name, fn: { params: paramsOf(one) }, start: one.node.start, end: one.node.end }))
+  const found = [...mod.components.values(), ...classes].filter(({ start, end }) => new RegExp(`(?<![\\w$])${name.replace(/\$/g, '\\$&')}(?![\\w$])`).test(mod.code.slice(start, end))).flatMap((one) => {
+    const type = membersOf(propsType(one, types), types).find((m) => (m.key?.name ?? m.key?.value) === group)?.typeAnnotation?.typeAnnotation
+    const all = saidBy(type, types)?.filter((t) => t.literal.value in groups[group]) ?? []
+    return all.length ? [all] : []
+  })
+  return [...new Map(found.map((all) => [all[0].start, all])).values()]
+}
 
 const membersOf = (type, types) => {
   if (type?.type === 'TSParenthesizedType') return membersOf(type.typeAnnotation, types)
@@ -632,7 +657,7 @@ function readOptions(component, types) {
     groups[name] = Object.fromEntries(values.map((v) => [v, null]))
     const fallback = fallbackOf(component, name)
     defaults[name] = fallback ?? values[0]
-    if (!fallback) required.push(name)
+    if (fallback === null) required.push(name)
   }
   return Object.keys(groups).length ? { id: null, base: null, typed: true, groups, defaults, required } : null
 }
