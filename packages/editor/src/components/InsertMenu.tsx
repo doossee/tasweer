@@ -9,17 +9,19 @@ import { Input } from "@/components/ui/input"
 import { PanelNote } from "@/components/ui/panel"
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { RowButton } from "@/components/ui/row-button"
-import type { Block, EditInput, Model } from "@/lib/api"
+import type { Block, EditInput, Model, Shapes } from "@/lib/api"
 import { CALLED } from "@/lib/called"
+import { pullOut } from "@/lib/drag"
 import { readyName } from "@/lib/flutter"
 import { usualLook } from "@/lib/icons"
+import { useOffers, type Offer } from "@/lib/offers"
 import { takesPasted } from "@/lib/pasted"
 import { fits } from "@/lib/search"
 import { cn } from "@/lib/utils"
-import { calledOf } from "@/lib/words"
+import { calledOf, nounOf } from "@/lib/words"
 
 type Insert = Extract<EditInput, { type: "insert" }>
-export type Piece = { block: Block } | { componentKey: string } | Pick<Extract<Insert, { icon: unknown }>, "icon">
+export type Piece = { block: Block } | Pick<Extract<Insert, { componentKey: string }>, "componentKey" | "told" | "inside"> | Pick<Extract<Insert, { icon: unknown }>, "icon">
 
 /** What it is, its name, and other words that it is looked for by. */
 const BLOCKS: [Block, string, string, LucideIcon][] = [
@@ -47,7 +49,12 @@ type Props = {
   small?: string
   open: boolean
   onOpenChange(open: boolean): void
-  onInsert(piece: Piece): void
+  /** With `isPulled` the person holds it, and will let it go in its place. */
+  onInsert(piece: Piece, isPulled?: boolean): void
+  /** A component that cannot do without data, and what it has to be told. */
+  onInsertMade(key: string, shapes: Shapes, isPulled?: boolean): void
+  /** To a place where a component stands that nothing can be made up for. */
+  onFind(key: string): void
   /** A picture, of the project or from the computer. Nothing where they cannot be put yet. */
   onPicture?(): void
   /** One that they have copied elsewhere. */
@@ -60,28 +67,48 @@ type Props = {
 const LONG = 6
 
 /** New blocks for the page: the plain ones, which any page is made of, then the components of the project, those of its system first, and what the platform has ready. */
-export function InsertMenu({ model, doc, owner, where, small, open, onOpenChange, onInsert, onPicture, onPaste, ref }: Props) {
+export function InsertMenu({ model, doc, owner, where, small, open, onOpenChange, onInsert, onInsertMade, onFind, onPicture, onPaste, ref }: Props) {
   const [typed, setTyped] = useState("")
   /** An icon is being chosen. */
   const [icons, setIcons] = useState(false)
-  const all = model.insertable.filter((c) => c.key !== owner).sort((a, b) => Number(b.system) - Number(a.system) || b.uses - a.uses)
-  const components = all.filter((c) => fits(c.name, calledOf(c.name), typed))
+  const all = useOffers(model, open).filter((c) => c.key !== owner).sort((a, b) => Number(b.system) - Number(a.system) || b.uses - a.uses)
+  const isMeant = (c: { name: string }) => fits(c.name, `${calledOf(c.name)} ${nounOf(c.name) ?? ""}`, typed)
+  const fitting = all.filter(isMeant)
+  const components = fitting.filter((c) => c.shapes !== null).map((c) => ({ ...c, run: (isPulled?: boolean) => (c.shapes ? onInsertMade(c.key, c.shapes, isPulled) : onInsert({ componentKey: c.key }, isPulled)) }))
+  /** Whoever looks for one of these is told what it takes. */
+  const others = typed.trim() ? fitting.filter((c) => c.shapes === null).map((c) => ({ ...c, run: () => onFind(c.key) })) : []
+  /** The project may have it all the same: a window, or a frame for others. */
+  const bound = typed.trim() ? Object.values(model.components).filter((c) => c.kind !== "single" && isMeant(c)).sort((a, b) => b.usages.length - a.usages.length)[0] : undefined
   /** `on`: the menu goes on with it. */
-  const blocks: { name: string; icon: LucideIcon; on?: boolean; run(): void }[] = [
-    ...BLOCKS.map(([block, name, words, icon]) => ({ name, words, icon, run: () => onInsert({ block }) })),
-    ...(onPicture ? [{ name: "Картинка…", words: "фото изображение логотип файл с компьютера", icon: ImagePlus, run: onPicture }] : []),
+  const blocks: { name: string; icon: LucideIcon; on?: boolean; still?: boolean; run(isPulled?: boolean): void }[] = [
+    ...BLOCKS.map(([block, name, words, icon]) => ({ name, words, icon, run: (isPulled?: boolean) => onInsert({ block }, isPulled) })),
+    ...(onPicture ? [{ name: "Картинка…", words: "фото изображение логотип файл с компьютера", icon: ImagePlus, still: true, run: () => onPicture() }] : []),
     ...(doc && model.icons.length ? [{ name: "Иконка…", words: "значок знак символ пиктограмма icon", icon: Smile, on: true, run: () => setIcons(true) }] : []),
   ].filter(({ name, words }) => fits(name, words, typed))
   const ready = (model.ready ?? []).flatMap((block) => {
     const [words, icon] = READY[block.replace(/^(Cupertino|Filled)/, "")]
     const name = readyName(block)
-    return fits(name, `${block} ${calledOf(block)} ${words}`, typed) ? [{ name, icon, run: () => onInsert({ block }) }] : []
+    return fits(name, `${block} ${calledOf(block)} ${words}`, typed) ? [{ name, icon, run: (isPulled?: boolean) => onInsert({ block }, isPulled) }] : []
   })
   const change = (open: boolean) => {
     setTyped("")
     setIcons(false)
     onOpenChange(open)
   }
+  /** It can be pressed, or pulled to its place at once. */
+  const taken = (run: (isPulled?: boolean) => void) => ({
+    onClick: () => run(),
+    onPointerDown: (e: React.PointerEvent) => pullOut(e, () => (change(false), run(true))),
+  })
+  const row = ({ key, name, shapes, run }: Offer & { run(isPulled?: boolean): void }) => (
+    <PopoverClose asChild key={key}>
+      <RowButton variant="component" {...(shapes === null ? { onClick: () => run() } : taken(run))}>
+        <Component />
+        <span className="truncate">{name}</span>
+        <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{nounOf(name)}</span>
+      </RowButton>
+    </PopoverClose>
+  )
   const pasted = takesPasted((file) => (change(false), onPaste(file)))
   return (
     <Popover open={open} onOpenChange={change}>
@@ -108,7 +135,7 @@ export function InsertMenu({ model, doc, owner, where, small, open, onOpenChange
               className="sticky -top-1.5 -m-1.5 mb-0 bg-popover p-1.5"
               onSubmit={(e) => {
                 e.preventDefault()
-                const [first] = [...blocks, ...components.map(({ key }) => ({ on: false, run: () => onInsert({ componentKey: key }) })), ...ready]
+                const [first] = [...blocks, ...components, ...ready, ...others]
                 if (!typed.trim() || !first) return
                 if (!("on" in first && first.on)) change(false)
                 first.run()
@@ -122,9 +149,9 @@ export function InsertMenu({ model, doc, owner, where, small, open, onOpenChange
             {small && <span className="mt-1 block">{small}</span>}
           </PanelNote>
           <div className="grid grid-cols-2">
-            {blocks.map(({ name, icon: Icon, on, run }) => {
+            {blocks.map(({ name, icon: Icon, on, still, run }) => {
               const cell = (
-                <RowButton key={name} onClick={run}>
+                <RowButton key={name} {...(on || still ? { onClick: () => run() } : taken(run))}>
                   <Icon />
                   {name}
                 </RowButton>
@@ -133,26 +160,25 @@ export function InsertMenu({ model, doc, owner, where, small, open, onOpenChange
             })}
           </div>
           {components.length > 0 && blocks.length > 0 && <div className="my-1.5 h-px bg-border" />}
-          {!components.length && !blocks.length && !ready.length && <PanelNote className="px-2 py-1.5">Такого компонента в проекте нет.</PanelNote>}
-          {components.map((c) => (
-            <PopoverClose asChild key={c.key}>
-              <RowButton variant="component" onClick={() => onInsert({ componentKey: c.key })}>
-                <Component />
-                <span className="truncate">{c.name}</span>
-              </RowButton>
-            </PopoverClose>
-          ))}
+          {!components.length && !blocks.length && !ready.length && !others.length && (
+            <PanelNote className="px-2 py-1.5">
+              {bound ? `${bound.name} не ставится сам по себе: он открывается поверх страницы или держит в себе другое. Напишите Claude внизу, что должно получиться.` : "Такого компонента в проекте нет."}
+            </PanelNote>
+          )}
+          {components.map(row)}
           {ready.length > 0 && components.length + blocks.length > 0 && <div className="my-1.5 h-px bg-border" />}
           <div className="grid grid-cols-2">
             {ready.map(({ name, icon: Icon, run }) => (
               <PopoverClose asChild key={name}>
-                <RowButton onClick={run}>
+                <RowButton {...taken(run)}>
                   <Icon />
                   <span className="truncate">{name}</span>
                 </RowButton>
               </PopoverClose>
             ))}
           </div>
+          {others.length > 0 && <PanelNote className="px-2 py-1.5">Без настоящих данных не поставить. Нажмите, чтобы увидеть, где он стоит, и скопируйте его оттуда:</PanelNote>}
+          {others.map(row)}
         </PopoverContent>
       )}
     </Popover>

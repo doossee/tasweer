@@ -37,6 +37,10 @@ async function pages(code, more = {}) {
   const idOf = (tag, nth = 0) => Object.values(elements).filter((e) => e.tag === tag && e.file === 'src/Home.tsx')[nth].id
   return { p, now, idOf, place: { after: Object.values(elements).find((e) => e.tag === 'hr').id } }
 }
+const HOME_OF_UI = `import { Card, Note, Table, Tabs } from "./ui"
+
+export const Home = () => <main><Card label="1" /><Note>1</Note><Table columns={[]} rows={[]} /><Tabs tabs={[]} /></main>
+`
 const between = (code) => code.slice(code.indexOf('<hr />') + 7, code.indexOf('    </main>'))
 
 test('копия на другой странице показывает то, что было на экране: слова, цвета, условия и строки списка', async () => {
@@ -225,4 +229,34 @@ export function Home({ data }) {
       />
 `)
   await assert.rejects(p.paste(place, [idOf('Tile')], 'Плитка', [block(idOf('Tile'), { value: block(null, {}, [5, null]), mark: { is: 'other' } })]), /данные, которых здесь нет/)
+})
+
+test('компонент проекта встаёт с придуманным: короткое в одну строку, вкладки и колонки списком, слова между тегами', async () => {
+  const { p, now, place } = await pages(HOME_OF_UI, { 'src/ui.tsx': `export const Card = ({ label }) => <div>{label}</div>
+export const Tabs = (p) => <nav>{p.tabs.map((one) => <a key={one.key} onClick={() => p.onChange(one.key)}>{one.label}</a>)}</nav>
+export const Table = ({ columns, rows, keyFn }) => <table>{rows.map((row) => <tr key={keyFn(row)}>{columns.map((c) => <td key={c.key}>{c.render(row)}</td>)}</tr>)}</table>
+export const Note = ({ children }) => <p>{children}</p>
+` })
+  const read = (of) => ({ is: 'read', of })
+  const put = (name, told, inside) => p.stage({ type: 'insert', place, componentKey: `src/ui.tsx#${name}`, told, ...(inside && { inside }) }, name)
+  await put('Table', { columns: [thing({ key: 'A-101', header: 'Колонка 1', render: read('first') })], rows: [thing({ id: '1', first: 'Значение 1.1' })], keyFn: read('id') })
+  await put('Tabs', { tabs: [thing({ key: 'first', label: 'Подпись 1' }), thing({ key: 'second', label: 'Подпись 2' })], active: 'first', onChange: ACT })
+  await put('Note', {}, 'Скидка {10%}')
+  await put('Card', { label: 'Подпись' })
+  assert.equal(between(now('src/Away.tsx')), `      <Card label="Подпись" />
+      <Note>{"Скидка {10%}"}</Note>
+      <Tabs
+        tabs={[{ key: "first", label: "Подпись 1" }, { key: "second", label: "Подпись 2" }]}
+        active="first"
+        onChange={() => {}}
+      />
+      <Table
+        columns={[{ key: "A-101", header: "Колонка 1", render: (row) => row.first }]}
+        rows={[{ id: "1", first: "Значение 1.1" }]}
+        keyFn={(row) => row.id}
+      />
+`)
+  assert.deepEqual(now('src/Away.tsx').match(/^import \{ (.*) \} from "\.\/ui"/)?.[1].split(', ').sort(), ['Card', 'Note', 'Table', 'Tabs'])
+  assert.ok(p.edits.every((edit) => !edit.told && !edit.inside), 'the code has it all')
+  await assert.rejects(put('Card', { label: ACT }), /данные, которых здесь нет/)
 })

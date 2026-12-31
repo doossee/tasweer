@@ -335,7 +335,8 @@ export type EditInput =
   /** Another colour where the code says one by itself: a name that it has for it, or a `text`. The same goes for any setting that the code chooses, and then `at` is the case that it is chosen for. `name` is the attribute, `by` the block that shows it, `said` what the new one is called, and `also` are other places with the same colour, like the stops of a gradient. */
   | (PaintPlace & { type: 'paint'; name: string; by: string; said?: string; also?: PaintPlace[]; code?: string; text?: string; at?: string[] })
   | { type: 'wrap'; id: string; last?: string; direction: Around; name: string }
-  | { type: 'insert'; place: Place; componentKey: string; block?: undefined; from?: undefined }
+  /** One that cannot do without data comes with all that it is `told`, and with the words that go `inside` of it. */
+  | { type: 'insert'; place: Place; componentKey: string; told?: Seen['told']; inside?: string; block?: undefined; from?: undefined }
   | { type: 'insert'; place: Place; block: Block; componentKey?: undefined; from?: undefined }
   | { type: 'insert'; place: Place; icon: { name: string; source: string; props: IconLook }; block?: undefined; componentKey?: undefined; from?: undefined }
   /** Another icon of the set `source`. The old one is known by its name, `was`, and by its own set, `from`, where that is another one. `props` are for the place of a drawing that is no icon of a set. */
@@ -630,8 +631,7 @@ async function call<T>(name: string, body?: object): Promise<T> {
 
 /** Keeps blocks on the server as they are now, to be pasted under this name. */
 export const copyBlocks = (ids: string[], clip: string, seen: (Seen | null)[]) => call<object>('copy', { ids, clip, seen })
-/** Why the drafts would not take this, or null when they would. */
-/** `clip` is what was copied before, or the blocks as they are now, with what the page shows of them. */
+/** Why the drafts would not take this, or null when they would. `clip` is what was copied before, or the blocks as they are now, with what the page shows of them. */
 export const findRefusal = (query: { edit: EditInput[] } | { place: Place; clip: string } | { place: Place; clip: string[]; seen: (Seen | null)[] }) => call<{ why: string | null }>('fits', query).then(({ why }) => why)
 export const lookAtGit = () => call<{ branches: Branch[] }>('git-look', {})
 /** What an update would bring, the newest first: from the branch itself, or from another one. */
@@ -670,17 +670,20 @@ export const findOpeners = (query: { id: string; seen: string[] }) => call<{ ope
 /**
  * What something has to be like, by its type. All things of a `list` and a `set` are of one shape, a `row` has its own for each place and a `thing` for each name,
  * and `call` is a function that gives one back. `one` is a certain value, `words` a function that has the words for a phrase, `block` whatever can be drawn, and
- * `drawing` what draws an icon.
+ * `drawing` what draws an icon. Whoever uses the component gives names to a `pick`, one out of several, and to all that is in a `record`: a call that `reads` takes
+ * something out of one. Nothing is known of an `other`, but that something has to be there.
  */
 export type Shape =
-  | { is: 'text' | 'number' | 'flag' | 'date' | 'words' | 'block' | 'drawing' | 'map' }
+  | { is: 'text' | 'number' | 'flag' | 'date' | 'words' | 'block' | 'drawing' | 'map' | 'pick' | 'other' }
   | { is: 'one'; value: string | number | boolean | null }
-  | { is: 'list' | 'set' | 'call'; of: Shape | null }
+  | { is: 'list' | 'set'; of: Shape | null }
+  | { is: 'call'; of: Shape | null; reads?: boolean }
+  | { is: 'record'; of: Shapes }
   | { is: 'row'; of: (Shape | null)[] }
   | { is: 'thing'; of: Shapes }
 export type Shapes = Record<string, Shape & { optional?: boolean }>
-/** What a component can be told, by the types of its props. */
-export const findShapes = (key: string) => call<{ shapes: Shapes }>('shapes', { key })
+/** What components can be told, by the types of their props. Null for one whose types say nothing of that. */
+export const findShapes = (keys: string[]) => call<{ shapes: Record<string, Shapes | null> }>('shapes', { keys })
 /** Addresses that the site's router knows: "/tenants/:id" among them. With a file, only of the pages that it is seen on, the closest first, and `all` of them beside. */
 export const getPages = (file?: string) => call<{ pages: string[]; all: string[] }>('pages', { file })
 /** Where the code of the site says something. The pages closest to that place come first, and `ids` are the blocks that say it. */

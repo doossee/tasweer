@@ -90,8 +90,8 @@ test('what the types of other files say of a component is known: its variants, i
   const [badge, card] = ['Badge', 'Card'].map((name) => components[`src/parts/badge.tsx#${name}`])
   assert.deepEqual(Object.entries(badge.cva.groups).map(([name, values]) => [name, Object.keys(values)]), [['tone', ['calm', 'loud']], ['tab', ['open', 'closed']], ['about', ['calm', 'loud']]])
   assert.deepEqual(badge.props.map(({ name, kind }) => [name, kind]), [['tone', 'choice'], ['wide', 'flag'], ['tab', 'choice'], ['about', 'choice']])
-  const { shapes } = await site.call('shapes', { key: card.key })
-  assert.deepEqual(shapes, {
+  const { shapes } = await site.call('shapes', { keys: [card.key] })
+  assert.deepEqual(shapes[card.key], {
     ticket: { is: 'thing', of: {
       title: { is: 'text' }, tone: { is: 'one', value: 'calm' }, rows: { is: 'list', of: { is: 'thing', of: { id: { is: 'text' } } } },
       at: { is: 'date' }, note: { is: 'text', optional: true }, tags: { is: 'set', of: { is: 'text' } },
@@ -101,4 +101,27 @@ test('what the types of other files say of a component is known: its variants, i
   // Another list of values in that file is known at once.
   fs.writeFileSync(path.join(site.root, 'src/model.ts'), FILES['src/model.ts'].replace("['open', 'closed']", "['open', 'closed', 'lost']"))
   assert.deepEqual(Object.keys((await site.call('model')).components[badge.key].cva.groups.tab), ['open', 'closed', 'lost'])
+})
+
+test('what whoever uses a component gives names to is known as such: tabs, rows of a table, and what its columns take out of them', async (t) => {
+  const site = await open('', { files: { ...FILES, 'src/parts/table.tsx': `import type { ReactNode } from 'react'
+import type { Lost } from './nowhere'
+interface Column<Row> { key: string; header: string; render: (row: Row) => ReactNode; width?: Lost }
+interface TableProps<Row> { columns: Column<Row>[]; rows: Row[]; keyFn(row: Row): string; onRowClick?: (row: Row) => void }
+export function Table<Row>({ columns, rows, keyFn }: TableProps<Row>) { return <table>{rows.map((row) => <tr key={keyFn(row)}>{columns.map((c) => <td>{c.render(row)}</td>)}</tr>)}</table> }
+export function Tabs<K extends string>({ tabs, active }: { tabs: { key: K; label: ReactNode }[]; active: K; onChange: (key: K) => void }) { return <nav>{tabs.map((one) => <a key={one.key}>{one.label}</a>)}</nav> }
+export const Named = <T extends { name: string }>({ one }: { one: T; lost: Lost }) => <b>{one.name}</b>
+export function Bare() { return <hr /> }
+export function Plain({ title }) { return <h2>{title}</h2> }` } })
+  t.after(() => site.close())
+  const { shapes } = await site.call('shapes', { keys: ['Table', 'Tabs', 'Named', 'Bare', 'Plain'].map((name) => `src/parts/table.tsx#${name}`) })
+  const [table, tabs, named, bare, plain] = Object.values(shapes)
+  const [text, block, pick, record] = [{ is: 'text' }, { is: 'block' }, { is: 'pick' }, { is: 'record', of: {} }]
+  assert.deepEqual(table, {
+    columns: { is: 'list', of: { is: 'thing', of: { key: text, header: text, render: { is: 'call', of: block, reads: true } } } },
+    rows: { is: 'list', of: record }, keyFn: { is: 'call', of: text, reads: true }, onRowClick: { is: 'call', of: null, optional: true },
+  })
+  assert.deepEqual(tabs, { tabs: { is: 'list', of: { is: 'thing', of: { key: pick, label: block } } }, active: pick, onChange: { is: 'call', of: null } })
+  assert.deepEqual(named, { one: { is: 'record', of: { name: text } }, lost: { is: 'other' } })
+  assert.deepEqual([bare, plain], [{}, null], 'nothing is needed, and nothing is said of what is')
 })

@@ -6,7 +6,7 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { aboutOf, stageAbout } from './about.js'
-import { asSeen } from './asis.js'
+import { asSeen, tagTold } from './asis.js'
 import { Assets, digest, isSame } from './assets.js'
 import { carry, rewritten } from './carry.js'
 import { changeClasses, classKey, isToken, knowSizes, propertyOf, splitClass, tokens } from './classes.js'
@@ -1619,17 +1619,24 @@ export class Project {
     return { lists: await Promise.all(lists.map(told)) }
   }
 
-  /** What a component has to be told, by its types. */
-  async findShapes({ key }) {
-    const [file, name] = key.split('#')
-    const treeOf = (file) => (file ? this.readable(file)?.ast : null)
-    const ast = treeOf(file)
+  /** What components have to be told, by their types. Null for one whose types say nothing of that. */
+  async findShapes({ keys }) {
+    const trees = new Map()
+    const treeOf = (file) => {
+      if (!trees.has(file)) trees.set(file, (file && this.readable(file)?.ast) || null)
+      return trees.get(file)
+    }
     const read = async (source, from) => {
       const file = await this.resolveFile(source, from)
       const ast = treeOf(file)
       return ast ? { file, ast } : { library: source }
     }
-    return { shapes: ast ? await shapesOf({ file, ast, name }, read) : {} }
+    const found = keys.map(async (key) => {
+      const [file, name] = key.split('#')
+      const ast = /\.[jt]sx?$/.test(file) ? treeOf(file) : null
+      return [key, ast && (await shapesOf({ file, ast, name }, read))]
+    })
+    return { shapes: Object.fromEntries(await Promise.all(found)) }
   }
 
   /** What a file takes something from, as it is with the edits. */
@@ -2382,7 +2389,11 @@ export class Project {
         const home = mods.has(file) ? this.familyOf(mods.get(file), mods) : null
         if (!this.importedAs) await this.model()
         const button = this.buttonFor(file, mods)
-        const made = home ? template(name, home, button, langOf(live)) : null
+        const { told, inside } = edit
+        const made = !home ? null : told ? { code: tagTold(live, name, told, inside), parts: [name] } : template(name, home, button, langOf(live))
+        // From here on the code has it.
+        delete edit.told
+        delete edit.inside
         edit.code = made?.code
         if (made && langOf(live) === 'astro' && langOf(home) === 'jsx') {
           edit.code = alive(name, made, home)

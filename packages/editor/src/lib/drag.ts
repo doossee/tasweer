@@ -47,3 +47,21 @@ export function pullOf(at: number, from: number, to: number) {
   const over = Math.min(0, at - from - END) || Math.max(0, at - to + END)
   return Math.max(-FAST, Math.min(FAST, over / 2))
 }
+
+/** So far a line of a list is moved before it is clear that it is taken out of there. */
+const TAKEN = 5
+/** For the press on something that can be pulled out onto the site: `onPull` comes once, as soon as it is on its way. */
+export function pullOut(e: { button: number; clientX: number; clientY: number }, onPull: () => void) {
+  if (e.button) return
+  const move = ({ clientX, clientY }: PointerEvent) => {
+    if (Math.hypot(clientX - e.clientX, clientY - e.clientY) < TAKEN) return
+    end()
+    onPull()
+  }
+  const end = () => {
+    window.removeEventListener("pointermove", move)
+    window.removeEventListener("pointerup", end)
+  }
+  window.addEventListener("pointermove", move)
+  window.addEventListener("pointerup", end)
+}

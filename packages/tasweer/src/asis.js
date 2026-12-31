@@ -7,8 +7,8 @@ import { parseModule, tagName } from './parse.js'
 import { homeIn } from './reach.js'
 
 /**
- * What the page tells of a value: plain ones are themselves, `act` is a function, and nothing can be said of `other`.
- * @typedef {string | number | boolean | null | Told[] | { is: 'thing', of: Record<string, Told> } | { is: 'date', of: string } | { is: 'act' | 'other' } | Seen} Told
+ * What the page tells of a value: plain ones are themselves, `act` is a function, `read` one that only takes something out of a thing, and nothing can be said of `other`.
+ * @typedef {string | number | boolean | null | Told[] | { is: 'thing', of: Record<string, Told> } | { is: 'date' | 'read', of: string } | { is: 'act' | 'other' } | Seen} Told
  */
 /**
  * An element as it is drawn. `kids` is what stands between its tags: a list when the code has several things there. `id` is null for a fragment.
@@ -47,26 +47,41 @@ export function writer(mod, blockOf = refuse) {
     const inner = indent + unit
     return `${open}\n${parts.map((part) => inner + part(inner)).join(',\n')}${last}\n${indent}${close}`
   }
-  const value = (told, indent) => {
+  /** What is to be done is left to those who write the site. */
+  const value = (told, indent, name = '') => {
     if (typeof told === 'string') return quoted(told)
     if (told === null || typeof told !== 'object') return String(told)
     if (Array.isArray(told)) return list(told.map((one) => (deeper) => value(one, deeper)), '[]', indent)
-    if (told.is === 'thing') return list(Object.entries(told.of).map(([name, one]) => (deeper) => `${isPlainName(name) ? name : quoted(name)}: ${value(one, deeper)}`), '{}', indent, ' ')
+    if (told.is === 'act' && isAct(name)) return '() => {}'
+    if (told.is === 'read' && isPlainName(told.of)) return `(row) => row.${told.of}`
+    if (told.is === 'thing') return list(Object.entries(told.of).map(([name, one]) => (deeper) => `${isPlainName(name) ? name : quoted(name)}: ${value(one, deeper, name)}`), '{}', indent, ' ')
     if (told.is === 'date') return `new Date(${quoted(told.of)})`
     if (told.is === 'block') return blockOf(told, indent)
     return refuse()
   }
   return {
-    /** An attribute. What is to be done is left to those who write the site. */
     attribute(name, told, indent) {
-      if (told?.is === 'act') return isAct(name) ? `${name}={() => {}}` : refuse()
       if (told === true) return name
       if (typeof told === 'string' && !/["&\\\n]/.test(told)) return `${name}="${told}"`
-      return `${name}={${value(told, indent)}}`
+      return `${name}={${value(told, indent, name)}}`
     },
     /** Between tags. */
     words: (said) => (/[{}<>&\n]/.test(said) || said !== said.trim() ? `{${quoted(said)}}` : said),
   }
+}
+
+/**
+ * A component that is told all this, as a new block of a file.
+ * @param {Record<string, Told>} told
+ * @param {string} [inside] words between its tags
+ */
+export function tagTold(mod, name, told, inside) {
+  const { attribute, words } = writer(mod)
+  const unit = step(mod.code)
+  const all = (indent) => Object.entries(told).map(([name, one]) => attribute(name, one, indent))
+  const [line, end] = [[name, ...all('')].join(' '), inside ? `</${name}>` : '']
+  if (line.length <= WIDE && !line.includes('\n')) return `<${line}${inside ? `>${words(inside)}` : ' />'}${end}`
+  return `<${name}\n${all(unit).map((one) => unit + one).join('\n')}\n${inside ? `>\n${unit}${words(inside)}\n${end}` : '/>'}`
 }
 
 /**

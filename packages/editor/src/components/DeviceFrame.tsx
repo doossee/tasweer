@@ -104,9 +104,10 @@ type Props = {
   onStage(edit: EditInput): void
   /** Something new that looks for its place: it goes with the pointer until a press puts it down, or nothing does. */
   carried: object | null
+  /** The button is held down for what is carried: it goes where that is let go. */
+  pulled: boolean
   onPut(place: Place | null): void
-  /** Why a block, or what is carried, cannot go to a place, or null. */
-  /** Why a block cannot go there, or a copy of it. */
+  /** Why a block, a copy of it, or what is carried cannot go to a place, or null. */
   onTry(id: string | null, place: Place, copies?: boolean): Promise<string | null>
   onCopy(id: string, place: Place): void
   /** A new element: its words are written as soon as it is on the page. */
@@ -703,18 +704,19 @@ export function DeviceFrame(props: Props) {
     pressAt(doc()!, at)
   }
 
+  /** Leaves what is carried where the pointer is. */
+  const putDown = (e: React.PointerEvent) => {
+    drag.current!.at = e.nativeEvent
+    aim()
+    const { to } = drag.current!
+    if (to?.place) props.onPut(to.place)
+  }
   const onPointerDown = (e: React.PointerEvent) => {
     if (isRight(e)) return
     setChoice(null)
     // Words that are selected in the chat would be what ⌘C is about.
     getSelection()?.removeAllRanges()
-    if (props.carried) {
-      if (e.altKey) return press(point(e))
-      drag.current!.at = e.nativeEvent
-      aim()
-      const { to } = drag.current!
-      return void (to?.place && props.onPut(to.place))
-    }
+    if (props.carried) return e.altKey ? press(point(e)) : putDown(e)
     const node = under(e)
     pressed.current = { x: e.clientX, y: e.clientY }
     const at = point(e)
@@ -856,6 +858,7 @@ export function DeviceFrame(props: Props) {
   }
   const onPointerUp = (e: React.PointerEvent) => {
     const d = drag.current
+    if (d && !d.node && props.pulled) return putDown(e)
     if (!d?.node) return
     if (!d.active && !d.presses && isPulled(d, e)) {
       // Whoever is quick lets go before it is known what list the block is of.

@@ -7,6 +7,7 @@ import { AboutPanel } from "@/components/AboutPanel"
 import { ApplyButton } from "@/components/ApplyButton"
 import { LEFT, useBranch } from "@/components/BranchHead"
 import { ChangesPanel, retell } from "@/components/ChangesPanel"
+import { CarriedName } from "@/components/CarriedName"
 import { ComponentHead } from "@/components/ComponentHead"
 import { ComponentStage, StageNote } from "@/components/ComponentStage"
 import { DataMenu } from "@/components/DataMenu"
@@ -48,7 +49,7 @@ import { CanvasNote, PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
 import { Segmented, SegmentedItem } from "@/components/ui/segmented"
 import { Tooltip } from "@/components/ui/tooltip"
-import { addressOf, findRefusal, getPages, openInEditor, SITE, STAGE, type Around, type Changes, type CommitTarget, type ComponentInfo, type Edit, type EditInput, type ElementInfo, type Model, type Place, type Seam, type Skin, type Task, type Where, type Slot } from "@/lib/api"
+import { addressOf, findRefusal, getPages, openInEditor, SITE, STAGE, type Around, type Changes, type CommitTarget, type ComponentInfo, type Edit, type EditInput, type ElementInfo, type Model, type Place, type Seam, type Shapes, type Skin, type Task, type Where, type Slot } from "@/lib/api"
 import { alike, copyAll, inOneBox, moveAll, nameAll, nthIn, nthOf, outermost, removeAll, wrapAll } from "@/lib/blocks"
 import { CALLED } from "@/lib/called"
 import { hasRules } from "@/lib/cascade"
@@ -74,6 +75,7 @@ import { CLOSED as SHUT, isForeign, isMade, isTaken, lineOf, useDesign, type At,
 import { giveLook, takeLook, type Taken } from "@/lib/look"
 import { bestMatch, samples, type Match } from "@/lib/match"
 import { seenOf } from "@/lib/asis"
+import { canOffer, findOffers, madeFor } from "@/lib/offers"
 import { ASK, aroundAll, bearerOf, blockOf, buttonAround, chainOf, HOLDS_PAGES, holdsPages, homeIn, homeOf, homesOf, isBox, isOpen, linesOf, neighbours, reachable, rectOf, shownBy, step, whyFixed, wholeOf, wordsOn, type Tree, type TreeNode } from "@/lib/tree"
 import { fileName, holderOf, pictureIn, sourceOf, spotOf, usePhotos, type Goal, type Spot } from "@/lib/photos"
 import { askClipboard, canAsk, isOpen as isClipboardOpen, SVG } from "@/lib/pasted"
@@ -778,6 +780,19 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const [carried, setCarried] = useState<Piece | Clip | { files: File[] } | null>(null)
   const given = carried && "files" in carried ? carried.files : null
   const piece = carried && !("files" in carried) ? carried : null
+  /** What is held on its way out of a list, by its name. It goes where the button is let go, and not at all when that is beside the site. */
+  const [pulled, setPulled] = useState<string | null>(null)
+  const isLeft = useRef(false)
+  const hold = (name: string) => {
+    isLeft.current = false
+    setPulled(name)
+    const letGo = ({ target }: PointerEvent) => {
+      isLeft.current = !(target instanceof Element && target.closest("[data-overlay]"))
+      setPulled(null)
+      if (isLeft.current) setCarried(null)
+    }
+    window.addEventListener("pointerup", letGo, { once: true })
+  }
   /** It has just been put on the page, and its words are written first. */
   const [writing, setWriting] = useState<string | null>(null)
   useEffect(() => void (writing && current !== writing && setWriting(null)), [current])
@@ -791,7 +806,12 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const seenNow = (ids: string[]) => ids.map((id) => seenOf((chosen && chainOf(chosen).find((n) => n.id === id)) ?? frame?.tree.byId.get(id)?.find((n) => n.doms[0]?.isConnected)))
   /** Without a `key` it is a copy of blocks as they are now, and what the clipboard has stays there. */
   const putInto = async (place: Place, piece: Piece | Clip | (Pick<Clip, "ids" | "nth" | "name"> & { key: null })) => {
-    if (!("key" in piece)) return actions.stage({ type: "insert", place, ...piece } as EditInput)
+    if (!("key" in piece)) {
+      const next = await actions.stage({ type: "insert", place, ...piece } as EditInput)
+      if (next && "told" in piece && Object.keys(piece.told ?? {}).length)
+        say("Данные здесь придуманы. Впишите свои двойным нажатием", false, { label: "Связать с данными", run: () => askClaude("Свяжи этот блок с настоящими данными. Сейчас они придуманы и записаны прямо в коде.") })
+      return next
+    }
     const from = model.elements[piece.ids[0]]
     const turn = turns.current
     const next = await send("paste", { place, clip: piece.key ?? piece.ids, ...(!piece.key && { seen: seenNow(piece.ids) }), name: piece.name, title: here(piece.name), page: where().page }, from && entrust(addressOf(place), `Поставь ${placeInWords(place)} такой же блок, как ${labelOf(model, from.id)} (${from.file}, строка ${from.line}), вместе с данными, которые ему нужны.`))
@@ -987,10 +1007,35 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const target = current ? model.elements[current] : null
   /** On another page it would go where nobody sees it. */
   const place = target && frame?.tree.byId.has(target.id) ? placeBy(target) : null
-  const insert = (piece: Piece) => {
+  const insert = (piece: Piece, isPulled = false) => {
+    if (isPulled) {
+      hold(nameOfPiece(model, piece))
+      return setCarried(piece)
+    }
     const row = target ? rowOf(model, chosen, smallName(piece)) : null
     if (row) return void putInto({ into: row, first: true }, "icon" in piece && !isFlutter(model) && sizesIcons(chosen!.doms[0]) ? { icon: { ...piece.icon, props: unsized(piece.icon.props) } } : piece)
     void (place ? putInto(place, piece) : setCarried(piece))
+  }
+  /** A component that cannot do without data gets made-up ones, if anything is seen of it with them. */
+  const insertMade = async (key: string, needs: Shapes | null | Promise<Shapes | null>, isPulled = false, put: (piece: Piece) => void = insert) => {
+    const component = model.components[key]
+    if (isPulled) hold(component.name)
+    const shapes = await needs
+    const made = frame && shapes && (await madeFor(frame.doc, component, shapes))
+    if (isPulled && isLeft.current) return
+    if (made) return (isPulled ? setCarried : put)({ componentKey: key, ...made })
+    say(`${component.name} без настоящих данных ничего не показывает. Скопируйте его там, где он стоит, и вставьте куда нужно`, false, component.usages.length ? { label: "Показать, где он стоит", run: () => void showCopy(key) } : undefined)
+  }
+  /** Selects a block of the site that is this component, on its page. */
+  const showCopy = (key: string) => {
+    const { usages } = model.components[key]
+    return actions.show(usages.find((id) => frame?.tree.byId.get(id)?.some((n) => n.doms.length)) ?? usages[0])
+  }
+  /** One more of a component of the list, or of the one that is open: its place is asked for on the page. */
+  const putAnother = (key: string, isPulled = false) => {
+    if (isOn) leave()
+    if (model.insertable.some((one) => one.key === key)) return isPulled ? insert({ componentKey: key }, true) : setCarried({ componentKey: key })
+    void insertMade(key, findOffers(model, key).then(([offer]) => offer?.shapes ?? null, () => null), isPulled, setCarried)
   }
 
   /** Everything that is selected, or can be: the keys, the menu and the bar all come here. */
@@ -1992,7 +2037,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       case "system":
         return (
           <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
-            <ComponentList model={model} tree={ground.current} entered={entered} onOpen={(key) => actions.open(key)} />
+            <ComponentList model={model} tree={ground.current} entered={entered} onOpen={(key) => actions.open(key)} onPull={(key) => putAnother(key, true)} />
           </div>
         )
       case "keys":
@@ -2054,6 +2099,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
           open={inserting}
           onOpenChange={setInserting}
           onInsert={insert}
+          onInsertMade={(key, shapes, isPulled) => void insertMade(key, shapes, isPulled)}
+          onFind={(key) => (model.components[key].usages.length ? void showCopy(key) : void insertMade(key, null))}
           onPicture={takesPictures ? () => photos.pick(place) : undefined}
           onPaste={(file) => (takesPictures ? void putHere(file, true) : pictures.add([file]))}
           ref={plus}
@@ -2106,6 +2153,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                   onStage={toStage}
                   back={cameFrom?.title || null}
                   onBack={goBack}
+                  onInsert={component && frame && canOffer(model, component) ? () => putAnother(component.key) : undefined}
                 >
                   {!low && !staged && screenTools}
                 </ComponentHead>
@@ -2240,6 +2288,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                       else actions.stage(edit)
                     }}
                     carried={piece}
+                    pulled={pulled !== null}
                     onPut={putDown}
                     onTry={(id, place, copies) => (id ? tryMove(id, place, copies) : tryPiece(place))}
                     onCopy={copyTo}
@@ -2380,10 +2429,11 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                 )}
               </CanvasNote>
             )}
+            {(piece || pulled) && !staged && <CarriedName name={pulled ?? ("key" in piece! ? piece.name : nameOfPiece(model, piece!))} />}
             {carried && !staged && (
               <CanvasNote data-carried="">
                 <span>
-                  {piece ? `Куда вставить ${"key" in piece ? piece.name : `«${nameOfPiece(model, piece)}»`}? Нажмите там, где появится синяя линия.` : "Куда поставить картинку? Нажмите между блоками или на другую картинку, чтобы её заменить."}
+                  {piece ? `Куда вставить ${"key" in piece ? piece.name : `«${nameOfPiece(model, piece)}»`}? ${pulled ? "Отпустите" : "Нажмите"} там, где появится синяя линия.` : "Куда поставить картинку? Нажмите между блоками или на другую картинку, чтобы её заменить."}
                 </span>
                 <Button size="sm" variant="secondary" onClick={() => setCarried(null)}>
                   Отмена
