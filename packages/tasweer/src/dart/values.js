@@ -619,17 +619,17 @@ export function contextAt(way, isSure = true) {
 }
 
 /**
- * A name that the code around a place has for the longest part of a way: `colors` for the beginning of Theme, colorScheme, primary.
+ * The names that the code around a place has for the beginning of a way: `colors` for that of Theme, colorScheme, primary. Those that stand for the most of it come first.
  * @param {string[]} wanted
  * @param {Place} at
- * @param {number} most so many steps of the way it may stand for
- * @returns {{ name: string, size: number, isSure: () => boolean } | null}
+ * @param {number} most so many steps of the way one may stand for
+ * @returns {{ name: string, size: number, isSure: () => boolean }[]}
  */
-function namedFor(wanted, at, most) {
-  let best = null
+function namesFor(wanted, at, most) {
+  const found = []
   const offer = (name, node, place = at) => {
     const path = node && pathOf(node, place)
-    if (path && path.length <= most && path.length > (best?.size ?? 0) && path.every((step, i) => step === wanted[i])) best = { name, size: path.length, isSure: () => isSure(node, place) }
+    if (path?.length && path.length <= most && path.every((step, i) => step === wanted[i])) found.push({ name, size: path.length, isSure: () => isSure(node, place) })
   }
   for (let i = at.way.length - 1; i >= 0; i--) {
     const home = at.way[i]
@@ -647,12 +647,12 @@ function namedFor(wanted, at, most) {
   }
   const context = contextAt(at.way)
   if (context) for (const name of at.libraries?.ofContext(at.scope).keys() ?? []) offer(`${context}.${name}`, { type: 'Member', name, value: { type: 'Name', name: context } })
-  return best
+  return found.sort((a, b) => b.size - a.size)
 }
 /** The shortest way to something of the theme: by a name that the code around has for a part of it already, or from the beginning. */
 export function themed(parts, at) {
   const wanted = ['Theme', ...parts]
-  const best = namedFor(wanted, at, parts.length)
+  const [best] = namesFor(wanted, at, parts.length)
   if (best) {
     // What an app has added may be missing, and the code has to say that it is not.
     const isOpen = isAdded(wanted[best.size - 1]) && best.size > 1 && !best.isSure()
@@ -667,15 +667,19 @@ export function themed(parts, at) {
 }
 /** GetX knows the screen anywhere, `Get.width`. */
 const hasGet = ({ libraries, scope }) => /\/get(-[\w.+-]+)?\/lib\//.test(libraries?.find(scope, 'Get')?.unit.path ?? '')
-/** The same for a share of the screen, by a name that the code around has for the size of that. @param {'vw' | 'vh'} unit @returns {((n: number) => string) | null} */
+/** The same for a share of the screen: the way that this file says it most often, or by a name that the code around has for the size of that. @param {'vw' | 'vh'} unit @returns {((n: number) => string) | null} */
 function sharesBy(unit, at) {
-  const side = Object.keys(SIDES).find((one) => SIDES[one] === unit)
+  const [side, other] = Object.keys(SIDES).sort((one) => (SIDES[one] === unit ? -1 : 1))
   const wanted = ['MediaQuery', 'size', side]
-  const best = namedFor(wanted, at, wanted.length)
-  if (!best && countsInUnits(at)) return ofSide(unit)
+  const named = namesFor(wanted, at, wanted.length).map(({ name, size }) => [name, ...wanted.slice(size)].join('.'))
   const context = contextAt(at.way)
-  const words = best ? [best.name, ...wanted.slice(best.size)].join('.') : context ? `MediaQuery.sizeOf(${context}).${side}` : hasGet(at) ? `Get.${side}` : null
-  return words && ((n) => shareAs(words, n))
+  const usual = [...(context ? [`MediaQuery.sizeOf(${context}).${side}`, `MediaQuery.of(${context}).size.${side}`, `MediaQuery.${side}Of(${context})`] : []), ...(hasGet(at) ? [`Get.${side}`] : [])]
+  /** How often the file says it, for this side or for the other one. */
+  const times = (words) => [...new Set([words, words.replace(side, other)])].reduce((n, one) => n + [...at.code.matchAll(new RegExp(`(?<![\\w$.])${one.replace(/[$.()]/g, '\\$&')}(?![\\w$])`, 'g'))].length, 0)
+  const ways = [...named.map((words) => ({ words, n: times(words) })), ...(countsInUnits(at) ? [{ n: [...at.code.matchAll(/\d\.s[wh]\b/g)].length }] : []), ...usual.map((words) => ({ words, n: times(words) }))]
+  if (!ways.length) return null
+  const { words } = ways.reduce((best, one) => (one.n > best.n ? one : best))
+  return words ? (n) => shareAs(words, n) : ofSide(unit)
 }
 
 /** Newer Flutter tells the share of a colour in another way. */

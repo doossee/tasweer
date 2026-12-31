@@ -65,7 +65,7 @@ test('другая доля пишется теми же словами', async 
     // The same share in other words is no change.
     ['Container(width: size.width / 3, height: 8)', { '/w': 'w-33.3.vw', '/h': 'h-9' }, 'Container(width: size.width / 3, height: 9)'],
     ['Container(width: half)', { '/w': 'w-60' }, 'Container(width: size.width * 0.6)'],
-    ['Container(width: Sizes.card)', { '/w': 'w-60' }, 'Container(width: context.wide * 0.6)', { before, imports: `\nimport 'screen.dart';\n` }],
+    ['Container(width: Sizes.card)', { '/w': 'w-60' }, 'Container(width: size.width * 0.6)', { before, imports: `\nimport 'screen.dart';\n` }],
     ['Container(width: size.width * 0.5)', { '/w': 'w-[120px]' }, 'Container(width: 120)'],
     ['Container(padding: EdgeInsets.symmetric(horizontal: size.width * 0.05, vertical: 12))', { '/px': 'px-10', '/py': 'py-10' }, 'Container(padding: EdgeInsets.symmetric(horizontal: size.width * 0.1, vertical: 10))'],
     ['CircleAvatar(radius: size.width * 0.1)', { '/size': 'size-30' }, 'CircleAvatar(radius: size.width * 0.15)'],
@@ -80,6 +80,8 @@ test('новая доля пишется так, как размер экран�
     ['Container(height: 200)', { '/h': 'h-100.vh' }, 'Container(height: context.screen.height)', { imports }],
     [`const Card(child: Padding(padding: EdgeInsets.all(8), child: Text('а')))`, { '/m': 'm-5.vw' }, `Card(margin: EdgeInsets.all(size.width * 0.05), child: const Padding(padding: EdgeInsets.all(8), child: Text('а')))`, { before }],
     [`Text('а', style: const TextStyle(fontSize: 12))`, { '/fontSize': 'text-5.vw' }, `Text('а', style: TextStyle(fontSize: size.width * 0.05))`, { before }],
+    // Of several ways to say it the one that this file goes by.
+    ['Row(children: [Container(width: 200), SizedBox(height: MediaQuery.of(context).size.height / 4)])', { '/w': 'w-50.vw' }, 'Row(children: [Container(width: MediaQuery.of(context).size.width * 0.5), SizedBox(height: MediaQuery.of(context).size.height / 4)])', { imports, tag: 'Container' }],
     // Here the name means something else.
     ['Builder(builder: (size) => Container(width: 20))', { '/w': 'w-50.vw' }, 'Builder(builder: (size) => Container(width: MediaQuery.sizeOf(context).width * 0.5))', { before, tag: 'Container' }],
   ]) {
