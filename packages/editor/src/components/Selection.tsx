@@ -10,7 +10,7 @@ import { RowButton } from "@/components/ui/row-button"
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select"
 import { Tooltip } from "@/components/ui/tooltip"
 import type { Around, Model, Place } from "@/lib/api"
-import { inOneBox, type Block } from "@/lib/blocks"
+import { canWrap, inOneBox, type Block } from "@/lib/blocks"
 import type { CommandId } from "@/lib/keys"
 import { hasOwnLook, onlyInAll, slotOf, usualOf } from "@/lib/kinds"
 import { inCode, propName, valueName } from "@/lib/names"
@@ -24,7 +24,7 @@ export type Doing = { move(place: Place): void; wrap(direction: Around): void; d
 type Common = { model: Model; /** Without those that lie in others. */ blocks: Block[]; count: number; doing: Doing }
 
 /** Stands by the element that was selected first. */
-export function SelectionBar({ blocks, count, doing, full, onFull }: Omit<Common, "model"> & { full: boolean; onFull(): void }) {
+export function SelectionBar({ model, blocks, count, doing, full, onFull }: Common & { full: boolean; onFull(): void }) {
   const button = (label: string, icon: ReactNode, run: () => void, command?: CommandId, on?: boolean) => (
     <Tooltip label={label} command={command}>
       <Button variant="ghost" size="icon-sm" aria-label={label} aria-pressed={on} onClick={run}>
@@ -35,7 +35,7 @@ export function SelectionBar({ blocks, count, doing, full, onFull }: Omit<Common
   return (
     <Panel data-quick="" className="flex-row items-center gap-0.5 rounded-xl p-1 shadow-lg">
       <span className="px-2 text-xs font-medium whitespace-nowrap tabular-nums">Выбрано: {count}</span>
-      {inOneBox(blocks) && (
+      {canWrap(model, blocks) && (
         <>
           {button("Обернуть в ряд", <Columns2 />, () => doing.wrap("row"))}
           {button("Обернуть в колонку", <Rows2 />, () => doing.wrap("column"))}
@@ -131,7 +131,7 @@ export function SelectionInspector({ model, picks, blocks, count, dom, width, ac
         <PanelTitle>Вместе</PanelTitle>
         {!inOneBox(blocks) && <PanelNote>Эти блоки стоят в разных местах кода, поэтому обернуть их вместе нельзя.</PanelNote>}
         <div className="grid grid-cols-2 gap-2">
-          {inOneBox(blocks) && (
+          {canWrap(model, blocks) && (
             <>
               <Button variant="secondary" title="Обернуть в ряд" onClick={() => doing.wrap("row")}>
                 <Columns2 />В ряд

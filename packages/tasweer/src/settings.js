@@ -26,16 +26,20 @@ const nameOf = (node) => node?.name?.name ?? node?.name ?? node?.right?.name ?? 
 const typeIn = (node) => node?.typeAnnotation?.typeAnnotation
 const isFunction = (node) => /Function/.test(node?.type)
 
-/** What a file says of types and components, and where it takes the others from. */
+/** What a file says of types, components and constants, and where it takes the others from. */
 const homes = new WeakMap()
-function homeOf({ file, ast }) {
+export function homeOf({ file, ast }) {
   if (homes.has(ast)) return homes.get(ast)
-  const home = { file, ast, types: new Map(), made: new Map(), from: new Map(), passed: new Map(), stars: [] }
+  const home = { file, ast, types: new Map(), made: new Map(), values: new Map(), from: new Map(), passed: new Map(), stars: [] }
   for (const line of ast.program.body) {
     const d = line.declaration ?? line
     if (/^TS(TypeAlias|Interface)Declaration$/.test(d.type)) home.types.set(d.id.name, { node: d.typeAnnotation ?? { type: 'TSTypeLiteral', members: d.body.body, above: d.extends ?? [] }, params: (d.typeParameters?.params ?? []).map(nameOf) })
-    if (d.type === 'FunctionDeclaration' && d.id) home.made.set(d.id.name, { fn: d })
+    if (d.type === 'FunctionDeclaration' && d.id) {
+      home.made.set(d.id.name, { fn: d })
+      home.values.set(d.id.name, { node: d })
+    }
     for (const { id, init } of d.declarations ?? []) {
+      if (d.kind === 'const' && init && id.type === 'Identifier') home.values.set(id.name, { node: init })
       const [fn, second] = init?.type === 'CallExpression' ? [init.arguments[0], init.typeParameters?.params[1]] : [bare(init)]
       if (isFunction(fn)) home.made.set(nameOf(id), { fn, given: typeIn(id)?.typeParameters?.params[0] ?? second })
     }
@@ -52,11 +56,11 @@ function homeOf({ file, ast }) {
 
 const DEEP = 8
 /**
- * What names of types and components stand for, whatever file has them.
+ * What names of types, components and constants stand for, whatever file has them.
  * @param {(source: string, file: string) => Promise<{ file: string, ast: object } | { library: string } | null>} read what a file takes something from
  */
-function finder(read) {
-  /** @param {'types' | 'made'} kind */
+export function finder(read) {
+  /** @param {'types' | 'made' | 'values'} kind */
   async function find(kind, name, home, deep = 0) {
     if (home[kind].has(name)) return { ...home[kind].get(name), home }
     const from = home.from.get(name)

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import './alias.js'
-const { colorWords, namesake, propName, propWords, valueName } = await import('../src/lib/names.ts')
+const { colorWords, namesake, paintName, propName, propWords, valueName } = await import('../src/lib/names.ts')
 
 test('settings of a component are called by words, and what nobody but its developers knows keeps its name', () => {
   assert.deepEqual(['title', 'isLoading', 'isNew', 'emptyMessage', 'pageSize'].map(propName), ['Заголовок', 'Загрузка', 'Новое', 'Текст, когда пусто', 'Строк на странице'])
@@ -22,15 +22,19 @@ test('a value of several words is told only when all of them are known', () => {
   assert.deepEqual(['asc', 'icon-sm', 'icon-huge', 3].map(valueName), ['По возрастанию', 'Под иконку, маленький', 'icon-huge', '3'])
 })
 
-test('a colour goes by words, and one of the palette by its own name', () => {
+test('a colour goes by words, and one of the palette by its hue and its step', () => {
   assert.deepEqual(['primary', 'primary-foreground', 'primary/90', 'white', 'black/50', 'transparent'].map(colorWords), ['Главный', 'Главный, текст', 'Главный 90%', 'Белый', 'Чёрный 50%', 'Прозрачный'])
-  assert.deepEqual(['blue-600', 'whiteboard', '[#ff5500]'].map(colorWords), ['blue-600', 'whiteboard', '#ff5500'])
+  assert.deepEqual(['blue-600', 'lightBlue', 'navy', 'whiteboard', '[#ff5500]'].map(colorWords), ['Синий 600', 'Голубой', 'Тёмно-синий', 'whiteboard', '#ff5500'])
   // The same in one word, as code has it.
   assert.deepEqual(['textSecondary', 'successLight', 'onSuccess', 'onSale', 'textHuge'].map(colorWords), ['Текст, второстепенный', 'Успех, светлый', 'Текст на «Успех»', 'onSale', 'textHuge'])
   // A theme of an app itself, with parts or without.
-  assert.deepEqual(['AppTheme.secondaryText', 'AppTheme.accent1', 'AppTheme.colors.primary', 'AppTheme.dark.primary', 'AppTheme.whiteA700', 'Shades.red.shade100'].map(colorWords), ['Второстепенный, текст', 'Акцент 1', 'Главный', 'dark.primary', 'whiteA700', 'red 100'])
+  assert.deepEqual(['AppTheme.secondaryText', 'AppTheme.accent1', 'AppTheme.colors.primary', 'AppTheme.dark.primary', 'AppTheme.whiteA700', 'Shades.red.shade100'].map(colorWords), ['Второстепенный, текст', 'Акцент 1', 'Главный', 'dark.primary', 'whiteA700', 'Красный 100'])
   // Those that Material has for everybody.
   assert.deepEqual(['Colors.teal', 'Colors.grey.shade600', 'Colors.redAccent', 'Colors.redAccent.shade400/50', 'Colors.white', 'Colors.black87', 'Colors.white70/50', 'Colors.lightBlue'].map(colorWords), ['Бирюзовый', 'Серый 600', 'Красный, яркий', 'Красный, яркий 400 50%', 'Белый', 'Чёрный 87%', 'Белый 70% 50%', 'Голубой'])
+})
+
+test('a colour that stands in the code by itself is called by what it is there', () => {
+  assert.deepEqual(['fill', 'stroke', 'tick.fill', 'style.background', 'headline.color', 'glow'].map(paintName), ['Заливка', 'Цвет линии', 'Цвет подписей', 'Фон', 'Цвет', 'glow'])
 })
 
 test('a colour that a theme had before its scheme is not taken for one of the scheme', () => {

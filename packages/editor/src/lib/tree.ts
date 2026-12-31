@@ -58,6 +58,13 @@ const kindOf = (maker: Fiber | Remote) => (isRemote(maker) ? maker.name : maker.
 /** What stands behind a fiber, the farthest first: components that have worked on the server, and the fiber itself. */
 const makersOf = (fiber: Fiber): (Fiber | Remote)[] => [...(fiber._debugInfo ?? []).filter(({ name, props }) => name && props), fiber]
 
+/** The blocks of a drawing that show a part of themselves in another layer of it, the way a chart keeps the words of its axes over everything else. */
+function drawnApart(portal: Fiber, node: TreeNode | null): TreeNode[] {
+  const to = (portal.stateNode as { containerInfo?: SVGElement } | null)?.containerInfo
+  const drawing = to && (to.ownerSVGElement ?? to)
+  return drawing ? chainOf(node).filter(({ doms }) => doms.some((dom) => (dom as SVGElement).ownerSVGElement === drawing)) : []
+}
+
 /** @param model what the code says of the blocks, for a page that tells little of itself */
 export function readTree(doc: Document, model?: Model): Tree {
   const samples = samplesIn(doc)
@@ -95,6 +102,7 @@ export function readTree(doc: Document, model?: Model): Tree {
         }
         standing.set(maker, node!)
       }
+      if (fiber.tag === PORTAL) waiting = [...waiting, ...drawnApart(fiber, node).filter((n) => !waiting.includes(n))]
       if (HOST_TAGS.has(fiber.tag) && !isDoorway(fiber.stateNode)) {
         const dom = fiber.stateNode as Element
         for (const n of waiting) n.doms.push(dom)
@@ -443,6 +451,7 @@ const SINGLE = 'button, a, label, p, h1, h2, h3, h4, h5, h6, select, summary, sv
 /** A box made to hold other blocks. Texts, buttons and the like are not. */
 export function isBox(model: Model, node: TreeNode): boolean {
   const el = model.elements[node.id]
+  if (el.chart) return false
   if (el.takes !== undefined) return el.takes && !isShell(model, node)
   const holds = !el.texts.length && (el.component ? el.hasElements && !el.dynamicText : HOLDERS.has(el.tag))
   return holds && !node.doms[0]?.matches(SINGLE) && !isShell(model, node)

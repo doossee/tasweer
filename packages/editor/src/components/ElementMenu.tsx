@@ -4,7 +4,7 @@ import type { Actions } from "@/components/Inspector"
 import type { Doing } from "@/components/Selection"
 import { MenuItem, MenuLine, MenuSub, MenuSubContent, MenuSubTrigger } from "@/components/ui/menu"
 import { openInEditor, type Model } from "@/lib/api"
-import { inOneBox, type Block } from "@/lib/blocks"
+import { canWrap, type Block } from "@/lib/blocks"
 import { isFlutter } from "@/lib/flutter"
 import { nameKeys } from "@/lib/keys"
 import { propsIn } from "@/lib/kinds"
@@ -153,7 +153,7 @@ export function ElementMenu({ model, blocks, outside, alike, thing, onThing, cli
           Выбрать все такие же: {alike.length}
         </MenuItem>
       ),
-      inOneBox(blocks) && (
+      canWrap(model, blocks) && (
         <MenuSub key="wrap">
           <MenuSubTrigger>Обернуть</MenuSubTrigger>
           <MenuSubContent>

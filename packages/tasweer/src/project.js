@@ -32,6 +32,7 @@ import { isSfc, looksOf, ownKeys, parseModule, parseSource, readExports } from '
 import { hasMarkup, isMarkup } from './react.js'
 import { doesAnswer, functionOf, handsOwn, hooksIn, reach } from './reach.js'
 import { freeNames, topNames } from './names.js'
+import { paintsOf } from './paints.js'
 import { stagePiece } from './pieces.js'
 import { codeAt, editsAt, fileOf, isCalledSo, moves, otherwise, relativeImport, takenBy } from './renames.js'
 import { classesOf, EditError, missing, sourceOf, unmarked } from './render.js'
@@ -954,6 +955,7 @@ export class Project {
     const { node, mark, listNode, unitNode, whole, slot, direct, className, ...info } = el
     info.component = await this.componentKey(el.tag, mod, mods)
     info.icon = iconOf(mod, el.tag)?.source
+    info.chart = chartOf(mod, el.tag)
     // A drawing that another one can take the place of.
     info.drawing = ['code', 'file'].includes(kindOf(mod, el)) || undefined
     info.owner = el.owner ? `${mod.file}#${el.owner}` : null
@@ -1094,6 +1096,7 @@ export class Project {
     if (input.type === 'locale') return this.stagePhrase(input)
     if (input.type === 'literal') return this.stageLiteral(input)
     if (input.type === 'list') return this.stageList(input)
+    if (input.type === 'paint') return this.stagePaint(input)
     if (input.type === 'icon' && !input.id && !this.isModule(input.file)) return this.stageIcon(input)
     if (input.type === 'token') return this.stageToken(input)
     if (input.type === 'head') return stageAbout(this, input)
@@ -1496,6 +1499,18 @@ export class Project {
       return { ...list, settings: settings.filter(({ name }) => !NAMES.test(name)), things: list.things.map((thing, i) => ({ ...thing, ...(things[i].body && objects[i]) })) }
     }
     return { lists: await Promise.all(lists.map(told)) }
+  }
+
+  /** Colours that the code gives to a block by themselves and not in classes, and what else may stand in their place. */
+  async findPaints({ id }) {
+    const { live, element } = this.find(id)
+    if (!element || live.dart) return { paints: [], sets: [] }
+    const read = async (source, from) => {
+      const file = await this.resolveFile(source, from)
+      const mod = file && this.readable(file)
+      return mod ? { file, ast: mod.ast, code: mod.code } : null
+    }
+    return paintsOf(live, id, read, this.colors())
   }
 
   /** The list that fits each group best, or the best group for each one `beside` a list. `whole` is set when nothing in the group is left without a thing of the list. */
@@ -1974,6 +1989,41 @@ export class Project {
       const isBack = again && (act === 'move' ? isHome && again.index === to : (toldIn(thingAt(file, draft.code, again).body).props[key] ?? null) === value)
       this.edits = [...this.edits.filter((e) => e !== again), ...(isBack ? [] : [edit])]
       return { files: [file, ...(copied?.files ?? [])], select: null }
+    } catch (error) {
+      this.edits = before
+      throw error
+    }
+  }
+
+  /**
+   * Another colour where the code says one: a name that it has for it, or a `text` of its own. Changing the same one again goes on with the same edit.
+   * @param {{ name: string, by?: string, said?: string, text?: string, code?: string, also?: import('./paints.js').Place[] } & import('./paints.js').Place} input
+   *   `name` is the attribute, `by` the block that shows it, `said` what the new colour is called, and `also` are other places with the same colour, like the stops of a gradient
+   */
+  stagePaint({ name, by, said, text, code, also = [], ...first }) {
+    const before = this.edits
+    const pair = also.length ? newId() : null
+    const given = { name, ...(by && { by }), ...(said && { said }), ...(code === undefined ? { text } : { code }) }
+    try {
+      for (const [i, { file, id, way, was }] of [first, ...also].entries()) {
+        this.writable(file)
+        const mod = this.isModule(file) ? this.read(file) : null
+        if (mod) this.sources[mod.rev] = mod.code
+        const mine = mod ? this.editsFor(mod) : this.edits.filter((e) => e.file === file)
+        const run = (edits) => {
+          const { draft, code = draft.code, failed } = mod ? fold(mod, edits) : foldText(file, this.disk(file), edits)
+          return { code, failed: failed.size }
+        }
+        const edit = { type: 'paint', uid: newId(), file, rev: mod?.rev ?? '', ...(id && { id }), way, was, ...given, ...(pair && { pair }), ...(i && { quiet: true }) }
+        const [now, next] = [mine, [...mine, edit]].map(run)
+        if (next.failed > now.failed) throw new EditError('Цвет в коде уже другой.')
+        const { text: _, code: __, said: ___, ...old } = mine.findLast((e) => e.type === 'paint' && e.id === id && isSameWay(e.way, way)) ?? {}
+        const at = mine.findIndex((e) => e.uid === old.uid)
+        const others = at < 0 ? [mine] : [mine.toSpliced(at, 1), mine.with(at, { ...old, ...given, v: (old.v ?? 0) + 1 })]
+        const isSame = (list) => run(list).code === next.code && run(list).failed <= now.failed
+        this.edits = [...this.edits.filter((e) => !mine.includes(e)), ...(others.find(isSame) ?? [...mine, edit])]
+      }
+      return { files: [...new Set([first, ...also].map(({ file }) => file))], select: null }
     } catch (error) {
       this.edits = before
       throw error
@@ -2498,6 +2548,12 @@ const lineOnDisk = (el) => Number(el.id.match(/:(\d+):\d+$/)?.[1] ?? el.line)
 
 const importsOf = (ast) =>
   ast.program.body.filter((n) => n.type === 'ImportDeclaration').flatMap((n) => n.specifiers.map((s) => ({ local: s.local.name, imported: s.imported?.name ?? (s.type === 'ImportDefaultSpecifier' ? 'default' : '*'), source: n.source.value })))
+
+/** Whether a library draws this tag as a chart or a part of one, where classes do nothing. */
+const chartOf = (mod, tag) => {
+  const [local, part = local] = tag.split('.')
+  return mod.imports.find((i) => i.local === local)?.source === 'recharts' ? (/(Chart|Container)$/.test(part) ? 'whole' : 'part') : undefined
+}
 
 /** Thousands of elements share a few hundred sets of classes, and they are looked through after each edit. */
 const seen = new Map()

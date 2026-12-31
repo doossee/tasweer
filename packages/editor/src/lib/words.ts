@@ -1,7 +1,8 @@
 import type { Changes, Edit, ElementInfo, Model, Session, SkinPlace } from "@/lib/api"
+import { chartName, settingsOfPart } from "@/lib/charts"
 import { isFlutter, mean, widgetName } from "@/lib/flutter"
 import { isLarge } from "@/lib/icons"
-import { colorWords, cornerName, propName, rawName, valueOf } from "@/lib/names"
+import { colorWords, cornerName, paintName, propName, rawName, valueOf } from "@/lib/names"
 import { changedBy, describeChange } from "@/lib/properties"
 import { TONGUES } from "@/lib/tongues"
 import { chainOf, firstWords, homesOf, isFrame, type Tree, type TreeNode } from "@/lib/tree"
@@ -29,6 +30,7 @@ export const TAGS: Record<string, string> = {
 /** What a person would call this element, instead of its tag. */
 export function nameOf(model: Model, el: ElementInfo): string {
   if (el.component) return model.components[el.component].name
+  if (el.chart) return chartName(model, el)
   if (isFlutter(model)) return widgetName(el)
   if (el.icon) return TAGS.svg
   // `motion.div` is a block like any other.
@@ -167,7 +169,7 @@ export function seenAt(model: Model, e: Edit): { id?: string; key?: string; look
       return cva.base?.target === target ? { key } : at
     })[0] ?? {}
   // A block that the edit has made, or the one that it was made on.
-  const ids = [`${e.file}:+${e.uid}:0`, target, "id" in e ? e.id : null, model.tasks.find((t) => t.id === e.pair?.split("/")[0])?.element]
+  const ids = [`${e.file}:+${e.uid}:0`, target, "by" in e ? e.by : null, "id" in e ? e.id : null, model.tasks.find((t) => t.id === e.pair?.split("/")[0])?.element]
   return { id: ids.find((id) => id && model.elements[id]) ?? undefined }
 }
 
@@ -202,8 +204,12 @@ function describe(model: Model, e: Edit): string {
   switch (e.type) {
     case "text":
       return `Текст: ${quote(e.value)}`
-    case "prop":
-      return `${propName(e.name)}: ${toldOf(e.value)}`
+    case "prop": {
+      const el = model.elements[e.id]
+      const { label = propName(e.name), words } = (el?.chart && settingsOfPart(el).find((p) => p.name === e.name)) || {}
+      const word = words?.[String(e.value)]
+      return `${label}: ${word ? lowered(word) : toldOf(e.value)}`
+    }
     case "move":
       return `Перенос: ${e.name}`
     case "remove":
@@ -227,6 +233,8 @@ function describe(model: Model, e: Edit): string {
       return `Самописный элемент заменён на ${e.componentKey.split("#")[1]}`
     case "literal":
       return `Текст: ${quote(e.value)}`
+    case "paint":
+      return `${paintName(e.name)}: ${e.said ? lowered(colorWords(e.said)) : e.text}`
     case "locale":
       return `Текст: ${quote(e.value)}`
     case "phrase":

@@ -242,6 +242,24 @@ test('the chosen option in a field is known by the option that it comes from', (
   assert.deepEqual(sentFrom({}), [], 'not made by React')
 })
 
+test('an axis has its words with it, though a chart draws them in another layer', () => {
+  const [svg, words] = [{ localName: 'svg' }, { localName: 'g' }]
+  const drawn = (localName) => ({ localName, ownerSVGElement: svg })
+  const [box, line, label, tip] = [{ localName: 'div' }, drawn('line'), drawn('text'), { localName: 'div' }]
+  const fiber = (tag, more) => ({ tag, type: 'x', memoizedProps: null, child: null, sibling: null, stateNode: null, ...more })
+  /** What stands in the axis itself, and then what it shows in another place. */
+  const page = (to, shown) => {
+    const portal = fiber(4, { stateNode: { containerInfo: to }, child: fiber(5, { stateNode: shown }) })
+    const axis = fiber(0, { memoizedProps: { 'data-tsv': 'axis' }, child: fiber(5, { stateNode: line, child: portal }) })
+    const chart = fiber(5, { memoizedProps: { 'data-tsv': 'chart' }, stateNode: box, child: fiber(5, { stateNode: svg, child: axis }) })
+    return readTree({ querySelector: () => null, querySelectorAll: () => [rootOf(chart)] })
+  }
+  const inside = page({ ...words, ownerSVGElement: svg }, label)
+  assert.deepEqual([inside.byId.get('axis')[0].doms, inside.byId.get('chart')[0].doms, inside.byDom.get(label).id], [[line, label], [box], 'axis'])
+  // A window over the page is no part of the drawing.
+  assert.deepEqual(page({ localName: 'body' }, tip).byId.get('axis')[0].doms, [line])
+})
+
 test('a page that has come from the server is asleep until its app knows every block of it', () => {
   const [main, title] = [{}, {}]
   const fiber = (stateNode, id, child = null) => ({ tag: 5, type: 'p', memoizedProps: { 'data-tsv': id }, stateNode, child, sibling: null })

@@ -4,10 +4,15 @@ import { Field, TextField } from "@/components/Field"
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
 import type { ElementInfo, Prop, Setting } from "@/lib/api"
+import { settingsOfPart } from "@/lib/charts"
 import { inCode, propName, propWords, valueOf } from "@/lib/names"
 
 /** More switches than this, and those that nobody has touched wait in the list. */
 const MANY = 6
+
+const labelOf = (p: Prop) => p.label ?? propName(p.name)
+const isKnown = (p: Prop) => Boolean(p.label ?? propWords(p.name))
+const wordOf = (p: Prop, value: string | number) => p.words?.[value] ?? valueOf(value, p.name)
 
 /** Stands for no value of its own in a list. */
 const USUAL = "(как обычно)"
@@ -22,9 +27,9 @@ type Props = {
 export function PropFields({ el, props, onChange }: Props) {
   const [adding, setAdding] = useState<string | null>(null)
   const few = props.filter((p) => p.kind === "flag").length <= MANY
-  const isShown = (p: Prop) => p.name in el.props || p.name === adding || p.kind === "choice" || (p.kind === "flag" && few) || p === WANTED
+  const isShown = (p: Prop) => p.name in el.props || p.name === adding || p.kind === "choice" || (p.kind === "flag" && few) || p.label || p === WANTED
   // What has a name that says something is more likely to be looked for.
-  const missing = props.filter((p) => !isShown(p)).sort((a, b) => Number(!propWords(a.name)) - Number(!propWords(b.name)))
+  const missing = props.filter((p) => !isShown(p)).sort((a, b) => Number(!isKnown(a)) - Number(!isKnown(b)))
   const set = (p: Prop, value: Setting) => {
     setAdding(null)
     onChange(p.name, value)
@@ -33,7 +38,7 @@ export function PropFields({ el, props, onChange }: Props) {
     <>
       {props.filter(isShown).map((p) => {
         const given = el.props[p.name]
-        const label = propName(p.name)
+        const label = labelOf(p)
         const title = inCode(label, p.name, p.note)
         if (p.kind === "flag") {
           const usual = p.fallback === true
@@ -53,8 +58,8 @@ export function PropFields({ el, props, onChange }: Props) {
                 <SelectContent>
                   {isLeft && <SelectItem value={USUAL}>Как обычно</SelectItem>}
                   {p.values!.map((v) => (
-                    <SelectItem key={v} value={String(v)} title={inCode(valueOf(v, p.name), v)}>
-                      {valueOf(v, p.name)}
+                    <SelectItem key={v} value={String(v)} title={inCode(wordOf(p, v), v)}>
+                      {wordOf(p, v)}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -69,7 +74,7 @@ export function PropFields({ el, props, onChange }: Props) {
             label={label}
             title={title}
             value={String(given ?? "")}
-            placeholder={p === WANTED ? "Что на ней видно" : undefined}
+            placeholder={p === WANTED ? "Что на ней видно" : p.label && "Как обычно"}
             focus={p.name === adding}
             onLeave={() => setAdding(null)}
             onCommit={(v) => {
@@ -86,8 +91,8 @@ export function PropFields({ el, props, onChange }: Props) {
           </SelectTrigger>
           <SelectContent>
             {missing.map((p) => (
-              <SelectItem key={p.name} value={p.name} title={inCode(propName(p.name), p.name, p.note)}>
-                {propName(p.name)}
+              <SelectItem key={p.name} value={p.name} title={inCode(labelOf(p), p.name, p.note)}>
+                {labelOf(p)}
               </SelectItem>
             ))}
           </SelectContent>
@@ -124,6 +129,7 @@ const HIDDEN = ["key", "type", "role", "id", "htmlFor", "path", "name", "classNa
 const DRAWN = /^(xmlns|viewBox|preserveAspectRatio|focusable|aria-hidden|d|points|(fill|clip)(Rule|Path)|(fill|stroke) (none|currentColor))( |$)/
 
 export function propsOf(el: ElementInfo, known: Prop[] | undefined): Prop[] {
+  if (el.chart) return settingsOfPart(el)
   const list = known ?? TAGS[el.tag] ?? []
   const isWord = (name: string) => !HIDDEN.includes(name) && !list.some((p) => p.name === name)
   const others = Object.entries(el.props).filter(([name, value]) => typeof value === "string" && isWord(name) && !(DRAWN.test(`${name} ${value}`) && !known))

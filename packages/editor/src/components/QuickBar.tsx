@@ -6,6 +6,7 @@ import { ChevronUp, ImageUp, Move, Paintbrush, Replace, SlidersHorizontal } from
 import { ClassControl } from "@/components/ClassFields"
 import { IconFace, IconSwap, type IconDoing } from "@/components/IconSwap"
 import type { Actions } from "@/components/Inspector"
+import { PaintQuick } from "@/components/PaintFields"
 import { MOVE } from "@/components/PictureField"
 import { ThingBar } from "@/components/ThingBar"
 import { Button } from "@/components/ui/button"
@@ -20,6 +21,7 @@ import { squareOf } from "@/lib/icons"
 import { hasOwnLook, propsIn, quickOf, slotOf, wearerOf } from "@/lib/kinds"
 import type { Match } from "@/lib/match"
 import { inCode, propName, valueName } from "@/lib/names"
+import type { Shown } from "@/lib/paints"
 import type { Look } from "@/lib/preview"
 import { acting, chainTo, conditionFor, conditionLabel, PROPERTIES, shownNow, themeFor } from "@/lib/properties"
 import { decides, restated, sideChanges, sidesOf } from "@/lib/sides"
@@ -199,12 +201,14 @@ type Props = {
   picture: Element | null
   /** The icon that it is, or has. */
   icon: IconDoing | null
+  /** Colours that its code gives it by themselves. */
+  paints: Shown[]
   onSwap(): void
   onMove(): void
 }
 
 /** The few properties an element of this kind is usually opened for. The rest is one press away. */
-export function QuickBar({ model, id, dom, copies, width, match, made, part, thing, onThing, onWhole, full, actions, onFull, outside, onSelect, picture, icon, onSwap, onMove }: Props) {
+export function QuickBar({ model, id, dom, copies, width, match, made, part, thing, onThing, onWhole, full, actions, onFull, outside, onSelect, picture, icon, paints, onSwap, onMove }: Props) {
   const el = model.elements[id]
   const instance = isComponent(model, el) ? model.components[el.component!] : null
   const style = useStyle(dom, model)
@@ -341,6 +345,7 @@ export function QuickBar({ model, id, dom, copies, width, match, made, part, thi
               )
             })}
           {toLook}
+          <PaintQuick id={id} paints={paints} actions={actions} />
 
           {slot && (
             <QuickFields

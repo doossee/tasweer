@@ -78,6 +78,13 @@ const HUES: Record<string, string> = {
   red: "Красный", pink: "Розовый", purple: "Фиолетовый", deepPurple: "Тёмно-фиолетовый", indigo: "Индиго", blue: "Синий", lightBlue: "Голубой", cyan: "Лазурный", teal: "Бирюзовый", green: "Зелёный", lightGreen: "Салатовый",
   lime: "Лаймовый", yellow: "Жёлтый", amber: "Янтарный", orange: "Оранжевый", deepOrange: "Тёмно-оранжевый", brown: "Коричневый", grey: "Серый", blueGrey: "Серо-синий",
 }
+/** Names that sites have for their own colours besides those. */
+const TINTS: Record<string, string> = {
+  ...HUES,
+  gray: "Серый", slate: "Серо-синий", zinc: "Холодный серый", stone: "Тёплый серый", navy: "Тёмно-синий", sky: "Небесный", violet: "Фиалковый", lavender: "Лавандовый", fuchsia: "Фуксия", magenta: "Пурпурный", rose: "Малиновый",
+  emerald: "Изумрудный", mint: "Мятный", turquoise: "Бирюзовый", olive: "Оливковый", gold: "Золотой", silver: "Серебряный", bronze: "Бронзовый", coral: "Коралловый", salmon: "Лососёвый", beige: "Бежевый", maroon: "Бордовый",
+  axis: "Оси", grid: "Сетка",
+}
 /** What stands after the name of a colour: `primary-foreground`, `success-bg`, `textSecondary`. */
 const SHADES: Record<string, string> = {
   foreground: "текст", fg: "текст", background: "фон", bg: "фон", border: "рамка", ring: "обводка", fill: "заливка", hover: "при наведении", primary: "главный", accent: "акцент",
@@ -101,6 +108,13 @@ export function propWords(name: string): string | null {
   return thing && `Показать ${asObject(small(thing))}`
 }
 export const propName = (name: string) => propWords(name) ?? name
+/** Colours that the code gives to a tag, or to something in it: `tick={{ fill: '#999' }}`. */
+const PAINTS: Record<string, string> = {
+  stroke: "Цвет линии", stopColor: "Цвет",
+  "tick.fill": "Цвет подписей", "label.fill": "Цвет подписи", "axisLine.stroke": "Линия оси", "tickLine.stroke": "Чёрточки", "cursor.fill": "Полоса под мышкой", "cursor.stroke": "Линия под мышкой",
+  "style.color": "Цвет текста", "style.background": "Фон", "style.backgroundColor": "Фон", "style.borderColor": "Цвет рамки",
+}
+export const paintName = (name: string) => known(PAINTS, name) ?? propName(name.split(".").at(-1)!)
 /** `icon-sm` is made of two known words. */
 export const valueName = (value: string | number) => {
   const words = String(value).split("-").map((part) => known(VALUES, part))
@@ -119,6 +133,13 @@ function stockWords(token: string): string | null {
   return step && /^(black|white)$/.test(name) ? `${COLORS[name]} ${step}%` : null
 }
 
+/** `lightBlue` and `emerald-500`: a hue, and maybe a step of it. */
+function tintWords(token: string): string | null {
+  const [, name, step] = token.match(/^([a-z][a-zA-Z]*?)(?:[- ]?(\d+))?$/) ?? []
+  const tint = known(TINTS, name)
+  return tint && tint + (step ? ` ${step}` : "")
+}
+
 /** `AppColors.brand` is a colour by the name that a class has for it, and `AppTheme.colors.brand` has it in a part of that. */
 const inClass = (token: string) => (/^[A-Z]\w*\./.test(token) ? token.replace(/^\w+\./, "").replace(/^(colors?|palette)\./, "").replace(/\.shade/, " ") : token)
 /** "primary/90", or a colour that is written out: "[#ff5500]". */
@@ -129,7 +150,7 @@ export function colorWords(value: string) {
   const [first, ...rest] = /^[a-z]+([A-Z][a-z]+)*\d*$/.test(token) ? token.split(/(?=[A-Z])|(?<=[a-z])(?=\d)/).map((part) => part.toLowerCase()) : token.split("-")
   const after = rest.map((part) => (/^\d+$/.test(part) ? ` ${part}` : SHADES[part] && `, ${SHADES[part]}`))
   const under = first === "on" && known(COLORS, small(token.slice(2)))
-  const name = stockWords(written) ?? known(COLORS, token) ?? (under ? `Текст на «${under}»` : known(COLORS, first) && after.every(Boolean) ? COLORS[first] + after.join("") : token.replace(/^\[(.+)\]$/, "$1"))
+  const name = stockWords(written) ?? known(COLORS, token) ?? (under ? `Текст на «${under}»` : known(COLORS, first) && after.every(Boolean) ? COLORS[first] + after.join("") : (tintWords(token) ?? token.replace(/^\[(.+)\]$/, "$1")))
   return opacity ? `${name} ${opacity}%` : name
 }
 

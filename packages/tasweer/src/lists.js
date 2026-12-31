@@ -382,8 +382,8 @@ export function placeIn(file, code, path, to) {
   return { path, index, was: thingOf(code, list.things[index].node) }
 }
 
-/** The same for a file without markup. */
-export function changeText(file, before, edit) {
+/** The same for a file without markup, or another `change` of it. What it takes from other files only for what is gone goes too. */
+export function changeText(file, before, edit, change = changeList) {
   const parsed = (code) => {
     const ast = parseSource(code, file)
     const importNodes = ast.program.body.filter((n) => n.type === 'ImportDeclaration')
@@ -391,7 +391,7 @@ export function changeText(file, before, edit) {
   }
   const was = parsed(before)
   const s = new MagicString(before)
-  changeList(s, file, before, was.ast, edit)
+  change(s, file, before, was.ast, edit)
   const now = parsed(s.toString())
   const rest = new MagicString(now.code)
   dropImports(rest, now, was)
