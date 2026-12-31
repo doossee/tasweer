@@ -79,11 +79,17 @@ const posix = (file) => file.split(path.sep).join('/')
  */
 export const withSource = (code, file, { classFile, touchFile }) => `${code}\n@source ${JSON.stringify(posix(classFile))};\n@import ${JSON.stringify(posix(path.relative(path.dirname(file), touchFile)))};\n`
 
+/** So many different lines are kept: a project of a thousand files has about sixty thousand. */
+const LINES = 200000
+
 /** How one file names another. Both kinds of modules, and Tailwind, take what starts with a dot for a file. */
 const nameFrom = (dir, file) => posix(path.relative(dir, file)).replace(/^(?!\.\.?\/)/, './')
 
-/** The config of the project that looks for classes in one more file. It is written once, next to that file. */
-function configWith(classFile, config) {
+/**
+ * The config of the project that looks for classes in one more file. It is written once, next to that file. When a rule of the stylesheet is
+ * another one, Tailwind looks through every line of the project anew, and that is most of what it does: so what it finds in a line is kept.
+ */
+function configWith(classFile, config, { require }) {
   const dir = path.dirname(classFile)
   const file = path.join(dir, `tasweer-${path.basename(config).replace(/\W+/g, '-')}.cjs`)
   const code = `const found = require(${JSON.stringify(nameFrom(dir, config))})
@@ -92,7 +98,19 @@ const content = Array.isArray(own.content) ? { files: own.content } : { ...own.c
 // Its files are named from its own folder then, and this is another one.
 const isNear = content.relative ?? (own.future === 'all' || own.future?.relativeContentPathsByDefault)
 const from = (file) => (isNear && typeof file === 'string' ? file.replace(/^!?/, (not) => not + ${JSON.stringify(`${posix(path.dirname(config))}/`)}) : file)
-module.exports = { ...own, content: { ...content, relative: false, files: [...(content.files ?? []).map(from), ${JSON.stringify(nameFrom(process.cwd(), classFile))}] } }
+const known = new Map()
+const lines = () => {
+  try {
+    const tailwind = ${JSON.stringify(nameFrom(dir, path.dirname(require.resolve('tailwindcss/package.json'))))}
+    const { prefix, separator } = require(tailwind + '/resolveConfig')(own)
+    const look = require(tailwind + '/lib/lib/defaultExtractor').defaultExtractor({ tailwindConfig: { prefix, separator } })
+    return { DEFAULT: (line) => known.get(line) ?? (known.size < ${LINES} ? known.set(line, look(line)).get(line) : look(line)) }
+  } catch {
+    return {}
+  }
+}
+const extract = { ...lines(), ...(typeof content.extract === 'function' ? { DEFAULT: content.extract } : content.extract) }
+module.exports = { ...own, content: { ...content, extract, relative: false, files: [...(content.files ?? []).map(from), ${JSON.stringify(nameFrom(process.cwd(), classFile))}] } }
 `
   if (!fs.existsSync(file) || fs.readFileSync(file, 'utf8') !== code) fs.writeFileSync(file, code)
   return file
@@ -111,6 +129,6 @@ export async function withDrafts(code, file, { root, classFile, classes }) {
   // "@config" came with 3.2, and what is left of Tailwind 2 in a config has the last word on where to look.
   if (Number(tw.version.split('.')[1]) < 2 || tw.config.purge) return `${code}\n${await rulesFor(tw, classes())}`
   const [line, , named] = code.match(/@config\s+(["'])(.+?)\1\s*;?/) ?? []
-  const config = configWith(classFile, named ? path.resolve(path.dirname(file), named) : tw.file)
+  const config = configWith(classFile, named ? path.resolve(path.dirname(file), named) : tw.file, tw)
   return `${line ? code.replace(line, '') : code}\n@config ${JSON.stringify(nameFrom(path.dirname(file), config))};\n`
 }
