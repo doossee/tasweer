@@ -112,8 +112,8 @@ export function OffScale({ property, util, theme, side, onPick }: { property: st
 }
 
 /** For which screens and states of the element its classes are looked at. */
-export function WhenSelect({ theme, value, others, usual = HERE, onChange }: { theme: Theme; value: string | null; /** Conditions that have classes already, with the number of them. */ others?: Map<string, number>; usual?: string; onChange(value: string | null): void }) {
-  const list = [...new Set([...addable(theme), ...(others?.keys() ?? [])])]
+export function WhenSelect({ theme, value, whens = addable(theme), others, usual = HERE, onChange }: { theme: Theme; value: string | null; /** Those that can be chosen, where not all of them can. */ whens?: string[]; /** Conditions that have classes already, with the number of them. */ others?: Map<string, number>; usual?: string; onChange(value: string | null): void }) {
+  const list = [...new Set([...whens, ...(others?.keys() ?? [])])]
   return (
     <Select value={value === null ? usual : value || ALWAYS} onValueChange={(v) => onChange(v === usual ? null : v === ALWAYS ? "" : v)}>
       <SelectTrigger look="bare" aria-label="Когда действует" className="shrink-0" />

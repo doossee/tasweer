@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { themeOf } from '../src/theme.js'
+import { themeOf, withUsual } from '../src/theme.js'
 
 const demo = fileURLToPath(new URL('../../../apps/demo', import.meta.url))
 
@@ -77,4 +77,13 @@ test('классы «до ширины» есть с Tailwind 3.2 и тольк�
 test('из двух имён одного размера первым идёт то, что проект дал сам', () => {
   const names = Object.keys(themeOf(demo, '@theme { --radius-card: 0.75rem; }').radius)
   assert.ok(names.indexOf('card') < names.indexOf('xl'))
+})
+
+test('у сайта без Tailwind есть из чего выбирать, а свои размеры никто не заменяет', () => {
+  const empty = Object.fromEntries(['text', 'radius', 'leading', 'tracking', 'weight', 'shadow', 'font', 'maxW', 'screens'].map((kind) => [kind, {}]))
+  const usual = withUsual({ any: true, spacing: { 1: 4 }, ...empty })
+  assert.deepEqual([usual.text.base, usual.radius.lg, usual.weight.bold, usual.leading.tight], [16, 8, 700, 1.25])
+  assert.ok('md' in usual.shadow)
+  assert.deepEqual([usual.spacing, usual.screens], [{ 1: 4 }, {}])
+  assert.deepEqual(withUsual({ ...empty, text: { body: 15 } }).text, { body: 15 })
 })

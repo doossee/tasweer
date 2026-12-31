@@ -11,6 +11,19 @@ const SPACE = [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14,
 /** Tailwind 4 keeps each kind of step under a name of its own. */
 const FAMILIES = { text: 'text', radius: 'radius', leading: 'leading', tracking: 'tracking', weight: 'font-weight', shadow: 'shadow', font: 'font', maxW: 'container', screens: 'breakpoint' }
 
+/** The usual steps, for a site that has no Tailwind: a new look goes into its stylesheet there, and there still has to be something to choose from. */
+const USUAL = {
+  text: { xs: 12, sm: 14, base: 16, lg: 18, xl: 20, '2xl': 24, '3xl': 30, '4xl': 36, '5xl': 48, '6xl': 60 },
+  radius: { sm: 4, md: 6, lg: 8, xl: 12, '2xl': 16, '3xl': 24 },
+  leading: { none: 1, tight: 1.25, snug: 1.375, normal: 1.5, relaxed: 1.625, loose: 2 },
+  tracking: { tighter: '-0.05em', tight: '-0.025em', normal: '0em', wide: '0.025em', wider: '0.05em', widest: '0.1em' },
+  weight: { light: 300, normal: 400, medium: 500, semibold: 600, bold: 700, extrabold: 800 },
+  shadow: { xs: '', sm: '', md: '', lg: '', xl: '', '2xl': '' },
+  maxW: { xs: 320, sm: 384, md: 448, lg: 512, xl: 576, '2xl': 672, '3xl': 768, '4xl': 896, '5xl': 1024, '6xl': 1152, '7xl': 1280 },
+}
+/** Every kind of step that a site says nothing about has the usual ones. */
+export const withUsual = (theme) => ({ ...theme, ...Object.fromEntries(Object.entries(USUAL).filter(([kind]) => !Object.keys(theme[kind]).length)) })
+
 /** A length in pixels, a plain number as it is, and anything else as it is written. */
 function sized(value, values) {
   const known = (text, left = 5) => (left && text.includes('var(') ? known(text.replace(/var\(\s*(--[\w-]+)\s*(?:,\s*([^()]*))?\)/g, (_, name, other) => values.get(name) ?? other ?? ''), left - 1) : text)

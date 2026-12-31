@@ -380,12 +380,14 @@ function listsOf({ elements }: Model): Lists {
 /** Neighbours in the code, in order. */
 export const neighbours = (model: Model, el: ElementInfo) => (el.list ? (listsOf(model).get(el.list) ?? []) : [])
 
+/** What cannot be done by hand can be asked of Claude, and the request begins so. */
+export const ASK = { move: 'Перенеси этот блок ', copy: 'Сделай рядом копию этого блока', remove: 'Убери этот блок', text: 'Измени текст' }
 /** The first reason why these cannot be taken from their places. */
 export function whyFixed(els: ElementInfo[]): string | null {
   const el = els.find((e) => !e.moves)
   if (!el) return null
-  if (el.loop) return 'Этот блок повторяется из списка данных: порядок и количество задают данные.'
-  return el.list ? 'Этот блок собирается в коде, отдельно от остального его не взять.' : 'Это основа страницы или компонента, на ней держится всё внутри. Выберите блок внутри неё.'
+  if (el.loop) return 'Этот блок повторяется из списка данных: сколько их и в каком порядке, решают данные. А вид меняется сразу у всех.'
+  return el.list ? 'Этот блок код собирает вместе с соседними, и отдельно его не взять. А вид у него меняется как обычно.' : 'Это основа страницы или компонента, на ней держится всё внутри. Выберите блок внутри неё.'
 }
 
 const fills = (n: TreeNode, { doms }: TreeNode) => {

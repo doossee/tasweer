@@ -7,6 +7,7 @@ import { openInEditor, type Model } from "@/lib/api"
 import { inOneBox, type Block } from "@/lib/blocks"
 import { isFlutter } from "@/lib/flutter"
 import { nameKeys } from "@/lib/keys"
+import { propsIn } from "@/lib/kinds"
 import { nameOfThing, stepsOf, type Thing, type ThingDoing } from "@/lib/things"
 import type { TreeNode } from "@/lib/tree"
 import { isComponent, labelOf, nameOf } from "@/lib/words"
@@ -159,8 +160,8 @@ export function ElementMenu({ model, blocks, outside, alike, thing, onThing, cli
         </MenuSub>
       ),
       instance && (
-        <MenuItem key="open" onSelect={() => actions.open(instance.key, Object.fromEntries(Object.entries(el.props).map(([k, v]) => [k, String(v)])))}>
-          Открыть {instance.name}
+        <MenuItem key="open" onSelect={() => actions.open(instance.key, { look: propsIn(el) })}>
+          Изменить вид {instance.name}
         </MenuItem>
       ),
       one && (

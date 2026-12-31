@@ -1,0 +1,128 @@
+// Another look for what no tag of the code shows: the parts that a library of components makes, and all that a stylesheet dresses.
+// It is written where the page has the look from: into a rule of a stylesheet, or into the theme of the library.
+import { randomBytes } from 'node:crypto'
+import { colorName } from './classes.js'
+import { EditError } from './errors.js'
+import { libraryEdit, libraryOf } from './library.js'
+import { isSfc } from './nodes.js'
+import { ruleAt, rulesIn, selectorOf } from './sheets.js'
+import { STYLES } from './skin.js'
+
+const newId = () => randomBytes(4).toString('hex')
+
+/**
+ * @typedef {{ file: string, line: number, selector: string, at: string[], nth: number, says: [name: string, value: string, important?: true][], applies: string }} SheetRule
+ * @typedef {{ to: 'rule', file: string, selector: string, at?: string[], nth?: number } | { to: 'new', selector: string, after?: string, file?: string } | { to: 'library', component: string, token: string, px?: number, text?: string | number }} Way
+ * @typedef {{ css: Record<string, string | null>, util?: string | null, color?: string, ways: Way[] }} Wish `css` has the lines, and `color` is the name of a colour of the site that stands in them
+ */
+
+/** What the stylesheets of the project and the theme of its library say, with the drafts. */
+export function sheetsOf(project) {
+  const drafted = new Map(project.drafted().map(({ file, code }) => [file, code]))
+  const main = project.cssFile()
+  const files = [...new Set([...(main ? [project.rel(main)] : []), ...project.filesLike(STYLES), ...project.files().filter(isSfc).map((file) => project.rel(file))])]
+  const rules = files.flatMap((file) => {
+    const met = new Map()
+    return rulesIn(file, (project.showOriginal ? null : drafted.get(file)) ?? project.disk(file)).map((rule) => {
+      const selector = selectorOf(rule)
+      const key = [selector, ...rule.at].join('\n')
+      met.set(key, (met.get(key) ?? -1) + 1)
+      return { file, line: rule.line, selector, at: rule.at, nth: met.get(key), says: rule.says.map(({ name, value, important }) => [name, value, ...(important ? [true] : [])]), applies: rule.applies.map(({ classes }) => classes.replace(/\s*!important$/, '')).join(' ') }
+    })
+  })
+  return { rules, library: libraryOf(project) }
+}
+
+/** A colour of the site in the words of CSS, `primary/50` with some of it see-through. */
+export function cssColor(colors, said) {
+  const name = colorName(said)
+  const value = colors[name]
+  if (value === undefined) return ['transparent', 'inherit'].includes(name) ? name : name === 'current' ? 'currentColor' : said.match(/^\[(.+)\]$/)?.[1].replaceAll('_', ' ') ?? null
+  const share = said.slice(name.length + 1).replace(/^\[|\]$/g, '')
+  const [, kind, within] = value.match(/^(rgb|hsl|hwb|lab|lch|oklab|oklch)a?\(\s*(.+?)\s*(?:\/\s*(?:<alpha-value>|1|100%)\s*)?\)$/) ?? []
+  const alpha = share && (/%$/.test(share) ? Number.parseFloat(share) / 100 : /^\d+$/.test(share) && Number(share) > 1 ? Number(share) / 100 : Number(share))
+  if (kind && !/,/.test(within)) return `${kind}(${within}${share ? ` / ${alpha}` : ''})`
+  return share ? `color-mix(in srgb, ${value} ${alpha * 100}%, transparent)` : value
+}
+
+/** The stylesheet that a new rule goes to: the one that has the most of them for the same library, or else the main one. */
+function homeFor(project, selector) {
+  const main = project.cssFile()
+  const files = project.filesLike(/(?<!\.module)\.(css|scss|sass|less)$/)
+  const [family] = selector.match(/\.[a-z]+-/i) ?? ['']
+  const count = (file) => (family ? project.disk(file).split(family).length - 1 : 0)
+  const [best] = files.toSorted((a, b) => count(b) - count(a))
+  return best && count(best) ? best : main ? project.rel(main) : (best ?? null)
+}
+
+const isSameRule = (e, { file, selector, at = [], nth = 0 }) => e.type === 'rule' && e.file === file && e.selector === selector && String(e.at ?? []) === String(at) && (e.nth ?? 0) === nth
+const isSameToken = (e, { file, component, token }) => e.type === 'library' && e.file === file && e.component === component && e.token === token
+
+/**
+ * Another look for a piece. Each part of it goes to the first of its places that has words for it.
+ * @param {import('./project.js').Project} project
+ * @param {{ name: string, piece: string, id?: string, changes: Record<string, Wish> }} input `name` is the component, and `piece` the part of it, as the person sees them
+ */
+export function stagePiece(project, { name, piece, id, changes }) {
+  const before = project.edits
+  const colors = project.colors()
+  const told = { name, piece, ...(id && { id }) }
+  /** The edit goes on with the one before it about the same thing, unless something has been written over that since. */
+  const continued = (isSame) => before.findLast((e, i) => isSame(e) && !before.slice(i).some((one) => one.file === e.file && one.type === 'patch')) ?? null
+  const wanted = []
+  const add = (isSame, make) => {
+    const there = wanted.find(({ edit }) => isSame(edit))
+    if (there) there.edit = make(there.edit)
+    else {
+      const last = continued(isSame)
+      wanted.push({ last, edit: make(last) })
+    }
+  }
+  for (const [key, { css, util = null, color, ways }] of Object.entries(changes)) {
+    const paint = color === undefined ? null : cssColor(colors, color)
+    if (color !== undefined && paint === null) throw new EditError('Такого цвета на сайте нет.')
+    const lines = Object.fromEntries(Object.entries(css).map(([line, value]) => [line, value === null ? null : (paint ?? value)]))
+    const isGone = Object.values(lines).every((value) => value === null)
+    const done = ways.some((way) => {
+      if (way.to === 'library') {
+        const token = color !== undefined && color === colorName(color) && !color.startsWith('[') ? { token: color } : null
+        const value = isGone ? null : color !== undefined ? (token ?? (color.startsWith('[') ? { color: paint } : null)) : way.px !== undefined ? { px: way.px } : { text: way.text }
+        if (!isGone && (!value || (value.text === undefined && 'text' in value))) return false
+        const put = libraryEdit(project, { component: way.component, token: way.token, value })
+        if (!put) return false
+        add((e) => isSameToken(e, put), (last) => ({ type: 'library', ...told, key, ...put, was: last ? last.was : put.was, css: lines, util }))
+        return true
+      }
+      const file = way.file ?? homeFor(project, way.selector)
+      if (!file) return false
+      const isNew = way.to === 'new'
+      const place = { file, selector: way.selector, at: way.at ?? [], nth: way.nth ?? 0 }
+      if (!isNew && !ruleAt(rulesIn(file, project.current(file)), place)) return false
+      add((e) => isSameRule(e, place), (last) => ({ type: 'rule', ...told, ...place, ...((isNew || last?.made) && { made: true, ...((way.after ?? last?.after) && { after: way.after ?? last.after }) }), changes: { ...last?.changes, [key]: { css: { ...last?.changes[key]?.css, ...lines }, util } } }))
+      return true
+    })
+    if (!done) throw new EditError('В коде нет места, где это задать. Поручите это Claude.')
+  }
+  if (!wanted.length) return { files: [], select: null }
+  const pair = wanted.length > 1 ? newId() : null
+  try {
+    for (const { last, edit } of wanted) {
+      project.writable(edit.file)
+      const mod = project.isModule(edit.file) ? project.read(edit.file) : null
+      if (mod) project.sources[mod.rev] = mod.code
+      const next = { ...edit, uid: last?.uid ?? newId(), rev: mod?.rev ?? '', ...(last ? { v: (last.v ?? 0) + 1 } : pair && { pair }) }
+      const at = last ? project.edits.indexOf(last) : project.edits.length
+      const rest = project.edits.filter((e) => e !== last)
+      project.edits = rest
+      const plain = project.current(edit.file)
+      project.edits = rest.toSpliced(at, 0, next)
+      if (project.stale().has(next)) throw new EditError('Этого места в коде больше нет. Обновите страницу редактора.')
+      // One that says what the code says without it is none.
+      if (project.current(edit.file) === plain) project.edits = rest
+    }
+    return { files: [...new Set(wanted.map(({ edit }) => edit.file))], select: null }
+  } catch (error) {
+    project.edits = before
+    throw error
+  }
+}
