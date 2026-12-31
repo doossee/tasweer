@@ -92,6 +92,32 @@ test('the editor is told which stylesheets are for all of the site', async () =>
   assert.deepEqual(sheetsOf(project).homes, ['src/styles.css'])
 })
 
+test('a stylesheet that somebody else has made is none of the project', async () => {
+  const { project } = await projectWith({ 'src/vendor/kit.css': '.kit { gap: 0 }\n', 'src/kit.min.css': '.kit{gap:0}', 'src/plugins/map.css': '.map { gap: 0 }\n' })
+  // Whose a plugin is nobody knows: its rules are changed, but nothing new comes there.
+  assert.deepEqual([sheetsOf(project).homes, sheetsOf(project).rules.map(({ file }) => file)], [['src/styles.css'], ['src/styles.css', 'src/styles.css', 'src/plugins/map.css']])
+  // The whole app may be called so.
+  const [files, folder] = [{ 'src/App.tsx': null, 'src/styles.css': null }, 'apps/vendor/src']
+  const { project: other } = await projectWith({ ...files, [`${folder}/App.tsx`]: 'export default () => <p>Кофе</p>\n', [`${folder}/styles.css`]: CSS })
+  other.src = path.join(other.root, folder)
+  assert.deepEqual(sheetsOf(other).homes, [`${folder}/styles.css`])
+})
+
+test('the editor is told who has which stylesheet', async () => {
+  const gap = (name) => `.${name} { gap: 0 }\n`
+  const { project } = await projectWith({
+    'src/main.tsx': "import './styles.css'\nimport { Shell } from '@/ui/shell'\nconst Shop = lazy(() => import('./pages/shop'))\n",
+    'src/ui/shell.tsx': "import './shell.css'\nexport const Shell = () => <div className=\"shell\" />\n", 'src/ui/shell.css': "@import './_base';\n" + gap('shell'), 'src/ui/_base.scss': gap('base'),
+    'src/pages/shop.tsx': "import '@/pages/shop.scss'\nexport default function Shop() { return <div className=\"shop\" /> }\n",
+    'src/pages/shop.scss': "@use '../ui/base';\n@use 'rows' with ($gap: 'x.css');\n// @use 'old';\n" + gap('shop'), 'src/pages/_rows.scss': gap('rows'), 'src/pages/_old.scss': gap('old'),
+    'src/pages/cart.tsx': "import '@/pages/rows'\nimport './shop.scss'\nexport default function Cart() { return <div className=\"shop\" /> }\n",
+    'src/kit.ts': "import './kit.css'\n", 'src/kit.css': gap('kit'),
+  })
+  const [all, two] = [[''], ['src/pages/cart.tsx', 'src/pages/shop.tsx']]
+  // What only a file of the code asks for may be anywhere, and what nobody asks for too.
+  assert.deepEqual(sheetsOf(project).held, { 'src/styles.css': all, 'src/ui/shell.css': all, 'src/ui/_base.scss': all, 'src/pages/shop.scss': two, 'src/pages/_rows.scss': two })
+})
+
 test('a colour is written the way the site knows it', () => {
   assert.equal(cssColor(COLORS, 'card'), 'rgb(var(--card))')
   assert.equal(cssColor(COLORS, 'primary'), 'rgb(var(--primary))')
@@ -152,6 +178,30 @@ test('the theme of the site is told from one that is only for a corner of it', a
   const made = { to: 'new', selector: '.ant-segmented' }
   await two.stage({ '/bg': { css: { 'background-color': '' }, color: 'card', ways: [token('trackBg'), made] } })
   assert.deepEqual(two.lines('src/styles.css'), ['.ant-segmented {', 'background-color: rgb(var(--card));'])
+})
+
+test('a look in the styles of a component stays while others change these styles', async () => {
+  const css = '.card {\n  color: red;\n}\n.card p {\n  margin: 0;\n}\n'
+  const made = '\n.card .ant-tag {\n  padding: 6px;\n}\n'
+  for (const [file, of] of [
+    ['src/Card.vue', (css) => `<template>\n  <p class="card">Кофе</p>\n</template>\n\n<style scoped>\n${css}</style>\n`],
+    ['src/Card.astro', (css) => `<p class="card">Кофе</p>\n\n<style>\n${css}</style>\n`],
+  ]) {
+    const { project, stage } = await projectWith({ [file]: of(css) })
+    await project.model()
+    await stage({ '/m': { css: { margin: '4px' }, ways: [{ to: 'rule', file, selector: '.card p' }] } })
+    await stage({ '/p': { css: { padding: '6px' }, ways: [{ to: 'new', file, selector: '.card .ant-tag' }] } })
+    fs.writeFileSync(path.join(project.root, file), of(css.replace('red', 'blue')))
+    await project.model()
+    assert.equal(project.current(file), of(css.replace('red', 'blue').replace('margin: 0', 'margin: 4px') + made), file)
+    // They are still what they were, and not only lines of code: the next change joins them.
+    assert.deepEqual(project.edits.map(({ type }) => type), ['rule', 'rule'], file)
+    // Of a line that both have changed the person is asked, and until then the file stays as it is.
+    fs.writeFileSync(path.join(project.root, file), of(css.replace('margin: 0', 'margin: 9px')))
+    await project.model()
+    assert.equal(project.current(file), of(css.replace('margin: 0', 'margin: 9px') + made), file)
+    assert.equal(project.stale().size, 1, file)
+  }
 })
 
 test('a new look is written, taken back and kept by the editor like any other edit', async () => {

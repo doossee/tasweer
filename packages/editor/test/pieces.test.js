@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import './alias.js'
 import { dom, pageOf } from './page.js'
 
-const { nameOf, readPiece, wordForTag } = await import('../src/lib/pieces.ts')
+const { commonIn, nameOf, readPiece, wordForTag } = await import('../src/lib/pieces.ts')
 const { writtenOn } = await import('../src/lib/written.ts')
 
 const theme = { platform: 'web', spacing: '0.25rem', colors: {}, radius: {}, text: {}, weight: {}, tracking: {}, shadow: {}, screens: {} }
@@ -22,6 +22,13 @@ test('the words of a selected tab get their look where it is told, and the other
   assert.deepEqual(['color', 'fontSize', 'weight'].map(look.whose), [on, label, label])
   const goesTo = (look, change) => Object.values(look.editOf(change, { name: 'Tabs', piece: 'Вкладка' }).changes)[0].ways[0].selector
   assert.deepEqual([goesTo(look, { '/color': 'text-primary' }), goesTo(read(off, other), { '/color': 'text-primary' }), goesTo(look, { '/fontSize': 'text-[16px]' })], ['.tab-selected', '.tab', '.tab-label'])
+})
+
+test('what is changed on all of the site is told in a few words', () => {
+  const told = (common, usual = []) => commonIn({ common: new Set(common), usual })
+  assert.deepEqual([told(['bg']), told(['px', 'py']), told(['radius', 'bg'], ['bg', 'radius'])], ['фон меняется', 'отступы внутри меняются', 'фон и скругление меняются'])
+  // What people change most often comes first, and a long list ends early.
+  assert.equal(told(['opacity', 'px', 'bg', 'radius', 'borderWidth', 'shadow'], ['bg', 'px']), 'фон, отступы внутри, непрозрачность и другое меняются')
 })
 
 test('a part is called by a word of its library, also where the project has a name of its own for it', () => {

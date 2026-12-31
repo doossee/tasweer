@@ -9,7 +9,6 @@ import type { Changes, Model } from "@/lib/api"
 import type { Design, PartOf } from "@/lib/design"
 import { fullName, WHENS, WIDE, type Piece } from "@/lib/pieces"
 import type { Look } from "@/lib/preview"
-import { places } from "@/lib/words"
 
 export type DesignDoing = {
   /** Goes to another part of what is open. */
@@ -26,9 +25,9 @@ export type DesignDoing = {
 }
 
 /** Where else a change will be seen. */
-export function reachIn({ component, isAnchored }: Design) {
-  if (!isAnchored) return "Изменится на всём сайте, везде, где есть такая же часть"
-  return component ? `Изменится ${component.usages.length > 1 ? `в ${places(component.usages.length)}, где стоит ${component.name}` : "только здесь"}` : "Изменится только здесь"
+export function reachIn({ here, wide, isWhole }: NonNullable<Design["reach"]>) {
+  if (isWhole) return "Изменится на всём сайте, везде, где есть такая же часть."
+  return `Изменится ${here}${wide ? `, но ${wide} сразу у всех таких частей на сайте` : ""}.`
 }
 
 /** What the component is made of: not everything that can be pressed is seen on the page. */
@@ -55,8 +54,8 @@ export function PartList({ design, onPick }: { design: Design; onPick(part: Part
 
 /** A part of the component that is open, with all that can be changed in its look. */
 export function PieceInspector({ design, model, doing }: { design: Design; model: Model; doing: DesignDoing }) {
-  const { look, slot, component, title, open, label } = design
-  if (!look || !slot) return null
+  const { look, slot, reach, component, title, open, label } = design
+  if (!look || !slot || !reach) return null
   const [name, state] = label.split(", ")
   const code = component ?? model.elements[open.block ?? ""]
   return (
@@ -70,7 +69,7 @@ export function PieceInspector({ design, model, doing }: { design: Design; model
         {code && <SourceLink file={code.file} line={code.line} />}
       </PanelSection>
       <PanelSection className="mx-2 rounded-xl bg-component-muted px-2">
-        <p className="text-component">{reachIn(design)}</p>
+        <p className="text-component">{reachIn(reach)}</p>
       </PanelSection>
       <PartList design={design} onPick={doing.pick} />
       <PanelSection>

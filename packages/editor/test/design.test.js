@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import './alias.js'
 
-const { dresserOf, isForeign, isMade, isTaken, lineOf, mayBeMade, ownAt } = await import('../src/lib/design.ts')
+const { dresserOf, isForeign, isMade, isTaken, lineOf, mayBeMade, ownAt, placesOf, reachFor } = await import('../src/lib/design.ts')
 const { slotFor, slotsFor, variantsOn, wearers } = await import('../src/lib/dress.ts')
 const { hasClasses } = await import('../src/lib/kinds.ts')
 const { homeOfPiece, linesOf, nameOf } = await import('../src/lib/words.ts')
@@ -61,6 +61,48 @@ test('in an open component its own parts are changed one by one, and copies of o
   assert.deepEqual([taken('EditForm'), taken('Button'), taken(null)], [['form', 'field', 'given'], ['send'], []])
   // The look of a chart is what its code says, and classes that only a copy is given are no look of a component.
   assert.deepEqual(['bars', 'send'].map((id) => isMade(model, tree, tree.all.find((node) => node.id === id), written)), [false, true])
+})
+
+test('a class is only of what is open when nothing else on the site has it', () => {
+  const slot = (classes, ...parts) => ({ target: 'x', classes, parts })
+  const model = modelOf(
+    [
+      element('row', { owner: 'Row', className: slot('row', [null, 'row-on', 'shared']) }),
+      element('mark', { owner: 'Row', className: slot('mark') }),
+      element('page', { owner: 'Page', className: slot('page price'), props: { popupClassName: 'pop wide', title: 'mark' } }),
+      element('table', { tag: 'Table', owner: 'Page', className: slot('row-table') }),
+      element('copy', { tag: 'Row', component: 'Row', owner: 'Page' }),
+    ],
+    { Row: { key: 'Row', file: 'row.tsx', usages: ['a', 'b'] }, Page: { key: 'Page', file: 'page.tsx', usages: [] }, Chip: { key: 'Chip', file: 'chip.tsx', usages: [], cva: { base: slot('chip mark'), groups: { tone: { new: slot('chip-new shared') } } } } }
+  )
+  const own = (key, block, names) => names.filter((name) => reachFor(model, { key, block }, { id: 'row', doms: [dom()] }).isOwn(name))
+  assert.deepEqual(own('Row', null, ['row', 'row-on', 'shared', 'mark', 'page', 'nowhere']), ['row', 'row-on'], 'what a condition gives counts too, and so do the looks of a component')
+  assert.deepEqual(own('Page', null, ['page', 'price', 'pop', 'wide', 'row', 'chip']), ['page', 'price', 'pop', 'wide'])
+  assert.deepEqual(own(null, 'mark', ['row', 'mark']), [])
+  assert.deepEqual(own('Chip', null, ['chip', 'chip-new', 'mark']), ['chip', 'chip-new'])
+  // Where styles are only about the tags of one component, others may have the same class.
+  assert.equal(reachFor(model, { key: 'Row', block: null }, { id: 'row', doms: [dom()] }).isOwn('mark', true), true)
+
+  // A table puts `price` on its cells, which the code only says among its settings.
+  const [row, table, page, cell, away] = [dom('row'), dom('row-table'), dom('page price'), dom('price row'), dom('pop')]
+  cell.parentElement = table
+  const all = [row, table, page, cell, away]
+  for (const one of all) one.ownerDocument = { getElementsByClassName: (name) => all.filter(({ classList }) => classList.contains(name)) }
+  const nodes = { page: { id: 'page', doms: [page], parent: null } }
+  Object.assign(nodes, { row: { id: 'row', doms: [row], parent: nodes.page }, table: { id: 'table', doms: [table], parent: null } })
+  const seen = (key, names) => names.filter((name) => reachFor(model, { key, block: null }, nodes.row, treeOf(...Object.values(nodes))).isOwn(name))
+  assert.deepEqual([seen('Row', ['row', 'row-on']), seen('Page', ['page', 'price', 'pop'])], [['row-on'], ['page', 'price', 'pop']])
+})
+
+test('how far a change goes is told by the places of what is open', () => {
+  const model = modelOf([element('item', { owner: 'List' }), element('one', { owner: 'Page' })], { List: { name: 'List', usages: ['a'] }, Card: { name: 'Card', usages: ['a', 'b', 'c'] }, Page: { name: 'Page', usages: [] } })
+  model.elements.item.owner = 'List'
+  const tree = { byId: new Map([['item', [1, 2, 3, 4]], ['one', [1]]]) }
+  const told = (key, block) => placesOf(model, tree, { key, block })
+  assert.deepEqual([told('Card', null), told('List', null), told(null, 'item'), told(null, 'one')], ['в 3 местах, где стоит Card', 'только здесь', 'во всех 4 копиях этого блока', 'только здесь'])
+  // A block of a component is in all of its places.
+  model.elements.item.owner = 'Card'
+  assert.equal(told(null, 'item'), 'в 3 местах, где стоит Card')
 })
 
 test('words that a component only puts into a line are changed by that line', () => {

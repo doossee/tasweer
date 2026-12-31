@@ -1930,7 +1930,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
               {component || open.block ? (
                 <ComponentHead
                   name={design.title || component?.name || ""}
-                  reach={(component ? design.piece : true) && !design.isAnchored ? "вид меняется на всём сайте" : component ? reachOf(component) : "вид меняется только здесь"}
+                  reach={design.reach?.wide ? `${design.reach.isWhole ? "вид" : "часть вида"} меняется на всём сайте` : component ? reachOf(component) : design.reach ? `вид меняется ${design.reach.here}` : null}
                   stage={isStaged(model, entered) && component?.exported && (open.stage || hasLooks(component)) ? open.stage : null}
                   onStage={toStage}
                   back={cameFrom?.title || null}

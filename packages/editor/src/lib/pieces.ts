@@ -350,16 +350,21 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
       const color = util && PROPERTIES[property].color ? util.slice(PROPERTIES[property].color.length + 1) : undefined
       const css = util && color === undefined ? cssOf(property, util, theme) : null
       const dom = whose(property)
-      const ways: Way[] = written.waysTo({ ...reach, dom, names, state, want: wantOf(property, css) })
+      const ways: Way[] = written.waysTo({ ...reach, dom, names, state, want: util === null ? { gone: true } : wantOf(property, css) })
       const line: Record<string, string> = property.startsWith("border") && util && /^border(Width|[TRBL])$/.test(property) && css !== "0px" && styleOf(box).borderTopStyle === "none" ? { "border-style": "solid" } : {}
       return [key, { css: { ...Object.fromEntries(names.map((name) => [name, util === null ? null : (css ?? "")])), ...line }, util: util && (state ? `${state}:${util}` : util), ...(color !== undefined && { color }), ways }]
     })
-    return wishes.some(([, wish]) => !wish.ways.length) ? null : { type: "piece", ...about, changes: Object.fromEntries(wishes) }
+    // What nobody says does not have to go.
+    const real = wishes.filter(([, { util, ways }]) => util !== null || ways.length)
+    return !real.length || real.some(([, { ways }]) => !ways.length) ? null : { type: "piece", ...about, changes: Object.fromEntries(real) }
   }
 
-  /** The elements of the page that a line is about, wherever the same part stands. `within` narrows it down to the copies of one component. */
-  const alikeBy = (property: string, within: Element[] | null): HTMLElement[] => {
+  /** What is changed in all parts of its kind on the site, wherever they stand. All the rest is changed only in what is open. */
+  const common = new Set(only.filter((property) => ["", ...WHENS].some((state) => written.isCommon({ ...reach, dom: whose(property), names: lines(property).map(([, name]) => name), state }))))
+  /** The elements of the page that a line is about, wherever the same part stands. `copies` are those of what is open. */
+  const alikeBy = (property: string, copies: Element[] | null): HTMLElement[] => {
     const dom = whose(property)
+    const within = common.has(property) ? null : copies
     const [[, name]] = lines(property)
     const line = written.cascade.said(dom, name)
     const isOwn = line?.dom === dom
@@ -379,15 +384,31 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
     return all.filter((one) => one === dom || ((!within || within.some((top) => top.contains(one))) && isAlike(one)))
   }
   /** A look to try on the page: each line of it with the element that it is for. */
-  const tryOn = (look: Look, within: Element[] | null) => {
+  const tryOn = (look: Look, copies: Element[] | null) => {
     const propertyBy = (name: string) => CAN.find((property) => PROPERTIES[property].css?.includes(name)) ?? "opacity"
-    const lines = Object.keys(look).map((name) => ({ name: name === "height" && isAtLeast ? "minHeight" : name, value: look[name], doms: new Set(alikeBy(name === "height" ? "h" : propertyBy(name), within)) }))
+    const lines = Object.keys(look).map((name) => ({ name: name === "height" && isAtLeast ? "minHeight" : name, value: look[name], doms: new Set(alikeBy(name === "height" ? "h" : propertyBy(name), copies)) }))
     const shown = Object.fromEntries(lines.map(({ name, value }) => [name, value]))
     // The page is asked about the first of them, and that is the one that was pressed.
     return { doms: [...new Set([...piece, ...lines.flatMap(({ doms }) => [...doms])])], look: shown, keeps: (dom: Element, name: string) => !lines.some((line) => line.name === name && line.doms.has(dom as HTMLElement)) }
   }
 
-  return { piece, box, slot, style, usual, only, quick, editOf, tryOn, whose, alikeBy, isEmpty: !tokens(slot.classes).length }
+  return { piece, box, slot, style, usual, only, quick, common, editOf, tryOn, whose, alikeBy, isEmpty: !tokens(slot.classes).length }
+}
+
+/** Things that are changed together, and what such a one is called among others. */
+const CALLS: [RegExp, string][] = [
+  [/^p[xytrbl]?$/, "отступы внутри"], [/^m[xytrbl]?$/, "отступы снаружи"], [/^border/, "рамка"], [/^(direction|gap.?|items|justify|wrap)$/, "расположение внутри"],
+  [/^(w|minW|maxW)$/, "ширина"], [/^(h|minH|maxH)$/, "высота"], [/^fontSize$/, "размер текста"], [/^tracking$/, "расстояние между буквами"],
+]
+/** So many of them are told by name. */
+const TOLD = 4
+/** What of a look is changed on all of the site, in words: "фон и рамка меняются". Those that people change most often are told first. */
+export function commonIn({ common, usual }: Pick<PieceLook, "common" | "usual">): string {
+  const isText = TEXT.every((property) => common.has(property))
+  const all = [...usual, ...common].filter((property) => common.has(property))
+  const names = [...new Set(all.map((property) => (isText && TEXT.includes(property) ? "вид текста" : (CALLS.find(([test]) => test.test(property))?.[1] ?? PROPERTIES[property].label.toLowerCase()))))]
+  const told = names.length > TOLD ? [...names.slice(0, TOLD - 1), "другое"] : names
+  return `${[told.slice(0, -1).join(", "), told.at(-1)].filter(Boolean).join(" и ")} ${told.length > 1 || /^(отступы|буквы)/.test(told[0] ?? "") ? "меняются" : "меняется"}`
 }
 
 /** What is changed most often in a thing of this kind: the few that stand in the bar beside it. */

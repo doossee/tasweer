@@ -3,6 +3,7 @@
 import { randomBytes } from 'node:crypto'
 import { colorName } from './classes.js'
 import { EditError } from './errors.js'
+import { holdersOf } from './holders.js'
 import { libraryEdit, libraryOf } from './library.js'
 import { isSfc } from './nodes.js'
 import { alikeIn, hasStyles, ruleAt, rulesIn, selectorOf, sheetsIn } from './sheets.js'
@@ -21,17 +22,18 @@ export function sheetsOf(project) {
   const drafted = new Map(project.drafted().map(({ file, code }) => [file, code]))
   const homes = project.commonSheets()
   const parts = project.selectors ? [...project.selectors.codes].flatMap(([file, code]) => (hasStyles(file, code) ? file : [])) : project.files().map((file) => project.rel(file)).filter(isSfc)
-  const files = [...new Set([...homes, ...project.filesLike(STYLES), ...parts])]
+  const files = [...new Set([...homes, ...project.filesLike(STYLES), ...parts])].filter((file) => !project.isBrought(file))
+  const codeOf = (file) => (project.showOriginal ? null : drafted.get(file)) ?? project.disk(file)
   const rules = files.flatMap((file) => {
     const met = new Map()
-    return rulesIn(file, (project.showOriginal ? null : drafted.get(file)) ?? project.disk(file)).map((rule) => {
+    return rulesIn(file, codeOf(file)).map((rule) => {
       const selector = selectorOf(rule)
       const key = [selector, ...rule.at].join('\n')
       met.set(key, (met.get(key) ?? -1) + 1)
       return { file, ...(rule.sheet && { sheet: rule.sheet }), line: rule.line, selector, at: rule.at, nth: met.get(key), says: rule.says.map(({ name, value, important }) => [name, value, ...(important ? [true] : [])]), applies: rule.applies.map(({ classes }) => classes.replace(/\s*!important$/, '')).join(' ') }
     })
   })
-  return { rules, library: libraryOf(project), homes, isSigned: project.lang === 'angular' }
+  return { rules, library: libraryOf(project), homes, held: holdersOf(project, { sheets: files, homes, codeOf }), isSigned: project.lang === 'angular' }
 }
 
 /** A colour of the site in the words of CSS, `primary/50` with some of it see-through. */

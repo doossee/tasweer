@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { rulesIn, ruleAt, setRule, signed } from '../src/sheets.js'
+import { rulesIn, ruleAt, setRule, sheetsIn, signed } from '../src/sheets.js'
 
 const CSS = `:root { --card: 255 255 255; }
 
@@ -62,6 +62,19 @@ test('the styles in the file of a component are read in their places', () => {
   const vue = `<template><a>{{ 1 }}</a></template>\n<style lang="scss" scoped>\n.a { .b { color: red; } }\n</style>\n`
   assert.deepEqual(seen('a.vue', vue), [['.a'], ['.a .b', 'color: red']])
   assert.match(setRule('a.vue', vue, { selector: '.a .b', changes: { '/color': { css: { color: 'blue' } } } }), /\.a \{ \.b \{ color: blue; \} \}/)
+})
+
+test('only what a component really has for styles counts as one of its sheets', () => {
+  const own = '<style lang="scss" scoped>\n.a { gap: 0 }\n</style>\n'
+  const had = (file, before) => sheetsIn(file, before + own).map(({ css, start, isPlain }) => [css.trim(), (before + own).slice(start, start + css.length) === css, isPlain])
+  const [it] = had('a.vue', '')
+  assert.deepEqual(it, ['.a { gap: 0 }', true, false])
+  // Styles from another file are in that one.
+  for (const before of ['<!-- <style>.b { gap: 0 }</style> -->\n', '<style src="./b.css" />\n', '<style src="./b.css"></style>\n', "<script setup>\nconst html = '<style>.b { gap: 0 }</style>'\n</script>\n", '<script src="./b.js" />\n']) assert.deepEqual(had('a.vue', before), [it], before)
+  assert.deepEqual(had('a.vue', '<style data-is="a > b">.b { gap: 0 }</style>\n'), [['.b { gap: 0 }', true, true], it])
+  assert.deepEqual(had('a.svelte', '<svelte:head><style>.b { gap: 0 }</style></svelte:head>\n'), [it])
+  for (const before of ["---\nconst html = '<style>.b { gap: 0 }</style>'\n---\n", '{/* <style>.b { gap: 0 }</style> */}\n']) assert.deepEqual(had('a.astro', before), [it], before)
+  assert.deepEqual(had('a.astro', '<style define:vars={{ a: b > 1 ? {} : 2 }}>.b { gap: 0 }</style>\n'), [['.b { gap: 0 }', true, true], it])
 })
 
 /** What becomes of one rule. */
@@ -192,6 +205,9 @@ test('a sheet says at its end which file it was, as long as nobody is in the mid
   assert.equal(signed('src/a.scss', '.a { gap: 0 }\n@include b // last'), `.a { gap: 0 }\n@include b // last\n;\n${SIGN}\n`)
   assert.equal(signed('src/a.sass', '.a\n  gap: 0'), '.a\n  gap: 0\ntasweer-sheet\n  --file: "src/a.sass"\n')
   assert.equal(signed('src/_a.sass', '$gap: 0\n=b\n  gap: 0\n'), '$gap: 0\n=b\n  gap: 0\n')
+  // Sass wants all lines of a file to be set in by the same sign.
+  assert.equal(signed('src/a.sass', '.a\n\tgap: 0\n'), '.a\n\tgap: 0\n\ntasweer-sheet\n\t--file: "src/a.sass"\n')
+  assert.equal(signed('src/a.sass', '.a\n  gap: 0\n\t\n.b\n'), '.a\n  gap: 0\n\t\n.b\n\ntasweer-sheet\n  --file: "src/a.sass"\n')
 })
 
 test('rules before those that a sheet takes from another one have a sign of their own', () => {

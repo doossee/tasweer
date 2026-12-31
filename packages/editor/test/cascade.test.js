@@ -45,10 +45,14 @@ test('the line that wins is found the way the browser finds it', () => {
   words.parentElement = off
   assert.deepEqual([said(words, 'color').dom === off, said(words, 'padding-left')], [true, null])
   assert.deepEqual([value(list, 'color'), said(off, '--gap').dom === list], ['gray', true])
+  // A button takes only what somebody says of it: the browser has a colour for it, and the size of a heading is told by itself too.
+  const [bare, title] = [dom('button'), dom('h3')]
+  for (const one of [bare, title]) one.parentElement = list
+  assert.deepEqual([value(bare, 'color'), value(title, 'color'), value(title, 'font-size'), said(bare, '--gap')?.value], [undefined, 'gray', undefined, '4px'])
   assert.deepEqual(trail({ dom: off, rule: null, by: { text: '', weight: 0 }, name: 'gap', value: 'var(--gap)', important: false }).map(({ name, said }) => [name, said.value]), [['--gap', '4px']])
 })
 
-const rule = (selector, more = {}) => ({ file: 'src/tabs.css', selector, at: [], nth: 0, ...more })
+const rule = (selector, more = {}) => ({ file: 'src/tabs.css', selector, at: [], nth: 0, says: [], applies: '', ...more })
 
 test('a new look goes where the old one is written, and otherwise into a rule for this part alone', () => {
   const { on, off, list, root } = tabs()
@@ -84,17 +88,20 @@ const inside = (mark, button = `button.lib-button.save${mark}`) => {
   return { label, save, card, root: dom('body[_nghost-ng-c1]', [card]) }
 }
 /** Where a new look of an element goes. The library is on the page before all of the project or, as with Angular, after its common sheet. */
-const placeOf = ({ card, root }, one, { sheets, rules, homes = [], isSigned = false, name = 'border-top-left-radius', reach = {} }, isOwn = () => true) => {
-  const written = writtenOn(pageOf(root, sheets), { rules: rules.map(([file, selector, more]) => ({ file, selector, at: [], nth: 0, ...more })), library: null, homes, isSigned })
-  const [way] = written.waysTo({ dom: one, names: [name], state: '', want: null, tops: [card], isOwn, ...reach })
-  return way && { ...way }
+const placeOf = ({ card, root }, one, { sheets, rules, homes = [], held, isSigned = false, name = 'border-top-left-radius', want = null, reach = {} }, isOwn = () => true) => {
+  const written = writtenOn(pageOf(root, sheets), { rules: rules.map(([file, selector, more]) => rule(selector, { file, ...more })), library: null, homes, held, isSigned })
+  const about = { dom: one, names: [name], state: '', tops: [card], isOwn, ...reach }
+  const [way] = written.waysTo({ ...about, want })
+  // What is told of it has to be true: a rule that names what is open is about that alone.
+  return way && { ...way, ...(written.isCommon(about) && { isCommon: true }) }
 }
 const LIBRARY = { '/node_modules/lib/lib.css': '.lib-button { border-radius: 4px } .lib-label { border-radius: 2px }' }
 
 test('a rule in the styles of a component of Vue reaches what is not its own by a word for that', () => {
   const page = inside('[data-v-1]')
   const given = { sheets: { ...LIBRARY, '/app/src/Card.vue?vue&type=style&index=0&lang.css': '.card[data-v-1] { display: grid }' }, rules: [['src/Card.vue', '.card']] }
-  const place = (one, more) => placeOf(page, one, { ...given, ...more })
+  const reach = { file: 'src/Card.vue' }
+  const place = (one, more) => placeOf(page, one, { reach, ...given, ...more })
   assert.deepEqual(place(page.save), { to: 'new', selector: '.card .lib-button', after: '.card', file: 'src/Card.vue' })
   assert.deepEqual(place(page.label), { to: 'new', selector: '.card :deep(.lib-label)', after: '.card', file: 'src/Card.vue' })
   // The rule that says it by such a word is found, and changed.
@@ -102,16 +109,33 @@ test('a rule in the styles of a component of Vue reaches what is not its own by 
   assert.deepEqual(place(page.label, deep), { to: 'rule', file: 'src/Card.vue', selector: '.card :deep(.lib-label)', at: [], nth: 0 })
   // Where no class is only of this component, the rule is one for all of the site.
   const [common, main] = [{ '/app/src/main.css': 'body { margin: 0 }' }, ['src/main.css', 'body']]
-  assert.deepEqual(placeOf(page, page.save, { sheets: { ...given.sheets, ...common }, rules: [...given.rules, main], homes: ['src/main.css'] }, () => false), { to: 'new', selector: '.lib-button', file: 'src/main.css' })
-  assert.deepEqual(placeOf(page, page.save, given, () => false), { to: 'new', selector: ':global(.lib-button)', after: '.card', file: 'src/Card.vue' })
+  assert.deepEqual(placeOf(page, page.save, { sheets: { ...given.sheets, ...common }, rules: [...given.rules, main], homes: ['src/main.css'] }, () => false), { to: 'new', selector: '.lib-button', file: 'src/main.css', isCommon: true })
+  assert.deepEqual(placeOf(page, page.save, given, () => false), { to: 'new', selector: ':global(.lib-button)', after: '.card', file: 'src/Card.vue', isCommon: true })
+  // The styles of another component are none of this one, whatever they are about: the next page may not have them.
+  assert.deepEqual(place(page.save, { reach: { file: 'src/Shop.vue' }, sheets: { ...given.sheets, ...common }, rules: [...given.rules, main], homes: ['src/main.css'] }), { to: 'new', selector: '.card .lib-button', file: 'src/main.css' })
+})
+
+test('the page counts the styles in a file as it likes, and they are told by what is in them', () => {
+  const page = inside('[data-v-1]')
+  const rules = [['src/Card.vue', '.card'], ['src/Card.vue', '.lib-button', { sheet: 1 }], ['src/Card.vue', '.card', { sheet: 2, nth: 1, says: [['border-radius', '9px']] }]]
+  const id = (n) => `/app/src/Card.vue?vue&type=style&index=${n}&lang.css`
+  const css = ['.card[data-v-1] { display: grid }', '.lib-button[data-v-1] { border-radius: 9px }', '.card[data-v-1] { border-radius: 9px }']
+  // As they stand, from the end, and without one that is empty.
+  for (const numbers of [[0, 1, 2], [2, 1, 0], [1, 2, 3]]) {
+    const given = { rules, reach: { file: 'src/Card.vue' }, sheets: { ...LIBRARY, ...Object.fromEntries(css.map((text, n) => [id(numbers[n]), text])) } }
+    assert.deepEqual(placeOf(page, page.save, given), { to: 'rule', file: 'src/Card.vue', selector: '.lib-button', at: [], nth: 0 }, String(numbers))
+    // Two rules have the same words, and the lines in them tell which is which.
+    assert.deepEqual(placeOf(page, page.card, given), { to: 'rule', file: 'src/Card.vue', selector: '.card', at: [], nth: 1 }, String(numbers))
+  }
 })
 
 test('Svelte names what is not its own in another way, and gives a tag of a library no mark at all', () => {
   const page = inside('.svelte-1x2', 'button.lib-button.save')
   const sheets = { ...LIBRARY, '/app/src/Card.svelte?svelte&type=style&lang.css': '.card.svelte-1x2 { display: grid }' }
-  assert.deepEqual(placeOf(page, page.save, { sheets, rules: [['src/Card.svelte', '.card']] }), { to: 'new', selector: '.card :global(.lib-button)', after: '.card', file: 'src/Card.svelte' })
+  const reach = { file: 'src/Card.svelte' }
+  assert.deepEqual(placeOf(page, page.save, { reach, sheets, rules: [['src/Card.svelte', '.card']] }), { to: 'new', selector: '.card :global(.lib-button)', after: '.card', file: 'src/Card.svelte' })
   // Nothing but its own rule tells what stands there without a mark.
-  const own = { sheets: { ...LIBRARY, '/app/src/Card.svelte?svelte&type=style&lang.css': '.save { display: grid }' }, rules: [['src/Card.svelte', ':global(.save)']] }
+  const own = { reach, sheets: { ...LIBRARY, '/app/src/Card.svelte?svelte&type=style&lang.css': '.save { display: grid }' }, rules: [['src/Card.svelte', ':global(.save)']] }
   assert.deepEqual(placeOf(page, page.label, own), { to: 'new', selector: ':global(.save .lib-label)', after: ':global(.save)', file: 'src/Card.svelte' })
 })
 
@@ -124,13 +148,66 @@ test('the styles of a component of Angular reach only its own tags, and all else
     sheets: { 'http://localhost/styles.css': `body { margin: 0 } ${sign('src/styles.css')}`, '': `.card[_ngcontent-ng-c1] { display: grid } ${sign('src/card.css')}`, ...LIBRARY },
     rules: [['src/styles.css', 'body'], ['src/theme.css', '.lib-tab'], ['src/card.css', '.card']],
     homes: ['src/styles.css', 'src/theme.css'],
+    held: { 'src/card.css': ['src/card.ts#Card'] },
+    reach: { home: 'src/card.ts#Card' },
   }
   assert.deepEqual(placeOf(page, page.save, given), { to: 'new', selector: '.card .lib-button', after: '.card', file: 'src/card.css' })
   assert.deepEqual(placeOf(page, page.label, given), { to: 'new', selector: '.card .lib-label', file: 'src/styles.css' })
   // The library comes after it, so a rule as heavy as its own would do nothing. And a sheet that this page does not have would not help, whatever it is about.
-  assert.deepEqual(placeOf({ ...page, card: page.label }, page.label, given, () => false), { to: 'new', selector: '.lib-label.lib-label', file: 'src/styles.css' })
+  assert.deepEqual(placeOf({ ...page, card: page.label }, page.label, given, () => false), { to: 'new', selector: '.lib-label.lib-label', file: 'src/styles.css', isCommon: true })
   const host = { ...given, sheets: { ...given.sheets, '': `[_nghost-ng-c1] .lib-label { border-radius: 9px } ${sign('src/card.css')}` }, rules: [...given.rules, ['src/card.css', ':host ::ng-deep .lib-label']] }
   assert.deepEqual(placeOf(page, page.label, host), { to: 'rule', file: 'src/card.css', selector: ':host ::ng-deep .lib-label', at: [], nth: 0 })
+  // Two components may take their styles from the same file, and what is written there is about both.
+  const both = { ...given, held: { 'src/card.css': ['src/card.ts#Card', 'src/shop.ts#Shop'] } }
+  assert.deepEqual(placeOf(page, page.card, { ...both, name: 'display' }, () => false), { to: 'rule', file: 'src/card.css', selector: '.card', at: [], nth: 0, isCommon: true })
+  assert.deepEqual(placeOf(page, page.card, { ...given, name: 'display' }, () => false), { to: 'rule', file: 'src/card.css', selector: '.card', at: [], nth: 0 })
+  assert.deepEqual(placeOf(page, page.save, both, () => false), { to: 'new', selector: '.card .lib-button', file: 'src/styles.css', isCommon: true })
+})
+
+test('a part is told from those of other components in the closest way that there is', () => {
+  // In a class of this component stands a card of its own, and one that another component has there.
+  const [own, foreign] = [dom('div.lib-card[_ngcontent-ng-c1]'), dom('div.lib-card[_ngcontent-ng-c2]')]
+  const wide = dom('div.wide[_ngcontent-ng-c1]', [own, dom('app-frame[_ngcontent-ng-c1][_nghost-ng-c2]', [foreign])])
+  const page = { card: wide, root: dom('body', [dom('app-shop[_nghost-ng-c1]', [wide])]) }
+  const given = {
+    isSigned: true, homes: ['src/styles.css'], held: { 'src/shop.css': ['src/shop.ts#Shop'], 'src/frame.ts?1': ['src/frame.ts#Loose'] }, reach: { home: 'src/shop.ts#Shop' },
+    sheets: { 'http://localhost/styles.css': `.lib-card { border-radius: 4px } body { margin: 0 } ${sign('src/styles.css')}`, '': `.wide[_ngcontent-ng-c1] { display: grid } ${sign('src/shop.css')}` },
+    rules: [['src/styles.css', 'body'], ['src/shop.css', '.wide']],
+  }
+  assert.deepEqual(placeOf(page, own, given, (name) => name === 'wide'), { to: 'new', selector: '.wide .lib-card', after: '.wide', file: 'src/shop.css' })
+  // The styles of another class are about all of the site, but only as long as that one is there.
+  const loose = { ...given, sheets: { ...given.sheets, ' ': `.lib-card { margin: 0 } ${sign('src/frame.ts?index=1')}` }, rules: [...given.rules, ['src/frame.ts', '.lib-card', { sheet: 1 }]] }
+  assert.deepEqual(placeOf(page, foreign, loose, () => false), { to: 'new', selector: 'app-shop .lib-card', file: 'src/styles.css' })
+  assert.deepEqual(placeOf(page, foreign, { ...loose, reach: { home: 'src/frame.ts#Loose', isBlock: true } }, () => false), { to: 'rule', file: 'src/frame.ts', selector: '.lib-card', at: [], nth: 0, isCommon: true })
+})
+
+test('what a rule is only about may stand on the very thing, or on the one that holds its words', () => {
+  const sheets = { '/node_modules/lib/lib.css': '.lib-button { border-radius: 4px } .lib-button > span { font-style: normal }', '/app/src/main.css': '.big { margin: 0 }' }
+  const words = dom('span')
+  const button = dom('button.lib-button.big', [words])
+  const given = { sheets, rules: [['src/main.css', '.big']], homes: ['src/main.css'], name: 'font-style' }
+  const page = { root: dom('body', [button]), card: button }
+  assert.deepEqual(placeOf(page, words, given), { to: 'new', selector: '.big > span', after: '.big', file: 'src/main.css' })
+  // The library comes later: it takes both names then, and not a class of the library that is nowhere around.
+  assert.equal(placeOf(page, words, { ...given, sheets: Object.fromEntries(Object.entries(sheets).reverse()) }).selector, '.lib-button.big > span')
+  // The tag of a component of Angular may be given a class where it stands, and other copies have none.
+  const inner = dom('span.lib-label')
+  const host = dom('app-bare.plate', [inner])
+  const angular = { isSigned: true, homes: ['src/styles.css'], rules: [['src/styles.css', '.plate']], reach: { isHost: true }, sheets: { ...LIBRARY, 'http://localhost/styles.css': `.plate { margin: 0 } ${sign('src/styles.css')}` } }
+  const place = (one, more) => placeOf({ root: dom('body', [host]), card: host }, one, { ...angular, ...more }, () => false)
+  assert.deepEqual(place(host), { to: 'new', selector: 'app-bare', after: '.plate', file: 'src/styles.css' })
+  assert.deepEqual(place(host, { reach: { isHost: true, state: 'hover' } }), { to: 'new', selector: 'app-bare:hover', after: '.plate', file: 'src/styles.css' })
+  assert.deepEqual(place(inner), { to: 'new', selector: 'app-bare .lib-label', file: 'src/styles.css' })
+  // Its class says it now, and that one is about others too.
+  assert.deepEqual(place(host, { name: 'margin-top' }), { to: 'rule', file: 'src/styles.css', selector: '.plate', at: [], nth: 0, isCommon: true })
+})
+
+test('what goes is taken from where it stands, and from nowhere else', () => {
+  const page = inside('')
+  const given = { rules: [['src/main.css', '.lib-button'], ['src/main.css', '.card']], homes: ['src/main.css'], sheets: { ...LIBRARY, '/app/src/main.css': '.lib-button { border-radius: 9px } .card { display: grid }' }, want: { gone: true } }
+  const isOwn = (name) => name === 'card'
+  assert.deepEqual(placeOf(page, page.save, given, isOwn), { to: 'rule', file: 'src/main.css', selector: '.lib-button', at: [], nth: 0, isCommon: true })
+  assert.equal(placeOf(page, page.label, given, isOwn), undefined)
 })
 
 test('a rule of the page is from the file that it says, and not from another one with the same words', () => {
@@ -149,6 +226,25 @@ test('a rule of the page is from the file that it says, and not from another one
   assert.equal(placeOf(page, page.card, { sheets: two, rules: [['src/main.css', '.card'], ['projects/shop/src/main.css', '.card']] }).file, 'projects/shop/src/main.css')
 })
 
+test('nothing new comes into a CSS module, where every name is another one on the page', () => {
+  const label = dom('span.lib-label')
+  const card = dom('div.card.box_x1y2z', [label])
+  const page = { card, root: dom('body', [card]) }
+  const [module, main] = ['src/card.module.css', 'src/main.css']
+  const given = {
+    reach: { file: 'src/Card.tsx' }, homes: [main], held: { [module]: ['src/Card.tsx'], [main]: [''] }, rules: [[main, '.card'], [module, '.box :global(.lib-label)', { says: [['margin', '0']] }]],
+    sheets: { ...LIBRARY, [`/app/${main}`]: '.card { display: grid }', [`/app/${module}`]: '.box_x1y2z .lib-label { margin: 0 }' },
+  }
+  const isOwn = (name) => name === 'card'
+  assert.deepEqual(placeOf(page, label, given, isOwn), { to: 'new', selector: '.card .lib-label', after: '.card', file: main })
+  assert.deepEqual(placeOf(page, label, given, () => false), { to: 'rule', file: module, selector: '.box :global(.lib-label)', at: [], nth: 0, isCommon: true })
+  // The page may not tell what is from where, as with Next.js.
+  const nameless = { ...LIBRARY, '/_next/static/chunks/a.css': Object.values(given.sheets).slice(1).join(' ') }
+  assert.deepEqual(placeOf(page, label, { ...given, sheets: nameless, rules: given.rules.slice(1) }, () => false), { to: 'new', selector: '.card .lib-label', file: main, isCommon: true })
+  // What it says already is changed there.
+  assert.deepEqual(placeOf(page, label, { ...given, name: 'margin-top' }, isOwn), { to: 'rule', file: module, selector: '.box :global(.lib-label)', at: [], nth: 0, isCommon: true })
+})
+
 test('what a person has done with a field is no name for it', () => {
   const field = dom('input.lib-input.ng-untouched.ng-invalid')
   const root = dom('body', [field])
@@ -164,20 +260,20 @@ test('a new rule wins also over one that only sends on to the element around', (
   assert.equal(placeOf(page, page.label, given, () => false).selector, '.lib-button .lib-label')
 })
 
-test('a rule that others go by too waits for one that is only about what is open', () => {
+test('a rule that others go by too stays the place of what it says, and all else is only about what is open', () => {
   const row = dom('div.lib-label')
   const late = dom('div.late', [row])
   const page = { ...inside(''), card: dom('div.card.lib-table', [late]) }
   page.root = dom('body', [page.card])
   const isOwn = (name) => name === 'card'
   const given = { rules: [['src/main.css', '.late > .lib-label'], ['src/main.css', '.card']], homes: ['src/main.css'], sheets: { ...LIBRARY, '/app/src/main.css': '.late > .lib-label { border-radius: 9px } .card { display: grid }' } }
-  // The same parts, and not all that the library calls so.
-  assert.deepEqual(placeOf(page, row, given, isOwn), { to: 'new', selector: '.card .late > .lib-label', after: '.card', file: 'src/main.css' })
-  assert.deepEqual(placeOf(page, row, given, () => false), { to: 'rule', file: 'src/main.css', selector: '.late > .lib-label', at: [], nth: 0 })
-  // The class may stand on the part itself, and a rule that is there already is better than a new one.
-  const own = (main) => ({ ...given, rules: [['src/main.css', '.lib-table'], ['src/main.css', '.card']], sheets: { ...LIBRARY, '/app/src/main.css': main } })
-  assert.deepEqual(placeOf(page, page.card, own('.card { display: grid } .lib-table { border-radius: 9px }'), isOwn), { to: 'new', selector: '.lib-table.card', after: '.card', file: 'src/main.css' })
-  assert.deepEqual(placeOf(page, page.card, own('.lib-table { border-radius: 9px } .card { display: grid }'), isOwn), { to: 'rule', file: 'src/main.css', selector: '.card', at: [], nth: 0 })
+  assert.deepEqual(placeOf(page, row, given, isOwn), { to: 'rule', file: 'src/main.css', selector: '.late > .lib-label', at: [], nth: 0, isCommon: true })
+  assert.deepEqual(placeOf(page, row, { ...given, name: 'margin-top' }, isOwn), { to: 'new', selector: '.card .lib-label', after: '.card', file: 'src/main.css' })
+  assert.deepEqual(placeOf(page, row, { ...given, name: 'margin-top' }, () => false), { to: 'rule', file: 'src/main.css', selector: '.late > .lib-label', at: [], nth: 0, isCommon: true })
+  // A rule that is there already is better than a new one.
+  const own = { ...given, rules: [['src/main.css', '.lib-table'], ['src/main.css', '.card']], sheets: { ...LIBRARY, '/app/src/main.css': '.lib-table { border-radius: 9px } .card { display: grid }' } }
+  assert.deepEqual(placeOf(page, page.card, own, isOwn), { to: 'rule', file: 'src/main.css', selector: '.lib-table', at: [], nth: 0, isCommon: true })
+  assert.deepEqual(placeOf(page, page.card, { ...own, name: 'margin-top' }, isOwn), { to: 'rule', file: 'src/main.css', selector: '.card', at: [], nth: 0 })
   // The library alone has dressed it until now. The class of the project is the one to go by, and not the one that all of the kind have.
   const [ours, theirs] = [['/app/src/main.css', '@media (min-width: 1px) { .card { display: grid } }'], ['/node_modules/antd/reset.css', '.ant-table { border-radius: 4px }']]
   const table = dom('div.ant-table.card')
@@ -185,8 +281,8 @@ test('a rule that others go by too waits for one that is only about what is open
   const dressed = (...sheets) => placeOf(site, table, { rules: [['src/main.css', '.card', { at: ['@media (min-width: 1px)'] }]], homes: ['src/main.css'], sheets: Object.fromEntries(sheets) }, isOwn).selector
   assert.deepEqual([dressed(theirs, ours), dressed(ours, theirs)], ['.card', '.ant-table.card'])
   // One that names others as well is no rule for this one alone.
-  const both = { ...given, rules: [['src/main.css', '.card .lib-label, .page .lib-label']], sheets: { ...LIBRARY, '/app/src/main.css': '.card .lib-label, .page .lib-label { border-radius: 9px }' } }
-  assert.equal(placeOf(page, row, both, isOwn).selector, '.card.card .lib-label')
+  const both = { ...given, name: 'margin-top', rules: [['src/main.css', '.card .lib-label, .page .lib-label']], sheets: { ...LIBRARY, '/app/src/main.css': '.card .lib-label, .page .lib-label { border-radius: 9px }' } }
+  assert.deepEqual(placeOf(page, row, both, isOwn), { to: 'new', selector: '.card .lib-label', after: '.card .lib-label, .page .lib-label', file: 'src/main.css' })
 })
 
 test('no rule is written that would change nothing', () => {

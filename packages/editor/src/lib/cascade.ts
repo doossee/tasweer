@@ -201,6 +201,13 @@ function partOf(name: string, by: string, value: string): string {
 /** What an element takes from the one around it when nobody says it about the element itself. */
 const INHERITED = new Set(["color", "font-size", "font-weight", "font-style", "font-family", "line-height", "letter-spacing", "text-align", "text-transform", "white-space", "word-spacing", "visibility", "cursor"])
 
+/** What the browser says of some tags by itself, so that it does not come from the ones around them: a button has its own colour and size of text until somebody says something else. */
+const ITSELF: [tag: string, names: RegExp][] = [
+  ["button, input, select, textarea", /^(color|font-|line-height|letter-spacing|word-spacing|text-|cursor)/],
+  ["h1, h2, h3, h4, h5, h6", /^font-(size|weight)$/], ["b, strong, th", /^font-weight$/], ["i, em, cite, dfn, address", /^font-style$/],
+  ["code, kbd, samp, pre", /^font-(family|size)$/], ["small", /^font-size$/], ["pre, textarea", /^white-space$/], ["mark", /^color$/], ["a[href]", /^(color|cursor)$/],
+]
+
 /** What nobody does with the page while it is edited. */
 const IDLE = /:(hover|active|focus|focus-visible|focus-within)(?![\w-])/g
 const POSED: Record<string, RegExp> = { hover: /:hover(?![\w-])/g, active: /:(hover|active)(?![\w-])/g, focus: /:(focus|focus-visible|focus-within)(?![\w-])/g, "focus-visible": /:(focus|focus-visible|focus-within)(?![\w-])/g, disabled: /:disabled(?![\w-])/g }
@@ -276,7 +283,7 @@ export function cascadeOn(doc: Document) {
       const best = saidOn(at, name, state)
       const asks = best && (best.value === "inherit" || (isPassedOn && /^(unset|revert|revert-layer)$/.test(best.value)))
       if (best && !asks) return best
-      if (!best && !isPassedOn) return null
+      if (!best && (!isPassedOn || ITSELF.some(([tag, names]) => names.test(name) && at.matches(tag)))) return null
     }
     return null
   }

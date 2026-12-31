@@ -152,6 +152,24 @@ test('новое правило идёт в стили сайта или сво�
   assert.equal(at.project.current('src/app/pair.ts'), code.replace("red }'", "red } .box .mark { color: blue; }'"))
 })
 
+test('известно, у каких компонентов какие стили, и какие есть на всём сайте', async (t) => {
+  const part = (name, said) => `@Component({ selector: 'app-${name.toLowerCase()}', ${said} })\nexport class ${name} {}\n`
+  const at = await shop(t, {
+    'src/styles.scss': "@use 'app/look/tones';\nbody { margin: 0 }\n", 'src/app/look/_tones.scss': '.tone { margin: 0 }\n', 'src/app/look/_line.scss': '.line { margin: 0 }\n', 'src/app/look/_alone.scss': '.alone { margin: 0 }\n',
+    'src/app/row.scss': '.row { gap: 0 }\n', 'src/app/both.scss': "@import '../app/look/line';\n.both { gap: 0 }\n", 'src/app/row.html': '<p class="row">Ряд</p>\n',
+    'src/app/rows.ts': `import { Component } from '@angular/core';\n\n${part('Row', "templateUrl: './row.html', styleUrls: ['./row.scss', './both.scss']")}\n${part('Bar', "template: '<p>Полоса</p>', styleUrl: './both.scss', styles: `.bar { gap: 0 }`")}\n${part('Plain', "template: '<p>Без стилей</p>'")}\n${part('End', "template: '<p>Конец</p>', styles: ['@use \"./look/alone\"; .end { gap: 0 }', '.end { margin: 0 }']")}`,
+  })
+  const [row, bar, end] = ['row.html#Row', 'rows.ts#Bar', 'rows.ts#End'].map((key) => `src/app/${key}`)
+  at.project.known = { ...at.project.known, sheets: () => ['src/styles.scss'] }
+  const { held, rules } = sheetsOf(at.project)
+  assert.deepEqual(held, {
+    'src/styles.scss': [''], 'src/app/look/_tones.scss': [''], 'src/app/row.scss': [row], 'src/app/both.scss': [row, bar], 'src/app/look/_line.scss': [row, bar],
+    // Those between quotes are counted through the file, as their rules are.
+    'src/app/rows.ts?0': [bar], 'src/app/rows.ts?1': [end], 'src/app/rows.ts?2': [end], 'src/app/look/_alone.scss': [end],
+  })
+  assert.deepEqual(rules.filter(({ file }) => file.endsWith('.ts')).map(({ selector, sheet = 0 }) => [selector, sheet]), [['.bar', 0], ['.end', 1], ['.end', 2]])
+})
+
 test('у пункта меню настройки из типа, который класс даёт списку, а цвета меняются прямо в шаблоне', async (t) => {
   const MENU = 'src/app/menu.html'
   const at = await shop(t, {
@@ -175,6 +193,8 @@ export class Menu {
 <svg><path fill="#10b981" [attr.stroke]="on ? '#111' : '#222'" /><path fill="url(#fade)" /><linearGradient id="fade"><stop stop-color="#abc" /></linearGradient></svg>
 <p [style]="{ 'background-color': '#9c27b0' }">Вид</p>
 `,
+    // Between such quotes every other one of them has a slash before it.
+    'src/app/note.ts': "import { Component } from '@angular/core';\n\n@Component({ selector: 'app-note', template: '<p [style]=\"{ color: \\'#9c27b0\\' }\">Вид</p>' })\nexport class Note {}\n",
   })
   const listOf = async (...names) => (await at.project.findLists({ groups: [{ items: names.map((name) => [name]), at: 0 }], files: [MENU] })).lists[0]
   const settings = ({ settings }) => settings.map(({ name, kind, values }) => [name, values ?? kind])
@@ -189,7 +209,9 @@ export class Menu {
   for (const [name, n] of [['fill'], ['stroke', 1]]) await paint(at.id(MENU, 'path'), name, n)
   await paint(at.id(MENU, 'path', 1), 'fill')
   await paint(at.id(MENU, 'p'), 'style.background-color')
+  await paint(at.id('src/app/note.ts', 'p'), 'style.color')
   assert.deepEqual(await at.changes(), {
+    'src/app/note.ts': [`- @Component({ selector: 'app-note', template: '<p [style]="{ color: \\'#9c27b0\\' }">Вид</p>' })`, `+ @Component({ selector: 'app-note', template: '<p [style]="{ color: \\'#0b0b0b\\' }">Вид</p>' })`],
     'src/app/menu.ts': ["- { title: 'Чай', to: '/tea' },", "+ { title: 'Чай', to: '/tea', tone: 'new' },"],
     [MENU]: [
       `- <svg><path fill="#10b981" [attr.stroke]="on ? '#111' : '#222'" /><path fill="url(#fade)" /><linearGradient id="fade"><stop stop-color="#abc" /></linearGradient></svg>`,

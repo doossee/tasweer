@@ -1,4 +1,5 @@
 // What the stylesheets of a project say of its looks: every rule with its place, and how another look is written into one.
+import { isAstro } from './astrofile.js'
 import { changeClasses, classKey, kinOf, tokens } from './classes.js'
 import { EditError } from './errors.js'
 import { isSfc } from './nodes.js'
@@ -124,7 +125,10 @@ function read(css, isPlain, offset, lineAt) {
   return rules.filter((rule) => rule.close)
 }
 
-const SHEET = /<style\b([^>]*)>([^]*?)<\/style>/gi
+/** The styles of a component beside its markup, and all that may hold such words without being them: remarks, code, and what goes to the head of the page as it is. */
+const BESIDE = /<!--[^]*?-->|\{\/\*[^]*?\*\/\}|<(script|svelte:head)\b(?:[^>"']|"[^"]*"|'[^']*')*?(?:\/>|>[^]*?<\/\1\s*>)|<style\b((?:[^>"'{]|"[^"]*"|'[^']*'|\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\})*?)(?:\/>|>([^]*?)<\/style\s*>)/gi
+/** Code of a page of Astro that stands before its markup. */
+const FRONT = /^\s*---[^]*?\n---/
 /** Whether a file is a class of Angular that says its styles itself. */
 export const hasStyles = (file, code) => /\.[cm]?ts$/.test(file) && /@Component\s*\(/.test(code) && /\bstyles\s*:/.test(code)
 /** The words between quotes that begin at a place, and all that come after them in the same list. */
@@ -141,7 +145,11 @@ function* wordsFrom(code, at) {
  * @returns {{ css: string, start: number, isPlain: boolean, quote?: string }[]}
  */
 export function sheetsIn(file, code) {
-  if (isSfc(file)) return [...code.matchAll(SHEET)].map(({ 0: all, 1: said, 2: css, index }) => ({ css, start: index + all.indexOf('>', 6 + said.length) + 1, isPlain: !/\blang=/.test(said) }))
+  if (isSfc(file)) {
+    const front = isAstro(file) ? (code.match(FRONT)?.[0].length ?? 0) : 0
+    // One that takes all of its styles from another file has no place for any of its own.
+    return [...code.slice(front).matchAll(BESIDE)].flatMap(({ 0: all, 2: said, 3: css, index }) => (css === undefined || /\ssrc\s*=/.test(said) ? [] : { css, start: front + index + '<style'.length + said.length + 1, isPlain: !/\blang\s*=/.test(said) }))
+  }
   if (!/\.[cm]?ts$/.test(file)) return [{ css: code, start: 0, isPlain: /\.css$/.test(file) }]
   if (!hasStyles(file, code)) return []
   return [...code.matchAll(/\bstyles\s*:\s*(\[(?:\s|\/\/.*|\/\*[^]*?\*\/)*)?/g)].flatMap(({ 0: said, 1: isList, index }) => {
@@ -198,6 +206,9 @@ function outline({ css, isPlain }) {
     }
   }
 }
+/** The others that each sheet of a file takes in, as it calls them there. */
+export const broughtIn = (file, code) =>
+  sheetsIn(file, code).map(({ css, isPlain }) => [...silent(css, isPlain).matchAll(/@(?:use|forward|import)\b[^;{}]*/g)].flatMap(([said]) => [...said.matchAll(/(["'])((?:(?!\1)[^\n])+)\1|\burl\(\s*([^"')\s]+)\s*\)/g)].map((m) => m[2] ?? m[3])))
 /** What stands in a sheet of Sass that goes by its lines and has no braces: a line that begins a rule. */
 const LINED = /^(?![\s$@=+%/])\S/m
 /**
@@ -207,7 +218,8 @@ const LINED = /^(?![\s$@=+%/])\S/m
  */
 export function signsFor(file, code) {
   const name = encodeURI(file).replaceAll("'", '%27')
-  if (/\.sass$/.test(file)) return LINED.test(code) ? [{ start: code.length, text: `\ntasweer-sheet\n  --file: "${name}"\n` }] : []
+  // Such a file has all of its lines set in by tabs, or all of them by spaces.
+  if (/\.sass$/.test(file)) return LINED.test(code) ? [{ start: code.length, text: `\ntasweer-sheet\n${/^\t[^\S\n]*\S/m.test(code) ? '\t' : '  '}--file: "${name}"\n` }] : []
   const rules = rulesIn(file, code)
   return sheetsIn(file, code).flatMap((one, n) => {
     // One with nothing but values for the others puts nothing on the page.

@@ -2,15 +2,15 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from "react"
 import { changeClasses, tokens } from "tasweer/classes"
 
-import { getSheets, type Changes, type EditInput, type ElementInfo, type Model, type Sheets } from "@/lib/api"
+import { getSheets, type Changes, type EditInput, type ElementInfo, type Model, type Sheets, type Slot } from "@/lib/api"
 import { slotFor, slotsFor, variantsOn, wearers, type Variants } from "@/lib/dress"
 import { isFlutter } from "@/lib/flutter"
 import { hasClasses, isWorded, ownLook, PLACING, propsIn } from "@/lib/kinds"
-import { around, fewFor, fullName, groundOf, hasFrame, inside, kindsIn, nameOf, PART, pathTo, pieceBy, readPiece, type Piece, type PieceLook } from "@/lib/pieces"
+import { around, commonIn, fewFor, fullName, groundOf, hasFrame, inside, kindsIn, nameOf, PART, pathTo, pieceBy, readPiece, type Piece, type PieceLook } from "@/lib/pieces"
 import { without } from "@/lib/preview"
 import { describeChange } from "@/lib/properties"
-import { chainOf, lookOf, reachable, samplesAround, speaks, toldAt, typeOf, type Tree, type TreeNode } from "@/lib/tree"
-import { nameOf as calledOf, nodeOn, pressedOn } from "@/lib/words"
+import { blockOf, chainOf, lookOf, reachable, samplesAround, speaks, toldAt, typeOf, type Tree, type TreeNode } from "@/lib/tree"
+import { nameOf as calledOf, nodeOn, places, pressedOn } from "@/lib/words"
 import { writtenOn, type Reach, type Written } from "@/lib/written"
 
 /** What is open: a component of the project by its key, or by its id a block of a library that stands on a page by itself. */
@@ -139,26 +139,47 @@ const scopeOf = (model: Model, node: TreeNode, { key, block }: Open): TreeNode =
   return block !== null ? node : (chain.find((n) => !n.of && model.elements[n.id]?.component === key) ?? chain.findLast((n) => model.elements[n.id]?.owner === key) ?? node)
 }
 
-const users = new WeakMap<Model["elements"], Map<string, ElementInfo[]>>()
-/** The blocks of the code that have a class. */
-function usersOf({ elements }: Model, name: string): ElementInfo[] {
+/** Whoever has a class: a block of the code, or a component by one of its looks. */
+type User = { id: string | null; owner: string | null }
+const users = new WeakMap<Model["elements"], Map<string, User[]>>()
+/** All classes that code may put there, also those that depend on something. */
+const wordsIn = (slot: Slot | null | undefined): string[] => (slot ? [slot.classes, ...(slot.parts ?? []).flat()].flatMap((classes) => tokens(classes ?? "")) : [])
+function usersOf({ elements, components }: Model, name: string): User[] {
   if (!users.has(elements)) {
-    const all = new Map<string, ElementInfo[]>()
-    for (const el of Object.values(elements)) for (const cls of new Set(tokens(el.className?.classes ?? "") as string[])) all.set(cls, [...(all.get(cls) ?? []), el])
+    const all = new Map<string, User[]>()
+    const add = (user: User, words: string[]) => { for (const word of new Set(words)) all.set(word, [...(all.get(word) ?? []), user]) }
+    // A part of a library is told its classes by other names too: `popupClassName`.
+    for (const el of Object.values(elements)) add(el, [...wordsIn(el.className), ...Object.entries(el.props).flatMap(([prop, value]) => (/class/i.test(prop) ? tokens(String(value)) : []))])
+    for (const { key, cva } of Object.values(components)) add({ id: null, owner: key }, [cva?.base, ...Object.values(cva?.groups ?? {}).flatMap((values) => Object.values(values))].flatMap(wordsIn))
     users.set(elements, all)
   }
   return users.get(elements)!.get(name) ?? []
 }
 
 /** What another look may be about while this is open: a component wherever it stands, or one block. */
-export function reachFor(model: Model, { key, block }: Open, scope: TreeNode): Reach {
+export function reachFor(model: Model, { key, block }: Omit<Open, "stage">, scope: TreeNode, tree?: Tree): Reach {
   const at = block === null ? model.components[key ?? ""] : model.elements[block]
   const home = block === null ? key : model.elements[block]?.owner
+  const isIts = ({ id }: TreeNode) => (block !== null ? id === block : model.elements[id]?.owner === key || model.elements[id]?.component === key)
+  /** A library may give a class on that is only a setting in the code: `columns: [{ className: "price" }]`. The page shows where it is then. */
+  const isBeyond = (name: string) => Boolean(tree) && [...scope.doms[0].ownerDocument.getElementsByClassName(name)].some((dom) => { const node = blockOf(tree, dom); return node && !chainOf(node).some(isIts) })
+  const known = new Map<string, boolean>()
   const isOwn = (name: string, isMarked = false) => {
-    const all = usersOf(model, name).filter((el) => !isMarked || el.owner === home)
-    return all.length > 0 && all.every((el) => (block !== null ? el.id === block : el.owner === key))
+    const word = `${name} ${isMarked}`
+    if (!known.has(word)) {
+      const all = usersOf(model, name).filter((el) => !isMarked || el.owner === home)
+      known.set(word, all.length > 0 && all.every((el) => (block !== null ? el.id === block : el.owner === key)) && (isMarked || !isBeyond(name)))
+    }
+    return known.get(word)!
   }
-  return { tops: scope.doms, isOwn, file: at?.file, isBlock: block !== null, isHost: block === null && model.elements[scope.id]?.component === key }
+  return { tops: scope.doms, isOwn, home, file: at?.file, isBlock: block !== null, isHost: block === null && model.elements[scope.id]?.component === key }
+}
+/** Where all that is seen which goes no further than what is open: a component stands in several places, a list makes many of one block, and with its component that one is in all places of it. */
+export function placesOf(model: Model, tree: Tree, { key, block }: Omit<Open, "stage">): string {
+  const component = model.components[(block === null ? key : model.elements[block]?.owner) ?? ""]
+  const copies = block === null ? 0 : (tree.byId.get(block)?.length ?? 0)
+  if (component?.usages.length > 1) return `в ${places(component.usages.length)}, где стоит ${component.name}`
+  return copies > 1 ? `во всех ${copies} копиях этого блока` : "только здесь"
 }
 
 /** The page has mostly changed in several places at once. */
@@ -254,7 +275,7 @@ export function useDesign({ model, frame, open, at, chosen, soon, isAway }: Aske
 
   const ground = node && tree && at?.path && written && holds(tree, node) ? groundOf(tree, node) : null
   const piece = ground && (pieceBy(at!.path!, ground) ?? pieceBy([0], ground))
-  const reach = useMemo(() => (scope?.doms.length ? reachFor(model, open, scope) : null), [scope, open, model])
+  const reach = useMemo(() => (scope?.doms.length ? reachFor(model, open, scope, tree) : null), [scope, open, model, tree])
   const look: PieceLook | null = useMemo(
     () => (piece && written && reach ? without(() => readPiece(piece, written, { theme: model.theme, colorValues: model.colorValues, reach })) : null),
     [piece?.[0], piece?.length, written, reach]
@@ -280,9 +301,8 @@ export function useDesign({ model, frame, open, at, chosen, soon, isAway }: Aske
   const said = root && written ? nameOf([root as HTMLElement], written).name : ""
   const title = component?.name ?? (said === PART ? calledOf(model, model.elements[block!]) : said)
   const [outer, inner]: Piece[][] = useMemo(() => (piece && ground ? [around(piece, ground), inside(piece, ground)] : [[], []]), [piece?.[0], tree])
-  const isAnchored = Boolean(look && written && reach && written.isAnchored(look.box, reach))
-  /** All that a change goes to: the copies of the component, where the project tells them from others, or the same parts wherever they are. */
-  const within = useMemo(() => (isAnchored && tree ? tree.all.filter((n) => (block !== null ? n.id === block : model.elements[n.id]?.component === key)).flatMap((n) => n.doms) : null), [isAnchored, tree, open, model])
+  /** All copies of what is open: a change goes to them, as long as the project tells them from the rest of the site. */
+  const spread = useMemo(() => tree?.all.filter((n) => (block !== null ? n.id === block : model.elements[n.id]?.component === key)).flatMap((n) => n.doms) ?? null, [tree, open, model])
   /** It dresses itself by classes: which of them this copy has, and the few things that are changed in it most often. */
   const dress = useMemo(() => {
     const [dom] = node?.doms ?? []
@@ -301,9 +321,9 @@ export function useDesign({ model, frame, open, at, chosen, soon, isAway }: Aske
   }
   const alike = useMemo(() => {
     // What stands on the page behind the samples cannot be seen.
-    if (look && piece) return without(() => look.alikeBy(look.quick[0] ?? "bg", within)).filter((dom) => !piece.includes(dom) && (!tree?.samples || samplesAround(dom)))
+    if (look && piece) return without(() => look.alikeBy(look.quick[0] ?? "bg", spread)).filter((dom) => !piece.includes(dom) && (!tree?.samples || samplesAround(dom)))
     return dress?.quick.length ? worn(dress.quick[0]).filter((dom) => dom !== dress.dom) : []
-  }, [look, within, dress])
+  }, [look, spread, dress])
 
   /** All that the component is made of, one of each kind, for those who do not see what there is to press. */
   const parts: PartOf[] = useMemo(() => {
@@ -337,8 +357,9 @@ export function useDesign({ model, frame, open, at, chosen, soon, isAway }: Aske
     selector: (piece && written && piece.flatMap((dom) => written.wordsFor(dom) ?? []).join(" > ")) || "",
     /** The way to a part, as the state keeps it. */
     pathOf: (piece: Piece) => (ground && pathTo(piece, ground)) ?? [0],
-    isAnchored,
-    tryOn: (shown: Record<string, string>) => look!.tryOn(shown, within),
+    /** How far a change goes: `here` tells the places of what is open, and `wide` what of it is seen in others too. All of it is, where nothing tells the part from those. */
+    reach: look && tree && { here: placesOf(model, tree, open), wide: look.common.size ? commonIn(look) : null, isWhole: look.only.every((property) => look.common.has(property)) },
+    tryOn: (shown: Record<string, string>) => look!.tryOn(shown, spread),
     /** The change as an edit, or null where the code has no place for it. */
     editOf: (changes: Changes): EditInput | null => look && without(() => look.editOf(changes, { name: title, piece: label, id: at!.id })),
     hold: (changes: Changes | null) => setPending(changes && { of: now, changes: { ...held, ...changes } }),

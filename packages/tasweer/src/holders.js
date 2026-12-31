@@ -1,0 +1,115 @@
+// Who has a stylesheet: the components that bring it along, or all of the site. What is only there with one of them is no place for the look of another.
+import fs from 'node:fs'
+import path from 'node:path'
+import { isSfc } from './nodes.js'
+import { isMarkup } from './react.js'
+import { broughtIn, hasStyles, sheetsIn } from './sheets.js'
+
+const { posix } = path
+const STYLES = /\.(css|scss|sass|less)$/
+const CODE = /(?<!\.(d|test|spec|stories))\.([cm]?[jt]sx?|vue|svelte|astro)$/
+/** Other files that are there whenever this one is. What `import('./page')` asks for comes later, or never. */
+const TAKES = /(?:\bfrom\s*|\bimport\s*|\brequire\s*\(\s*|<style\b[^>]*?\ssrc=)(["'])([^"'\n]+)\1/g
+/** Where all pages of a site begin, and what stands around each of them. */
+const BEGINS = /^(?:src\/|app\/)*(?:(?:main|index|app|root|client|entry[\w.-]*)\.\w+$|pages\/_app\.\w+$|(?:routes\/)?(?:[([][^/]*\/)*(?:\+?layout|__root)\.\w+$|layouts?\/)/i
+
+/** What a file is called by another one, with its ending and without it. A part of Sass has a line before its name that few people write, and a folder is called for its index. */
+function callsOf(file) {
+  const names = [file, file.replace(/(^|\/)_(?=[^/]+$)/, '$1')].flatMap((name) => [name, name.replace(/\.[^./]+$/, '')])
+  return [...new Set([...names, ...(names[3].endsWith('/index') ? [names[3].slice(0, -6)] : [])])]
+}
+/** Finds the files that one of them may mean by an address. Where that begins with a name of the project for a folder, `@/ui/card.css`, all count that end so. */
+function finder(files) {
+  const byCall = new Map()
+  const byName = new Map()
+  const add = (all, key, one) => all.set(key, [...(all.get(key) ?? []), one])
+  for (const file of files) {
+    for (const call of callsOf(file)) {
+      add(byCall, call, file)
+      add(byName, posix.basename(call), { call, file })
+    }
+  }
+  return (said, from) => {
+    const source = said.replace(/[?#].*$/s, '')
+    const near = byCall.get(posix.join(posix.dirname(from), source))
+    if (near || /^\.{1,2}\//.test(source)) return near ?? []
+    const end = source.replace(/^(?:~|@|#|\$lib|src)?\//, '').replace(/^~(?=\w)/, '')
+    return (byName.get(posix.basename(end)) ?? []).filter(({ call }) => call === end || call.endsWith(`/${end}`)).map(({ file }) => file)
+  }
+}
+
+/** What the files of the code take from others, once for each version of a file. */
+const taken = new Map()
+function takenBy(full) {
+  const { mtimeMs, size } = fs.statSync(full, { throwIfNoEntry: false }) ?? {}
+  if (!size) return []
+  const stamp = `${mtimeMs} ${size}`
+  if (taken.get(full)?.stamp !== stamp) taken.set(full, { stamp, all: [...new Set([...fs.readFileSync(full, 'utf8').matchAll(TAKES)].map((m) => m[2]))] })
+  return taken.get(full).all
+}
+
+/** Those who bring a sheet along by themselves. `null` stands for somebody of whom nobody knows where they are, and `''` for all of the site. */
+function bringersOf(project, homes, find, codeOf) {
+  const all = new Map()
+  const add = (sheet, holder) => all.set(sheet, (all.get(sheet) ?? new Set()).add(holder))
+  if (project.selectors) {
+    const { classes, codes } = project.selectors
+    for (const sheet of homes) add(sheet, '')
+    const keyOf = ({ file, name, template }) => `${template ?? file}#${name}`
+    for (const one of classes.values()) for (const sheet of one.sheets) add(sheet, keyOf(one))
+    // Those between quotes are counted through all of the file.
+    for (const [file, code] of codes) {
+      if (!hasStyles(file, code)) continue
+      const its = [...classes.values()].filter((one) => one.file === file)
+      sheetsIn(file, code).forEach(({ start }, n) => {
+        const one = its.find(({ one: { meta } }) => meta && meta.start <= start && start < meta.end)
+        add(`${file}?${n}`, one ? keyOf(one) : null)
+      })
+    }
+    return all
+  }
+  const files = project.filesLike(CODE)
+  const next = new Map(files.map((file) => [file, takenBy(path.join(project.root, file)).flatMap((source) => find(source, file))]))
+  const always = new Set(files.filter((file) => BEGINS.test(posix.relative(project.rel(project.src), file))))
+  for (const file of always) for (const one of next.get(file) ?? []) if (CODE.test(one)) always.add(one)
+  for (const [file, its] of next) for (const sheet of its) if (STYLES.test(sheet)) add(sheet, always.has(file) ? '' : isSfc(file) || isMarkup(file) ? file : null)
+  return all
+}
+
+/**
+ * Who has which sheet, by the names of the files. One in the class of a component has its number there after the name: `src/card.ts?1`. Those that nobody is known to have are left out.
+ * @param {import('./project.js').Project} project
+ * @param {{ sheets: string[], homes: string[], codeOf: (file: string) => string }} known `homes` are there on all of the site
+ * @returns {Record<string, string[]>} components by their keys or their files, and `''` for all of the site
+ */
+export function holdersOf(project, { sheets, homes, codeOf }) {
+  const files = [...new Set([...sheets, ...homes])]
+  const find = finder([...files, ...(project.selectors ? [] : project.filesLike(CODE))])
+  const bringers = bringersOf(project, homes, find, codeOf)
+  /** The sheets that take this one in: it is there with each of them. */
+  const around = new Map()
+  for (const file of files) {
+    broughtIn(file, codeOf(file)).forEach((all, n) => {
+      const by = /\.[cm]?ts$/.test(file) ? `${file}?${n}` : file
+      for (const part of all.flatMap((source) => find(source, file))) if (STYLES.test(part) && part !== file) around.set(part, (around.get(part) ?? new Set()).add(by))
+      // The styles in a component of Vue are there with it, and so is what they take in.
+      if (isSfc(file)) bringers.set(file, new Set([file]))
+    })
+  }
+  const found = {}
+  for (const sheet of new Set([...bringers.keys(), ...around.keys()])) {
+    const holders = new Set()
+    const seen = new Set()
+    const visit = (one) => {
+      if (seen.has(one)) return
+      seen.add(one)
+      const [own, more] = [bringers.get(one) ?? [], around.get(one) ?? []]
+      for (const holder of own) holders.add(holder)
+      for (const by of more) visit(by)
+    }
+    visit(sheet)
+    if (holders.has('')) found[sheet] = ['']
+    else if (holders.size && !holders.has(null)) found[sheet] = [...holders]
+  }
+  return found
+}
