@@ -226,7 +226,7 @@ test('блок не уходит туда, где нет того, что он �
   const files = { 'lib/search.dart': `import 'package:flutter/material.dart';\n\nabstract class SearchPage extends StatelessWidget {\n  String get query => '';\n}\n` }
   await assert.rejects(edited(search, move('Text', 0, (at) => ({ into: at('Row') })), { files }), lacks('query'))
   // What is once for the whole class knows nothing of the thing itself.
-  const once = classOf(`  int count = 0;\n  static Widget head() => Row(children: [Text('а')]);\n\n${BUILD(`    return Column(children: [head(), Text('$count'), Text('б', style: Theme.of(context).textTheme.bodyLarge)]);`)}`)
+  const once = classOf(`  int count = 0;\n  static Widget get head => Row(children: [Text('а')]);\n\n${BUILD(`    return Column(children: [head, Text('$count'), Text('б', style: Theme.of(context).textTheme.bodyLarge)]);`)}`)
   await assert.rejects(edited(once, move('Text', 1, (at) => ({ into: at('Row') }))), lacks('count'))
   await assert.rejects(edited(once, move('Text', 2, (at) => ({ into: at('Row') }))), lacks('context'))
   await assert.rejects(edited(once, dress('Text', { '/typo': 'textstyle-bodyLarge' })), { message: 'Здесь код не знает темы приложения. Выберите цвет или стиль, который не из неё.' })

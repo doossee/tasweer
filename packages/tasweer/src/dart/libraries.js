@@ -234,6 +234,12 @@ export class Libraries {
     return (line.file ??= { path: this.where(line.uri, from) }).path
   }
 
+  /** Whether the project itself says something in one of its files. */
+  isSaid(words) {
+    for (const { path: file, code } of this.units.values()) if (!this.host.isFixed(file) && words.test(code)) return true
+    return false
+  }
+
   /** The file that a part belongs to. Older ones only say its name, `part of shop;`, and it is the other file that knows where its parts are. */
   mainOf({ path: file, of }) {
     if (/\.dart$/.test(of)) return this.unit(this.where(of, file))

@@ -2,10 +2,11 @@
 // `GoogleFonts.inter(fontSize: 16)`, and what is changed in it on the way to the text, `titleLarge?.copyWith(fontSize: 20)`.
 import { isOwn } from '../classes.js'
 import { children } from '../nodes.js'
+import { typeAround } from './names.js'
 import { givenIn } from './narrow.js'
 import { elsewhere, follow, isPlain, needed } from './pen.js'
 import { isPicked, isTold, markOf, placed, real } from './told.js'
-import { addedAs, argOf, bare, calledIn, canBeConst, chosenIn, isSure, madeIn, madeOnce, pathOf, placesOf, sharedAs, textOf, themed, typeAround, valueOf } from './values.js'
+import { addedAs, argOf, bare, calledIn, canBeConst, chosenIn, isSure, madeIn, madeOnce, pathOf, placesOf, sharedAs, textOf, themed, valueOf } from './values.js'
 import { color, named, number, size, weight } from './measures.js'
 
 /**

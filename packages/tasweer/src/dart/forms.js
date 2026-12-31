@@ -1,9 +1,9 @@
 // The same block in the two kinds of places that the code has for it: among others in a list, where a condition is `if (a) b`, and alone, where it is `a ? b : null`.
 import { kindOf } from './libraries.js'
-import { homeOf } from './names.js'
+import { homeOf, typeAround } from './names.js'
 import { handedAs } from './narrow.js'
 import { heldBy } from './sure.js'
-import { bare, madeOnce, typeAround } from './values.js'
+import { bare, madeOnce } from './values.js'
 
 /** Something that takes room and shows nothing: it stands where a widget has to be told that it holds something. */
 export const NOTHING = 'SizedBox.shrink()'

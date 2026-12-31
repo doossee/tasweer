@@ -93,7 +93,10 @@ test('новая доля пишется так, как размер экран�
   const own = (first) => `import 'package:flutter/material.dart';\n${first}\nclass Maker {\n  Widget make() => Container(width: 20);\n}\n`
   const made = async (first, more) => (await edited(own(first), dress('Container', { '/w': 'w-50.vw' }), { files: more })).code(PAGE)
   assert.match(await made(`import 'package:flutter_screenutil/flutter_screenutil.dart';\n`), /=> Container\(width: 0\.5\.sw\);/)
-  assert.match(await made(`import '../get/lib/get.dart';\n`, { 'get/lib/get.dart': 'class Get {\n  static double get width => 1;\n}\n' }), /=> Container\(width: Get\.width \* 0\.5\);/)
+  const get = { 'get/lib/get.dart': 'class Get {\n  static double get width => 1;\n}\n' }
+  assert.match(await made(`import '../get/lib/get.dart';\n`, { ...get, 'lib/start.dart': 'final app = GetMaterialApp();\n' }), /=> Container\(width: Get\.width \* 0\.5\);/)
+  // An app that is not made with it has no screen there.
+  await assert.rejects(made(`import '../get/lib/get.dart';\n`, get), NOWHERE)
   await assert.rejects(made(''), NOWHERE)
 })
 

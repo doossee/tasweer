@@ -12,7 +12,7 @@ import { color, named, number, size } from './measures.js'
  * All of them are as they are when nobody tells the component anything that they stand in, and `known` gives another widget of the same code in that way.
  * One that is not known here has its own `parts`, see uses.js, and `fields` is what the theme says of fields to write in.
  * `room` is what it has of that on the page, inside and outside, where the code may say nothing of it, and `asks` are the settings of the component that a property goes by.
- * @typedef {{ call: object, cover: object, tag: string, parts?: Part[] | null, told: Set<string>, needs: Set<string>, around: object[], known: (call: object) => object, inFlex: boolean, isAcross: boolean, isFixed: boolean, hasScheme: boolean, at: import('./values.js').Place, sizes: Map<string, number>, colors: Map<string, string | null>, fields?: import('./fields.js').Fields, room?: Partial<Record<'p' | 'm', Partial<Record<'l' | 't' | 'r' | 'b', number>>>>, asks?: Record<string, string[]> }} Dressed
+ * @typedef {{ call: object, cover: object, tag: string, parts?: Part[] | null, told: Set<string>, needs: Set<string>, around: object[], known: (call: object) => object, inFlex: boolean, isAcross: boolean, isFixed: boolean, hasScheme: () => boolean, at: import('./values.js').Place, sizes: Map<string, number>, colors: Map<string, string | null>, fields?: import('./fields.js').Fields, room?: Partial<Record<'p' | 'm', Partial<Record<'l' | 't' | 'r' | 'b', number>>>>, asks?: Record<string, string[]> }} Dressed
  * @typedef {{ text: string, isConst: boolean }} Written
  * @typedef {{ classes: string[], can: string[], busy?: string[] }} Read `can` are the properties that may be changed here, and `busy` those that the code picks itself
  * @typedef {{ way: string, make(path: (string | number)[], kind?: string): Part }} End a value that a part reads, by the names on the way to it, `decoration.color`, and the same part for one that comes to it from somewhere else
@@ -337,7 +337,7 @@ function toldOf(was, { width, color }, d, { isAlike = true, usual = 'outlineVari
   const asItIs = (node) => ({ text: textOf(d.at, isAlike ? node : placed(node)), isConst: canBeConst(placed(node), d.at) })
   const thick = own.width && (width === null || width === was.width) ? asItIs(own.width) : width === null || width === '1' ? null : { text: width, isConst: true }
   // Flutter draws a line in black when nobody tells it a colour, and nobody means that.
-  const paint = own.color && (color === null || color === was.color) ? asItIs(own.color) : color ? colorIn(color, d.at) : d.hasScheme ? colorIn(usual, d.at) : null
+  const paint = own.color && (color === null || color === was.color) ? asItIs(own.color) : color ? colorIn(color, d.at) : d.hasScheme() ? colorIn(usual, d.at) : null
   const told = [paint && ['color', paint], thick && ['width', thick], ...more.map((arg) => [arg.name, asItIs(arg.value)])].filter(Boolean)
   return { text: told.map(([name, { text }]) => `${name}: ${text}`).join(', '), isConst: told.every(([, { isConst }]) => isConst) }
 }

@@ -3,6 +3,7 @@ import { isOwn, isShare } from '../classes.js'
 import { EditError } from '../errors.js'
 import { children } from '../nodes.js'
 import { isCounting } from './asserts.js'
+import { contextAt, contextFor } from './context.js'
 import { comesTo, freeNames, homeOf, knowsItself, madeBy } from './names.js'
 import { read } from './syntax.js'
 
@@ -98,15 +99,6 @@ export function isLiving(node, at) {
   const param = home.params?.list.find((p) => p.name === name)
   if (param) return param.of?.name !== 'BuildContext' && name !== contextAt(at.way, false)
   return !/^(Class|Block|CaseLines)$/.test(home.type) || (e.type === 'Member' && e.name === 'value') || turnedIn(home).has(name)
-}
-
-/** The type that the code around gives to a name: a field, or what a function is told. Null where it does not say. */
-export function typeAround(name, at) {
-  const home = at.way.findLast((node) => node.type !== 'File' && madeBy(node).has(name))
-  const param = home?.params?.list.find((p) => p.name === name)
-  if (param) return param.of ?? null
-  const line = home?.type === 'Class' ? home.list.find((m) => (m.type === 'Getter' && m.name === name) || (m.type === 'Field' && m.list.some((f) => f.name === name))) : home?.type === 'Block' ? home.list.find((l) => l.type === 'Making' && l.list.some((one) => one.name === name)) : null
-  return line?.returns ?? line?.of ?? null
 }
 
 /**
@@ -603,22 +595,6 @@ const solidOf = (value) => (value?.startsWith('[#') ? value.slice(1, -1) : null)
 export const isRole = (value) => /^[a-z]\w*$/.test(value.replace(/\/.*$/, '')) && value !== 'transparent'
 
 /**
- * What the code there calls the thing that tells a widget where it stands, or null where there is none.
- * @param {object[]} way
- * @param {boolean} [isSure] false to name also one that may be missing, `BuildContext? context`: nothing new can count on that
- */
-export function contextAt(way, isSure = true) {
-  for (const [i, node] of [...way.entries()].reverse()) {
-    const params = node.params?.list ?? []
-    const own = params.find((p) => p.of?.name === 'BuildContext') ?? params.find((p) => p.name === 'context')
-    if (own && own.name !== '_') return isSure && own.of?.maybe ? null : own.name
-    // A state that is only being made has a context, but may ask nothing of it yet.
-    if (node.type === 'Class') return madeBy(node).has('context') && !(isSure && typeAround('context', { way: way.slice(0, i + 1) })?.maybe) && knowsItself(way) && (way[i + 1]?.name !== 'initState' || way.slice(i + 2).some((one) => one.type === 'Function')) ? 'context' : null
-  }
-  return null
-}
-
-/**
  * The names that the code around a place has for the beginning of a way: `colors` for that of Theme, colorScheme, primary. Those that stand for the most of it come first.
  * @param {string[]} wanted
  * @param {Place} at
@@ -645,7 +621,7 @@ function namesFor(wanted, at, most) {
       for (const { name, value } of line.list) if (isSettledBy(line, name, home) && !at.way.slice(i + 1).some((n) => madeBy(n).has(name))) offer(name, value, place)
     }
   }
-  const context = contextAt(at.way)
+  const context = contextFor(at)
   if (context) for (const name of at.libraries?.ofContext(at.scope).keys() ?? []) offer(`${context}.${name}`, { type: 'Member', name, value: { type: 'Name', name: context } })
   return found.sort((a, b) => b.size - a.size)
 }
@@ -658,21 +634,24 @@ export function themed(parts, at) {
     const isOpen = isAdded(wanted[best.size - 1]) && best.size > 1 && !best.isSure()
     return [best.name + (isOpen ? '!' : ''), ...wanted.slice(best.size)].join('.')
   }
-  const context = contextAt(at.way)
-  if (!context) throw new EditError('Здесь код не знает темы приложения. Выберите цвет или стиль, который не из неё.')
+  // Where there is no context, a file that asks GetX for the theme goes on like that.
+  const context = contextAt(at.way) ?? (hasGet(at) && /\bGet\.(theme|textTheme)\b/.test(at.code) ? null : contextFor(at))
   const [first, ...rest] = parts
   const given = isAdded(first) && (at.libraries?.find(at.scope, first) ?? at.abroad?.(first))?.of
+  if (!context && (given || !hasGet(at))) throw new EditError('Здесь код не знает темы приложения. Выберите цвет или стиль, который не из неё.')
   if (given) return [`${first}.of(${context})${given.maybe ? '!' : ''}`, ...rest].join('.')
-  return [`Theme.of(${context})`, isAdded(first) ? `extension<${first}>()!` : first, ...rest].join('.')
+  return [context ? `Theme.of(${context})` : 'Get.theme', isAdded(first) ? `extension<${first}>()!` : first, ...rest].join('.')
 }
-/** GetX knows the screen anywhere, `Get.width`. */
-const hasGet = ({ libraries, scope }) => /\/get(-[\w.+-]+)?\/lib\//.test(libraries?.find(scope, 'Get')?.unit.path ?? '')
+/** GetX knows the theme and the screen anywhere, `Get.width`, in an app that is made with it. One that only keeps its data by GetX has them nowhere. */
+const hasGet = ({ code, libraries, scope }) => /\/get(-[\w.+-]+)?\/lib\//.test(libraries?.find(scope, 'Get')?.unit.path ?? '') && (/\bGet\.(theme|textTheme|context|mediaQuery|size|width|height)\b/.test(code) || libraries.isSaid(/\bGet(MaterialApp|CupertinoApp)\b|\bGet\.key\b/))
+/** Whether new code can ask for the theme there. */
+export const knowsTheme = (at) => Boolean(contextFor(at)) || hasGet(at)
 /** The same for a share of the screen: the way that this file says it most often, or by a name that the code around has for the size of that. @param {'vw' | 'vh'} unit @returns {((n: number) => string) | null} */
 function sharesBy(unit, at) {
   const [side, other] = Object.keys(SIDES).sort((one) => (SIDES[one] === unit ? -1 : 1))
   const wanted = ['MediaQuery', 'size', side]
   const named = namesFor(wanted, at, wanted.length).map(({ name, size }) => [name, ...wanted.slice(size)].join('.'))
-  const context = contextAt(at.way)
+  const context = contextFor(at)
   const usual = [...(context ? [`MediaQuery.sizeOf(${context}).${side}`, `MediaQuery.of(${context}).size.${side}`, `MediaQuery.${side}Of(${context})`] : []), ...(hasGet(at) ? [`Get.${side}`] : [])]
   /** How often the file says it, for this side or for the other one. */
   const times = (words) => [...new Set([words, words.replace(side, other)])].reduce((n, one) => n + [...at.code.matchAll(new RegExp(`(?<![\\w$.])${one.replace(/[$.()]/g, '\\$&')}(?![\\w$])`, 'g'))].length, 0)

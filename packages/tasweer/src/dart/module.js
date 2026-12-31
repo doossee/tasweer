@@ -10,7 +10,7 @@ import { isBar } from './spots.js'
 import { read } from './syntax.js'
 import { hasUsual, untold } from './told.js'
 import { kindOf, wornBy } from './uses.js'
-import { bare, chosenIn, contextAt, fixedBy, linesOf, madeIn, madeOnce, shareIn, valueOf } from './values.js'
+import { bare, chosenIn, fixedBy, knowsTheme, linesOf, madeIn, madeOnce, shareIn, valueOf } from './values.js'
 import { coverOf, leadsTo, meet, topOf, ways } from './ways.js'
 
 export const isDart = (file) => /\.dart$/.test(file)
@@ -31,6 +31,7 @@ export const isDart = (file) => /\.dart$/.test(file)
  * @property {(thing: import('./libraries.js').Thing, unit: import('./libraries.js').Unit) => { way: object[], unit: import('./libraries.js').Unit }[]} [copiesOf] all places where a widget of the project is used, with those of a file as they are in `unit`
  * @property {() => Set<string>} [wide] the kinds of buttons that the theme makes as wide as they can be
  * @property {(unit: import('./libraries.js').Unit) => { ast: object, code: string } | null} [nowIn] a file of the project as the drafts make it, and null for one that some tool has written
+ * @property {(name: string) => boolean} [isTested] whether a test of the project asks for something by this name
  */
 /** @type {Known} */
 let known = { libraries: new Libraries({ resolve: () => null, read: () => null }), root: '', name: '' }
@@ -272,7 +273,7 @@ export function parseDart(file, code, draft = false) {
       }
       element.look = {
         ...seen(), tag: kind, parts: worn?.parts, told: new Set(told.map((t) => t.name)), needs: new Set([...told.filter((t) => t.required).map((t) => t.name), ...byPlace.flatMap((t, i) => (t.required ? i : [])), ...(worn?.needs ?? [])]), cover: element.cover,
-        inFlex, isAcross: holder === 'Row' || [up?.direction, up?.scrollDirection].includes('horizontal'), isFixed: Boolean(fixedBy(way)), hasScheme: Boolean(contextAt(way) && thingOf('Theme', null)),
+        inFlex, isAcross: holder === 'Row' || [up?.direction, up?.scrollDirection].includes('horizontal'), isFixed: Boolean(fixedBy(way)), hasScheme: () => Boolean(thingOf('Theme', null)) && knowsTheme({ ...at, way }),
         at, sizes: mod.sizes, colors: mod.colors, fields,
         // What keeps its blocks apart may have its code in other files.
         reads: (units) => units.forEach((other) => other === unit || mod.readFrom.set(other, other.code)),

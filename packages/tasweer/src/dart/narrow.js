@@ -1,9 +1,8 @@
 // What a place in the code asks for. Most of them take any widget, but a menu takes only its items, `showSnackBar` a bar, and what `Tab build()` gives has to be a tab.
 import { EditError } from '../errors.js'
-import { children } from '../nodes.js'
 import { functionOf, kindOf, methodOf } from './libraries.js'
-import { madeBy, usedIn } from './names.js'
-import { bare, madeIn, madeOnce, placesOf, typeAround } from './values.js'
+import { madeBy, namedIn, typeAround, usedIn } from './names.js'
+import { bare, madeIn, madeOnce, placesOf } from './values.js'
 
 /**
  * @typedef {import('./libraries.js').Kind} Kind
@@ -270,19 +269,13 @@ function inList({ list }, way, at) {
   if (around.slice(around.findLastIndex(({ type }) => TAKES.test(type))).some(({ type }) => type === 'Member')) return null
   return isAny(plain(inside(plain(kindAt(around, around.length - 1, at), at)), at)?.kind) ? list.types.list[0] : null
 }
-/** The ways to all places in the code that have such a name: `_top()`, `this._top()` and `builder: _top`. */
-function* named(name, way) {
-  const node = way.at(-1)
-  if (['Name', 'Member'].includes(node.type) && node.name === name) yield way
-  for (const child of children(node)) yield* named(name, [...way, child])
-}
 /** The same for a function that says it gives a thing of one kind, `Column _top() => …`. Only one that its own file alone knows is seen in all the places that ask for it. */
 function byFunction({ by }, at) {
   const [home, own] = by.slice(-2)
   const { parts, of } = at.scope
   const isOurs = home.type === 'Block' || (own.name.startsWith('_') && !parts.length && !of)
   if (!isOurs || own.notes?.some(({ name }) => name === 'override')) return null
-  const uses = [...named(own.name, home.type === 'Block' ? by.slice(0, -1) : [by[0]])]
+  const uses = [...namedIn(own.name, home.type === 'Block' ? by.slice(0, -1) : [by[0]])]
   const isFit = (use) => {
     const isCall = use.at(-2).type === 'Call' && use.at(-2).callee === use.at(-1)
     const i = use.length - (isCall ? 2 : 1)
