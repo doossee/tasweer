@@ -15,14 +15,21 @@ function shareOf(slot: Slot | null, dom: Element) {
   return all.length ? all.filter((cls) => dom.classList.contains(cls)).length / all.length : 0
 }
 
+/** The look of the sample that something is in, where it is in one. */
+export function lookIn(dom: Element | null | undefined): Variants | null {
+  const cell = dom?.closest?.<HTMLElement>("[data-samples] [data-look]")
+  return cell ? JSON.parse(cell.dataset.look!) : null
+}
+
 /** The variants that a copy is in. Where its tag has code instead of a name, the page tells which one it is. */
 export function variantsOn({ cva }: ComponentInfo, el: ElementInfo | undefined, dom: Element | undefined): Variants {
+  const sample = lookIn(dom)
   return Object.fromEntries(
     Object.entries(cva?.groups ?? {}).map(([group, values]) => {
-      const told = el?.props[group]
+      const told = sample ? sample[group] : el?.props[group]
       const usual = cva!.defaults[group]
       if (told !== undefined && told !== null) return [group, String(told)]
-      if (!dom || !el?.dynamic.includes(group)) return [group, usual]
+      if (!dom || sample || !el?.dynamic.includes(group)) return [group, usual]
       const names = Object.keys(values)
       const best = Math.max(...names.map((name) => shareOf(values[name], dom)))
       return [group, [usual, ...names].find((name) => shareOf(values[name] ?? null, dom) === best) ?? usual]
@@ -48,7 +55,8 @@ export function wearers(model: Model, tree: Tree, component: ComponentInfo, slot
     const el = model.elements[node.id]
     if (el?.component !== component.key || node.of) return []
     const [dom] = node.doms
-    const own = slotOf(model, el, dom)
+    // A sample has nothing of what only its copy on the page looks like.
+    const own = lookIn(dom) ? null : slotOf(model, el, dom)
     return slotFor([...(own ? [own] : []), ...slotsFor(component, variantsOn(component, el, dom))], property, width, model.theme)?.target === slot.target ? node.doms : []
   })
 }
