@@ -191,11 +191,11 @@ export function nameConstants(s, mod) {
   }
 }
 
+/** Whether a piece of code may ask for something by such a name. An operator, `Text('a') + Text('b')`, comes without a dot. */
+const mayAsk = (code, name) => (/^\w+$/.test(name) ? new RegExp(`\\.\\s*${name}\\b`).test(code) : code.includes(name.replace(/^unary|\]=?$/g, '')))
 /** A library whose things are used without a name: `list.firstOrNull` comes with `package:collection`. */
 export function isUsedInside(libraries, file, code) {
-  for (const thing of libraries.all(file)) {
-    if (thing.members?.some((name) => new RegExp(`\\.\\s*${name}\\b`).test(code))) return true
-  }
+  for (const thing of libraries.all(file)) if (thing.members?.some((name) => mayAsk(code, name))) return true
   return false
 }
 

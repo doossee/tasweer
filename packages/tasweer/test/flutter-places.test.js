@@ -73,6 +73,28 @@ test('страницу можно обернуть и там, где файл т
   assert.match(await after(ways, 'box'), /\(context\) => Container\(\s?padding: const EdgeInsets\.all\(AppSpacing\.md\), child: const HomePage\(\),?\s?\)/)
 })
 
+test('функция, которая обещает колонку, после правки обещает любой виджет, если его и ждут', async () => {
+  const page = (body, more) => `import 'package:flutter/material.dart';\n\nclass Trial extends StatelessWidget {\n  const Trial({super.key});\n\n  @override\n  Widget build(BuildContext context) => ${body};\n\n  ${more}\n}\n`
+  const put = async (code, makes) => (await edited(code, makes)).code(PAGE)
+  const turn = (nth = 0) => dress('Column', { '/direction': 'flex-row' }, nth)
+  const top = "Column _top() => Column(children: [Text('а'), Text('б')]);"
+  const turned = "Widget _top() => Row(children: [Text('а'), Text('б')]);"
+  assert.equal(await put(page('Center(child: _top())', top), turn()), page('Center(child: _top())', turned))
+  assert.equal(await put(page('Column(children: [if (names.isEmpty) _top() else this._top()])', top), turn(1)), page('Column(children: [if (names.isEmpty) _top() else this._top()])', turned))
+  // The same with what goes around it, and for a function in a block and one that only says what it gives.
+  const boxed = (code) => code.replace("material.dart';\n", "material.dart';\n\nimport 'theme/colors.dart';\n")
+  assert.equal(await put(page('AnimatedBuilder(animation: hand, builder: (context, child) => _top(context))', "Text _top(BuildContext context) {\n    return Text('а');\n  }"), wrap('Text', 0, 'row')), boxed(page('AnimatedBuilder(animation: hand, builder: (context, child) => _top(context))', "Widget _top(BuildContext context) {\n    return Row(mainAxisSize: MainAxisSize.min, spacing: AppSpacing.md, children: [Text('а')]);\n  }")))
+  assert.equal(await put(page('AnimatedBuilder(animation: hand, builder: _top)', "Text _top(BuildContext context, Widget? child) => Text('а');"), wrap('Text', 0, 'row')), boxed(page('AnimatedBuilder(animation: hand, builder: _top)', "Widget _top(BuildContext context, Widget? child) => Row(mainAxisSize: MainAxisSize.min, spacing: AppSpacing.md, children: [Text('а')]);")))
+  assert.equal(await put(page('Center(child: _top)', "Text? get _top => Text('а');"), wrap('Text', 0, 'row')), boxed(page('Center(child: _top)', "Widget? get _top => Row(mainAxisSize: MainAxisSize.min, spacing: AppSpacing.md, children: [Text('а')]);")))
+  const inside = (type, value) => page('_top()', `Widget _top() {\n    ${type} line() => ${value};\n    return Center(child: line());\n  }`)
+  assert.equal(await put(inside('Column', 'Column()'), turn()), inside('Widget', 'Row()'))
+  // Whoever takes it may count on what it is, and what others can ask for is asked for in other files too.
+  const onlyThis = { message: 'Здесь в коде может стоять только Column.' }
+  await assert.rejects(put(page('Center(child: _top())', `${top}\n  final names = <Column>[];\n  void add() => names.add(_top());`), turn()), onlyThis)
+  await assert.rejects(put(page('Center(child: Text(_top().children.length.toString()))', top), turn()), onlyThis)
+  await assert.rejects(put(page('Center(child: top())', top.replace('_top', 'top')), turn()), onlyThis)
+})
+
 test('у вещи, которую код берёт из списка по номеру, рядом не встанет ничего другого', async () => {
   const tabs = classOf(`  final List<Tab> tabs = <Tab>[Tab(text: 'а'), Tab(text: 'б')];\n\n${BUILD(`    if (count > 0) tabs[1] = Tab(text: 'в');\n    return Column(children: [tabs[1], Text('г')]);`)}\n  int count = 0;`)
   await assert.rejects(edited(tabs, copy('Tab')), { message: 'Здесь в коде может стоять только Tab, поэтому рядом с ним ничего не поставить.' })
