@@ -89,6 +89,12 @@ function unshare(s, mod, row) {
     const share = shareOf(element)
     if (share) pen.unwrap(share, bare(argOf(share, 'child').value))
     if (!isShare(element)) continue
+    // What it holds may be no block for the editor, `Expanded(child: _top())`, and stays all the same.
+    const held = argOf(element.node, 'child')?.value
+    if (held) {
+      pen.unwrap(element.node, bare(held))
+      continue
+    }
     const isAll = element.listNode && (element.whole === element.node || (element.whole?.type === 'IfElement' && !element.whole.no && element.whole.yes === element.node))
     if (isAll) gone.add(element.whole)
     else s.overwrite(element.node.start, element.node.end, 'SizedBox.shrink()')

@@ -191,6 +191,14 @@ test('один размер на обе стороны и единицы экр�
   assert.equal(await change(own, `Round(icon: Icons.star)`, { '/size': 'size-56' }), `Round(icon: Icons.star, side: 56)`)
 })
 
+test('число, на которое делят ширину, шириной не считается, а целое остаётся целым', async () => {
+  const own = widget('Item', 'int! count, double! room, double left = 4', `SizedBox(width: (room - left) / count, height: count * 4.0)`)
+  const item = `Item(count: 5, room: 100)`
+  assert.deepEqual(await look(own, item), { classes: 'h-5 w-100', can: 'h w' })
+  assert.equal(await change(own, item, { '/h': 'h-7', '/w': 'w-120.5' }), `Item(count: 7, room: 120.5)`)
+  for (const size of ['h-7.5', 'h-[7.5px]', 'h-full', 'h-AppSpacing.md']) await assert.rejects(change(own, item, { '/h': size }), { message: 'Здесь может стоять только целое число.' }, size)
+})
+
 test('рамка читается с толщиной, и у одной стороны тоже', async () => {
   for (const [border, classes] of [
     [`Border.all(width: 2, color: Colors.red)`, 'border-2 border-Colors.red'],
