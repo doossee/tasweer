@@ -386,12 +386,14 @@ export const colorOf = (key: string, value: string) => (PROPERTIES[splitKey(key)
 /** An edit of classes in words: "Скругление: 12". */
 export const describeChange = (key: string, value: string | null, theme: Theme) => `${propertyLabel(key, theme)}: ${classLabel(key, value, theme)}`
 
+/** Where a row begins and ends goes by several names, and newer browsers answer with one more, `flow-start`. */
+export const endIn = (value: string) => value.replace(/^(?:flow-)?(start|end)$/, "flex-$1")
 /** What the page has for a property that has no class of its own, in the same words: "14" or "Обычная". */
 export function shownNow(property: string, style: CSSStyleDeclaration | null, theme: Theme): string {
   const { css, sized } = PROPERTIES[property]
   // An icon of an app may stand in a box that is larger than itself.
   const value = (property === "size" && style?.getPropertyValue("--tasweer-icon")) || (css && style?.[css[0] as "color"]) || ""
-  const step = value && stepsOf(property, theme).find((s) => s.css === value)
+  const step = value && stepsOf(property, theme).find((s) => s.css === (property === "self" ? endIn(value) : value))
   if (step) return step.name
   const size = value.match(/^(-?[\d.]+)px$/)
   return size && sized ? round(Math.round(Number(size[1]) / unitIn(theme, style))) : ""

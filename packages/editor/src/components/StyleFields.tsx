@@ -12,7 +12,7 @@ import { RowButton } from "@/components/ui/row-button"
 import type { Changes, Slot, Theme } from "@/lib/api"
 import { isKept, type Own } from "@/lib/copies"
 import type { Look } from "@/lib/preview"
-import { acting, chainTo, conditionFor, conditionLabel, given, GROUPS, limitOf, listOf, PROPERTIES, propertiesOf, shownNow, stepBy, stepFor, stepsOf, themeFor, unitIn, worksOn, type Acting, type Group } from "@/lib/properties"
+import { acting, chainTo, conditionFor, conditionLabel, endIn, given, GROUPS, limitOf, listOf, PROPERTIES, propertiesOf, shownNow, stepBy, stepFor, stepsOf, themeFor, unitIn, worksOn, type Acting, type Group } from "@/lib/properties"
 import { ALL, codesOf, decidesOn, isBox, sideChanges, type Box, type Side } from "@/lib/sides"
 import { cn } from "@/lib/utils"
 import { isElsewhere, variesIn } from "@/lib/ways"
@@ -74,8 +74,8 @@ type Props = {
 const ICONS: Record<string, (style: CSSStyleDeclaration) => string> = {
   align: (s) => ({ start: "text-left", left: "text-left", center: "text-center", right: "text-right", end: "text-right" })[s.textAlign] ?? "",
   direction: (s) => (s.flexDirection.startsWith("column") ? "flex-col" : "flex-row"),
-  items: (s) => ({ normal: "items-stretch", stretch: "items-stretch", "flex-start": "items-start", start: "items-start", center: "items-center", "flex-end": "items-end", end: "items-end" })[s.alignItems] ?? "",
-  justify: (s) => ({ normal: "justify-start", "flex-start": "justify-start", start: "justify-start", center: "justify-center", "flex-end": "justify-end", end: "justify-end", "space-between": "justify-between" })[s.justifyContent] ?? "",
+  items: (s) => ({ normal: "items-stretch", stretch: "items-stretch", "flex-start": "items-start", center: "items-center", "flex-end": "items-end" })[endIn(s.alignItems)] ?? "",
+  justify: (s) => ({ normal: "justify-start", "flex-start": "justify-start", center: "justify-center", "flex-end": "justify-end", "space-between": "justify-between" })[endIn(s.justifyContent)] ?? "",
 }
 
 /** The look of an element, property by property, in groups. What is set stands there, and the rest is one press away. */

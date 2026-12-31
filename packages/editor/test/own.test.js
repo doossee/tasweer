@@ -194,7 +194,7 @@ test('a value that no step has is shown as well, and one that has is found in wh
   }
   const all = {
     'opacity: 0.5': 'opacity-50', 'opacity: 0.55': 'opacity-[0.55]', 'z-index: 1000': 'z-[1000]', 'font-weight: 700': 'font-bold', 'font-weight: 550': 'font-[550]', 'aspect-ratio: 1 / 1': 'aspect-square', 'aspect-ratio: 4 / 3': 'aspect-[4/3]',
-    'flex: 1 1 0px': 'flex-1', 'flex: 1 1 0%': 'flex-1', 'flex: 0 0 auto': 'flex-none', 'flex: 2 1 0%': 'flex-[2]', 'flex: 0 1 200px': 'flex-[0_1_200px]', 'width: 42%': 'w-[42%]', 'min-height: 100vh': 'min-h-screen', 'align-self: end': 'self-end',
+    'flex: 1 1 0px': 'flex-1', 'flex: 1 1 0%': 'flex-1', 'flex: 0 0 auto': 'flex-none', 'flex: 2 1 0%': 'flex-[2]', 'flex: 0 1 200px': 'flex-[0_1_200px]', 'width: 42%': 'w-[42%]', 'min-height: 100vh': 'min-h-screen', 'align-self: end': 'self-end', 'align-self: flow-start': 'self-start',
     'box-shadow: rgba(0, 0, 0, 0.1) 0px 4px 6px -1px, rgba(0, 0, 0, 0.1) 0px 2px 4px -2px': 'shadow-md', 'box-shadow: rgba(0, 0, 0, 0.1) 0px 1px 2px 0px': 'shadow-[0px_1px_2px_0px_rgba(0,0,0,0.1)]', 'box-shadow: none': 'shadow-none',
     'grid-template-columns: 1fr 1fr': 'grid-cols-2', 'grid-template-columns: 200px 1fr': 'grid-cols-[200px_1fr]',
   }
