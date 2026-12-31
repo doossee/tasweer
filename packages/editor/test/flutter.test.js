@@ -208,6 +208,20 @@ test('a button and a row of a list go as a whole when they are taken by their wo
   assert.deepEqual([pressed(words), pressed(words, card), pressed(words, button), pressed(words, words), pressed(button), pressed(title), pressed(plain)], [button, button, words, words, button, title, plain])
 })
 
+test('a press on the words of a button is about the button, also where they stand in a row beside an icon', async () => {
+  const lab = await shop({ [PAGE]: pageWith(`Column(children: [FilledButton(onPressed: () {}, child: Row(children: [Icon(Icons.home), Text('а')])), ListTile(title: Text('б'), trailing: Row(children: [Text('в')]))])`) })
+  const model = { ...(await lab.project.model()), platform: 'flutter' }
+  const [column, button, icon, row] = ['Column', 'FilledButton', 'Icon', 'ListTile'].map((tag) => lab.at(PAGE, tag))
+  const [inner, beside] = [0, 1].map((nth) => lab.at(PAGE, 'Row', nth))
+  const [words, title, more] = [0, 1, 2].map((nth) => lab.at(PAGE, 'Text', nth))
+  const { doc } = page([[column], '', [[button], '', [[inner], '', [[icon], ''], [[words], '']]], [[row], '', [[title], ''], [[beside], '', [[more], '']]]])
+  const tree = readTree(doc)
+  const [at, pressed] = [(id) => tree.byId.get(id)?.[0] ?? null, (id, selected) => meant(model, tree, at(id), null, at(selected)).id]
+  assert.deepEqual([pressed(words), pressed(words, title), pressed(words, button), pressed(words, icon), pressed(title), pressed(more)], [button, button, words, words, title, more])
+  // An icon beside the words is chosen by itself.
+  assert.equal(pressed(icon), icon)
+})
+
 test('a widget floats only when the app says so', () => {
   const { root } = page([['a'], ''], [['b'], 'absolute'])
   assert.deepEqual(root.children.map((dom) => [lookOf(dom).position, lookOf(dom).color]), [['static', 'red'], ['absolute', 'red']])

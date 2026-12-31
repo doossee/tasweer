@@ -305,8 +305,14 @@ export function meant(model: Model, tree: Tree, hit: TreeNode | null, entered: s
     if (nearer(node, inside) === node) break
     node = inside
   }
-  const button = node && chain.find((n) => n.id === bearerOf(model, node.id))
-  return button && !isTile(model.elements[button.id]) && !chainOf(selected).includes(button) ? button : node
+  const button = node && buttonAround(model, node)
+  return button && !chainOf(selected).includes(button) ? button : node
+}
+/** The button of an app that these words are in, whatever stands between them. A row of a list is mostly read, and its words are chosen at once. */
+export function buttonAround(model: Model, words: TreeNode): TreeNode | null {
+  const { grip } = model.elements[words.id]
+  const button = grip ? chainOf(words).find((n) => n.id === bearerOf(model, grip)) : null
+  return button && !isTile(model.elements[button.id]) ? button : null
 }
 
 /** One level deeper than a component: the part of it that this node lies in. */
