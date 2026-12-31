@@ -395,4 +395,11 @@ export function filesIn(root) {
   if (!fs.existsSync(lib)) return []
   return fs.readdirSync(lib, { recursive: true, withFileTypes: true }).filter((one) => one.isFile()).map((one) => path.relative(root, path.join(one.parentPath ?? one.path, one.name)).split(path.sep).join('/'))
 }
+/** The file that the app starts from: the usual one, or the first of those for different versions of it. */
+export function entryOf(root, options = {}) {
+  if (options.entry) return options.entry
+  if (fs.existsSync(path.join(root, 'lib', 'main.dart'))) return 'lib/main.dart'
+  const others = filesIn(root).filter((file) => /^lib\/main_\w+\.dart$/.test(file))
+  return others.find((file) => /dev|debug|local/.test(file)) ?? others[0] ?? null
+}
 export { isDart }

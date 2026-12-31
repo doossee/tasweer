@@ -28,6 +28,7 @@ import { spotFor } from './spots.js'
 import { withRoom } from './stand.js'
 import { copyOf, inSteps, pieceOf } from './steps.js'
 import { unsure } from './sure.js'
+import { tint } from './tint.js'
 import { counted, countsOf, habitOf, sizedAs } from './units.js'
 import { argOf, bare, canBeConst, constAt, constsIn, contextAt, fixedBy, fixPoints, isCounted, madeIn, placesOf, saysConst, unfix, valueOf } from './values.js'
 import { ways } from './ways.js'
@@ -400,6 +401,7 @@ function roomOf({ room = {}, changes }) {
 }
 
 const change = {
+  token: tint,
   text(mod, edit) {
     const { pieces, texts } = need(mod, edit.id)
     const piece = pieces?.[placeOf(texts, edit)]

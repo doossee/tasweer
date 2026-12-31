@@ -361,7 +361,9 @@ export function solid(name, at, deep = 0) {
       return value === null ? null : solidOf(colorBy(value))
     }
     if (shade) return null
-    const value = colorOf(node, inner, null, n)
+    // One of an iPhone is another colour in the dark, and says the one for the light first.
+    const usual = made?.name === 'CupertinoDynamicColor' ? argOf(made.call, 'color')?.value : null
+    const value = colorOf(usual ?? node, inner, null, n)
     if (!value) return null
     return value.startsWith('[') ? solidOf(value) : value.includes('.') && n < DEEP ? solid(value, inner, n + 1) : null
   }

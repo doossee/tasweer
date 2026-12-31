@@ -425,8 +425,9 @@ function usesIn(thing, how, code, { libraries, root }) {
 }
 /** By which name the code of a widget asks for something that it is told: the field has it, whatever the constructor calls that. */
 function pathKey(path, thing, how, libraries) {
-  if (typeof path[0] === 'string') return wayOf(path)
-  return libraries.toldBy(thing, how).filter((t) => !t.named)[path[0]]?.name ?? null
+  const told = libraries.toldBy(thing, how)
+  if (typeof path[0] === 'string') return wayOf([told.find((t) => t.name === path[0])?.inside ?? path[0], ...path.slice(1)])
+  return told.filter((t) => !t.named)[path[0]]?.name ?? null
 }
 /** Flutter says that a widget is where the name of its constructor is. */
 function nameOf({ callee }) {

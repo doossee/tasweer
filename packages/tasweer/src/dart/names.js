@@ -38,6 +38,9 @@ export const membersOf = ({ list, constants = [], params }) => [
   ...list.flatMap((m) => (m.type === 'Field' ? m.list.map(({ name }) => name) : m.type === 'Constructor' ? [] : m.name)),
 ]
 
+/** What a call says for a setting. One that fills a private field, `this._title`, goes by the name without the line there. */
+export const askedAs = ({ name, named, from, field }) => (named && (from === 'this' || field) ? name.replace(/^_/, '') : name)
+
 /** What a getter or a function comes to, where that is all that it says. */
 export const comesTo = (body) => (body?.type === 'Gives' ? body.value : body?.type === 'Block' && body.list.length === 1 && body.list[0].type === 'Return' ? body.list[0].value : null)
 

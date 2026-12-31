@@ -1,12 +1,12 @@
 // What the Dart files of a project can take from each other and from packages: classes with all that they can be told, choices and constants.
 import path from 'node:path'
-import { comesTo, membersOf } from './names.js'
+import { askedAs, comesTo, membersOf } from './names.js'
 import { read } from './syntax.js'
 
 /**
  * @typedef {{ name: string, prefix: string | null, args: Kind[], maybe: boolean, makes?: boolean, gives?: boolean, takes?: (string | null)[] }} Kind the type of a value. `makes` is set for a function, and then the name is that of what it gives,
  *   `gives` tells whether that may be nothing, and `takes` holds the names of what the function is told, with null for what is told by its place
- * @typedef {{ name: string, named: boolean, required: boolean, kind: Kind | null, value: string | null, note?: string }} Told what a constructor is told
+ * @typedef {{ name: string, inside?: string, named: boolean, required: boolean, kind: Kind | null, value: string | null, note?: string }} Told what a constructor is told. `inside` is what its class calls that, where it is not the same
  * @typedef {{ name: string, isConst: boolean, told: Told[], hands?: string, asks?: string[] }} Way one way to make a thing. The usual one has the name '', `hands` is what it tells the class before: `super(code, fontFamily: 'Lucide')`,
  *   and `asks` is what has to be so with what it is told: `assert(text != null || icon != null)`
  * @typedef {{
@@ -50,7 +50,7 @@ function noteAbove(code, start) {
 /** What a constructor is told. `this.title` has the type of the field, and `super.key` that of the same thing in the class before. */
 function toldBy(params, fields, code) {
   return params.list.map((p) => ({
-    name: p.name, named: p.named, required: !p.optional, kind: kindOf(p.of) ?? (p.from === 'this' ? (fields.get(p.name)?.kind ?? null) : null),
+    name: askedAs(p), ...(askedAs(p) !== p.name && { inside: p.name }), named: p.named, required: !p.optional, kind: kindOf(p.of) ?? (p.from === 'this' ? (fields.get(p.name)?.kind ?? null) : null),
     value: sliceOf(code, p.value), ...(p.from === 'super' && { above: true }), note: noteAbove(code, p.start) ?? fields.get(p.name)?.note,
   }))
 }

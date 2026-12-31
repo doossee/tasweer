@@ -24,7 +24,7 @@ import { goOut, OUT } from './outside.js'
 import { Gone, onceIn, onceInData } from './once.js'
 import { FlutterProject, SCREEN, SVG } from './project.js'
 import { problemsIn, Runner } from './runner.js'
-import { filesIn, placesOf, Shadow, usedOn, wearsOf } from './shadow.js'
+import { entryOf, filesIn, placesOf, Shadow, usedOn, wearsOf } from './shadow.js'
 import { stuck, unmade } from './troubles.js'
 import { isWords } from './words.js'
 
@@ -88,14 +88,6 @@ const saidOf = (problem) => {
   const [first] = problemsIn(problem)
   if (first?.phrase) return `Flutter не может прочитать фразу ${first.phrase} (${first.file}): ${first.message}`
   return first ? `${first.message} (${first.file}, строка ${first.line})` : problem.split('\n')[0]
-}
-
-/** The file that the app starts from: the usual one, or the first of those for different versions of it. */
-export function entryOf(root, options = {}) {
-  if (options.entry) return options.entry
-  if (fs.existsSync(path.join(root, 'lib', 'main.dart'))) return 'lib/main.dart'
-  const others = filesIn(root).filter((file) => /^lib\/main_\w+\.dart$/.test(file))
-  return others.find((file) => /dev|debug|local/.test(file)) ?? others[0] ?? null
 }
 
 /**

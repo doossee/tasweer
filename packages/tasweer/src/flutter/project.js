@@ -19,6 +19,7 @@ import { readyCode, readyIn, settingsOf } from '../dart/ready.js'
 import { wideIn } from '../dart/room.js'
 import { isBar, spotFor, spotsOf } from '../dart/spots.js'
 import { asShares } from '../dart/stand.js'
+import { colorAt, skinIn } from '../dart/theme.js'
 import { countsOf, sizedAs, sumOf } from '../dart/units.js'
 import { isSame } from '../dart/uses.js'
 import { contextAt, themed, UNITS, valueOf } from '../dart/values.js'
@@ -31,13 +32,12 @@ import { readLocales } from '../locales.js'
 import { parseModule } from '../parse.js'
 import { hash, newId, Project } from '../project.js'
 import { fileOf } from '../renames.js'
-import { readSkin } from '../skin.js'
 import { isPicture } from '../sources.js'
 import { assetsIn, isTaken, PUBSPEC, withAssets, withOther } from './assets.js'
 import { FlutterImages } from './images.js'
 import { packagesOf } from './packages.js'
 import { sampleOf } from './samples.js'
-import { usedOn } from './shadow.js'
+import { entryOf, usedOn } from './shadow.js'
 import { constantsOf, rareIn, rolesOf, rolesUsed, stockIn, themeOf } from './tokens.js'
 import { codeOf, isLeftOut, isWords, madeOfWords } from './words.js'
 
@@ -150,9 +150,9 @@ export class FlutterProject extends Project {
     this.introduce()
   }
 
-  /** A file that the drafts have rewritten as a whole, by Claude for one, or that has a picture with a name for all of the app. Any other edit changes nothing that the rest of the project knows of. */
+  /** A file that the drafts have rewritten as a whole, by Claude for one, or that has a picture or a colour with a name for all of the app. Any other edit changes nothing that the rest of the project knows of. */
   drafts(file) {
-    if (!this.edits.some((e) => e.file === file && (e.type === 'patch' || (e.type === 'picture' && !e.id)))) return null
+    if (!this.edits.some((e) => e.file === file && (e.type === 'patch' || e.type === 'token' || (e.type === 'picture' && !e.id)))) return null
     const mod = this.isModule(file) ? this.readOrNull(file) : null
     return mod ? unmarked(this.live(mod).code) : null
   }
@@ -551,9 +551,20 @@ export class FlutterProject extends Project {
     return { ...own, ...(mods.some((mod) => rolesUsed(mod).colors) ? { ...theme, ...stock } : { ...stock, ...theme }) }
   }
 
-  /** Themes of an app are made in the code, and cannot be changed here yet. */
+  /** The colours of the whole app in each of its themes, and those that the code has names for. */
   skin() {
-    return (this.noSkin ??= readSkin({}, { files: [], text: () => '' }))
+    const mods = [...this.cache.values()].filter((mod) => mod.dart).map((mod) => (this.showOriginal ? mod : this.live(mod)))
+    const { version } = this.libraries
+    const last = this.skinned
+    if (last?.version !== version || last.mods.length !== mods.length || mods.some((mod, i) => mod !== last.mods[i])) {
+      const roles = this.goesByRoles('colors') ? Object.keys(rolesOf(this.drawn('ColorScheme'))) : []
+      this.skinned = { version, mods, value: skinIn({ mods, libraries: this.libraries, root: this.root, main: entryOf(this.root, this.options), roles, given: Object.keys(this.constants().given) }) }
+    }
+    return this.skinned.value
+  }
+  /** @override */
+  toldAt({ file, way }) {
+    return colorAt(this.live(this.read(file)), way, this.libraries) ?? undefined
   }
 
   /** An edit that the app cannot be made with is none: `compile` is there while the app runs, and throws. */

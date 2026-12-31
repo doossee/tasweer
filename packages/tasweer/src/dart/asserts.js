@@ -86,9 +86,9 @@ function toldIn(call, { told }, isMade) {
   const places = placesOf(call)
   const byPlace = told.filter((one) => !one.named)
   return (name) => {
-    const about = told.find((one) => one.name === name)
+    const about = told.find((one) => (one.inside ?? one.name) === name)
     if (!about) return undefined
-    const arg = about.named ? argOf(call, name) : places[byPlace.indexOf(about)]
+    const arg = about.named ? argOf(call, about.name) : places[byPlace.indexOf(about)]
     if (arg) return worth(arg.value, nobody, isMade)
     if (about.value !== null) return worth(valueOf(about.value).node, nobody, isMade)
     // The class before may have a value of its own for it.

@@ -84,10 +84,10 @@ function toldBy({ params, start }, { args }, site, inner) {
 function toldTo({ thing, how }, call, site) {
   const told = new Map()
   const places = placesOf(call)
-  for (const { name, named, required, value } of librariesNow().libraries.toldBy(thing, how)) {
+  for (const { name, inside = name, named, required, value } of librariesNow().libraries.toldBy(thing, how)) {
     const arg = named ? argOf(call, name) : places.shift()
-    if (arg) told.set(name, { node: arg.value, site })
-    else if (!required) told.set(name, { node: value ? valueOf(value).node : null, site: { unit: thing.unit, scan: null, told: NONE } })
+    if (arg) told.set(inside, { node: arg.value, site })
+    else if (!required) told.set(inside, { node: value ? valueOf(value).node : null, site: { unit: thing.unit, scan: null, told: NONE } })
   }
   return told
 }
@@ -836,7 +836,8 @@ function through(call, arg, axis, share, site) {
   if (OF_FLUTTER.test(thing.unit.path)) return HELD.test(slot) ? axis : undefined
   const { own, state } = codeOf(thing) ?? {}
   const told = toldTo(widget, call, site)
-  const ends = [...(own ? inner(own, thing.unit, slot, true, told) : []), ...(state ? inner(state, thing.unit, `widget.${slot}`, true, told) : [])]
+  const field = libraries.toldBy(thing, how).find((one) => one.name === slot)?.inside ?? slot
+  const ends = [...(own ? inner(own, thing.unit, field, true, told) : []), ...(state ? inner(state, thing.unit, `widget.${field}`, true, told) : [])]
   return ends.length ? ends : slot === 'child' ? axis : undefined
 }
 
