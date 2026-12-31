@@ -24,6 +24,16 @@ test('the words of a selected tab get their look where it is told, and the other
   assert.deepEqual([goesTo(look, { '/color': 'text-primary' }), goesTo(read(off, other), { '/color': 'text-primary' }), goesTo(look, { '/fontSize': 'text-[16px]' })], ['.tab-selected', '.tab', '.tab-label'])
 })
 
+test('a look for being pressed is not written where the one under the mouse is told', () => {
+  const tab = dom('span.tab')
+  const page = pageOf(dom('body', [tab]), { '/app/src/tabs.css': '.tab { color: gray } .tab:hover { color: black }' })
+  page.defaultView.getComputedStyle = () => PLAIN
+  const rules = ['.tab', '.tab:hover'].map((selector) => ({ file: 'src/tabs.css', selector, at: [], nth: 0, says: [] }))
+  const look = readPiece([tab], writtenOn(page, { rules, library: null }), { theme, colorValues: {}, reach: { tops: [tab], isOwn: () => true } })
+  const goesTo = (state) => Object.values(look.editOf({ [`${state}/color`]: `${state}:text-primary` }, { name: 'Tabs', piece: 'Вкладка' }).changes)[0].ways[0]
+  assert.deepEqual(['hover', 'active'].map(goesTo).map(({ to, selector }) => [to, selector]), [['rule', '.tab:hover'], ['new', '.tab:active']])
+})
+
 test('what is changed on all of the site is told in a few words', () => {
   const told = (common, usual = []) => commonIn({ common: new Set(common), usual })
   assert.deepEqual([told(['bg']), told(['px', 'py']), told(['radius', 'bg'], ['bg', 'radius'])], ['фон меняется', 'отступы внутри меняются', 'фон и скругление меняются'])

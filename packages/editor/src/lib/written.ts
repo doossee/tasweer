@@ -242,8 +242,8 @@ export function writtenOn(doc: Document, { rules, library, homes = [], held = {}
     })
 
   const isInside = (dom: Element, tops: Element[]) => tops.some((top) => top.contains(dom))
-  /** Whether a line is only about the state, and not about the element at all times. */
-  const isForState = ({ dom, rule, by }: Said, state: string) => !state || (rule !== null && !dom.matches(posed(by.text, "")))
+  /** Whether a line is only about the state, and not about the element at all times. What is pressed is under the mouse too, and a line about that says nothing of being pressed. */
+  const isForState = ({ dom, rule, by }: Said, state: string) => !state || (rule !== null && !dom.matches(posed(by.text, state === "active" ? "hover" : "")))
   /** A rule about all buttons or all text of the site is no place for the look of one part. */
   const isPrecise = ({ by }: Said) => by.weight >= 1000 && !/^\W*(html|:root|body)?[.[][\w-]*(light|dark|theme)[\w-]*\]?$/.test(by.text)
 

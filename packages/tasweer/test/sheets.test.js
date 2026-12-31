@@ -122,6 +122,29 @@ test('a rule that is made of classes stays one', () => {
   assert.throws(() => after('color: red;', { color: 'blue' }, 'hover:text-x', 'hover/color'), /нет места/)
 })
 
+test('a rule about a state says no more of it', () => {
+  const change = (code, selector, key, css, util) => setRule('src/a.css', code, { selector, changes: { [key]: { css, util } } })
+  const nested = 'ul a {\n  color: red;\n  &:hover {\n    opacity: 1;\n  }\n}\n'
+  assert.equal(change(nested, 'ul a:hover', 'hover/color', { color: 'blue' }, 'hover:text-x'), nested.replace('opacity: 1;', 'opacity: 1;\n    color: blue;'))
+  assert.equal(change('.a:hover { color: red; }', '.a:hover', 'hover/color', { color: null }, null), '')
+  assert.equal(change('.a:hover { @apply bg-card p-4; }', '.a:hover', 'hover/bg', { 'background-color': 'red' }, 'hover:bg-red-500'), '.a:hover { @apply bg-red-500 p-4; }')
+  assert.equal(change('.a:focus { color: red; }', '.a:focus', 'focus-visible/color', { color: 'blue' }, 'focus-visible:text-x'), '.a:focus { color: blue; }')
+  assert.throws(() => change('.a:hover { color: red; }', '.a:hover', 'active/color', { color: 'blue' }, 'active:text-x'), /нет места/)
+  assert.throws(() => change('.a-hover { color: red; }', '.a-hover', 'hover/color', { color: 'blue' }, 'hover:text-x'), /нет места/)
+})
+
+test('a rule that says nothing any more goes as a whole', () => {
+  const change = (code, selector, css, at) => setRule('src/a.css', code, { selector, at, changes: { '/x': { css } } })
+  assert.equal(change('.a { top: 0; }\n\n.b {\n  color: red;\n}\n\n.c { top: 0; }\n', '.b', { color: null }), '.a { top: 0; }\n\n.c { top: 0; }\n')
+  assert.equal(change('.b {\n  color: red;\n}\n\n.c { top: 0; }\n', '.b', { color: null }), '.c { top: 0; }\n')
+  assert.equal(change('.a {\n  top: 0;\n\n  &:hover {\n    color: red;\n  }\n}\n', '.a:hover', { color: null }), '.a {\n  top: 0;\n}\n')
+  assert.equal(change('.a { color: red } .b { top: 0 }', '.a', { color: null }), '.b { top: 0 }')
+  // It says something else yet, holds another one, or has a remark about it.
+  assert.equal(change('.a { color: red; top: 0; }', '.a', { color: null }), '.a { top: 0; }')
+  assert.equal(change('.a {\n  color: red;\n  .b { top: 0; }\n}\n', '.a', { color: null }), '.a {\n  .b { top: 0; }\n}\n')
+  assert.equal(change('/* All links. */\n.a {\n  color: red;\n}\n', '.a', { color: null }), '/* All links. */\n.a {\n}\n')
+})
+
 test('a new rule comes after the one that it is like', () => {
   const made = { made: true, selector: '.tabs .item-off', after: '.tabs .item', changes: { '/color': { css: { color: 'gray' } } } }
   const first = '.tabs .item {\n  color: red;\n}\n\n.b { color: red; }\n'

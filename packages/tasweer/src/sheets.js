@@ -373,6 +373,16 @@ function without(code, { from, to }) {
   return { start: from, end: to + (code.slice(to).match(/^[ \t]+(?=\S)/)?.[0].length ?? 0), text: '' }
 }
 
+/** A rule that says nothing any more goes as a whole, and so does the empty line beside it. Null for one with something else in it, or with a remark about it. */
+function withoutRule(code, rule, gone) {
+  const inside = [...gone].reduce((text, { from, to }) => text.slice(0, from) + ' '.repeat(to - from) + text.slice(to), code).slice(rule.open + 1, rule.close)
+  if (code[rule.open] !== '{' || !/^[\s;]*$/.test(inside) || /\*\/\s*$/.test(code.slice(0, rule.start))) return null
+  const put = without(code, { from: rule.start, to: rule.close + 1 })
+  const above = code.slice(0, put.start).match(/\n([ \t]*\r?\n)$/)?.[1].length ?? 0
+  const below = above ? 0 : (code.slice(put.end).match(/^[ \t]*\r?\n/)?.[0].length ?? 0)
+  return { ...put, start: put.start - above, end: put.end + below }
+}
+
 const isBorder = (name) => /^border-.*(width|style|color)$/.test(name)
 /** Whether a line says something of what goes by this name. */
 function speaks(line, name) {
@@ -381,11 +391,21 @@ function speaks(line, name) {
   return (line === 'background' && name === 'background-color') || (isBorder(name) && /^border(-(top|right|bottom|left))?$/.test(line))
 }
 
+const FOCUS = /:focus(-visible|-within)?(?![\w-])/
+/** How a selector says the states of an element. */
+const STATES = { hover: /:hover(?![\w-])/, active: /:active(?![\w-])/, focus: FOCUS, 'focus-visible': FOCUS, disabled: /:disabled(?![\w-])/ }
+/** A change for a state in the words of a rule that is only about that state, `.link:hover`: there it goes without saying. */
+function plainIn({ selectors }, key, util) {
+  const state = key.slice(0, key.indexOf('/'))
+  return selectors.some((one) => STATES[state]?.test(one)) ? [key.slice(state.length), util && util.replace(`${state}:`, '')] : [key, util]
+}
+
 /** @returns {Put[]} */
 function changesIn(code, rule, changes) {
   const [asClasses, asLines] = [{}, new Map()]
   const isKin = (key) => (cls) => kinOf(classKey(cls)) === kinOf(key)
-  for (const [key, { css, util = null }] of Object.entries(changes)) {
+  for (const [asked, { css, util: cls = null }] of Object.entries(changes)) {
+    const [key, util] = plainIn(rule, asked, cls)
     const names = Object.keys(css)
     const isAlways = key.startsWith('/')
     const applied = rule.applies.findLast(({ classes }) => tokens(classes).some(isKin(key)))
@@ -408,6 +428,8 @@ function changesIn(code, rule, changes) {
   const statements = [...rule.says, ...rule.applies].sort((a, b) => a.from - b.from)
   // What takes the place of something else stands there too.
   const place = statements.findLast((one) => gone.has(one)) ?? statements.at(-1)
+  const whole = gone.size && gone.size === statements.length && !more.length && withoutRule(code, rule, gone)
+  if (whole) return [whole]
   for (const one of gone) if (one !== place || !more.length) puts.push(without(code, one))
   if (!more.length) return puts
   const { isFlat, lead } = setting(code, rule)
