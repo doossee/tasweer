@@ -1563,7 +1563,7 @@ test('несколько блоков с данными вставляются �
   const inner = await paste({ after: id('i') }, 'two')
   await paste({ after: inner }, 'two')
   assert.equal(p.current('src/Home.tsx').match(/<b>\{row\.name\}<\/b>\n {12}<i>/g).length, 3)
-  await assert.rejects(paste({ after: last }, 'two'), /нет: row/)
+  await assert.rejects(paste({ after: last }, 'two'), /\(row\), а здесь их нет/)
   // Somebody changes the file after that, and the places in it are others.
   for (const [tags, more, place, wanted] of [
     [['h1', 'p'], '\n      <hr />\n      <s>new</s>', { after: 's' }, /<s>new<\/s>\n {6}<h1>\{title\}<\/h1>\n {6}<p>\{user\.name\}<\/p>\n {6}<ul>/],

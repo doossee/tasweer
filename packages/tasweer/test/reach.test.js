@@ -159,7 +159,7 @@ function later(file, code) {
   return reach(was, whole ?? node, now, { after: find(now, 'new').id })
 }
 /** The same with another list, or whatever else gives the name, at the new place. */
-const elsewhere = (file, code) => assert.throws(() => later(file, code), /данные, которых в этом месте нет|называется другое/, `${file}: ${code}`)
+const elsewhere = (file, code) => assert.throws(() => later(file, code), /показывает данные .* а здесь их нет|названо другое/, `${file}: ${code}`)
 
 test('скопированный блок узнаёт свои данные и рядом с тем, что появилось позже', () => {
   const page = (inner, before = '') => `export function Page({ user, rows, cols }) {\n${before}  return <main>${inner}</main>\n}\n`
@@ -228,7 +228,7 @@ test('одинаковые с виду списки, поля и таблицы 
     const find = (name) => [...mod.elements.values()].find((el) => el.props.id === name).id
     return apply(mod, { type: 'move', id: find('block'), place: { after: find('new') } })
   }
-  const stays = (file, code, names) => assert.throws(() => moved(file, code), { message: `Блок использует данные, которых в этом месте нет: ${names}.` }, `${file}: ${code}`)
+  const stays = (file, code, names) => assert.throws(() => moved(file, code), { message: `Этот блок показывает данные (${names}), а здесь их нет.` }, `${file}: ${code}`)
   const jsx = (inner, before = '') => `export function Page({ rows, cols, ok }) {\n${before}  return <main>${inner}</main>\n}\n`
   for (const [inner, before, names = 'row'] of [
     ['<List items={rows}>{(row) => <li><b id="block">{row.name}</b></li>}</List><List items={cols}>{(row) => <li>·</li>}</List>'],
@@ -278,7 +278,7 @@ export const Plain = () => <main id="plain" />
     const find = (name) => [...mod.elements.values()].find((el) => el.props.id === name).id
     return apply(mod, { type: 'move', id: find('block'), place: { into: find(into) } })
   }
-  const missing = (names) => ({ message: `Блок использует данные, которых в этом месте нет: ${names}.` })
+  const missing = (names) => ({ message: `Этот блок показывает данные (${names}), а здесь их нет.` })
   assert.throws(() => move('{rows.length}', 'cols'), missing('rows'))
   assert.throws(() => move('{this.props.rows.length} <this.Row />', 'cols'), missing('this.props.rows.length, this.Row'))
   assert.throws(() => move('<i onClick={() => this.open()}>1</i>', 'plain'), missing('this.open'))
