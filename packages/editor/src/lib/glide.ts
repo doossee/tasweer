@@ -43,12 +43,12 @@ function remember() {
 function rest() {
   const over = going
   going = []
-  // In one step, or for a moment everything would be seen where it is not.
+  // Nothing is seen in between, but whatever measures the page now must find everything in its own place already.
+  for (const a of over) a.cancel()
   flushSync(() => {
     for (const { open, gone } of [...panels.values()]) if (!open) gone()
     for (const stage of stages.values()) stage.rest()
   })
-  for (const a of over) a.cancel()
 }
 
 function glide() {
