@@ -35,6 +35,8 @@ export type ThingDoing = {
   pick(index: number): void
   /** Back to the whole block. */
   leave(): void
+  /** All of the thing is meant from now on, and not only the part of it that was pressed. */
+  take(): void
   /** `into` is another list that it goes to. */
   move(index: number, to: number, into?: Among): void
   /** Other lists on the page that its things may go to as well, like the other sections of a menu. */
@@ -287,7 +289,8 @@ type Asked = {
   touched: Element | null
   /** Lists can be changed now. */
   open: boolean
-  onTouch(item: Element | null): void
+  /** `by` is another block that is selected with it. */
+  onTouch(item: Element | null, by?: TreeNode): void
   /** The thing that was selected has gone. */
   onGone(thing: Things): void
   onStage(edit: EditInput): Promise<unknown>
@@ -438,6 +441,13 @@ export function useThings({ model, frame, chosen, touched, open, onTouch, onGone
         touch(null)
       },
       leave,
+      take() {
+        const item = itemOf(things as Thing | null)
+        const by = item && blockNaming(frame!.tree, item)
+        if (!by) return
+        Object.assign(meant.current, { id: by.id, mine: item })
+        onTouch(item, by)
+      },
       move: (index, to, into) => void change("move", index, to, into),
       beside: async () => (things?.list.ordered ? besideOf(things) : []),
       copy: (index) => void change("copy", index),
@@ -493,3 +503,5 @@ export function relation(item: Element, { doms, parent }: Pick<TreeNode, "doms">
   // Whoever takes a line of a menu by its words means the line. A card says more than one thing, and each is a block of its own.
   return { own: isName || (!words.length && signs.length > 0 && signs.every(isIn)), inner, outer: isName && !signs.every(isIn) }
 }
+/** The block that a thing is called by, or that is all there is of it. */
+export const blockNaming = (tree: Tree, item: Element) => chainOf(nearest(tree, contentOf(item).words[0] ?? null)).find((node) => relation(item, node).own) ?? null

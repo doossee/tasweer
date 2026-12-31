@@ -4,7 +4,7 @@ import { test } from 'node:test'
 
 import './alias.js'
 Object.assign(globalThis, { window: { getComputedStyle: () => ({ position: 'static' }) }, NodeFilter: { SHOW_TEXT: 4 } })
-const { gapAmong, gapAt, isAt, isAtOthers, listEdit, placeAt, relation, rowsBeside, settingsOf, stepsOf } = await import('../src/lib/things.ts')
+const { blockNaming, gapAmong, gapAt, isAt, isAtOthers, listEdit, placeAt, relation, rowsBeside, settingsOf, stepsOf } = await import('../src/lib/things.ts')
 
 const body = { localName: 'body', children: [], parentElement: null }
 const textsIn = (one) => one.childNodes.flatMap((child) => (child.localName ? textsIn(child) : [child]))
@@ -98,6 +98,24 @@ test('a line of a menu is taken by its words, and a card by none of its blocks',
   const title = el('h3', ['Basic'])
   const card = el('div', [title, el('p', ['For one car'])])
   assert.equal(of(card, title, card).own, false)
+})
+
+test('whoever pulls a line by its icon means the block that the line is called by', () => {
+  const [words, icon] = [el('span', ['Bills']), el('svg')]
+  const line = el('li', [el('a', [icon, words])])
+  const [title, text] = [el('h3', ['Basic']), el('p', ['For one car'])]
+  const card = el('div', [title, text])
+  const page = el('main', [el('ul', [line]), card])
+  const byDom = new Map()
+  const read = (dom, parent = null) => {
+    const node = { id: dom.localName, doms: [dom], parent }
+    byDom.set(dom, node)
+    dom.children.forEach((child) => read(child, node))
+  }
+  read(page)
+  assert.deepEqual([[line, words], [card, card]].map(([thing, block]) => blockNaming({ byDom }, thing).doms[0] === block), [true, true])
+  // Nothing in it has a name.
+  assert.equal(blockNaming({ byDom }, el('li', [el('svg')])), null)
 })
 
 test('what is told to the code says which thing it is, and what a person calls it', () => {

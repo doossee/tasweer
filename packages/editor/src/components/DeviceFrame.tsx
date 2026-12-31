@@ -789,7 +789,10 @@ export function DeviceFrame(props: Props) {
       const isOwn = d.gap?.to === d.goes
       const to = d.gap && placeAt(d.gap.to.list, isOwn ? index : null, d.gap.gap)
       if (to === null) props.onLocked(`${nameOfThing(d.goes, index)} встаёт только рядом с такими же. В другое место его перенесёт Claude`, ASK.move)
-      else if (!isOwn || to !== index) props.onThing.move(index, to, isOwn ? undefined : d.gap!.to)
+      else if (!isOwn || to !== index) {
+        if (!d.goes.own) props.onThing.take()
+        props.onThing.move(index, to, isOwn ? undefined : d.gap!.to)
+      }
     }
     if (d.kept && !d.active) pick(d.node)
     letGo()

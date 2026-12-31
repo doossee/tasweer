@@ -867,8 +867,10 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     model, frame, touched,
     chosen: picks.length === 1 ? chosen : undefined,
     open: free,
-    onTouch(item) {
+    onTouch(item, by) {
+      if (by) setSelected(by.id, frame!.tree.byId.get(by.id)!.indexOf(by))
       setTouched(item)
+      if (by) return
       // It may be shown by another copy of the selected element.
       const at = item ? copies.findIndex(({ doms }) => doms.some((dom) => dom.contains(item) || item.contains(dom))) : -1
       if (at >= 0) setNow((now) => ({ ...now, copy: at }))
