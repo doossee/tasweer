@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import './alias.js'
 import { dom, pageOf } from './page.js'
 
-const { cascadeOn, nested, posed, split, variablesIn, weigh } = await import('../src/lib/cascade.ts')
+const { cascadeOn, hasRules, nested, posed, split, variablesIn, weigh } = await import('../src/lib/cascade.ts')
 const { variableOf, writtenOn } = await import('../src/lib/written.ts')
 
 test('a selector weighs as much as in the browser', () => {
@@ -49,6 +49,12 @@ test('the line that wins is found the way the browser finds it', () => {
 })
 
 const rule = (selector, more = {}) => ({ file: 'src/tabs.css', selector, at: [], nth: 0, ...more })
+
+test('a class is on the page once a rule for it is, and not for one that only begins like it', () => {
+  const doc = pageOf(dom('main'), { 'a.css': String.raw`.mt-2\.5 { margin-top: 10px } @media (min-width: 640px) { .sm\:p-2:hover { padding: 8px } } .\!mb-0 { margin-bottom: 0 }` })
+  assert.deepEqual([['mt-2.5'], ['mt-2'], ['sm:p-2'], ['p-2'], ['mb-0'], ['mb-0', '!mb-0']].map((names) => hasRules(doc, [names])), [true, false, true, false, false, true])
+  assert.deepEqual([hasRules(doc, [['mt-2.5'], ['sm:p-2']]), hasRules(doc, [['mt-2.5'], ['p-2']]), hasRules(doc, [])], [true, false, true])
+})
 
 test('a new look goes where the old one is written, and otherwise into a rule for this part alone', () => {
   const { on, off, list, root } = tabs()

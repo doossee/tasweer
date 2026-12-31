@@ -21,22 +21,24 @@ import { keep } from './keeper.js'
 import { Letters, LIST } from './letters.js'
 import { holdLine, LINE } from './lines.js'
 import { goOut, OUT } from './outside.js'
-import { Gone, onceIn, onceInData } from './once.js'
+import { codeIn, Gone, isMadeOf, onceInData } from './once.js'
 import { FlutterProject, SCREEN, SVG } from './project.js'
 import { problemsIn, Runner } from './runner.js'
-import { filesIn, placesOf, Shadow, usedOn, wearsOf } from './shadow.js'
+import { entryOf, filesIn, placesOf, Shadow, usedOn, wearsOf } from './shadow.js'
 import { stuck, unmade } from './troubles.js'
 import { isWords } from './words.js'
 
 const NEWS = '/__tasweer/flutter/news'
 const scripts = (...names) => new Map(names.map((name) => [`/__tasweer/flutter/${name}.js`, fileURLToPath(new URL(`./app/${name}.js`, import.meta.url))]))
 /** What the page of the app begins with, and what it asks for later. */
-const SCRIPTS = scripts('flate', 'phone', 'mirror')
+const SCRIPTS = scripts('flate', 'phone', 'mirror', 'starts')
 const LATER = scripts('shelf', 'sqlite', 'sqflite', 'native')
 /** The files of the database engine. */
 const ENGINE = /^\/__tasweer\/flutter\/sqlite\/([\w-]+\.(?:mjs|wasm))$/
 const engineAt = (name) => path.join(path.dirname(createRequire(import.meta.url).resolve('@sqlite.org/sqlite-wasm/sqlite3.wasm')), name)
-const AGAIN = '/__tasweer/flutter/again'
+const [AGAIN, THERE] = ['/__tasweer/flutter/again', '/__tasweer/flutter/there']
+/** So long an app that is on its way to its page is waited for. */
+const WAY = 3000
 /** The app asks for its files here, by their places in the project. */
 const ASSETS = '/assets/'
 /** Before Flutter 3.44 these have the address of the tool in them, and a page may not read from another server than its own. */
@@ -90,14 +92,6 @@ const saidOf = (problem) => {
   return first ? `${first.message} (${first.file}, строка ${first.line})` : problem.split('\n')[0]
 }
 
-/** The file that the app starts from: the usual one, or the first of those for different versions of it. */
-export function entryOf(root, options = {}) {
-  if (options.entry) return options.entry
-  if (fs.existsSync(path.join(root, 'lib', 'main.dart'))) return 'lib/main.dart'
-  const others = filesIn(root).filter((file) => /^lib\/main_\w+\.dart$/.test(file))
-  return others.find((file) => /dev|debug|local/.test(file)) ?? others[0] ?? null
-}
-
 /**
  * @param {string} root
  * @param {{ version: string, sdk: string }} found
@@ -106,15 +100,38 @@ export function entryOf(root, options = {}) {
  */
 export async function startFlutter(root, { version, sdk }, { base = '/', port, doing }) {
   const logger = { info: (text) => console.log(text), error: (text) => console.error(text) }
-  const listeners = new Set()
+  /** Pages of the app that hear the news, each with its number. */
+  const listeners = new Map()
   /** What the page has to know when it is loaded, and what it hears later: where the widgets are, and which of them wear the look of another one. */
   let places = { version: 0, files: {}, wears: {} }
   /** What the app may still say, though the code does not any more. */
   let gone = new Gone()
   /** The code that the app has begun with, the last time that it did. */
   let startedWith = 0
-  const tell = (event, data = {}, to = listeners) => {
+  const tell = (event, data = {}, to = listeners.keys()) => {
     for (const res of to) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
+  }
+  /**
+   * Pages whose app is on its way, by their numbers. New code would come to an app that is only half there, and its engine fails at that. The tool does not see to it:
+   * before Flutter 3.47 it says that the app has started again when the page has not even got the code yet.
+   */
+  const coming = new Map()
+  const comes = (page) => {
+    if (coming.has(page)) return
+    let arrived
+    const there = new Promise((done) => (arrived = done))
+    coming.set(page, { there, arrived })
+  }
+  const isHere = (page) => {
+    coming.get(page)?.arrived()
+    coming.delete(page)
+  }
+  const allHere = async () => {
+    if (!coming.size) return
+    // One that never comes does not hold back every edit.
+    const late = setTimeout(() => [...coming.keys()].forEach(isHere), WAY)
+    await Promise.all([...coming.values()].map(({ there }) => there))
+    clearTimeout(late)
   }
   let answers
   const listening = new Promise((done) => (answers = done))
@@ -139,17 +156,26 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   /** Words of the code that stand for a picture: `honey`, when the app shows `assets/$name.png`. They are remembered, because an edit of one may be taken back. */
   const pictured = new Set()
   /** Whether something that the app has read once is another one now. Words are not, as long as the page can put the new ones in their places. */
-  const isOther = ({ libraries }, file, before, after) => {
+  const isOther = (project, file, before, after) => {
     if (before === null || after === null) return false
     if (!isDart(file) && !/\.json$/.test(file)) return before !== after
     const left = gone.left([before, after, !isDart(file)])
     const isShown = (word) => isAddress(word) || pictured.has(word) || left.has(word)
+    if (!isDart(file)) {
+      const [was, is] = [before, after].map((text) => onceInData(text, isShown))
+      return was !== null && is !== null && was !== is
+    }
+    const { libraries } = project
     const { things } = libraries.unit(path.join(root, file)) ?? {}
-    const [was, is] = [before, after].map((text) => (isDart(file) ? onceIn(text, (name) => libraries.sortOf(things?.get(name)), isShown) : onceInData(text, isShown)))
-    return was !== null && is !== null && was !== is
+    const [was, is] = [before, after].map((text) => codeIn(text, (name) => libraries.sortOf(things?.get(name)), isShown))
+    if (!was || !is) return false
+    if (was.once !== is.once) return true
+    const changed = [...is.shared].filter(([name, said]) => was.shared.has(name) && was.shared.get(name) !== said).map(([name]) => ({ file, name }))
+    return changed.length > 0 && isMadeOf([...project.cache.values()].filter((mod) => mod.dart).map((mod) => project.shown(mod)), libraries, changed)
   }
   /** Puts the code as it is into the app. Where it is not enough that the app goes on with it, the app starts again. */
   const run = async (version, isFull = false) => {
+    await allHere()
     const { starts } = runner
     const problem = await runner.reload({ isFull })
     if (runner.starts !== starts) [gone, startedWith] = [new Gone(), version]
@@ -174,6 +200,7 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
       if (isDart(file)) [told[file.slice(4)], wears[file.slice(4)]] = [now.places, now.wears]
     }
     if (!hasOther && ![...texts].some(([file, text]) => hadOf(project, file) !== text)) return desk.project.problem
+    await allHere()
     const version = places.version + 1
     // Flutter makes code out of its own translations each time.
     const changes = [...texts].filter(([file]) => !isWords(file)).map(([file, text]) => [file, hadOf(project, file), text])
@@ -266,6 +293,28 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   const make = () => shadow.make({ takesArgs: Boolean(main?.params?.list?.length), units: project.units(), counted: SCREEN, added: project.added(), drawings: project.drawings(), drawn: SVG, fields: project.fielded() })
   make()
   const phrases = [...project.phrases().files].filter(isPart)
+  /** What has changed on the disk. The first build takes minutes, and what somebody writes in the meantime the app gets once it is there. */
+  const changed = new Set()
+  let isUp = false
+  let timer
+  const takeIn = async () => {
+    const files = [...changed]
+    changed.clear()
+    for (const one of files) desk.seen(fs.existsSync(one) ? 'change' : 'unlink', one)
+    await host.refresh(files.map((one) => desk.project.rel(one)))
+  }
+  const seen = (_, file) => {
+    changed.add(file)
+    clearTimeout(timer)
+    if (isUp) timer = setTimeout(takeIn, 60)
+  }
+  /** The code, and folders with what the app takes along or is translated by. What it takes from its packages is none of the project. */
+  const homes = [...new Set(['lib', ...[...assetsIn(project.pubspec()), ...phrases].map((file) => path.posix.dirname(`${file}.`))])].filter((home) => !/^(\.|packages\/)/.test(home) && fs.existsSync(path.join(root, home)))
+  const watchers = homes.filter((home) => !homes.some((other) => home.startsWith(`${other}/`))).map((home) => watch(path.join(root, home), seen))
+  const stopWatching = () => {
+    for (const one of watchers) one.close()
+    clearTimeout(timer)
+  }
   const files = [...new Set([...filesIn(root), ...phrases.filter(isWords), ...project.created(), ...project.edits.map((e) => e.file).filter(isPart)])]
   shadow.tidy(files)
   const [told, wears] = [{}, {}]
@@ -284,7 +333,10 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   project.compile = (files) => inTurn(() => compile(files))
 
   const log = process.env.TASWEER_LOG ? (line) => fs.appendFileSync(process.env.TASWEER_LOG, `${line}\n`) : () => {}
-  runner = new Runner({ sdk, dir: shadow.dir, start: shadow.start, port: await freePort(), args: desk.options.args ?? [], log, starting: () => tell('starts') })
+  runner = new Runner({ sdk, dir: shadow.dir, start: shadow.start, port: await freePort(), args: desk.options.args ?? [], log, starting: () => {
+    [...listeners.values()].forEach(comes)
+    tell('starts')
+  } })
   process.once('exit', () => runner.close())
   doing('Flutter собирает приложение. В первый раз это может занять несколько минут.', 10 * 60_000)
   const begin = async () => {
@@ -303,6 +355,7 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     project.problem = runner.phraseProblem
     await keep(runner.address, () => runner.isOpen)
   } catch (error) {
+    stopWatching()
     const known = unmade(error.message)
     if (known) throw new StartError(known.text, known.code)
     const [first] = problemsIn(error.message)
@@ -346,17 +399,26 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     const letter = letters.at(route)
     if (letter) return void fs.createReadStream(letter).on('error', () => res.destroy()).pipe(res.writeHead(200, { 'content-type': 'font/ttf', 'cache-control': 'max-age=86400' }))
     if (route.startsWith(OUT)) return void (desk.allowed(req.headers.host) ? goOut(req, res, { by }) : res.writeHead(403).end())
+    const asked = (name) => new URL(req.url, 'http://localhost').searchParams.get(name)
     if (route === NEWS) {
+      const page = asked('page')
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' })
-      listeners.add(res)
-      res.on('close', () => listeners.delete(res))
+      listeners.set(res, page)
+      comes(page)
+      res.on('close', () => {
+        listeners.delete(res)
+        isHere(page)
+      })
       tell('places', places, [res])
       if (project.problem) tell('problem', { text: saidOf(project.problem) }, [res])
       return
     }
-    if (route === AGAIN && req.method === 'POST' && req.headers.origin === `http://${req.headers.host}`) {
-      return void again(Number(new URL(req.url, 'http://localhost').searchParams.get('version'))).then(() => res.writeHead(204).end(), () => res.writeHead(500).end())
+    const isOwn = req.method === 'POST' && req.headers.origin === `http://${req.headers.host}`
+    if (route === THERE && isOwn) {
+      isHere(asked('page'))
+      return void res.writeHead(204).end()
     }
+    if (route === AGAIN && isOwn) return void again(Number(asked('version'))).then(() => res.writeHead(204).end(), () => res.writeHead(500).end())
     const failed = (error) => void res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' }).end(String(error.stack))
     const { url } = req
     const picture = route.startsWith(ASSETS) && isPicture(route) ? desk.project.images().fileAt(route) : null
@@ -394,24 +456,10 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   const address = `http://localhost:${open}${base}`
   answers(address)
 
-  let timer
-  const changed = new Set()
-  const seen = (_, file) => {
-    changed.add(file)
-    clearTimeout(timer)
-    timer = setTimeout(async () => {
-      const files = [...changed]
-      changed.clear()
-      for (const one of files) desk.seen(fs.existsSync(one) ? 'change' : 'unlink', one)
-      await host.refresh(files.map((one) => desk.project.rel(one)))
-    }, 60)
-  }
-  /** The code, and folders with what the app takes along or is translated by. What it takes from its packages is none of the project. */
-  const homes = [...new Set(['lib', ...[...assetsIn(project.pubspec()), ...phrases].map((file) => path.posix.dirname(`${file}.`))])].filter((home) => !/^(\.|packages\/)/.test(home) && fs.existsSync(path.join(root, home)))
-  const watchers = homes.filter((home) => !homes.some((other) => home.startsWith(`${other}/`))).map((home) => watch(path.join(root, home), seen))
+  isUp = true
+  if (changed.size) await takeIn()
   server.once('close', () => {
-    for (const one of watchers) one.close()
-    clearTimeout(timer)
+    stopWatching()
     runner.close()
     desk.close()
   })

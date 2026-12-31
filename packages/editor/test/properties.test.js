@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import './alias.js'
 
-const { nearestTo, spotAt, stepBy } = await import('../src/lib/properties.ts')
+const { acting, given, nearestTo, spotAt, stepBy, stronger } = await import('../src/lib/properties.ts')
 const { propertyOf } = await import('tasweer/classes')
 
 test('a size of its own is told the closest step, and only when it is close', () => {
@@ -31,4 +31,16 @@ test('which part of a picture is seen has names for its ends, and shares for the
   assert.deepEqual(told('bgAt', 12, 80), ['bg-[position:12%_80%]', '12% слева, 80% сверху'])
   assert.equal(stepBy('fitAt', 'object-top-left', {}).name, 'Слева сверху', 'the newer name of a corner')
   for (const [cls, property] of Object.entries({ 'object-cover': 'fit', 'bg-cover': null, 'bg-red-500': 'bg', 'bg-[#fff]': 'bg', 'bg-[url(/a.jpg)]': null })) assert.equal(propertyOf(cls), property, cls)
+})
+
+test('a class with the sign wins over all that have none', () => {
+  const theme = { screens: { md: 768 } }
+  const mb = (classes, width = 1200) => acting(classes, ['m', 'my', 'mb'], width, theme)?.util
+  assert.deepEqual([mb('mb-4 !mb-0'), mb('!mb-0 mb-4'), mb('!mb-0 md:mb-4'), mb('!m-0 mb-4'), mb('!m-0 mb-1!')], ['mb-0', 'mb-0', 'mb-0', 'm-0', 'mb-1'])
+  assert.deepEqual([mb('!mb-0 md:!mb-4'), mb('!mb-0 md:!mb-4', 400)], ['mb-4', 'mb-0'])
+  assert.deepEqual(given('!mb-0 mb-4', ['m', 'mb'], ''), { condition: '', property: 'mb', util: 'mb-0' })
+  assert.equal(given('mb-4 mb-2 m-1', ['m', 'mb'], '').util, 'mb-2')
+  const changes = { '/mt': 'mt-2', 'md/mt': 'md:mt-4', '/mb': null, '/ml': '!ml-1' }
+  assert.deepEqual(stronger(changes, { signLast: false }), { '/mt': '!mt-2', 'md/mt': 'md:!mt-4', '/mb': null, '/ml': '!ml-1' })
+  assert.deepEqual(stronger(changes, { signLast: true }), { '/mt': 'mt-2!', 'md/mt': 'md:mt-4!', '/mb': null, '/ml': '!ml-1' })
 })

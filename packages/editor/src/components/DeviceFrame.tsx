@@ -35,9 +35,9 @@ import { hasMenu, isPressable, leaveOpen, pressAt } from "@/lib/press"
 import { GUARD, ONE } from "@/lib/samples"
 import { seamAt, textAround } from "@/lib/seams"
 import { seenAt } from "@/lib/seen"
-import { ASK, besides, blockOf, chainOf, findDrops, FROM_DATA, homeOf, isAsleep, isOpen, isProse, line, linesOf, lookOf, meant, partAt, readTree, rectOf, sameTree, sentFrom, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
+import { ASK, besides, blockOf, chainOf, findDrops, FROM_DATA, homeOf, isAsleep, isOpen, isProse, line, linesOf, lookOf, meant, partAt, pulledBy, readTree, rectOf, sameTree, sentFrom, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
 import { carry, judge, pullOf } from "@/lib/drag"
-import { gapAmong, isAt, isAtOthers, itemOf, nameOfThing, placeAt, rectOfThing, type Among, type Thing, type ThingDoing } from "@/lib/things"
+import { areaOf, gapAmong, isAt, isAtOthers, itemOf, nameOfThing, placeAt, rectOfThing, type Among, type Thing, type ThingDoing } from "@/lib/things"
 import { isOn, partsOf, rangeOf, saidBy, typeOver, wordsAt, type Part, type Words } from "@/lib/typing"
 import { cn } from "@/lib/utils"
 import { isComponent, labelOf, nameOf } from "@/lib/words"
@@ -147,7 +147,9 @@ type Held = {
   node: TreeNode | null
   /** With all that goes with it. */
   whole: TreeNode | null
-  /** One of several that are selected. */
+  /** What the press is about when nothing is moved. */
+  pressed: TreeNode | null
+  /** One of several that are selected, or in something that is: what is selected changes only when nothing is moved. */
   kept: boolean
   x: number
   y: number
@@ -599,7 +601,8 @@ export function DeviceFrame(props: Props) {
   /** The thing whose name has been pressed: then all of it is meant. */
   const named = props.thing?.outer ? props.thing : null
   const seen = inside?.[0] ?? ((props.thing?.inner || named) && chosen.length ? itemOf(props.thing) : null)
-  const part = seen?.ownerDocument === doc() ? seenPart(rectOfThing(seen!), openingAt(seen!)) : null
+  // The heading of a column stands for all of it on the page, and only for itself in the component that the table is.
+  const part = seen?.ownerDocument === doc() ? seenPart((inside ? areaOf : rectOfThing)(seen!), openingAt(seen!)) : null
 
   const draws = (svg: Element) => canReplace(model, tree!, svg, entered)
   /** The lines of a drawing are not picked one by one: it is the whole that is meant. In a large one they are, once one of them is picked already. */
@@ -654,6 +657,11 @@ export function DeviceFrame(props: Props) {
   useWindow({ keydown: onKey, keyup: onKey, blur: () => setMeasuring(false) })
 
   const isPicked = (id: string) => id === selected || more.includes(id)
+  /** The button or the row that is selected already, for a press on its words. */
+  const pickedAround = (node: TreeNode | null) => {
+    const held = node && pulledBy(model, node)
+    return held !== node && isPicked(held!.id) ? held : null
+  }
   const pick = (node: TreeNode | null, { deep, ...options }: Picking & { deep?: boolean } = {}) => props.onSelect(node?.id ?? null, { copy: node ? tree!.byId.get(node.id)!.indexOf(node) : 0, way: wayTo(node, options.at ?? node?.doms[0], deep), ...options })
 
   /** The site is used without leaving the mode: a window opens, and what is in it can be edited. */
@@ -680,17 +688,20 @@ export function DeviceFrame(props: Props) {
     const at = point(e)
     const on = seenAt(doc()!, at.x, at.y)
     void leaveOpen(doc()!, at, on, appIn(tree), left.current).then((isBeside) => isBeside && tellLeft())
-    if (e.shiftKey) return void (node && pick(node, { add: true }))
-    // Several blocks stay together until it is clear that they are not being moved.
-    const kept = Boolean(node && more.length && isPicked(node.id))
+    if (e.shiftKey) return void (node && pick(pickedAround(node) ?? node, { add: true }))
+    // Several blocks stay together until it is clear that they are not being moved, and so does a button that is taken by its words.
+    const several = Boolean(node && more.length && isPicked(node.id))
+    const kept = several || Boolean(pickedAround(node))
     if (!kept) pick(node, { at: on, deep: isDeep(e) })
     // The parts of a component stay where its code has them.
     if (node && wayTo(node, on) === undefined) {
-      drag.current = { ...hold(node), kept, ...at, on, again: Boolean(part && node.id === selected && at.x > part.left && at.x < part.right && at.y > part.top && at.y < part.bottom) }
+      // The words of a second line, say, go by themselves once they are selected.
+      const taken = several || node.id === selected ? node : pulledBy(model, node)
+      drag.current = { ...hold(taken), pressed: node, kept, ...at, on, again: Boolean(part && node.id === selected && at.x > part.left && at.x < part.right && at.y > part.top && at.y < part.bottom) }
       overlay.current!.setPointerCapture(e.pointerId)
     }
   }
-  const hold = (node: TreeNode | null): Held => ({ node, whole: node, kept: false, x: 0, y: 0, on: null, again: false, active: !node, thing: null, over: null, beside: [], lines: [], goes: null, stuck: false, at: null, fits: judge((place) => latest.current.onTry(node?.id ?? null, place)), to: null, gap: null, waiting: false })
+  const hold = (node: TreeNode | null): Held => ({ node, whole: node, pressed: node, kept: false, x: 0, y: 0, on: null, again: false, active: !node, thing: null, over: null, beside: [], lines: [], goes: null, stuck: false, at: null, fits: judge((place) => latest.current.onTry(node?.id ?? null, place)), to: null, gap: null, waiting: false })
   // What has no place yet goes with the pointer, and no button is held down.
   useEffect(() => {
     if (!props.carried) return
@@ -744,7 +755,7 @@ export function DeviceFrame(props: Props) {
   const dropsAt = (at: { x: number; y: number }, whole: TreeNode | null = null) => {
     const over = nodeOn(at)
     const near = whole ?? aimedAt(over)
-    return findDrops(model, tree!, near ? homeOf(model, near.id, entered) : entered, whole, over, at.x, at.y)
+    return findDrops(model, tree!, near ? homeOf(model, near.id, entered) : entered, whole, over, at.x, at.y, props.carried)
   }
   const aim = () => {
     const d = drag.current!
@@ -797,7 +808,7 @@ export function DeviceFrame(props: Props) {
         props.onThing.move(index, to, isOwn ? undefined : d.gap!.to)
       }
     }
-    if (d.kept && !d.active) pick(d.node)
+    if (d.kept && !d.active) pick(d.pressed)
     letGo()
   }
 
@@ -810,7 +821,8 @@ export function DeviceFrame(props: Props) {
   const onContextMenu = (e: React.MouseEvent) => {
     setChoice(null)
     const hit = nodeAt(e)
-    const node = aimedAt(hit)
+    const aimed = aimedAt(hit)
+    const node = pickedAround(aimed) ?? aimed
     const { x, y } = point(e)
     if (!node || !isPicked(node.id) || more.length === 0) pick(node, { at: seenAt(doc()!, x, y) })
     const said = wordsAt(doc()!, x, y)
@@ -1040,7 +1052,7 @@ export function DeviceFrame(props: Props) {
 
   /** The outline of a part that no block of the code stands for. */
   const piece = (dom: Element, kind: OutlineKind, key: string | number, label?: string) => {
-    const r = dom.isConnected && dom.ownerDocument === doc() ? seenPart(rectOfThing(dom), openingAt(dom, openings)) : null
+    const r = dom.isConnected && dom.ownerDocument === doc() ? seenPart(areaOf(dom), openingAt(dom, openings)) : null
     return r && <Outline key={`${kind}${key}`} kind={kind} tone="component" style={{ ...place(r), borderRadius: roundOf(dom) }} label={label} inside={onCanvas(r).top < 20} />
   }
   /** The copies of what is open. All that is beside them steps back. */

@@ -75,3 +75,22 @@ ${before}    return ${widget};
   }
 }
 `
+
+/** The page that a test edits. */
+export const PAGE = 'lib/trial.dart'
+/** Makes edits of a page in a project of its own. Every edit gets `at(tag, nth)` for the place of a widget in the page as it is by then. */
+export async function edited(code, makes, { files, ...more } = {}) {
+  const lab = await shop({ [PAGE]: code.includes('class ') ? code : pageWith(code, more), ...files })
+  for (const make of [makes].flat()) await lab.project.stage(make((tag, nth) => lab.at(PAGE, tag, nth), lab), 'правка')
+  return lab
+}
+/** What the page gives after that, on one line. */
+export async function shownBy(...told) {
+  const now = (await edited(...told)).code(PAGE)
+  return now.slice(now.indexOf('return ') + 7, now.lastIndexOf(';\n  }\n}')).replace(/\s*\n\s*/g, ' ').replace(/([([]) /g, '$1').replace(/,? ([)\]])/g, '$1')
+}
+export const wrap = (tag, nth = 0, direction = 'row') => (at) => ({ type: 'wrap', id: at(tag, nth), direction, name: 'ряд' })
+export const move = (tag, nth, place) => (at) => ({ type: 'move', id: at(tag, nth), place: place(at) })
+export const remove = (tag, nth = 0) => (at) => ({ type: 'remove', id: at(tag, nth) })
+export const copy = (tag, nth = 0) => (at) => ({ type: 'duplicate', id: at(tag, nth) })
+export const dress = (tag, changes, nth = 0) => (at) => ({ type: 'class', target: at(tag, nth), changes })

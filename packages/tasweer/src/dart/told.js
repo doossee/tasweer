@@ -1,7 +1,7 @@
 // What the look of a component is when a copy of it says nothing: `radius` in its code is then the 12 of `this.radius = 12`, and `color ?? Colors.red` is red.
 // Its look is read that way, and a change of it goes to that place, so each copy can still be told another one.
 import { children } from '../nodes.js'
-import { madeBy } from './names.js'
+import { askedAs, madeBy } from './names.js'
 import { argOf, bare, madeOnce, UNITS } from './values.js'
 
 /**
@@ -49,7 +49,7 @@ export const isPicked = (node) => PICKED.has(bare(node)?.type)
 
 const asksFor = (node, name) => (node.type === 'Name' && node.name === name) || [...children(node)].some((child) => asksFor(child, name))
 const goesOn = ({ value }) => value?.type === 'Call' && (value.callee.type === 'This' || value.callee.value?.type === 'This')
-const byParam = (param, home) => ({ by: param.name, value: param.value, isOpen: param.optional && !param.value, param, home })
+const byParam = (param, home) => ({ by: askedAs(param), value: param.value, isOpen: param.optional && !param.value, param, home })
 /** What a constructor does with the fields. */
 function filledBy({ params, starts }, home) {
   const own = new Map((params?.list ?? []).map((param) => [param.name, param]))

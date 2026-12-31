@@ -1,8 +1,11 @@
 // The skin of the site on its page: what its styles say of the colours is changed right there, in the same rules, so every theme and every part of the page keeps its own.
 import { createContext } from "react"
 
-import type { Edit, Skin, SkinColor, SkinPlace } from "@/lib/api"
+import type { Edit, Model, Skin, SkinColor, SkinPlace } from "@/lib/api"
 import { paint, rgbOf, writtenLike } from "@/lib/colors"
+import { brightnessOn, isApp, mirrorOf } from "@/lib/flutter"
+import { isInk } from "@/lib/names"
+import type { Tree } from "@/lib/tree"
 
 /** Opens the colours of the whole site, at the one with this name. */
 export const SkinContext = createContext<((name?: string) => void) | null>(null)
@@ -37,6 +40,9 @@ const rulesOf = (doc: Document) =>
     }
     return known.get(sheet)!
   })
+
+/** A colour that Flutter makes itself is only known on the page: `var(--color-primary)`. */
+export const onPage = (doc: Document | undefined, text: string) => text.replace(/^var\((--[\w-]+)\)$/, (_, name: string) => doc?.documentElement.style.getPropertyValue(name).trim() || "transparent")
 
 const plain = (text: string) => text.replace(/\s+/g, "").toLowerCase()
 const isSame = (one: string, other: string, within: string | null) => plain(one) === plain(other) || (!/var\(/.test(one + other) && paint(cssOf(one, within)) === paint(cssOf(other, within)))
@@ -117,6 +123,7 @@ function repaint(doc: Document) {
 
 /** The theme that a page shows now. */
 export function themeOn(doc: Document, skin: Skin): string | null {
+  if (isApp) return skin.themes.length < 2 ? (skin.themes[0]?.id ?? null) : brightnessOn(doc) || null
   const style = doc.defaultView?.getComputedStyle(doc.documentElement)
   if (!style) return null
   const counts = skin.themes.map(({ id }) => ({ id, same: skin.colors.filter((color) => color.values[id] && says(style.getPropertyValue(color.prop).trim(), color, id)).length }))
@@ -137,9 +144,12 @@ export function turnOf({ colors, raw }: Skin, e: Edit): [string, string] | null 
 
 /** Which of these colours the classes of a page name: `bg-primary/90` names "primary". The page itself and its words have the first two without any class. */
 export function namedOn(doc: Document, names: string[]): Set<string> {
-  const wanted = new Set(names)
-  const found = new Set(["background", "foreground"].filter((name) => wanted.has(name)))
   const classes = new Set([...doc.querySelectorAll("[class]")].flatMap((dom) => [...dom.classList]))
+  return new Set([...["background", "foreground"].filter((name) => names.includes(name)), ...namedIn(classes, names)])
+}
+function namedIn(classes: Iterable<string>, names: Iterable<string>): Set<string> {
+  const wanted = new Set(names)
+  const found = new Set<string>()
   for (const cls of classes) {
     let name = cls.slice(cls.lastIndexOf(":") + 1).replace(/\/.*$/, "")
     while (name.includes("-")) {
@@ -148,4 +158,35 @@ export function namedOn(doc: Document, names: string[]): Set<string> {
     }
   }
   return found
+}
+
+/** What the words of a colour's name say that it is for. */
+const LINES = /outline|divider|border|line/i
+/** Such grounds are never what words are painted with. */
+const GROUNDS = /surface|background|ground|container|card|canvas/i
+/**
+ * Which of the colours of an app are on its page. The looks of its widgets name some, and others are only seen there: Flutter has painted a button with them, or a bar.
+ * @param css what each of them is on the page now
+ */
+export function shownOn({ doc, tree }: { doc: Document; tree: Tree }, { elements }: Pick<Model, "elements">, css: Map<string, string>): Set<string> {
+  const named = namedIn(new Set([...tree.byId.keys()].flatMap((id) => elements[id]?.className?.classes.split(/\s+/) ?? [])), css.keys())
+  const all = mirrorOf(doc)?.seen
+  const [grounds, inks, lines] = [all?.grounds, all?.inks, all?.lines].map((colors = []) => new Set(colors.map(paint)))
+  // Two that look the same cannot be told from each other there, and then it is the one that a look names.
+  const taken = new Set([...named].map((name) => `${isInk(name)} ${paint(css.get(name)!)}`))
+  const seen = (name: string) => {
+    const color = paint(css.get(name)!)
+    if (taken.has(`${isInk(name)} ${color}`)) return false
+    if (isInk(name)) return inks.has(color)
+    return grounds.has(color) || (LINES.test(name) ? lines.has(color) : !GROUNDS.test(name) && inks.has(color))
+  }
+  const found = new Set([...css.keys()].filter((name) => named.has(name) || seen(name)))
+  // White stands on many a colour, and only some of those are there.
+  return new Set([...found].filter((name) => named.has(name) || !css.has(groundUnder(name) ?? "") || found.has(groundUnder(name)!)))
+}
+/** What a colour for words stands on: `onPrimary` on `primary`, and `AppPalette.onSuccess` on `AppPalette.success`. A part of the theme says both by itself. */
+export function groundUnder(name: string): string | null {
+  if (/^[a-z]\w*Theme\..*foregroundColor$/.test(name)) return name.replace(/foregroundColor$/, "backgroundColor")
+  const [, home = "", first, rest] = /^(\w+\.)?on([A-Z])(\w*)$/.exec(name) ?? []
+  return first ? home + first.toLowerCase() + rest.replace(/(?<=^urface)Variant$/, "") : null
 }

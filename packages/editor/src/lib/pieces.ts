@@ -191,11 +191,6 @@ function linesOf(property: string): Line[] {
   return (PROPERTIES[property].css ?? []).map((name) => [property, kebab(name)])
 }
 
-/** The words of CSS that a class stands for, where the class says it with an icon. */
-const WORDS: Record<string, string> = {
-  "text-left": "left", "text-center": "center", "text-right": "right", "flex-row": "row", "flex-col": "column",
-  "items-start": "flex-start", "items-center": "center", "items-end": "flex-end", "items-stretch": "stretch", "justify-start": "flex-start", "justify-center": "center", "justify-end": "flex-end", "justify-between": "space-between",
-}
 /** Names of shadows mean these where the site does not say anything else. */
 const SHADOWS: Record<string, string> = {
   "shadow-none": "none", "shadow-xs": "0 1px 2px 0 rgb(0 0 0 / 0.05)", "shadow-sm": "0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1)", "shadow-md": "0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1)",
@@ -203,7 +198,8 @@ const SHADOWS: Record<string, string> = {
 }
 /** What a class says in CSS. A colour is only named here: the code has its own words for it. */
 function cssOf(property: string, util: string, theme: Theme): string | null {
-  if (WORDS[util]) return WORDS[util]
+  const icon = PROPERTIES[property]?.icons?.[util]
+  if (icon) return icon[2]
   if (property === "shadow") return (theme.shadow[util.slice(7)] ? String(theme.shadow[util.slice(7)]) : null) ?? SHADOWS[util] ?? null
   return stepBy(property, util, theme)?.css ?? null
 }
@@ -289,7 +285,7 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
     // Nobody means the number, but corners that are as round as they can be.
     if (property === "radius" && Number.parseFloat(size) >= ROUND) return "rounded-full"
     if (/^-?[\d.]+px$/.test(size) && def.sized) return stepFor(property, String(Math.round(Number.parseFloat(size) * 100) / 100), theme)?.util ?? null
-    if (def.icons) return Object.keys(def.icons).find((util) => WORDS[util] === (said === "start" ? "left" : said === "normal" ? "" : said)) ?? null
+    if (def.icons) return Object.entries(def.icons).find(([, [, , css]]) => css === (said === "start" ? "left" : said))?.[0] ?? null
     return stepsOf(property, theme).find((step) => step.css === said || (property === "shadow" && SHADOWS[step.util] === said))?.util ?? null
   }
   const classes: string[] = []

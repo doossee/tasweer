@@ -23,6 +23,17 @@
   // All elements here are put in their places by hand, so how a widget stands is told apart. What is in it has a place of its own.
   CSS.registerProperty({ name: '--tasweer-place', syntax: '*', inherits: false })
 
+  /** An app asks the browser whether the computer is dark. As long as the panel with all of its colours is open, that answers instead, and shows one theme or the other. */
+  const DARK = '(prefers-color-scheme: dark)'
+  const { matchMedia } = window
+  const system = matchMedia(DARK)
+  const scheme = matchMedia(DARK)
+  /** @type {boolean | null} */
+  let isDark = null
+  Object.defineProperty(scheme, 'matches', { get: () => isDark ?? system.matches })
+  scheme.addEventListener('change', (e) => e.isTrusted && isDark !== null && e.stopImmediatePropagation())
+  window.matchMedia = (query) => (query === DARK ? scheme : matchMedia.call(window, query))
+
   /** The numbers of the code, and where its widgets were then. */
   const versions = new Map()
   /** What widgets of the project do with the look that a copy of them is told, by their files: which of the widgets in them wear that. */
@@ -32,6 +43,8 @@
   const known = new Map()
   const oneOf = (dom) => [...known.values()].find((one) => one.dom === dom)
   let last = ['[]', 0]
+  /** When the page has got that code. */
+  let since = 0
   let app = null
   /** The app has started again, and what it tells next is about another one. */
   let isOther = false
@@ -314,6 +327,7 @@
   const gapIn = ({ isAcross, css }, gap) => `${css.includes('display:') ? css : `${css};display:flex;flex-direction:column`};${isAcross ? 'column' : 'row'}-gap:${n(gap)}`
   let moves = 0
   function show(json, version, isNew = version !== last[1]) {
+    if (version !== last[1]) since = Date.now()
     last = [json, version]
     const boxes = JSON.parse(json).map(([key, parent, kind, [x, y, width, height], made, css, text, scroll, margin, fixed, over, glyph, picture]) => ({ key, parent, kind, x, y, width, height, made, css: freshIn(css), text, scroll, margin, fixed, over, glyph, picture: picture && fresh(picture) }))
     for (const key of [...windows.keys()]) if (!boxes.some(({ over }) => over === key)) windows.delete(key)
@@ -456,12 +470,33 @@
     again(last[1])
   }
   /** Asks for the app to begin anew with that code. Without an answer it stays as it is, and the code has what was wanted. */
-  const again = (version) => void fetch(`/__tasweer/flutter/again?version=${version}`, { method: 'POST' }).catch(() => {})
+  const again = (version) => fetch(`/__tasweer/flutter/again?version=${version}`, { method: 'POST' }).catch(() => {})
+  /** How many times it has begun anew, and the code that it was asked to because of a fault. */
+  let starts = 0
+  let retried = 0
+  let faulty = null
+  /** Whether another start is on its way. The page is taken away from the app then, and it fails at that. */
+  let isLeaving = false
+  /**
+   * Something of the page fails while it is drawn. What the app has kept from its older code may not fit the new one: the third page is open, and by now there are only two. So an app that breaks
+   * with an edit begins anew first, and what fails then as well is the fault of the edit.
+   * @param {string | null} text
+   */
+  function fault(text) {
+    if (isLeaving) return
+    const [version, had] = [last[1], starts]
+    faulty = text
+    if (!text || wrong.app || retried === version || Date.now() - since > LATE) return flag('app', text)
+    retried = version
+    // Without a new beginning since that code there is none, for it has begun with it.
+    again(version).then(() => starts === had && last[1] === version && faulty === text && flag('app', text))
+  }
   /** What was there before lies over the page while the app starts again. */
   let cover = null
   let covered = 0
   const drawnIn = (root) => [...root.querySelectorAll('*')].flatMap((e) => (e.localName === 'canvas' ? [e] : e.shadowRoot ? drawnIn(e.shadowRoot) : []))
   function hide() {
+    isLeaving = true
     clearTimeout(covered)
     if (!cover) {
       cover = document.createElement('div')
@@ -479,6 +514,7 @@
     covered = setTimeout(bare, 2 * LATE)
   }
   function bare() {
+    isLeaving = false
     clearTimeout(covered)
     cover = cover && void cover.remove()
   }
@@ -748,7 +784,12 @@
     for (const old of [...versions.keys()].slice(0, -MANY)) versions.delete(old)
     show(...last)
   }
-  const news = new EventSource('/__tasweer/flutter/news')
+  /** By this number the editor knows the page. It lets an app that is on its way come up before it sends it newer code. */
+  const number = Math.random().toString(36).slice(2)
+  const here = () => fetch(`/__tasweer/flutter/there?page=${number}`, { method: 'POST' }).catch(() => {})
+  const news = new EventSource(`/__tasweer/flutter/news?page=${number}`)
+  // A line that was lost is made anew, and the app was there all the time.
+  news.addEventListener('open', () => app && here())
   news.addEventListener('places', (e) => learn(JSON.parse(e.data)))
   news.addEventListener('problem', (e) => {
     bare()
@@ -760,7 +801,11 @@
     app?.forget()
     show(...last)
   })
-  news.addEventListener('starts', hide)
+  news.addEventListener('starts', () => {
+    starts++
+    tasweerStarts.look()
+    hide()
+  })
   /** The newest code that is known to run. A page that has lost the tool, after a long sleep of the computer for instance, hears nothing of it and has to begin anew. */
   let newest = 0
   let late = 0
@@ -774,6 +819,7 @@
   }
   news.addEventListener('ran', (e) => {
     newest = JSON.parse(e.data).version
+    if (tasweerStarts.isFull) return location.reload()
     // An app that has never come to its first page has nothing to draw anew.
     if (start && start.state !== 'comes') again(newest)
     follow()
@@ -795,16 +841,33 @@
     theme(json) {
       for (const [name, value] of Object.entries(JSON.parse(json))) document.documentElement.style.setProperty(name, value)
     },
-    fault: (text) => flag('app', text),
+    /** @param {boolean | null} next null leaves it to the computer */
+    dark(next) {
+      const was = scheme.matches
+      isDark = next
+      if (scheme.matches !== was) scheme.dispatchEvent(new MediaQueryListEvent('change', { media: DARK, matches: scheme.matches }))
+      app?.turn()
+    },
+    get isDark() {
+      return isDark
+    },
+    /** All colours that the app has painted its page with. */
+    get seen() {
+      return JSON.parse(app?.seen() ?? '{ "grounds": [], "inks": [], "lines": [] }')
+    },
+    fault,
     /** An app calls its pages what it likes, and not all of that is an address of this one: `//cart` would be the page of another server. */
     address(path) {
       const own = path.replace(/^\/+/, '/')
       if (URL.canParse(own, document.baseURI) && new URL(own, document.baseURI).origin === location.origin) history.replaceState(history.state, '', own)
     },
     set app(next) {
+      tasweerStarts.leave()
+      isLeaving = false
       isOther = Boolean(app)
       app = next
       begin(true)
+      here()
     },
     failed,
     said(line) {

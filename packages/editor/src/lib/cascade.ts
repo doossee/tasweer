@@ -192,6 +192,14 @@ function partOf(name: string, by: string, value: string): string {
 /** What an element takes from the one around it when nobody says it about the element itself. */
 const INHERITED = new Set(["color", "font-size", "font-weight", "font-style", "font-family", "line-height", "letter-spacing", "text-align", "text-transform", "white-space", "word-spacing", "visibility", "cursor"])
 
+/** Whether the styles of the page have a rule for each of these classes, by one of its names. */
+export function hasRules(doc: Document, classes: string[][]): boolean {
+  const rules = rulesOn(doc)
+  // The name of one class may begin with that of another: "mt-2" and "mt-2.5".
+  const says = (selector: string, name: string) => selector.split(`.${CSS.escape(name)}`).slice(1).some((rest) => !/^[\w\\-]/.test(rest))
+  return classes.every((names) => rules.some(({ selector }) => names.some((name) => says(selector, name))))
+}
+
 /** What nobody does with the page while it is edited. */
 const IDLE = /:(hover|active|focus|focus-visible|focus-within)(?![\w-])/g
 const POSED: Record<string, RegExp> = { hover: /:hover(?![\w-])/g, active: /:(hover|active)(?![\w-])/g, focus: /:(focus|focus-visible|focus-within)(?![\w-])/g, "focus-visible": /:(focus|focus-visible|focus-within)(?![\w-])/g, disabled: /:disabled(?![\w-])/g }

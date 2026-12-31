@@ -38,6 +38,9 @@ export const membersOf = ({ list, constants = [], params }) => [
   ...list.flatMap((m) => (m.type === 'Field' ? m.list.map(({ name }) => name) : m.type === 'Constructor' ? [] : m.name)),
 ]
 
+/** What a call says for a setting. One that fills a private field, `this._title`, goes by the name without the line there. */
+export const askedAs = ({ name, named, from, field }) => (named && (from === 'this' || field) ? name.replace(/^_/, '') : name)
+
 /** What a getter or a function comes to, where that is all that it says. */
 export const comesTo = (body) => (body?.type === 'Gives' ? body.value : body?.type === 'Block' && body.list.length === 1 && body.list[0].type === 'Return' ? body.list[0].value : null)
 
@@ -99,7 +102,7 @@ export function topNames(file) {
 /** What is inside a node, without the names that it makes. */
 function* parts(node) {
   for (const child of children(node)) {
-    if (child === node.at || (node.type === 'Catch' && node.names.includes(child))) continue
+    if ((child === node.at && node.type !== 'Index') || (node.type === 'Catch' && node.names.includes(child))) continue
     yield child
   }
 }
@@ -156,13 +159,13 @@ export function askedOf(node) {
 /**
  * Other names for what a piece of code takes from around it.
  * @param {Map<string, string>} names
- * @returns {{ start: number, end: number, text: string }[]} the places in the code, and what stands there then
+ * @returns {{ name: string, start: number, end: number, text: string }[]} the places in the code, and what stands there then
  */
 export function renames(node, names) {
   return references(node).flatMap(({ name, start, end, short }) => {
     const next = names.get(name) ?? name
     if (next === name) return []
-    return [{ start, end, text: short && !/^\w+$/.test(next) ? `{${next}}` : next }]
+    return [{ name, start, end, text: short && !/^\w+$/.test(next) ? `{${next}}` : next }]
   })
 }
 
@@ -177,5 +180,16 @@ export function wayTo(file, node) {
   return way
 }
 
+/** Whether the code at the end of a way knows the thing itself that its class makes: what is `static` does not, and what a field begins with neither. */
+export function knowsItself(way) {
+  const at = way.findLastIndex((n) => n.type === 'Class')
+  const member = way[at + 1]
+  if (at < 0 || !member) return at >= 0
+  if (member.words?.has('static') || member.words?.has('factory')) return false
+  if (member.type === 'Field') return member.words.has('late')
+  return member.type !== 'Constructor' || way[at + 2] === member.body
+}
+/** What a class has once for all, and not in each of its things. */
+export const isStatic = ({ list }, name) => list.some((m) => m.words?.has('static') && (m.name === name || (m.type === 'Field' && m.list.some((one) => one.name === name))))
 /** The function, block, loop or class that a name belongs to at the end of the way. The whole file is one too, and null is somewhere else. */
-export const homeOf = (way, name) => way.findLast((n) => madeBy(n).has(name)) ?? null
+export const homeOf = (way, name) => way.findLast((n) => madeBy(n).has(name) && (n.type !== 'Class' || n.kind === 'enum' || knowsItself(way) || isStatic(n, name))) ?? null

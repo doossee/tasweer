@@ -42,6 +42,17 @@ const styleOf = (text, parentRule) => {
   }
 }
 
+/** What an element says itself, by the names that scripts have for it: `{ marginTop: '4px' }`. */
+export const inline = (says) => ({
+  ...says,
+  important: new Set(),
+  setProperty(name, value, priority) {
+    const key = name.replace(/-(\w)/g, (_, letter) => letter.toUpperCase())
+    this[key] = value
+    this.important[value && priority === 'important' ? 'add' : 'delete'](key)
+  },
+})
+
 class CSSStyleRule {
   constructor(selectorText, text, sheet) {
     Object.assign(this, { selectorText, parentStyleSheet: sheet })

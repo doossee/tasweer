@@ -49,13 +49,18 @@ export function ClassControl({ property, util, shown, faint, now, fresh, kept, n
   const title = def.label + (note ? ` ${note}` : "")
   const paint = (css?: string) => onPreview?.(css && def.css ? Object.fromEntries(def.css.map((name) => [name, css])) : null)
   const show = onPreview && ((step: Step | null) => paint(step?.css))
+  /** The page shows it at once, and not only when the code has it. */
+  const choose = (util: string) => {
+    paint(def.icons?.[util]?.[2])
+    onChange(util)
+  }
   if (def.color)
     return (
       <ColorField label={def.label} fresh={fresh} title={look === "bare" ? title : undefined} look={look} ink={property === "color"} value={util.replace(/^[a-z]+-/, "")} now={now} shown={shown} kept={kept} colors={colors} resolveColor={resolveColor} onPreview={onPreview && ((c) => paint(c ? resolveColor(c) : undefined))} onChange={(c) => onChange(c && `${def.color}-${c}`)} />
     )
   if (def.icons)
     return (
-      <Segmented aria-label={def.label} value={util || faint || ""} data-faint={(!util && faint) || undefined} className="data-faint:*:data-[state=on]:bg-transparent" onValueChange={onChange}>
+      <Segmented aria-label={def.label} value={util || faint || ""} data-faint={(!util && faint) || undefined} className="data-faint:*:data-[state=on]:bg-transparent" onValueChange={choose}>
         {Object.entries(def.icons).map(([value, [Icon, name]]) => (
           <SegmentedItem key={value} value={value} aria-label={name} title={name} className={look === "bare" ? "h-6 px-1.5" : "px-0"}>
             <Icon />

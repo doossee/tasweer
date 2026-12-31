@@ -1,7 +1,8 @@
 // What the values of Dart code say of a look: sizes, colours, names out of a list. And the same the other way round.
 import { EditError } from '../errors.js'
 import { children } from '../nodes.js'
-import { comesTo, madeBy } from './names.js'
+import { isCounting } from './asserts.js'
+import { comesTo, knowsItself, madeBy } from './names.js'
 import { read } from './syntax.js'
 
 /**
@@ -360,7 +361,9 @@ export function solid(name, at, deep = 0) {
       return value === null ? null : solidOf(colorBy(value))
     }
     if (shade) return null
-    const value = colorOf(node, inner, null, n)
+    // One of an iPhone is another colour in the dark, and says the one for the light first.
+    const usual = made?.name === 'CupertinoDynamicColor' ? argOf(made.call, 'color')?.value : null
+    const value = colorOf(usual ?? node, inner, null, n)
     if (!value) return null
     return value.startsWith('[') ? solidOf(value) : value.includes('.') && n < DEEP ? solid(value, inner, n + 1) : null
   }
@@ -373,11 +376,12 @@ export const isRole = (value) => /^[a-z]\w*$/.test(value.replace(/\/.*$/, '')) &
 
 /** What the code there calls the thing that tells a widget where it stands, or null where there is none. */
 export function contextAt(way) {
-  for (const node of [...way].reverse()) {
+  for (const [i, node] of [...way.entries()].reverse()) {
     const params = node.params?.list ?? []
     const own = params.find((p) => p.of?.name === 'BuildContext') ?? params.find((p) => p.name === 'context')
     if (own && own.name !== '_') return own.name
-    if (node.type === 'Class') return madeBy(node).has('context') ? 'context' : null
+    // A state that is only being made has a context, but may ask nothing of it yet.
+    if (node.type === 'Class') return madeBy(node).has('context') && knowsItself(way) && (way[i + 1]?.name !== 'initState' || way.slice(i + 2).some((one) => one.type === 'Function')) ? 'context' : null
   }
   return null
 }
@@ -456,6 +460,8 @@ export function fixPoints(node) {
 /** The word `const` with the gap after it. */
 export const constAt = (code, { start }) => code.slice(start).match(/^const\s*/)?.[0] ?? ''
 export const saysConst = (node) => node.word === 'const' || Boolean(node.fixed) || node.type === 'Const'
+/** All in a piece of code that says it. */
+export const constsIn = (node) => [...(saysConst(node) ? [node] : []), ...[...children(node)].flatMap(constsIn)]
 
 /** Whether a name leads to something that is known before the app runs. */
 function isKnownBefore(path, at) {
@@ -472,18 +478,39 @@ function isKnownBefore(path, at) {
   if (second === undefined) return Boolean(thing?.isConst) || ['class', 'enum', 'function', 'type'].includes(thing?.sort)
   return Boolean(thing?.values?.includes(second) || thing?.fixed?.get(second)?.isConst)
 }
+/** The names of `AppSpacing.md` one by one, or null for any other code. */
+function namesIn(node) {
+  const names = []
+  let from = node
+  for (; from.type === 'Member' && from.sign === '.'; from = from.value) names.unshift(from.name)
+  return from.type === 'Name' ? [from.name, ...names] : null
+}
+/** Whether something that is known before the app runs is a word or a number. In a string that is made once for the whole app nothing else can stand. */
+function isWord(node, at, deep = 0) {
+  const e = bare(node)
+  const all = (...list) => list.every((one) => isWord(one, at, deep))
+  switch (e?.type) {
+    case 'Number': case 'String': case 'Bool': case 'Null': case 'Unary': return true
+    case 'Binary': return /^([<>]=?|[!=]=|&&|\|\|)$/.test(e.sign) || all(e.left, e.right)
+    case 'Choice': return all(e.yes, e.no)
+    case 'Name': case 'Member': {
+      const names = namesIn(e)
+      const made = names?.length === 1 && deep <= DEEP ? madeOnce(names[0], at) : null
+      return Boolean(made ? isWord(made.node, { ...at, way: made.way }, deep + 1) : names && behind(names, at, isWord, deep))
+    }
+  }
+  return false
+}
 /** Whether an expression can be made once for the whole app: `const` may stand before it then. When in doubt it cannot. */
 export function canBeConst(node, at) {
   const e = bare(node)
   const all = (list) => [...list].every((one) => canBeConst(one, at))
   switch (e?.type) {
     case 'Number': case 'Bool': case 'Null': case 'Symbol': return true
-    case 'String': return e.pieces.every((piece) => piece.parts.every((part) => part.type === 'Text' || canBeConst(part.value, at)))
+    case 'String': return e.pieces.every((piece) => piece.parts.every((part) => part.type === 'Text' || (canBeConst(part.value, at) && isWord(part.value, at))))
     case 'Name': case 'Member': {
-      const path = []
-      let from = e
-      for (; from.type === 'Member' && from.sign === '.'; from = from.value) path.unshift(from.name)
-      return from.type === 'Name' && isKnownBefore([from.name, ...path], at)
+      const names = namesIn(e)
+      return Boolean(names) && isKnownBefore(names, at)
     }
     case 'Short': return true
     case 'Unary': return e.sign !== '++' && e.sign !== '--' && canBeConst(e.value, at)
@@ -494,7 +521,8 @@ export function canBeConst(node, at) {
     case 'Call': {
       const made = madeIn(e)
       const thing = made?.name && at.libraries.find(at.scope, made.name, made.prefix)
-      return e.word !== 'new' && Boolean(thing?.ways?.get(made.way)?.isConst) && all(e.args.list.map((a) => a.value))
+      const way = thing?.ways?.get(made.way)
+      return e.word !== 'new' && Boolean(way?.isConst) && all(e.args.list.map((a) => a.value)) && !isCounting(e, way, at)
     }
   }
   return false

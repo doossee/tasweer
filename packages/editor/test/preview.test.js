@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import './alias.js'
+import { inline } from './page.js'
 
 const { drop, keepPreview, preview, without } = await import('../src/lib/preview.ts')
 
 test('a look is taken off again, but not what the page itself has written meanwhile', () => {
-  const [hero, card] = ['url("/hero.jpg")', ''].map((backgroundImage) => ({ style: { backgroundImage, transition: 'all 1s' }, getBoundingClientRect: () => {} }))
+  const [hero, card] = ['url("/hero.jpg")', ''].map((backgroundImage) => ({ style: inline({ backgroundImage, transition: 'all 1s' }), getBoundingClientRect: () => {} }))
   const read = () => [hero, card].map(({ style }) => style.backgroundImage)
   preview([hero, card], { backgroundImage: 'url("/tried.jpg")' })
   assert.deepEqual(read(), ['url("/tried.jpg")', 'url("/tried.jpg")'])
@@ -21,14 +22,25 @@ test('a look is taken off again, but not what the page itself has written meanwh
   assert.deepEqual(without(read), read(), 'nothing is tried any more')
 })
 
-/** An element of a page that says a colour and a size by itself, or what is laid over that. */
+/** An element of a page that says a colour and a size by itself, or what is laid over that. With `10px!` a class wins over all that is not important. */
 function element(own) {
-  const dom = { style: { color: '', width: '', transition: '' }, isConnected: true, getBoundingClientRect() {} }
-  const said = (name) => dom.style[name] || own[name]
+  const dom = { style: inline({ color: '', width: '', transition: '' }), isConnected: true, getBoundingClientRect() {} }
+  const said = (name) => (dom.style[name] && (dom.style.important.has(name) || !/!$/.test(own[name])) ? dom.style[name] : own[name].replace(/!$/, ''))
   dom.ownerDocument = { head: {}, defaultView: { getComputedStyle: () => ({ get color() { return said('color') }, get width() { return said('width') } }) } }
   return { dom, own }
 }
 const seen = ({ dom }) => { const { color, width } = dom.ownerDocument.defaultView.getComputedStyle(dom); return [color, width] }
+
+test('a look is seen also over a class that wins over everything else', () => {
+  const title = element({ color: 'black', width: '10px!' })
+  title.dom.style.width = '20px'
+  assert.deepEqual(seen(title), ['black', '10px'])
+  title.dom.style.width = ''
+  preview([title.dom], { width: '20px' })
+  assert.deepEqual([seen(title), without(() => seen(title)), seen(title)], [['black', '20px'], ['black', '10px'], ['black', '20px']])
+  preview([], null)
+  assert.deepEqual([seen(title), title.dom.style.width], [['black', '10px'], ''])
+})
 
 test('what was chosen stays on the page until the code has it', async (t) => {
   t.mock.timers.enable({ apis: ['setInterval'] })
@@ -81,4 +93,65 @@ test('the last choice counts, and one that comes to nothing goes away alone', (t
   assert.deepEqual([seen(title), without(() => seen(title))], [['blue', '10px'], ['blue', '10px']])
   preview([], null)
   assert.equal(keepPreview([title.dom])(), undefined, 'there is nothing to keep')
+})
+
+test('a class that something else wins over is said in a stronger way, and the page shows the choice all the while', (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  let at = 0
+  t.mock.method(performance, 'now', () => at)
+  let tell
+  globalThis.MutationObserver = class { constructor(come) { tell = come } observe() {} disconnect() {} }
+  const title = element({ color: 'black', width: '10px' })
+  const pass = (ms) => { for (let left = ms; left > 0; left -= 50) { at += 50; t.mock.timers.tick(50) } }
+  const said = []
+  let [isTaken, isHere] = [true, true]
+  const choose = (width) => {
+    said.length = 0
+    preview([title.dom], { width })
+    keepPreview([title.dom], { isTaken: () => isTaken, isHere: () => isHere, onWeak: () => Boolean(said.push('stronger')), onLost: () => said.push('lost') })
+  }
+
+  choose('20px')
+  tell()
+  pass(900)
+  assert.deepEqual([said, seen(title)], [[], ['black', '20px']])
+  pass(200)
+  assert.deepEqual([said, seen(title)], [['stronger'], ['black', '20px']])
+  title.own.width = '20px'
+  tell()
+  pass(50)
+  assert.deepEqual([said, title.dom.style.width, seen(title)], [['stronger'], '', ['black', '20px']])
+
+  choose('30px')
+  tell(), pass(1100), tell(), pass(1100)
+  assert.deepEqual([said, seen(title)], [['stronger', 'lost'], ['black', '20px']])
+  pass(5000)
+  assert.deepEqual(said, ['stronger', 'lost'])
+
+  // The class is there before its styles are.
+  isHere = false
+  choose('40px')
+  tell(), pass(3000)
+  assert.deepEqual([said, seen(title)], [[], ['black', '40px']])
+  isHere = true
+  pass(1100)
+  assert.deepEqual(said, ['stronger'])
+  drop()
+
+  // What changes before the code has the choice is about something else, however long that takes.
+  isTaken = false
+  choose('60px')
+  tell(), pass(9000)
+  assert.deepEqual([said, seen(title)], [[], ['black', '60px']])
+  isTaken = true
+  pass(900)
+  assert.deepEqual(said, [])
+  pass(200)
+  assert.deepEqual(said, ['stronger'])
+  // Another choice for the same has taken over meanwhile.
+  choose('50px')
+  pass(50)
+  title.own.width = '50px'
+  pass(3000)
+  assert.deepEqual([said, seen(title)], [[], ['black', '50px']])
 })

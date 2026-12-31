@@ -130,6 +130,7 @@ test('почему приложение не собирается, сказан�
   assert.deepEqual(said("lib/user.dart:1:6: Error: Error when reading 'lib/user.g.dart': No such file or directory\npart 'user.g.dart';").code, 'generate')
   assert.match(said("lib/main.dart:1:8: Error: Error when reading 'lib/config/secrets.dart': No such file or directory").text, /нет файла lib\/config\/secrets\.dart\. Его подключает код.+ключи/)
   assert.deepEqual(said("lib/main.dart:1:8: Error: Couldn't resolve the package 'dio' in 'package:dio/dio.dart'.").code, 'install')
+  assert.deepEqual(said("Flutter failed to read file at '/shop/.tasweer/flutter/.dart_tool/package_graph.json'. The file or directory could not be found.").code, 'install')
   assert.match(said("/root/.pub-cache/hosted/pub.dev/sqlite3-3.9.4/lib/src/ffi/api.dart:4:8: Error: Dart library 'dart:ffi' is not available on this platform.").text, /^пакет sqlite3 работает только на телефоне/)
   assert.equal(said("lib/main.dart:7:3: Error: Expected ';' after this."), null)
 })

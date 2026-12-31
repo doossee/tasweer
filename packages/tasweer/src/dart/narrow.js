@@ -1,0 +1,201 @@
+// What a place in the code asks for. Most of them take any widget, but a menu takes only its items, `showSnackBar` a bar, and what `Tab build()` gives has to be a tab.
+import { EditError } from '../errors.js'
+import { children } from '../nodes.js'
+import { kindOf } from './libraries.js'
+import { madeBy } from './names.js'
+import { bare, madeIn, madeOnce, placesOf, typeAround } from './values.js'
+
+/**
+ * @typedef {import('./libraries.js').Kind} Kind
+ * @typedef {import('./libraries.js').Thing} Thing
+ * @typedef {{ kind: Kind, unit: { path: string, imports: object[] }, list?: object }} Asked a type, and the file that names it, or the list in the code that says so itself, `<Tab>[…]`
+ * @typedef {import('./values.js').Place & { deep?: number }} At
+ * @typedef {{ name: string, isFit: (call: object, thing: Thing | null) => boolean, word?: object }} Narrow what alone can stand in a place, and whether a call makes that, by the class that it is of.
+ *   `word` is where the code says so, if it need not
+ */
+
+/** What is asked of something that nobody can tell here, `ScaffoldMessenger.of(context).showSnackBar(…)`, and the only widget that it is told. */
+const ASKED = { showSnackBar: 'SnackBar', showMaterialBanner: 'MaterialBanner' }
+/** Of these a list comes out with other things in it. */
+const OTHER = /^(map\w*|expand\w*|fold|reduce|cast|asMap|join)$/
+const FUNCTION = /^(Function|NamedFunction|Method|Getter)$/
+
+const typed = (type, unit) => {
+  const kind = kindOf(type)
+  return kind && { kind, unit }
+}
+/** What is in a list, or comes some time later: of `List<Tab>` and `Future<Tab>` it is `Tab`. */
+const inside = (asked) => (asked?.kind.args.length === 1 && !asked.kind.makes ? { kind: asked.kind.args[0], unit: asked.unit } : null)
+const listOf = (asked) => asked && { kind: { name: 'List', prefix: null, args: [asked.kind], maybe: false }, unit: asked.unit }
+
+/** What stands behind a name for a type: `typedef PopupMenuItemBuilder<T> = List<PopupMenuEntry<T>> Function(BuildContext context)`. */
+function plain(asked, at) {
+  for (let n = 0; asked && !asked.kind.makes && n < 5; n++) {
+    const thing = at.libraries.find(asked.unit, asked.kind.name, asked.kind.prefix)
+    if (thing?.sort !== 'type' || !thing.kind) break
+    asked = { kind: thing.kind, unit: thing.unit }
+  }
+  return asked
+}
+
+/** What a call wants to be told in one of its places. */
+function toldTo(way, i, at) {
+  const [call, , arg] = way.slice(i - 3, i)
+  if (call?.type !== 'Call') return null
+  const nth = placesOf(call).indexOf(arg)
+  const mine = (list) => list?.find((one, j) => (arg.name ? one.name === arg.name : j === nth && !one.named))
+  const made = madeIn(call)
+  if (made?.name) {
+    let thing = at.libraries.find(at.scope, made.name, made.prefix)
+    if (thing?.sort === 'type' && thing.kind) thing = at.libraries.find(thing.unit, thing.kind.name, thing.kind.prefix)
+    const kind = thing?.ways?.has(made.way) ? mine(at.libraries.toldBy(thing, made.way))?.kind : null
+    return kind ? { kind, unit: thing.unit } : null
+  }
+  const { callee } = call
+  if (callee.type === 'Name') {
+    const home = way.findLast((node) => ['File', 'Class', 'Block'].includes(node.type) && node.list.some((line) => /^(NamedFunction|Method)$/.test(line.type) && line.name === callee.name))
+    return typed(mine(home?.list.find((line) => line.name === callee.name).params?.list)?.of, at.scope)
+  }
+  if (callee.type !== 'Member' || arg.name) return null
+  if (Object.hasOwn(ASKED, callee.name)) return { kind: { name: ASKED[callee.name], prefix: null, args: [], maybe: false }, unit: at.scope }
+  if (!/^(add|insert)$/.test(callee.name) || callee.value.type !== 'Name') return null
+  // `tabs.add(Tab(…))`, where the list was made as `<Tab>[]`.
+  const near = { ...at, way: way.slice(0, i) }
+  const list = bare(madeOnce(callee.value.name, near)?.node)
+  return list?.type === 'List' && list.types ? typed(list.types.list[0], at.scope) : inside(plain(typed(typeAround(callee.value.name, near), at.scope), at))
+}
+
+/** What a function has to give, which is on the way. */
+function givenBy(way, i, at) {
+  const { type, returns, body } = way[i]
+  const open = (asked) => (body?.later ? inside(plain(asked, at)) : asked)
+  if (type !== 'Function') return open(typed(returns, at.scope))
+  const call = way[i - 3]
+  const { callee, types } = call?.type === 'Call' && way[i - 1].type === 'Arg' ? call : {}
+  // `names.map<Tab>((name) => Tab(text: name))`, and `List<Tab>.generate(3, (i) => Tab(…))`.
+  if (callee?.name === 'map') return open(types ? typed(types.list[0], at.scope) : inside(plain(kindAt(way, i - 3, at), at)))
+  if (callee?.name === 'generate') return callee.value?.type === 'Typed' ? typed(callee.value.types.list[0], at.scope) : inside(plain(kindAt(way, i - 3, at), at))
+  const asked = plain(kindAt(way, i, at), at)
+  return asked?.kind.makes ? open({ kind: { ...asked.kind, makes: false, maybe: Boolean(asked.kind.gives) }, unit: asked.unit }) : null
+}
+
+/** The ways to all places that a name is used in, which a line of a block or of a class makes. */
+function* usesOf(name, way, isHome = true) {
+  const node = way.at(-1)
+  if (node.type === 'Name' && node.name === name) yield way
+  // Something nearer has the name for itself.
+  if (!isHome && madeBy(node).has(name)) return
+  for (const child of children(node)) yield* usesOf(name, [...way, child], false)
+}
+/** `final bar = AppBar(…);` tells no type: then it is what the places ask for that the name is used in. */
+function askedOf(way, i, at) {
+  const { deep = 0 } = at
+  const made = madeIn(way[i])
+  if (deep > 2 || !made?.name) return null
+  const inner = { ...at, deep: deep + 1 }
+  for (const use of usesOf(way[i - 1].name, way.slice(0, i - 2))) {
+    // What is asked of the thing itself, `bar.preferredSize`, only its own class has for sure.
+    const asked = use.at(-2).type === 'Member' ? { kind: { name: made.name, prefix: made.prefix, args: [], maybe: false }, unit: at.scope } : plain(kindAt(use, use.length - 1, inner), inner)
+    if (narrow(asked, at)) return asked
+  }
+  return null
+}
+
+/**
+ * The type that the code asks for at a place of a way, where that is written somewhere.
+ * @param {(object | null)[]} way all that stands around the place, and what is there
+ * @param {number} i the number of the place in it
+ * @param {At} at
+ * @returns {Asked | null}
+ */
+function kindAt(way, i, at) {
+  const node = way[i]
+  const up = way[i - 1]
+  switch (up?.type) {
+    case 'Brackets': case 'Sure': case 'Maybe': case 'Const': return kindAt(way, i - 1, at)
+    case 'Choice': case 'IfElement': return node === up.test ? null : kindAt(way, i - 1, at)
+    case 'ForElement': return node === up.body ? kindAt(way, i - 1, at) : null
+    case 'Case': return node === up.body ? kindAt(way, i - 2, at) : null
+    case 'Binary': return up.sign === '??' ? kindAt(way, i - 1, at) : null
+    case 'Spread': return listOf(kindAt(way, i - 1, at))
+    case 'List': {
+      const asked = up.types ? typed(up.types.list[0], at.scope) : inside(plain(kindAt(way, i - 1, at), at))
+      return asked && up.types ? { ...asked, list: up } : asked
+    }
+    // What is called on a list gives most often another one with the same things: `[…].toList()`.
+    case 'Member': return way[i - 2]?.type === 'Call' && way[i - 2].callee === up && !OTHER.test(up.name) ? kindAt(way, i - 2, at) : null
+    case 'Arg': return toldTo(way, i, at)
+    case 'Gives': return givenBy(way, i - 2, at)
+    case 'Return': {
+      const from = way.findLastIndex((one, j) => j < i && FUNCTION.test(one.type))
+      return from < 0 ? null : givenBy(way, from, at)
+    }
+    case 'Made': return way[i - 2]?.of ? typed(way[i - 2].of, at.scope) : askedOf(way, i, at)
+    case 'Assign': return up.right === node && ['Name', 'Member'].includes(up.left.type) && (up.left.type === 'Name' || up.left.value.type === 'This') ? typed(typeAround(up.left.name, { ...at, way: way.slice(0, i) }), at.scope) : null
+  }
+  return null
+}
+
+/** Whether a class is another one, or made of it. */
+function isA(thing, wanted, libraries, deep = 0) {
+  if (!thing || deep > 20) return false
+  if (thing.name === wanted.name && thing.unit.path === wanted.unit.path) return true
+  return [thing.parent, ...(thing.also ?? [])].some((kind) => kind && isA(libraries.find(thing.unit, kind.name, kind.prefix), wanted, libraries, deep + 1))
+}
+
+/** Nobody who builds pages knows it by this name. */
+const WORDS = { PreferredSizeWidget: 'виджет с заданной высотой (PreferredSizeWidget)' }
+/** @returns {Narrow | null} */
+function narrow(asked, { libraries }) {
+  if (!asked || asked.kind.makes || /^(Widget|Object|dynamic|void)$/.test(asked.kind.name)) return null
+  const thing = libraries.find(asked.unit, asked.kind.name, asked.kind.prefix)
+  // A letter that stands for any type is no class.
+  if (thing?.sort !== 'class') return null
+  const [of] = asked.kind.args
+  return {
+    name: WORDS[thing.name] ?? thing.name,
+    isFit(call, own) {
+      if (!own) return true
+      const type = call.types?.list[0] ?? (call.callee.type === 'Typed' ? call.callee.types?.list[0] : null)
+      return isA(own, thing, libraries) && !(of && type?.name && type.name !== of.name && [of, type].every(({ name }) => name.length > 1))
+    },
+  }
+}
+
+/** What takes the list as it is, and goes no further into it. */
+const TAKES = /^(Arg|Gives|Return|Made|Assign|Spread)$/
+/** Where a list says that it holds things of one kind, `children: <Tile>[…]`, though it stands where any widget can: it may say `Widget` as well. */
+function sayingSo({ list }, way, at) {
+  const around = way.slice(0, way.indexOf(list) + 1)
+  // What the code does with the list may need to know what is in it.
+  if (!list || around.slice(around.findLastIndex(({ type }) => TAKES.test(type))).some(({ type }) => type === 'Member')) return null
+  const asked = plain(inside(plain(kindAt(around, around.length - 1, at), at)), at)
+  return asked?.kind.name === 'Widget' && at.libraries.find(at.scope, 'Widget') ? list.types.list[0] : null
+}
+
+/**
+ * What alone can stand in a place of the code, `PopupMenuItem` or `TableRow`. Null where any widget can, or where nobody says it.
+ * @param {(object | null)[]} way all that stands around the place, and what is there
+ * @param {import('./values.js').Place} at
+ */
+export function narrowAt(way, at) {
+  const asked = plain(kindAt(way, way.length - 1, at), at)
+  const found = narrow(asked, at)
+  const word = found && sayingSo(asked, way, at)
+  return word ? { ...found, word } : found
+}
+/** Lets something else stand there, or says why it cannot. */
+export function widen(s, { name, word }) {
+  if (!word) throw new EditError(`Здесь в коде может стоять только ${name}.`)
+  s.overwrite(word.start, word.end, 'Widget')
+}
+/**
+ * The same for what a widget is told by one name, whether or not it is told that yet.
+ * @param {{ thing: Thing, told: import('./libraries.js').Told[] }} holder
+ * @param {boolean} isList whether it is about one thing of the list that it is told
+ */
+export function narrowIn({ thing, told }, name, isList, at) {
+  const kind = told.find((one) => one.name === name)?.kind
+  const asked = kind ? plain({ kind, unit: thing.unit }, at) : null
+  return narrow(isList ? plain(inside(asked), at) : asked, at)
+}

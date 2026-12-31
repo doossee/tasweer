@@ -1,6 +1,6 @@
 // Maps what is on screen to source ids by walking the tree of React inside a frame, or that of another framework in the same shape, or what stands for the widgets of Flutter.
 import type { ElementInfo, Model, Place } from './api'
-import { mirrorRoot, placedLook, widgetsAt } from './flutter'
+import { isTile, mirrorRoot, placedLook, smallName, widgetsAt } from './flutter'
 import { beyond, isDoorway, markedFiberOf, markedRoot, reactIn } from './marks'
 import { vueFiberOf, vueRoots } from './vue'
 
@@ -352,6 +352,7 @@ export function isFrame(model: Model, tree: Tree, node: TreeNode): boolean {
 /**
  * What a press on this node is about. The insides of a component are closed, but not those of one whose part is selected already, while the pointer
  * stays in it. A frame gives way to its own parts, and what lies beside the component that is open is the page again.
+ * A button of an app is pressed as a whole, and its words once it is selected, or something in it.
  */
 export function meant(model: Model, tree: Tree, hit: TreeNode | null, entered: string | null, selected: TreeNode | null = null): TreeNode | null {
   const chain = chainOf(hit)
@@ -367,7 +368,14 @@ export function meant(model: Model, tree: Tree, hit: TreeNode | null, entered: s
     if (nearer(node, inside) === node) break
     node = inside
   }
-  return node
+  const button = node && buttonAround(model, node)
+  return button && !chainOf(selected).includes(button) ? button : node
+}
+/** The button of an app that these words are in, whatever stands between them. A row of a list is mostly read, and its words are chosen at once. */
+export function buttonAround(model: Model, words: TreeNode): TreeNode | null {
+  const { grip } = model.elements[words.id]
+  const button = grip ? chainOf(words).find((n) => n.id === bearerOf(model, grip)) : null
+  return button && !isTile(model.elements[button.id]) ? button : null
 }
 
 /** One level deeper than a component: the part of it that this node lies in. */
@@ -477,13 +485,25 @@ const fills = (n: TreeNode, { doms }: TreeNode) => {
   const own = n.doms.filter((d) => d.parentNode === doms[0]?.parentNode)
   return own.length > 0 && own.length === doms.length && own.every((d, i) => d === doms[i])
 }
+/** What nobody would leave without this block: the words of a button in an app are a block of their own, and all that is done to its place is about the button. */
+export function bearerOf(model: Model, id: string): string {
+  const el = model.elements[id]
+  return el?.core ? bearerOf(model, el.grip!) : id
+}
+/** What is pulled when a person takes this block on the page: by any of its words a button or a row of an app is taken, as long as it can leave its place. */
+export function pulledBy(model: Model, node: TreeNode): TreeNode {
+  const { core, grip } = model.elements[node.id]
+  const held = chainOf(node).find((n) => n.id === (core ? bearerOf(model, node.id) : grip))
+  const el = held && model.elements[held.id]
+  return el && (core || el.moves || el.loop) ? held : node
+}
 /**
  * What goes when this block is moved, copied or removed. A hint, a menu or a check of rights around a button takes no room of
  * its own, and a component used once stands where its root does: without them only a piece of the block would go.
  */
 export function wholeOf(model: Model, tree: Tree | undefined, id: string, entered: string | null): string {
-  const node = tree?.byId.get(id)?.[0]
-  let whole = id
+  let whole = bearerOf(model, id)
+  const node = tree?.byId.get(whole)?.[0]
   if (!node?.doms.length) return whole
   for (let n = node.parent; n && fills(n, node); n = n.parent) {
     const el = model.elements[n.id]
@@ -511,6 +531,9 @@ export function isBox(model: Model, node: TreeNode): boolean {
   const holds = !el.texts.length && (el.component ? el.hasElements && !el.dynamicText : HOLDERS.has(el.tag))
   return holds && !node.doms[0]?.matches(SINGLE) && !isShell(model, node)
 }
+
+/** Whether a widget of an app has a place for something small, by `smallName`. What takes any block takes such a thing too. */
+export const hasSpot = (model: Model, node: TreeNode, what: string | null) => Boolean(what && model.elements[node.id].spots?.includes(what))
 
 /** The first words a block shows, to tell it from others with the same name. */
 export function* textsOf({ doms }: TreeNode) {
@@ -619,9 +642,11 @@ function insideOf(model: Model, tree: Tree, box: TreeNode, entered: string | nul
   }
   const walk = (node: TreeNode) => {
     for (const n of node.children) {
-      const { list: row, alone } = model.elements[n.id] ?? {}
+      const { list: row, alone, spots } = model.elements[n.id] ?? {}
       // What fills its place alone, and takes blocks itself, is where they go: nothing has to be made to hold it and another one.
       if (!isOpenNode(model, n, entered) || isPlaceOfPage(model, n) || (alone && isShell(model, n))) walk(n)
+      // The bar over a page has room for something small, and is not what is meant by the page.
+      else if (alone && spots) continue
       else if (alone && isBox(model, n)) pages.push(n)
       else if (row) list(n)
       else if (isBox(model, n)) pages.push(n)
@@ -646,15 +671,26 @@ function goesSideways(dom: Element | undefined) {
   return box.display.includes('flex') ? box.flexDirection.startsWith('row') : lookOf(dom).display.startsWith('inline')
 }
 
-/** Where a carried block would land, the likeliest place first: the box under the pointer and the closest gap in it. A new block has no `node` yet. */
-export function findDrops(model: Model, tree: Tree, entered: string | null, node: TreeNode | null, over: TreeNode | null, x: number, y: number): Drop[] {
+/** Where a carried block would land, the likeliest place first: the box under the pointer and the closest gap in it. A new block has no `node` yet, and `fresh` is what it is. */
+export function findDrops(model: Model, tree: Tree, entered: string | null, node: TreeNode | null, over: TreeNode | null, x: number, y: number, fresh: object | null = null): Drop[] {
   const el = node && model.elements[node.id]
   const own = node && chainOf(over).find((n) => n.id === node.id)
   const path = chainOf(own ?? over).filter((n) => model.elements[n.id] && isOpen(model, model.elements[n.id].owner, entered))
+  const what = smallName(el ?? fresh ?? {})
+  const size = node && rectOf([node])
+  // A bar over a page is a box for what is not taller than it.
+  const isTooTall = (n: TreeNode) => {
+    const bar = size && model.elements[n.id].spots && rectOf([n])
+    return Boolean(bar) && size!.bottom - size!.top > bar!.bottom - bar!.top
+  }
   // An icon still finds another place in its own button.
-  const boxes = path.filter((n) => n !== own && (n.id === el?.parent || isBox(model, n)))
+  const boxes = path.filter((n) => n !== own && (n.id === el?.parent || hasSpot(model, n, what) || (isBox(model, n) && !isTooTall(n))))
   const gap = ({ rect: r }: { rect: Rect }) => Math.hypot(Math.max(r.left - x, 0, x - r.right), Math.max(r.top - y, 0, y - r.bottom))
-  const inside = (n: TreeNode) => insideOf(model, tree, n, entered)
+  const inside = (n: TreeNode) => {
+    const { rows, pages } = insideOf(model, tree, n, entered)
+    // Its words are nothing to stand beside for what has a place of its own there.
+    return { rows: hasSpot(model, n, what) ? rows.filter(([one, ...more]) => more.length || !model.elements[one.id].alone) : rows, pages }
+  }
   // At its edge a box gives way to the one around it, but not where the edge is that of a block in its row: there the row has its end.
   let holder = boxes.find((n, i) => {
     const rect = rectOf([n])
@@ -664,7 +700,7 @@ export function findDrops(model: Model, tree: Tree, entered: string | null, node
   // Under the last block of a page the frame of the site begins, but it is the end of the page that is meant, not a place on all of them.
   for (;;) {
     const [page] = pages.flatMap((n) => ({ n, rect: rectOf([n]) })).flatMap(({ n, rect }) => (rect ? { n, away: gap({ rect }) } : [])).sort((a, b) => a.away - b.away)
-    if (!page || rows.flat().some((s) => gap(s) < page.away)) break
+    if (!page || rows.flat().some((s) => gap(s) < page.away) || (page.away > 0 && holder && hasSpot(model, holder, what))) break
     holder = page.n
     ;({ rows, pages } = inside(holder))
   }
@@ -673,17 +709,18 @@ export function findDrops(model: Model, tree: Tree, entered: string | null, node
   // One that is empty takes the block, unless the pointer is at something in its header.
   if (!closest.length || (holder && least > 0 && !rows.flat().some((s) => model.elements[s.id].parent))) {
     const rect = holder && rectOf([holder])
-    return holder && rect ? [{ place: { into: holder.id }, line: rect, into: true }] : []
+    return holder && rect ? [{ place: { into: holder.id, ...(hasSpot(model, holder, what) && { first: true }) }, line: rect, into: true }] : []
   }
   const found = closest.map((target) => {
     const blocks = rows.find((row) => row.includes(target))!
     const r = target.rect
-    const inRow = blocks.length === 1 ? goesSideways(target.dom) : blocks.some((s) => s !== target && Math.min(s.rect.bottom, r.bottom) - Math.max(s.rect.top, r.top) > Math.min(s.rect.bottom - s.rect.top, r.bottom - r.top) / 2)
+    const { list, apart } = model.elements[target.id]
+    const own = Boolean(el?.list) && list === el!.list
+    const inRow = apart && !own ? false : blocks.length === 1 ? goesSideways(target.dom) : blocks.some((s) => s !== target && Math.min(s.rect.bottom, r.bottom) - Math.max(s.rect.top, r.top) > Math.min(s.rect.bottom - s.rect.top, r.bottom - r.top) / 2)
     const after = inRow ? x > (r.left + r.right) / 2 : y > (r.top + r.bottom) / 2
     const line = inRow
       ? { left: after ? r.right + 2 : r.left - 4, right: after ? r.right + 4 : r.left - 2, top: r.top, bottom: r.bottom }
       : { left: r.left, right: r.right, top: after ? r.bottom + 2 : r.top - 4, bottom: after ? r.bottom + 4 : r.top - 2 }
-    const own = Boolean(el?.list) && model.elements[target.id].list === el!.list
     return { line, into: false, own, place: own && target.unit === el!.unit ? null : after ? { after: target.id } : { before: target.id }, whole: wholeOf(model, tree, target.id, entered) === target.id }
   })
   // A component and what fills it are in the same place: its own neighbours come first, and then the one that has neighbours here.

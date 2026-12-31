@@ -30,7 +30,7 @@ import { useStyle } from "@/lib/style"
 import { nameOfThing, type Thing, type ThingDoing } from "@/lib/things"
 import type { Rect, TreeNode } from "@/lib/tree"
 import { cn } from "@/lib/utils"
-import { variantEdit } from "@/lib/variants"
+import { choicesOf } from "@/lib/variants"
 import { isElsewhere } from "@/lib/ways"
 import { isComponent, labelOf, nameOf, REPEATS, timesOf, type Part } from "@/lib/words"
 
@@ -224,7 +224,7 @@ export function QuickBar({ model, id, dom, copies, width, match, made, part, thi
   const wearer = wearerOf(model, el, dom)
   const slot = !isOwn && ((instance && !ownCorners) || (wearer.component && !model.components[wearer.component].takesClass)) ? null : own
   // One that the code decides cannot be chosen here, and one without words for it says nothing to who has not read the code. The panel has them all.
-  const groups = Object.entries(instance?.cva?.groups ?? {}).filter(([group]) => propWords(group) && !el.dynamic.includes(group)).slice(0, 2)
+  const choices = choicesOf(el, instance).filter(({ name }) => propWords(name) && !el.dynamic.includes(name)).slice(0, 2)
   /** What the look of it comes from is opened right here, on the page. */
   const home = instance && lookHome(model, id)
   const toLook = (home || made) && (
@@ -324,24 +324,20 @@ export function QuickBar({ model, id, dom, copies, width, match, made, part, thi
             </Button>
           )}
 
-          {instance &&
-            groups.map(([group, values]) => {
-              const fallback = instance.cva!.defaults[group]
-              return (
-                <Select key={group} value={String(el.props[group] ?? fallback)} onValueChange={(v) => actions.stage(variantEdit(instance.cva!, id, group, v))}>
-                  <SelectTrigger look="bare" aria-label={propName(group)} title={[propName(group), inCode(propName(group), group)].filter(Boolean).join(": ")}>
-                    {propName(group)}
-                  </SelectTrigger>
-                  <SelectContent>
-                    {Object.keys(values).map((v) => (
-                      <SelectItem key={v} value={v} title={inCode(valueName(v), v)}>
-                        {valueName(v)}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              )
-            })}
+          {choices.map(({ name, values, now, edit }) => (
+            <Select key={name} value={now} onValueChange={(v) => actions.stage(edit(v))}>
+              <SelectTrigger look="bare" aria-label={propName(name)} title={[propName(name), inCode(propName(name), name)].filter(Boolean).join(": ")}>
+                {propName(name)}
+              </SelectTrigger>
+              <SelectContent>
+                {values.map((v) => (
+                  <SelectItem key={v} value={v} title={inCode(valueName(v), v)}>
+                    {valueName(v)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          ))}
           {toLook}
           <PaintQuick id={id} paints={paints} actions={actions} />
 

@@ -127,6 +127,16 @@ export type ElementInfo = {
   takes?: boolean
   /** It is all that the block around it has room for. */
   alone?: boolean
+  /** It stands in a list, and what is put beside it goes into its own place there: a cell of a table. */
+  apart?: true
+  /** What a widget that Flutter has ready can be told. For those of the project `ComponentInfo` has that. */
+  settings?: Prop[]
+  /** Small things that it has a place for beside what it says, by `smallName`: the start of a row of a list, the inside of a field, the buttons of a header. */
+  spots?: string[]
+  /** The button or the row of a list whose words this is, though they are a block of their own: that is what is pulled by them. */
+  grip?: string
+  /** The one that `grip` tells is nothing without this block, and is copied and removed with it as well. */
+  core?: true
 }
 
 export type Cva = {
@@ -143,7 +153,7 @@ export type Cva = {
 }
 
 /** What a copy of a component can be told, by its props type. `note` is what the developers have written about it. */
-export type Prop = { name: string; kind: 'choice' | 'flag' | 'text' | 'number'; values?: (string | number)[]; /** A text that is a number when it reads like one. */ numbers?: true; optional: boolean; fallback: string | number | boolean | null; note?: string; /** It is a part of its look, and stands with that. */ isLook?: boolean; /** What it is called here, and its values, when the names alone say something else. */ label?: string; words?: Record<string, string> }
+export type Prop = { name: string; kind: 'choice' | 'flag' | 'text' | 'number'; values?: (string | number | boolean)[]; /** A text that is a number when it reads like one. */ numbers?: true; optional: boolean; fallback: string | number | boolean | null; note?: string; /** It is a part of its look, and stands with that. */ isLook?: boolean; /** What it is called here, and its values, when the names alone say something else. */ label?: string; words?: Record<string, string>; /** Another setting that says better what it means: the value of a checkbox is that it is `checked`. */ as?: string }
 
 export type ComponentInfo = {
   key: string
@@ -282,6 +292,9 @@ export type IconPlace = { file: string; line: number; was: string | null; id?: s
 /** Where the code names it. `about` is what the data around says of itself. With `itself` the code does not say what the file is called, and it can only get another picture under its own name. */
 export type PhotoPlace = { file: string; line: number | null; name: string | null; about: string | null; itself?: true }
 
+/** A new block: a plain one, or a widget of those that `Model.ready` names. */
+export type Block = 'heading' | 'text' | 'row' | 'column' | (string & {})
+
 /** Where the code says a colour: `way` leads to it from an attribute of the tag `id`, or from a name of the file. */
 export type PaintPlace = { file: string; id?: string; way: string[]; was: string }
 /** A colour that the code has a name for. `code` or `text` is what to write for it, one without a value is a colour of the site, and one of its `own` is said right there, so it can be another one for everybody. */
@@ -312,7 +325,7 @@ export type EditInput =
   | (PaintPlace & { type: 'paint'; name: string; by: string; said?: string; also?: PaintPlace[]; code?: string; text?: string })
   | { type: 'wrap'; id: string; last?: string; direction: Around; name: string }
   | { type: 'insert'; place: Place; componentKey: string; block?: undefined; from?: undefined }
-  | { type: 'insert'; place: Place; block: 'heading' | 'text' | 'row' | 'column'; componentKey?: undefined; from?: undefined }
+  | { type: 'insert'; place: Place; block: Block; componentKey?: undefined; from?: undefined }
   | { type: 'insert'; place: Place; icon: { name: string; source: string; props: IconLook }; block?: undefined; componentKey?: undefined; from?: undefined }
   /** Another icon of the set `source`. The old one is known by its name, `was`, and by its own set, `from`, where that is another one. `props` are for the place of a drawing that is no icon of a set. */
   | ({ type: 'icon'; was: string | null; name: string; source: string; from?: string; props?: IconLook } & ({ id: string; way?: string } | { file: string; way: string }))
@@ -376,10 +389,13 @@ export type Speech = { ready: boolean; size: number; loaded: number | null; erro
 
 /** Where a value of the skin is written: the names that lead to it there, and what stands there. */
 export type SkinPlace = { file: string; way: string[]; value: string }
-/** A colour of the site in one of its themes: the CSS of it, or only the numbers. `of` is the name of the colour in the palette that it points at, and `was` is what it was before the edits. */
-export type SkinValue = { color: string; of?: string; was?: string; at: SkinPlace[] }
-/** `prop` is the custom property that the page has it from, and `within` the function that takes its numbers there. Its values go by the theme. */
-export type SkinColor = { name: string; prop: string; within: string | null; values: Record<string, SkinValue> }
+/**
+ * A colour of the site in one of its themes: the CSS of it, or only the numbers. `of` is the name of the colour in the palette that it points at, and `was` is what it was before the edits.
+ * One that Flutter makes itself `isMade`: only the page tells what it is, and `at` is where another one would be written. Where the app says one instead, `free` is the place of that.
+ */
+export type SkinValue = { color: string; of?: string; was?: string; isMade?: boolean; free?: Pick<SkinPlace, 'file' | 'way'>; at: SkinPlace[] }
+/** `prop` is the custom property that the page has it from, and `within` the function that takes its numbers there. Its values go by the theme. One that `isConst` is a name that the code of an app has for a colour, and its theme may go by that. */
+export type SkinColor = { name: string; prop: string; within: string | null; values: Record<string, SkinValue>; isConst?: boolean }
 /** The colours of the whole site, and how round its corners are. Those in `raw` are the ones that the others point at. */
 export type Skin = {
   themes: { id: string; name: string }[]
@@ -478,7 +494,7 @@ export type Branch = { name: string; remote: string | null }
 export type Change = { id: string; title: string; name: string | null; at: string }
 
 /** Steps of the design system by kind. A number is pixels, or a number without a unit. */
-export type Theme = { /** Every number is a step of spacing. */ any: boolean; /** There are classes for screens up to a width: `max-sm:p-4`. */ max: boolean; /** One class says how wide and how high: `size-4`. */ pair: boolean; /** The site has Tailwind at all. */ on: boolean; /** A look has nothing but numbers and words: no shares of a width, no `auto`, and no other look for another screen. */ plain?: boolean; /** Styles of text that have a name, with their sizes, or how they look where only the page knows it. */ typo?: Record<string, number | string>; /** What some of the sizes that have a name are counted in, when that is not pixels. */ units?: Record<string, string>; /** The same for all sizes without a name: a theme for one property of one element has it. */ unit?: string } & Record<'spacing' | 'text' | 'radius' | 'leading' | 'tracking' | 'weight' | 'maxW' | 'shadow' | 'font' | 'screens', Record<string, number | string>>
+export type Theme = { /** Every number is a step of spacing. */ any: boolean; /** There are classes for screens up to a width: `max-sm:p-4`. */ max: boolean; /** One class says how wide and how high: `size-4`. */ pair: boolean; /** A class that wins over all others is `mb-0!`, and not `!mb-0`. */ signLast?: boolean; /** The site has Tailwind at all. */ on: boolean; /** A look has nothing but numbers and words: no shares of a width, no `auto`, and no other look for another screen. */ plain?: boolean; /** Styles of text that have a name, with their sizes, or how they look where only the page knows it. */ typo?: Record<string, number | string>; /** What some of the sizes that have a name are counted in, when that is not pixels. */ units?: Record<string, string>; /** The same for all sizes without a name: a theme for one property of one element has it. */ unit?: string } & Record<'spacing' | 'text' | 'radius' | 'leading' | 'tracking' | 'weight' | 'maxW' | 'shadow' | 'font' | 'screens', Record<string, number | string>>
 
 /** What an edit does, and to what. `mark` is the language of words. */
 export type Told = { text: string; mark?: string; about: string }
@@ -517,6 +533,8 @@ export type Model = {
   theme: Theme
   /** The sets that the project takes its icons from, the one that is used most first. */
   icons: string[]
+  /** The widgets of Flutter that an app can get, by the names of their classes. */
+  ready?: string[]
   /** What the last edit put on the page. */
   select?: string | null
   /** The condition that a pasted block was shown on, when nobody knows in its new place what it asks about. */

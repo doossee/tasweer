@@ -1,11 +1,12 @@
 import type { Changes, Edit, ElementInfo, Model, Session, SkinPlace } from "@/lib/api"
 import { chartName, settingsOfPart } from "@/lib/charts"
-import { isFlutter, mean, widgetName } from "@/lib/flutter"
+import { isFlutter, mean, readyName, widgetName } from "@/lib/flutter"
 import { isLarge } from "@/lib/icons"
 import { colorWords, cornerName, paintName, propName, rawName, valueOf } from "@/lib/names"
 import { changedBy, describeChange } from "@/lib/properties"
 import { TONGUES } from "@/lib/tongues"
 import { blockOf as blockAt, chainOf, firstWords, homesOf, isFrame, type Tree, type TreeNode } from "@/lib/tree"
+import { called } from "tasweer/called"
 import { tokens } from "tasweer/classes"
 
 export function plural(n: number, one: string, few: string, many: string) {
@@ -201,6 +202,9 @@ export function linesOf(model: Model, e: Edit): { text: string; back?: Changes; 
   return all.length ? all.map(({ key, value, back }) => ({ text: describeChange(key, value, model.theme), back })) : [{ text: describe(model, e) }]
 }
 
+/** Plain blocks, the way they stand in a sentence. */
+const BLOCKS: Record<string, string> = { heading: "заголовок", text: "абзац", row: "ряд", column: "колонка" }
+
 function describe(model: Model, e: Edit): string {
   const name = (id: string) => (model.elements[id] ? nameOf(model, model.elements[id]) : "элемент")
   const [shown, ...others] = [e.picture?.file ?? e.picture?.files ?? e.picture?.name ?? []].flat().map((file) => file.split("/").at(-1)!)
@@ -234,7 +238,7 @@ function describe(model: Model, e: Edit): string {
       if (e.from) return `${e.pair ? "Перенос" : "Копия"}${far("из", e.from)}: ${e.name}`
       if (shown) return added
       if ("icon" in e) return `Новая иконка: ${e.icon.name}`
-      return `Вставка: ${e.componentKey?.split("#")[1] ?? { heading: "заголовок", text: "абзац", row: "ряд", column: "колонка" }[e.block!]}`
+      return `Вставка: ${e.componentKey?.split("#")[1] ?? BLOCKS[e.block!] ?? readyName(e.block!).toLowerCase()}`
     case "class":
       return changesOf(e.changes).map(([key, value]) => describeChange(key, value, model.theme)).join(", ")
     case "replace":
@@ -277,7 +281,9 @@ function describe(model: Model, e: Edit): string {
     case "token": {
       const isIt = (place: SkinPlace) => place.file === e.file && String(place.way) === String(e.way)
       if (model.skin.corners.some(isIt)) return `Скругление углов${model.skin.corners.length > 1 ? ` «${cornerName(e.name)}»` : ""} на всём сайте`
-      return `${model.skin.raw.some(isIt) ? "Цвет палитры" : "Цвет сайта"} «${colorWords(rawName(e.name))}»${e.theme ? `, тема «${e.theme}»` : ""}`
+      const [name, theme] = [`«${colorWords(rawName(e.name))}»`, e.theme ? `, тема «${e.theme}»` : ""]
+      if (isFlutter(model) && !e.value) return `Цвет ${name} снова выбирает Flutter${theme}`
+      return `${model.skin.raw.some(isIt) ? "Цвет палитры" : `Цвет ${called(model.platform).of}`} ${name}${theme}`
     }
   }
 }

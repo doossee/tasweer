@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import { AppWindow, Check, CircleAlert, CircleDashed, Columns2, Component, CornerDownRight, Eraser, Eye, FileDiff, GitBranch, GitPullRequestArrow, ImagePlus, Keyboard, Layers as LayersIcon, LoaderCircle, MessageSquare, Monitor, MousePointer2, PanelLeft, PanelRight, Plus, Redo2, RotateCw, ScanSearch, SlidersHorizontal, Smartphone, Sparkles, SwatchBook, Tablet, Undo2, X, type LucideIcon } from "lucide-react"
+import { strongly } from "tasweer/classes"
 
 import type { Say, Send, ToastAct } from "@/App"
 import { AboutPanel } from "@/components/AboutPanel"
@@ -50,6 +51,7 @@ import { Tooltip } from "@/components/ui/tooltip"
 import { addressOf, findRefusal, getPages, openInEditor, SITE, STAGE, type Around, type Changes, type CommitTarget, type ComponentInfo, type Edit, type EditInput, type ElementInfo, type Model, type Place, type Seam, type Skin, type Task, type Where } from "@/lib/api"
 import { alike, copyAll, inOneBox, moveAll, nthIn, nthOf, outermost, removeAll, wrapAll } from "@/lib/blocks"
 import { CALLED } from "@/lib/called"
+import { hasRules } from "@/lib/cascade"
 import { wholeChart } from "@/lib/charts"
 import { isBeside, useClip, type Clip } from "@/lib/clip"
 import { copyAround, isAbout } from "@/lib/copies"
@@ -62,7 +64,7 @@ import { useWindow } from "@/lib/heard"
 import { commandOf, COMMANDS, isTyping, lettersFor, nameKeys, PRESS, pressOf, useKeyName, type CommandId, type Keys } from "@/lib/keys"
 import { faceOf, iconIn, rowOf, sizesIcons, swapsFor, told as toldTo, tryIcon, unsized, useIcon } from "@/lib/icons"
 import { useKept } from "@/lib/kept"
-import { type Condition, conditionNow, forgetPast, isFlutter, isHolder, mirrorOf, plainTrouble, WELL } from "@/lib/flutter"
+import { type Condition, conditionNow, forgetPast, isApp, isFlutter, isHolder, mirrorOf, plainTrouble, smallName, spotWords, WELL } from "@/lib/flutter"
 import { codeName, isOfDart } from "@/lib/glyphs"
 import { fixedLook, isStaged, onlyIn, propsIn, rootOf, slotOf } from "@/lib/kinds"
 import type { Area, List } from "@/lib/list"
@@ -71,14 +73,14 @@ import { attend, CLOSED, hide, inSight, show as put, toggle, type Dock, type Tab
 import { CLOSED as SHUT, isForeign, isMade, isTaken, lineOf, useDesign, type At, type Open } from "@/lib/design"
 import { giveLook, takeLook, type Taken } from "@/lib/look"
 import { bestMatch, samples, type Match } from "@/lib/match"
-import { ASK, aroundAll, blockOf, chainOf, homeIn, homeOf, homesOf, isBox, isOpen, linesOf, neighbours, reachable, rectOf, shownBy, step, whyFixed, wholeOf, wordsOn, type Tree, type TreeNode } from "@/lib/tree"
+import { ASK, aroundAll, bearerOf, blockOf, buttonAround, chainOf, homeIn, homeOf, homesOf, isBox, isOpen, linesOf, neighbours, reachable, rectOf, shownBy, step, whyFixed, wholeOf, wordsOn, type Tree, type TreeNode } from "@/lib/tree"
 import { fileName, holderOf, pictureIn, sourceOf, spotOf, usePhotos, type Goal, type Spot } from "@/lib/photos"
 import { askClipboard, canAsk, isOpen as isClipboardOpen, SVG } from "@/lib/pasted"
 import { keep, usePictures } from "@/lib/pictures"
 import { fullName, groundOf, pathTo, pieceAt } from "@/lib/pieces"
 import { usePaints } from "@/lib/paints"
 import { keepPreview, preview } from "@/lib/preview"
-import { limitOf, listOf, turnsOf } from "@/lib/properties"
+import { limitOf, listOf, stronger, turnsOf } from "@/lib/properties"
 import { isAmong, learnPages, learnRoutes, likeness, pageName, pageOf, placeName, saidOn, type Item, type Said } from "@/lib/search"
 import { shootPage } from "@/lib/shot"
 import { withRoom } from "@/lib/sides"
@@ -295,6 +297,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const lacks = model.git.back && model.git.dependencies && inDesktop
   /** A file that cannot be read. Its name says more than the words of what has stumbled over it. */
   const flawed = model.broken.find(({ file }) => broken?.includes(file))
+  const plain = broken && isFlutter(model) ? plainTrouble(broken) : null
   /** An update that was begun elsewhere has left the marks of git in the code, and there is no page until it is finished. */
   const { stuck } = model.git
   const halfway = useBranch({
@@ -334,6 +337,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const skin = useRef<{ now: Skin; trial: Trial | null }>({ now: model.skin, trial: null })
   skin.current.now = model.skin
   const paintPages = useCallback(() => {
+    // An app paints itself, as soon as it has the new code.
+    if (isApp) return
     const { now, trial } = skin.current
     for (const { contentDocument } of document.querySelectorAll("iframe")) if (contentDocument) paintSkin(contentDocument, now, trial)
   }, [])
@@ -556,13 +561,33 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       const holder = selected && model.elements[selected]?.parent
       const moved = [edit].flat()[0]
       const turn = turns.current
-      const takeBack = keepPreview(dressed().map(({ dom }) => dom), () => {
-        const wanted = [edit].flat().flatMap((e) => (e.type === "class" ? Object.values(e.changes) : [])).filter(Boolean).join(" ")
-        say(`Правка записана, но ${CALLED.at} она не видна: этот вид задаёт код`, false, current && wanted ? entrust(current, `Сделай так, чтобы у этого элемента ${CALLED.at} были видны классы: ${wanted}`) : undefined)
+      const edits = [edit].flat()
+      const classes = edits.flatMap((e) => (e.type === "class" ? Object.values(e.changes) : [])).filter((cls) => cls !== null)
+      let given: Model | null = null
+      const give = async (edits: EditInput[]) => {
+        // What comes with another icon is about that one, and not about the one that is still there.
+        const [first, ...others] = moved.type === "icon" ? edits : edits.flatMap((e) => toldTo(model, withRoom(model, e, domOf), icon))
+        // The same said in another way is taken back in one step, unless something else has been done in between.
+        const goesOn = given !== null && JSON.stringify(given.edits) === JSON.stringify(latestModel.current.edits)
+        const body = { edit: others.length ? [first, ...others] : first, title: titleOf(edit), page: onSite(path), goesOn }
+        return (given = await send("edit", body, moved.type === "move" ? entrust(moved.id, `Перенеси этот блок ${placeInWords(moved.place)}, вместе со всем, что ему нужно для работы.`) : undefined))
+      }
+      const doms = dressed().map(({ dom }) => dom)
+      const { theme } = model
+      /** Something else may dress the element too, a library or the block around it, and win over a plain class. */
+      const strong = classes.length && theme.on && theme.signLast !== undefined ? edits.map((e) => (e.type === "class" ? { ...e, changes: stronger(e.changes, theme) } : e)) : null
+      let isTaken = false
+      const takeBack = keepPreview(doms, {
+        isTaken: () => isTaken,
+        isHere: () => !strong || !doms.length || hasRules(doms[0].ownerDocument, classes.map((cls) => [cls, strongly(cls, theme.signLast)])),
+        onWeak: () => Boolean(strong && give(strong)),
+        onLost: () => {
+          if (strong) void give(edits)
+          say(`Правка записана, но ${CALLED.at} она не видна: этот вид задаёт код`, false, current && classes.length ? entrust(current, `Сделай так, чтобы у этого элемента ${CALLED.at} были видны классы: ${classes.join(" ")}`) : undefined)
+        },
       })
-      // What comes with another icon is about that one, and not about the one that is still there.
-      const [first, ...others] = moved.type === "icon" ? [edit].flat() : [edit].flat().flatMap((e) => toldTo(model, withRoom(model, e, domOf), icon))
-      const next = await send("edit", { edit: others.length ? [first, ...others] : first, title: titleOf(edit), page: onSite(path) }, moved.type === "move" ? entrust(moved.id, `Перенеси этот блок ${placeInWords(moved.place)}, вместе со всем, что ему нужно для работы.`) : undefined)
+      const next = await give(edits)
+      isTaken = true
       if (!next) {
         takeBack()
         return null
@@ -612,7 +637,9 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       const near = chosen ? copies.filter((n) => chainOf(n).includes(chosen) || chainOf(chosen).includes(n)) : []
       const place = near.find((n) => chainOf(hit).includes(n)) ?? near[0] ?? copies[0]
       const within = (n: TreeNode) => (place ? chainOf(n).includes(place) : !chosen || chainOf(n).includes(chosen))
-      const pressed = lineOf(model, reachable(model, hit, key), hit, true)
+      const inside = reachable(model, hit, key)
+      const button = inside && buttonAround(model, inside)
+      const pressed = lineOf(model, button && own.includes(button) ? button : inside, hit, true)
       const isPart = (n: TreeNode) => isTaken(model, frame!.tree, n, { key, block: null }, design.written)
       const { face } = model.components[key]
       let first = isApart ? undefined : (own.find((n) => n === part) ?? (pressed && within(pressed) ? pressed : null) ?? own.find((n) => within(n) && (face ? n.id === face : isPart(n))) ?? own.find(within) ?? own[0])
@@ -858,8 +885,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   /** On another page it would go where nobody sees it. */
   const place = target && frame?.tree.byId.has(target.id) ? placeBy(target) : null
   const insert = (piece: Piece) => {
-    const row = "icon" in piece && target ? rowOf(model, chosen) : null
-    if (row && "icon" in piece) return void putInto({ into: row, first: true }, !isFlutter(model) && sizesIcons(chosen!.doms[0]) ? { icon: { ...piece.icon, props: unsized(piece.icon.props) } } : piece)
+    const row = target ? rowOf(model, chosen, smallName(piece)) : null
+    if (row) return void putInto({ into: row, first: true }, "icon" in piece && !isFlutter(model) && sizesIcons(chosen!.doms[0]) ? { icon: { ...piece.icon, props: unsized(piece.icon.props) } } : piece)
     void (place ? putInto(place, piece) : setCarried(piece))
   }
 
@@ -947,8 +974,10 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       design.hold(changes)
       // What a part looks like only under the mouse is not on the page now.
       if (!isNow) preview([], null)
-      const takeBack = keepPreview([], () => say(`Правка записана, но ${CALLED.at} она не видна`, false, claude))
-      if (await send("edit", { edit, title: here(design.label), page: onSite(path) })) return
+      let isTaken = false
+      const takeBack = keepPreview([], { isTaken: () => isTaken, onLost: () => say(`Правка записана, но ${CALLED.at} она не видна`, false, claude) })
+      isTaken = Boolean(await send("edit", { edit, title: here(design.label), page: onSite(path) }))
+      if (isTaken) return
       design.hold(null)
       takeBack()
     },
@@ -1204,8 +1233,6 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
         return Boolean(model.speech)
       case "about":
         return Boolean(model.about)
-      case "skin":
-        return !isFlutter(model)
       case "closer-selected":
       case "duplicate":
       case "remove":
@@ -1674,7 +1701,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     props: { label: "Свойства", icon: SlidersHorizontal },
     layers: { label: "Слои", icon: LayersIcon },
     changes: { label: "Изменения", icon: FileDiff },
-    skin: { label: "Цвета сайта", icon: SwatchBook, hidden: isFlutter(model) },
+    skin: { label: `Цвета ${CALLED.of}`, short: isApp ? "Цвета" : undefined, icon: SwatchBook },
     about: { label: "Название и значок", icon: AppWindow, hidden: !model.about },
     check: { label: "Проверка", icon: ScanSearch },
     system: { label: "Компоненты", icon: Component },
@@ -1711,7 +1738,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
         )
       case "props":
         return (
-          <SkinContext value={isFlutter(model) ? null : openSkin}>
+          <SkinContext value={openSkin}>
             <div data-inspector="" className="flex min-h-0 flex-1 flex-col overflow-y-auto">
               {staged ? (
                 <ComponentInspector model={model} component={staged} look={cell} actions={actions} onSite={false} />
@@ -1730,7 +1757,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                     {model.skin.colors.length > 0 && (
                       <RowButton onClick={() => openSkin()}>
                         <SwatchBook className="text-muted-foreground" />
-                        Цвета всего сайта
+                        Цвета всего {CALLED.of}
                       </RowButton>
                     )}
                     {model.about && (
@@ -1769,7 +1796,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
           />
         )
       case "skin":
-        return <SkinPanel model={model} page={frame} asked={tone} onTry={trySkin} onChange={(edit) => send("edit", { edit, title: "Цвета сайта" })} onDrop={(uid) => send("unstage", { uid })} onLeave={() => setTone(null)} />
+        return <SkinPanel model={model} page={frame} asked={tone} onTry={trySkin} onChange={(edit) => send("edit", { edit, title: `Цвета ${CALLED.of}` })} onDrop={(uid) => send("unstage", { uid })} onLeave={() => setTone(null)} />
       case "about":
         return (
           <AboutPanel
@@ -1858,7 +1885,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   )
 
   /** Where something new will stand, in words. */
-  const goesTo = place && target ? ("into" in place ? `Внутрь: ${labelOf(model, target.id)}` : `После: ${labelOf(model, wholeChart(model, target).id)}`) : null
+  const goesTo = place && target ? ("into" in place ? `Внутрь: ${labelOf(model, target.id)}` : `После: ${labelOf(model, bearerOf(model, wholeChart(model, target).id))}`) : null
+  const small = place && !("into" in place) ? model.elements[rowOf(model, chosen) ?? ""] : undefined
   const plus = useRef<HTMLButtonElement>(null)
   /** What the site is worked with stands beside the chat's line. Without the line it goes to the top, so it is never lost. */
   const low = chatting && chat.place === "line"
@@ -1880,6 +1908,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
           doc={frame?.doc}
           owner={target?.owner ?? null}
           where={goesTo}
+          small={small?.spots && `Внутрь: ${labelOf(model, small.id)} (${spotWords(small.spots)})`}
           open={inserting}
           onOpenChange={setInserting}
           onInsert={insert}
@@ -2044,7 +2073,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                       (picks.length > 1 ? (
                         <SelectionBar model={model} blocks={blocks} count={picks.length} doing={doing} full={seen("props")} onFull={() => toggleTab("props")} />
                       ) : (
-                        <SkinContext value={isFlutter(model) ? null : openSkin}>
+                        <SkinContext value={openSkin}>
                           <QuickBar key={current} model={model} id={current} dom={chosen?.doms[0]} copies={times.length} width={device.width} match={matches[current] ?? null} made={made} full={seen("props")} part={entered ? null : part} thing={thing?.own ? thing : null} onThing={onThing} onWhole={onThing.leave} actions={actions} outside={outside} onSelect={pick} picture={picture} icon={iconDoing} paints={paints} onSwap={swapPicture} onMove={movePicture} onFull={() => toggleTab("props")} />
                         </SkinContext>
                       ))
@@ -2168,7 +2197,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                 <CircleAlert className="size-4 shrink-0 text-destructive" />
                 <span className="max-w-104 min-w-0" title={broken ?? undefined}>
                   {stuckAt.state === "waits" ? "Первого экрана приложения всё нет. Похоже, оно ждёт ответа сервера или того, что есть только на телефоне." : "Приложение останавливается до первого экрана. "}
-                  {broken && <span className="line-clamp-3 text-muted-foreground">{plainTrouble(broken) ?? broken}</span>}
+                  {broken && <span className="line-clamp-3 text-muted-foreground">{plain ?? broken}</span>}
                 </span>
                 {model.edits.length > 0 && (
                   <Button size="sm" variant="secondary" disabled={busy || !model.canUndo} onClick={() => send("undo")}>
@@ -2191,7 +2220,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
               <CanvasNote data-broken="" className={cn("bottom-auto", model.git.back ? "top-18" : "top-4")}>
                 <CircleAlert className="size-4 shrink-0 text-destructive" />
                 <span className="max-w-120 min-w-0 truncate" title={broken}>
-                  После {model.git.back ? "обновления" : "правки"} страница сломалась: {flawed ? `ошибка в ${flawed.file.split("/").at(-1)}` : broken}
+                  После {model.git.back ? "обновления" : "правки"} страница сломалась{flawed ? `: ошибка в ${flawed.file.split("/").at(-1)}` : plain ? `. ${plain}` : `: ${broken}`}
                 </span>
                 {lacks && (
                   <Button size="sm" onClick={() => tell("install")}>

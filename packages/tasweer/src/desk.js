@@ -903,7 +903,7 @@ export async function openDesk(host, settings = {}) {
     return files
   }
   /** Drafts live in the session: note the time and save after every change. */
-  const change = async (run, title, page) => {
+  const change = async (run, title, page, goesOn) => {
     if (!sessions.current) sessions.create()
     const first = unchanged()
     let told = { select: null, left: null, shared: null }
@@ -911,7 +911,7 @@ export async function openDesk(host, settings = {}) {
       const result = await signed(project, page, run)
       if (result.files) told = { select: result.select ?? null, left: result.left ?? null, shared: result.shared ?? null }
       return result.files ?? result
-    })
+    }, goesOn)
     await refresh([...new Set([...files, ...reveal()])])
     await edited()
     if (first) sessions.entitle(title)
@@ -921,7 +921,7 @@ export async function openDesk(host, settings = {}) {
     return { ...next, ...told }
   }
   /** All of it or nothing. */
-  const together = (run, title, page) =>
+  const together = (run, title, page, goesOn) =>
     change(async () => {
       const { edits, sources } = project
       try {
@@ -930,7 +930,7 @@ export async function openDesk(host, settings = {}) {
         Object.assign(project, { edits, sources })
         throw error
       }
-    }, title, page)
+    }, title, page, goesOn)
   const travel = async (from, to, back) => {
     const hidden = reveal()
     const before = project.edits
@@ -958,8 +958,8 @@ export async function openDesk(host, settings = {}) {
 
   const routes = {
     model: () => state(),
-    /** Several edits sent together count as one step for undo. */
-    edit: ({ edit, title, page }) => together(() => project.stageAll([edit].flat()), title, page),
+    /** Several edits sent together count as one step for undo, and those that go on with the last step are a part of that. */
+    edit: ({ edit, title, page, goesOn }) => together(() => project.stageAll([edit].flat()), title, page, goesOn),
     unstage: ({ uid, changes }) => change(() => [uid].flat().flatMap((one) => project.unstage(one, changes))),
     copy({ ids, clip }) {
       project.copy(ids, clip)
