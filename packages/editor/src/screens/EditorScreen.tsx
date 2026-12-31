@@ -76,7 +76,7 @@ import { giveLook, takeLook, type Taken } from "@/lib/look"
 import { bestMatch, samples, type Match } from "@/lib/match"
 import { seenOf } from "@/lib/asis"
 import { canOffer, findOffers, madeFor } from "@/lib/offers"
-import { ASK, aroundAll, bearerOf, blockOf, buttonAround, chainOf, HOLDS_PAGES, holdsPages, homeIn, homeOf, homesOf, isBox, isOpen, linesOf, neighbours, reachable, rectOf, shownBy, step, whyFixed, wholeOf, wordsOn, type Tree, type TreeNode } from "@/lib/tree"
+import { ASK, aroundAll, bearerOf, blockOf, buttonAround, chainOf, HOLDS_PAGES, holdsPages, homeIn, homeOf, homesOf, isBox, isInFrame, isOpen, linesOf, neighbours, reachable, rectOf, shownBy, step, whyFixed, wholeOf, wordsOn, type Tree, type TreeNode } from "@/lib/tree"
 import { fileName, holderOf, pictureIn, sourceOf, spotOf, usePhotos, type Goal, type Spot } from "@/lib/photos"
 import { askClipboard, canAsk, isOpen as isClipboardOpen, SVG } from "@/lib/pasted"
 import { keep, usePictures } from "@/lib/pictures"
@@ -101,7 +101,7 @@ import { hiddenCorners } from "@/lib/corners"
 import { zoomOut, zoomStep, zoomToSelected } from "@/lib/zoom"
 import { isForAll } from "@/lib/ways"
 import { checkWidths, problemKey, readWidth, type Problem } from "@/lib/widths"
-import { domOf, homeOfPiece, isComponent, isPieceEdit, knowPage, labelAll, labelOf, madeIn, partOf, places, plural, seenAt, type PieceEdit } from "@/lib/words"
+import { domOf, EVERYWHERE, homeOfPiece, isComponent, isPieceEdit, knowPage, labelAll, labelOf, madeIn, partOf, places, plural, seenAt, type PieceEdit } from "@/lib/words"
 
 const DESKTOP: Device = { id: "main", name: "Компьютер", width: 1280 }
 const PHONE: Device = { id: "main", name: "Телефон", width: 390 }
@@ -783,6 +783,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   /** What is held on its way out of a list, by its name. It goes where the button is let go, and not at all when that is beside the site. */
   const [pulled, setPulled] = useState<string | null>(null)
   const isLeft = useRef(false)
+  const [isEverywhere, setEverywhere] = useState(false)
   const hold = (name: string) => {
     isLeft.current = false
     setPulled(name)
@@ -1005,8 +1006,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
 
   /** New blocks go into a selected box, or right after any other selected block. */
   const target = current ? model.elements[current] : null
-  /** On another page it would go where nobody sees it. */
-  const place = target && frame?.tree.byId.has(target.id) ? placeBy(target) : null
+  /** On another page it would go where nobody sees it, and beside the title of a page it would be on all of them: then its place is asked for. */
+  const place = target && frame?.tree.byId.has(target.id) && (entered || !isInFrame(model, frame.tree, frame.tree.byId.get(target.id)![0])) ? placeBy(target) : null
   const insert = (piece: Piece, isPulled = false) => {
     if (isPulled) {
       hold(nameOfPiece(model, piece))
@@ -2289,6 +2290,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                     }}
                     carried={piece}
                     pulled={pulled !== null}
+                    onWide={setEverywhere}
                     onPut={putDown}
                     onTry={(id, place, copies) => (id ? tryMove(id, place, copies) : tryPiece(place))}
                     onCopy={copyTo}
@@ -2429,7 +2431,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                 )}
               </CanvasNote>
             )}
-            {(piece || pulled) && !staged && <CarriedName name={pulled ?? ("key" in piece! ? piece.name : nameOfPiece(model, piece!))} />}
+            {(piece || pulled) && !staged && <CarriedName name={pulled ?? ("key" in piece! ? piece.name : nameOfPiece(model, piece!))} note={isEverywhere ? EVERYWHERE : undefined} />}
             {carried && !staged && (
               <CanvasNote data-carried="">
                 <span>

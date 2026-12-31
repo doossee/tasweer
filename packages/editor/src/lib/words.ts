@@ -5,7 +5,7 @@ import { isLarge } from "@/lib/icons"
 import { colorWords, cornerName, paintName, propName, rawName, valueName, valueOf } from "@/lib/names"
 import { changedBy, describeChange } from "@/lib/properties"
 import { TONGUES } from "@/lib/tongues"
-import { blockOf as blockAt, chainOf, firstWords, homesOf, isFrame, type Tree, type TreeNode } from "@/lib/tree"
+import { blockOf as blockAt, chainOf, firstWords, homesOf, isInFrame, type Tree, type TreeNode } from "@/lib/tree"
 import { called } from "tasweer/called"
 import { tokens } from "tasweer/classes"
 
@@ -139,6 +139,7 @@ export function timesSeen(model: Model, key: string | null): number {
   return known.get(key!)!
 }
 
+export const EVERYWHERE = "на всех страницах"
 /** The component that a block belongs to, where it stands on this page, and where else a change of the block is seen. */
 export type Part = { name: string; place: TreeNode; reach: string }
 export function partOf(model: Model, tree: Tree, node: TreeNode): Part | null {
@@ -146,7 +147,7 @@ export function partOf(model: Model, tree: Tree, node: TreeNode): Part | null {
   if (!homes.length) return null
   const [{ home, place }] = homes
   const times = timesSeen(model, home)
-  const reach = isFrame(model, tree, homes.at(-1)!.place) ? "на всех страницах" : times > 1 ? `в ${places(times)}` : null
+  const reach = isInFrame(model, tree, node) ? EVERYWHERE : times > 1 ? `в ${places(times)}` : null
   return reach ? { name: model.components[home].name, place, reach } : null
 }
 

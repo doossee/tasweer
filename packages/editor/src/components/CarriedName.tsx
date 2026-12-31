@@ -6,8 +6,8 @@ import { Badge } from "@/components/ui/badge"
 /** So far from the pointer, that it hides nothing of the place. */
 const ASIDE = 14
 
-/** What is on its way to a place on the site goes with the pointer. */
-export function CarriedName({ name }: { name: string }) {
+/** What is on its way to a place on the site goes with the pointer, with a `note` about that place. */
+export function CarriedName({ name, note }: { name: string; note?: string }) {
   const box = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const go = ({ clientX, clientY }: PointerEvent) => {
@@ -21,7 +21,7 @@ export function CarriedName({ name }: { name: string }) {
     <div ref={box} hidden data-carried-name="" className="pointer-events-none fixed top-0 left-0 z-50">
       <Badge variant="component" className="shadow-lg">
         <Component className="size-3.5" />
-        {name}
+        {note ? `${name} · ${note}` : name}
       </Badge>
     </div>
   )

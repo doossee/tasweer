@@ -1328,7 +1328,7 @@ export class Project {
   /** Move a block to another file: gone from one, born in the other, together with what it imports. */
   async carry(input, mod, mods) {
     const live = this.live(mod)
-    const { shares, ...ready } = await this.packed(live, input.id, input.place, mods)
+    const { shares = [], ...ready } = await this.packed(live, input.id, input.place, mods)
     checkGuards(live, live.elements.get(input.id), this.live(mods.get(fileOf(addressOf(input.place)))), input.place)
     const pair = newId()
     const shared = await this.share(mod.file, shares, pair)
@@ -1447,7 +1447,7 @@ export class Project {
         isStill = true
         return still
       })
-      const { shares, ...block } = ready
+      const { shares = [], ...block } = ready
       const pair = shares.length ? newId() : undefined
       files.push(...(await this.share(live.file, shares, pair)))
       const born = await this.stage({ type: 'insert', place: goal, ...block, name, from: live.file, of: id, ...(pair && { pair }) })
