@@ -1,5 +1,5 @@
 // Colours that the code gives to a block by themselves and not in its classes, like those of a chart: what the page shows of them, and what else may stand there.
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useReducer, useRef } from "react"
 import { holdsPaint, isPaint } from "tasweer/hues"
 
 import { findPaints, type EditInput, type ElementInfo, type Model, type NamedColors, type Paint, type PaintColor } from "@/lib/api"
@@ -96,22 +96,34 @@ function pick(paint: Paint, copy: TreeNode, copies: TreeNode[], last: string | n
   return { color, css, properties: [...new Set(seen.filter((one) => numbers(one.css) === numbers(css)).map((one) => one.property))], property }
 }
 
+type Found = { paints: Paint[]; sets: NamedColors[] }
+/** What the code has said of a block. It is asked anew only when some of the code is another one. */
+const known = new WeakMap<Model, Map<string, Found>>()
+
 type Asked = { model: Model; id: string | null; copies: TreeNode[]; copy: number }
 /** Colours of the selected block that stand in its code by themselves. */
 export function usePaints({ model, id, copies, copy }: Asked): Shown[] {
-  const [answer, setAnswer] = useState<{ id: string; paints: Paint[]; sets: NamedColors[] } | null>(null)
+  const [, renew] = useReducer((n: number) => n + 1, 0)
   const last = useRef(new Map<string, string>())
   const el = id ? model.elements[id] : undefined
   const asks = Boolean(el && mayHave(model, el))
   useEffect(() => {
+    if (!id || !asks || known.get(model)?.has(id)) return
     let over = false
-    if (id && asks) findPaints({ id }).then((found) => over || setAnswer({ id, ...found })).catch(() => {})
+    findPaints({ id }).then((found) => {
+      known.set(model, (known.get(model) ?? new Map<string, Found>()).set(id, found))
+      if (!over) renew()
+    }).catch(() => {})
     return () => void (over = true)
   }, [id, asks, model])
 
+  // Until the code after an edit is read, what was known before it still stands.
+  const before = useRef<{ id: string | null; found?: Found }>({ id: null })
+  if (before.current.id !== id) before.current = { id }
+  const answer = (before.current.found = known.get(model)?.get(id ?? "") ?? before.current.found)
   const chosen = copies[copy]
-  if (!el || !asks || answer?.id !== id || !chosen?.doms[0]?.isConnected) return []
-  const own = answer!.paints.filter(({ name }) => !(name in el.props) || paintsIn(model, el).includes(name))
+  if (!el || !asks || !answer || !chosen?.doms[0]?.isConnected) return []
+  const own = answer.paints.filter(({ name }) => !(name in el.props) || paintsIn(model, el).includes(name))
   return own.flatMap((paint) => {
     const key = `${id} ${copy} ${paint.name} ${paint.part ?? 0}`
     const found = pick(paint, chosen, copies, last.current.get(key) ?? null)
@@ -122,7 +134,7 @@ export function usePaints({ model, id, copies, copy }: Asked): Shown[] {
     const held = new Map<Element, string>()
     const parts = (dom: Element) => (property ? without(() => partsIn(dom, property).filter((one) => numbers(colorOf(one)) === numbers(css)).map(({ part, property }) => (held.set(part, property), part))) : [])
     const keeps = (part: Element, name: string) => held.get(part) !== name
-    return [{ name: paint.name, label: labelOf(el, paint, own), color, named: color.set === undefined ? null : answer!.sets[color.set], css, properties, parts, keeps }]
+    return [{ name: paint.name, label: labelOf(el, paint, own), color, named: color.set === undefined ? null : answer.sets[color.set], css, properties, parts, keeps }]
   })
 }
 
