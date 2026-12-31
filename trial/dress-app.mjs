@@ -85,7 +85,8 @@ async function step(name, act) {
 async function place(page, locator, dx = 0.5, dy = 0.5) {
   // What slides in is asked about when it stands.
   let box = null
-  await until('место', async () => { const now = await locator.boundingBox({ timeout: 4000 }); const same = box && now && Math.abs(now.x - box.x) + Math.abs(now.y - box.y) < 1; box = now; return same }, 6000)
+  let calm = 0
+  await until('место', async () => { const now = await locator.boundingBox({ timeout: 4000 }); calm = box && now && Math.abs(now.x - box.x) + Math.abs(now.y - box.y) < 1 ? calm + 1 : 0; box = now; return calm > 5 }, 8000)
   const at = await app.evaluate(({ BrowserWindow }, url) => {
     const window = BrowserWindow.getAllWindows()[0], all = window.getContentBounds()
     const view = window.contentView.children.find((v) => v.webContents?.getURL() === url)?.getBounds() ?? { x: 0, y: 0 }
