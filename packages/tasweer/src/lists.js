@@ -298,16 +298,21 @@ function copyOf(code, things, { node }, keys) {
   return s.toString().replace(/ data-tsv="[^"]*"/g, '')
 }
 
-/** One thing of a list goes to the place of another, also `into` another list, gets a copy right after it, is told something else, or goes away. */
+/** One thing of a list goes to the place of another, also `into` another list, gets a copy there or right after it, is told something else, or goes away. */
 export function changeList(s, file, code, ast, edit) {
   const { lists } = listsIn(file, code, ast)
   const { list, index } = find(code, lists, edit)
   const at = placesOf(code, list)
   const own = at[index]
-  if (edit.act === 'copy') return void s.appendRight(own.end, `,${own.alone ? `\n${indentAt(code, own.start)}` : ' '}${copyOf(code, list.things, list.things[index], edit.keys ?? {})}`)
+  const into = edit.into && find(code, lists, edit.into).list
+  if (edit.act === 'copy') {
+    const text = copyOf(code, list.things, list.things[index], edit.keys ?? {})
+    if (edit.to === undefined) return void s.appendRight(own.end, `,${own.alone ? `\n${indentAt(code, own.start)}` : ' '}${text}`)
+    const others = into ? placesOf(code, into) : at
+    return put(s, code, others[Math.max(0, Math.min(others.length, edit.to) - 1)], edit.to <= 0, text)
+  }
   if (edit.act === 'remove') return takeOut(s, code, list, at, index)
   if (edit.act === 'set') return tell(s, code, list.things[index].body, edit)
-  const into = edit.into && find(code, lists, edit.into).list
   if (into && into !== list) {
     takeOut(s, code, list, at, index)
     return putIn(s, code, list.things[index].node, own, placesOf(code, into), edit.to)

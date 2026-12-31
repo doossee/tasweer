@@ -169,7 +169,7 @@ test('блок Svelte переезжает, копируется и оборач
   change('\t\t\t<em>{label}</em>\n\t\t\t<i>second</i>', '\t\t\t<i>second</i>\n\t\t\t<em>{label}</em>', { type: 'move', id: 'em', place: { after: 'i' } })
   change('\t\t\t<i>second</i>\n', '\t\t\t<i>second</i>\n\t\t\t<i>second</i>\n', { type: 'duplicate', id: 'i' })
   change('\t<h1 class="text-xl" class:font-bold={on} class:italic={!on}>Hi &amp; bye</h1>', '\t<div class="flex gap-4">\n\t\t<h1 class="text-xl" class:font-bold={on} class:italic={!on}>Hi &amp; bye</h1>\n\t</div>', { type: 'wrap', id: 'h1', classes: 'flex gap-4' })
-  assert.throws(() => edited(PAGE, { type: 'move', id: 'em', place: { after: 'h1' } }), /label/)
+  assert.throws(() => edited(PAGE, { type: 'move', id: 'em', place: { after: 'h1' } }), /данные, которых здесь нет/)
 })
 
 test('новый блок приносит свой импорт в скрипт Svelte', () => {
@@ -226,4 +226,11 @@ test('файл Svelte сравнивается по блокам', () => {
   const root = outline('src/lib/Page.svelte', PAGE)
   assert.ok(root)
   assert.ok(JSON.stringify(kinds(root)))
+})
+
+test('рамка, в которую SvelteKit ставит страницы, остаётся на месте', () => {
+  const held = (file, inside) => [...parseModule(file, `<Top />\n<div><main>${inside}</main></div>`).elements.values()].filter((e) => e.pages).map((e) => e.tag).join(' ')
+  assert.equal(held('src/routes/+layout.svelte', '{@render children()}'), 'div main')
+  assert.equal(held('src/routes/+layout.svelte', '<slot />'), 'div main slot')
+  assert.equal(held('src/lib/Card.svelte', '{@render children()}'), '')
 })

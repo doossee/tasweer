@@ -581,7 +581,7 @@ export class Home {}
 test('блок из списка один на другую страницу не переходит, и причина названа', async (t) => {
   const site = await shop(t, { 'src/app/home.html': '<main>\n  <h1>Чай</h1>\n  @for (one of items; track one) {\n    <b>{{ one }}</b>\n  }\n  @for (one of items; track one) {\n    <i>и</i>\n  }\n</main>\n' })
   const move = (tag) => site.edit({ type: 'move', id: site.id('src/app/home.html', tag), place: { after: site.id('src/app/about.ts', 'p') } })
-  await assert.rejects(move('b'), /показывает данные \(one\), а здесь их нет/)
+  await assert.rejects(move('b'), /показывает данные, которых здесь нет/)
   await assert.rejects(move('i'), /повторяется из списка/)
   assert.equal(site.project.edits.length, 0)
 })
@@ -829,21 +829,21 @@ test('блок не уходит оттуда, где есть его данны
   /** What is said to a move, and null when it is made. Nothing stays of it. */
   const said = async (tag, place) => site.project.refusal(() => site.project.stage({ type: 'move', id: id(tag), place }))
   const [below, away] = [{ after: id('ul') }, { after: site.id(THERE, 'h1') }]
-  const missing = (names) => `Этот блок показывает данные (${names}), а здесь их нет.`
+  const missing = 'Этот блок показывает данные, которых здесь нет.'
   // What a class has from another one is there all over its template, and nowhere else.
   assert.equal(await said('h1', below), null)
-  assert.equal(await said('h1', away), missing('title'))
+  assert.equal(await said('h1', away), missing)
   assert.equal(await said('p', below), null)
   assert.equal(await said('p', { after: id('i') }), null)
-  assert.equal(await said('p', away), missing('field'))
+  assert.equal(await said('p', away), missing)
   // `delete` is a word of JavaScript, and in a template a name like any other.
   assert.equal(await said('a', { after: id('span') }), null)
-  assert.equal(await said('a', below), missing('row'))
+  assert.equal(await said('a', below), missing)
   assert.equal(await said('s', below), null)
-  assert.equal(await said('s', away), missing('isOpen, closed'))
+  assert.equal(await said('s', away), missing)
   // A value can be shown only below the line that makes it. A part that is made on its own, as that of `@if`, comes later anyway.
   assert.equal(await said('em', { before: id('b') }), null)
-  assert.equal(await said('em', { before: id('div') }), missing('total'))
+  assert.equal(await said('em', { before: id('div') }), missing)
   assert.equal(await said('section', { before: id('h1') }), null)
 })
 
@@ -879,7 +879,7 @@ test('копии двух блоков, которые знают друг др�
   const place = { after: site.id('src/app/about.ts', 'p') }
   await paste(['input', 'p'], place, 'c1')
   assert.deepEqual(await site.changes(), { 'src/app/about.ts': ['+ <input #field>', '+ <p><button (click)="field.focus()">Искать</button></p>'] })
-  await assert.rejects(paste(['p'], { after: site.id('src/app/ui/card.ts', 'h3') }, 'c2'), /\(field\), а здесь их нет/)
+  await assert.rejects(paste(['p'], { after: site.id('src/app/ui/card.ts', 'h3') }, 'c2'), /показывает данные, которых здесь нет/)
   site.project.edits = []
   assert.equal((await paste(['s'], place, 'c3')).left, 'isOpen')
   assert.deepEqual(await site.changes(), { 'src/app/about.ts': ['+ <s>Открыто</s>'] })
@@ -1061,7 +1061,7 @@ test('то, до чего ждёт @defer, остаётся на месте', as
   assert.equal(await refused({ type: 'remove', id: id('small') }), null)
   assert.match(await refused({ type: 'remove', id: id('button') }), /К этому обращаются по имени more, и без него страница работать не будет/)
   assert.match(await refused({ type: 'remove', id: id('a') }), /К этому обращаются по имени far/)
-  assert.match(await refused({ type: 'move', id: id('section'), place: { after: site.elsewhere('src/app/about.ts', 'h1') } }), /\(isOpen\), а здесь их нет/)
+  assert.match(await refused({ type: 'move', id: id('section'), place: { after: site.elsewhere('src/app/about.ts', 'h1') } }), /показывает данные, которых здесь нет/)
 })
 
 test('то, что класс страницы просит у шаблона по имени, из него не уходит', async (t) => {
@@ -1088,7 +1088,7 @@ export class About {
   })
   const [ABOUT, HOME] = ['src/app/about.ts', 'src/app/home.html']
   const place = { after: site.id(HOME, 'h1') }
-  assert.match(await site.project.refusal(() => site.project.stage({ type: 'move', id: site.id(ABOUT, 'b'), place })), /\(isNew\), а здесь их нет/)
+  assert.match(await site.project.refusal(() => site.project.stage({ type: 'move', id: site.id(ABOUT, 'b'), place })), /показывает данные, которых здесь нет/)
   await site.edit({ type: 'move', id: site.id(ABOUT, 'i'), place })
   const changes = await site.changes()
   assert.deepEqual(changes['src/app/home.html'], ["+ <i>{{ 5 | currency: 'EUR' }}</i>"])

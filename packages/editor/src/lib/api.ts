@@ -116,6 +116,8 @@ export type ElementInfo = {
   /** What its tag says of its look itself, by the names of CSS. Null for a value that only the running page knows, or for all of it. */
   inline?: Record<string, string | null> | null
   texts: { index: number; value: string }[]
+  /** How many things stand in it, with those that only the code knows: `{children}`. */
+  units: number
   hasElements: boolean
   dynamicText: boolean
   component: string | null
@@ -129,8 +131,12 @@ export type ElementInfo = {
   chart?: 'whole' | 'part'
   /** Whether other blocks are put into it, where its tag does not tell that. */
   takes?: boolean
-  /** It is all that the block around it has room for. */
+  /** It is all that there is room for in its place: `actions={<Button />}`, `render: () => <Badge />`, the child of a widget. */
   alone?: boolean
+  /** A router shows it: it is a page of the site, and is not to be taken from there. */
+  page?: true
+  /** The pages of the site are shown in it, whichever of them is open, or it is all of the site: without it nothing would be left. */
+  pages?: true
   /** It stands in a list, and what is put beside it goes into its own place there: a cell of a table. */
   apart?: true
   /** What a widget that Flutter has ready can be told. For those of the project `ComponentInfo` has that. */
@@ -644,7 +650,8 @@ async function call<T>(name: string, body?: object): Promise<T> {
 /** Keeps blocks on the server as they are now, to be pasted under this name. */
 export const copyBlocks = (ids: string[], clip: string) => call<object>('copy', { ids, clip })
 /** Why the drafts would not take this, or null when they would. */
-export const findRefusal = (query: { edit: EditInput[] } | { place: Place; clip: string }) => call<{ why: string | null }>('fits', query).then(({ why }) => why)
+/** `clip` is what was copied before, or the blocks as they are now. */
+export const findRefusal = (query: { edit: EditInput[] } | { place: Place; clip: string | string[] }) => call<{ why: string | null }>('fits', query).then(({ why }) => why)
 export const lookAtGit = () => call<{ branches: Branch[] }>('git-look', {})
 /** What an update would bring, the newest first: from the branch itself, or from another one. */
 export const getNews = (from?: string) => call<{ changes: Change[] }>('git-news', { from })
