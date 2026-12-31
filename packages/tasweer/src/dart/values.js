@@ -342,6 +342,53 @@ const colorBy = (argb) => {
   return `[#${all.slice(2)}${all.startsWith('FF') ? '' : all.slice(0, 2)}]`
 }
 
+/**
+ * A colour that a project makes of a string, `HexColor('#FF7643')` or `'#FF7643'.toColor()`: Flutter itself has nothing for that, so many have written it, and a package has it too.
+ * @returns {{ words: object, value: number } | null} the words in the string, and the number that Flutter would take
+ */
+function spelledIn(node, { code }) {
+  const e = bare(node)
+  if (e?.type !== 'Call' || e.args.list.length > 1) return null
+  const of = e.callee.type === 'Member' ? bare(e.callee.value) : null
+  const called = [of?.type === 'Name' ? of.name : '', e.callee.name].join('.')
+  const strings = [of, bare(e.args.list[0]?.value)].filter((one) => one?.type === 'String')
+  const words = strings.length === 1 && strings[0].pieces.length === 1 && strings[0].pieces[0].parts.length === 1 ? strings[0].pieces[0].parts[0] : null
+  const [, sign, alpha, rest] = (words?.type === 'Text' && code.slice(words.start, words.end).match(/^(#|0x)?([\da-f]{2})?([\da-f]{6})$/i)) || []
+  // Six letters may be anything where nothing says that a colour is meant.
+  return rest && (/colou?r/i.test(called) || (sign === '#' && /hex/i.test(called))) ? { words, value: parseInt((alpha ?? 'FF') + rest, 16) } : null
+}
+/**
+ * A colour that is written out, in the words of the one before it: `0xff1565c0` in small letters, `Color.fromRGBO(21, 101, 192, 1)` or `HexColor('#1565c0')`.
+ * @param {object} node the one before
+ * @param {{ text: string, isConst: boolean }} written
+ */
+export function inWordsOf(node, written, at) {
+  const [, code] = written.text.match(/^Color\(0x([\dA-F]{8})\)$/) ?? []
+  if (!code) return written
+  const spelled = spelledIn(node, at)
+  if (spelled) {
+    const { start, end } = spelled.words
+    const before = at.code.slice(start, end)
+    const [, sign, alpha] = before.match(/^(#|0x|)([\da-f]{2}(?=[\da-f]{6}$))?/i)
+    // One that takes six letters may know nothing of a colour that is seen through.
+    if (!alpha && !code.startsWith('FF')) return written
+    const next = sign + (alpha ? code : code.slice(2))
+    return { text: at.code.slice(node.start, start) + (/[a-f]/.test(before.slice(sign.length)) ? next.toLowerCase() : next) + at.code.slice(end, node.end), isConst: false }
+  }
+  const made = madeIn(node)
+  if (made?.name !== 'Color' && !(made && made.name === null)) return written
+  const [a, r, g, b] = code.match(/../g).map((two) => parseInt(two, 16))
+  const own = made.call.args.list.map((arg) => arg.value)
+  const home = made.name ? at.code.slice(node.start, made.call.callee.value?.end ?? 0) : ''
+  if (made.way === 'fromARGB') return { ...written, text: `${home}.fromARGB(${a}, ${r}, ${g}, ${b})` }
+  if (made.way === 'fromRGBO') {
+    const share = Math.round((a / 255) * 100) / 100
+    return { ...written, text: `${home}.fromRGBO(${r}, ${g}, ${b}, ${numberOf(own[3], at) === share ? textOf(at, own[3]) : share})` }
+  }
+  const isSmall = made.way === '' && /^0x[\da-f]*[a-f][\da-f]*$/.test(own.length === 1 ? textOf(at, own[0]) : '')
+  return isSmall ? { ...written, text: written.text.replace(/0x\w+/, (n) => n.toLowerCase()) } : written
+}
+
 /** How much of a colour is seen, in per cent. */
 function shareOf({ callee, args }, at) {
   const [first] = args.list
@@ -366,6 +413,8 @@ export function colorOf(node, at, colors, deep = 0) {
     if (made.way === 'fromRGBO') return colorBy(((Math.round(told[3] * 255) << 24) | (told[0] << 16) | (told[1] << 8) | told[2]) >>> 0)
     return null
   }
+  const spelled = spelledIn(e, at)
+  if (spelled) return colorBy(spelled.value)
   if (e?.type === 'Call' && e.callee.type === 'Member') {
     const share = shareOf(e, at)
     const whole = share === null ? null : colorOf(e.callee.value, at, colors, deep)

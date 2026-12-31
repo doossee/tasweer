@@ -6,7 +6,7 @@ import { freeNames, homeOf } from './names.js'
 import { narrowAt, widen } from './narrow.js'
 import { cut, indented, insert, remove, rowOf } from './rows.js'
 import { isMixed, isPicked, isTold, markOf, openIn, real, typeOf, usesOf } from './told.js'
-import { argOf, bare, canBeConst, colorIn, constAt, fixedBy, isLiving, isSettled, madeIn, placesOf, saysConst, solid, unfix, valueOf } from './values.js'
+import { argOf, bare, canBeConst, colorIn, constAt, fixedBy, inWordsOf, isLiving, isSettled, madeIn, placesOf, saysConst, solid, unfix, valueOf } from './values.js'
 
 export const elsewhere = () => new EditError('Это значение собирается в коде, здесь его не изменить. Попросите Claude.')
 export const apiece = () => new EditError('Это задаётся у каждой копии отдельно. Выберите копию и поменяйте у неё.')
@@ -182,7 +182,7 @@ export class Pen {
    */
   swap(node, value) {
     if (node.type === 'Told') throw elsewhere()
-    const written = this.settled(value)
+    const written = this.settled(inWordsOf(node, value, this.at))
     const way = this.wayTo(node)
     const { code } = this.mod
     const isPart = isMixed(node)

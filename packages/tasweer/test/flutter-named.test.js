@@ -172,3 +172,43 @@ test('то, что приложение берёт на ходу, числом �
   assert.equal(await has('Container(color: tint, height: tall)', { before: '    final tint = mix(Colors.red);\n' }), 'can can')
   assert.equal(await has('Container(color: context.brand, height: context.tall)'), 'can can')
 })
+
+test('цвет, который проект делает из строки, читается и пишется той же строкой', async () => {
+  // Flutter has nothing for that, so many have written one of these.
+  const own = await shop({ 'lib/ui/hex.dart': `import 'package:flutter/material.dart';
+
+class HexColor extends Color {
+  HexColor(String hexColor) : super(int.parse('FF' + hexColor.replaceAll('#', ''), radix: 16));
+}
+extension HexString on String {
+  Color toColor() => Color(int.parse('0xFF' + replaceAll('#', '')));
+}
+final kAccent = HexColor('#FF7643');
+final kCode = decoded('ABCDEF');
+` })
+  const dressed = async (color, value) => {
+    own.put(PAGE, pageWith(`Container(color: ${color})`, { imports: "import 'ui/hex.dart';" }))
+    own.project.load({ edits: [], sources: {} })
+    const look = () => own.elements(PAGE).find(({ tag }) => tag === 'Container').className.classes
+    const before = look()
+    await own.project.stage({ type: 'class', target: own.at(PAGE, 'Container'), changes: { '/bg': `bg-${value}` } })
+    return [before, own.code(PAGE).match(/color: (.*)\);/)[1]]
+  }
+  for (const [color, value, look, after] of [
+    ["HexColor('#FF7643')", '[#00BF6D]', '[#FF7643]', "HexColor('#00BF6D')"],
+    ["HexColor('ff7643')", '[#00BF6D]', '[#FF7643]', "HexColor('00bf6d')"],
+    ["'#FF7643'.toColor()", '[#00BF6D]', '[#FF7643]', "'#00BF6D'.toColor()"],
+    ["HexColor('#80FF7643')", '[#00BF6D]', '[#FF764380]', "HexColor('#FF00BF6D')"],
+    // Nobody knows whether that one can say how much of a colour is seen.
+    ["HexColor('#FF7643')", '[#00BF6D]/50', '[#FF7643]', 'const Color(0x8000BF6D)'],
+    ["HexColor('#FF7643')", 'lib__ui__hex.kAccent', '[#FF7643]', 'kAccent'],
+    ['const Color.fromRGBO(255, 118, 67, 1)', '[#00BF6D]', '[#FF7643]', 'const Color.fromRGBO(0, 191, 109, 1)'],
+    ['const Color(0xffff7643)', '[#00BF6D]', '[#FF7643]', 'const Color(0xff00bf6d)'],
+  ]) assert.deepEqual(await dressed(color, value), [`bg-${look}`, after], `${color} ${value}`)
+  // Such constants are colours of the project too, and six letters alone are none.
+  assert.deepEqual(Object.entries(own.project.constants().colors).filter(([name]) => name.startsWith('lib_')), [['lib__ui__hex.kAccent', '#FF7643']])
+  await own.project.model()
+  const { file, way } = Object.values(own.project.skin().colors.find(({ name }) => name === 'lib__ui__hex.kAccent').values)[0].at[0]
+  await own.project.stage({ type: 'token', file, way, value: '#8e24aa', name: 'цвет' })
+  assert.match(own.code(file), /final kAccent = HexColor\('#8E24AA'\);/)
+})
