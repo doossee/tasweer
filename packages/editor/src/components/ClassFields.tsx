@@ -121,13 +121,14 @@ export function OffScale({ property, util, theme, side, onPick }: { property: st
   )
 }
 
+type OwnNoteProps = { own: Own; slot: Pick<Slot, "can" | "busy">; /** It is a block of its own, and no copy of a component. */ isBlock?: boolean; /** It is what is changed now, and not what others have. */ isHere?: boolean; className?: string; onReset?(): void }
 /** Said where a component is changed that the copy on the screen looks different from: some of the changes are seen on the others only. */
-export function OwnNote({ own, slot, isBlock, className, onReset }: { own: Own; slot: Pick<Slot, "can" | "busy">; /** It is a block of its own, and no copy of a component. */ isBlock?: boolean; className?: string; onReset?(): void }) {
+export function OwnNote({ own, slot, isBlock, isHere, className, onReset }: OwnNoteProps) {
   const properties = Object.keys(own)
   if (!properties.length) return null
   return (
     <PanelNote data-own="" className={className}>
-      У {isBlock ? "этого блока" : "этой копии"} своё: {listOf(properties, slot)}. Здесь меняется общее, оно видно на остальных.{" "}
+      У {isBlock ? "этого блока" : "этой копии"} своё: {listOf(properties, slot)}.{!isHere && " Здесь меняется общее, оно видно на остальных."}{" "}
       {onReset && (
         <button type="button" className="rounded-sm underline decoration-border underline-offset-4 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" onClick={onReset}>
           {isBlock ? "Сделать как у всех" : "Сделать как в компоненте"}

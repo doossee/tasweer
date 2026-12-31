@@ -183,9 +183,14 @@ export function seenAt(model: Model, e: Edit): { id?: string; key?: string; look
   return { id: ids.find((id) => id && model.elements[id]) ?? undefined }
 }
 
-/** Another look for a part that no tag of the code shows: it is known by its name in the component that holds it. */
-export type PieceEdit = Extract<Edit, { type: "rule" | "library" }>
-export const isPieceEdit = (e: Edit): e is PieceEdit => e.type === "rule" || e.type === "library"
+/** Another look that no class of the code says. */
+type RuleEdit = Extract<Edit, { type: "rule" | "library" }>
+const isRuleEdit = (e: Edit): e is RuleEdit => e.type === "rule" || e.type === "library"
+/** One for a part that no tag of the code shows: it is known by its name in the component that holds it. */
+export type PieceEdit = RuleEdit & { piece: string }
+export const isPieceEdit = (e: Edit): e is PieceEdit => isRuleEdit(e) && e.piece !== ""
+/** What a block was called when its look was changed: the rule is still there when the block is not. */
+export const calledIn = (e: Edit) => (isRuleEdit(e) && !e.piece ? e.name : "")
 /** The component that it is a part of. Null for a block of a library that stands on a page by itself. */
 export const homeOfPiece = (model: Model, { id, name }: PieceEdit): string | null => {
   const el = model.elements[id ?? ""]

@@ -8,6 +8,7 @@ import { inWords, useHeld, wordsIn } from "@/lib/design"
 import { quickOf, usualOf, wearerOf } from "@/lib/kinds"
 import { readPiece } from "@/lib/pieces"
 import { without, type Look } from "@/lib/preview"
+import { splitKey } from "@/lib/properties"
 import { lookOf, type Tree, type TreeNode } from "@/lib/tree"
 import { nameOf, timesSeen } from "@/lib/words"
 import { asInCode, classesIn, isByName, isForState, marked, markIn, place, strongest, type Place, type Written } from "@/lib/written"
@@ -340,11 +341,14 @@ export function useOwn({ model, tree, chosen, written, isOn }: Asked) {
   const about = { name: label, piece: "", id: el.id }
   /** What it would be if classes said all of that. */
   const dressed: ElementInfo = { ...el, className: { target: "", classes: `${LAID[lookOf(dom).display] ?? ""} ${slot.classes}` } }
-  const takenOff = (classes: string): Changes => Object.fromEntries((tokens(classes) as string[]).map((cls) => [classKey(cls)!, null]))
+  const keysOf = (classes: string) => (tokens(classes) as string[]).map((cls) => classKey(cls)!)
+  const takenOff = (classes: string): Changes => Object.fromEntries(keysOf(classes).map((key) => [key, null]))
   return {
     el, dom, doms: own.doms, label, slot, hold, isAll, alike, only: look.only,
     /** In how many places of the site others look the same. None where nothing else does. */
     places: own.places,
+    /** What is said of this block alone, while others look the same by a rule with it. */
+    said: isAll || !own.places ? {} : Object.fromEntries(keysOf(slot.classes).map((key) => [splitKey(key).property, [key]])),
     /** Where it is seen what is changed in this block alone. */
     here: home ? `Только в ${home}` : "Только здесь",
     setAll: (isAll: boolean) => setPicked({ id: el.id, isAll }),

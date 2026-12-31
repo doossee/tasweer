@@ -1,3 +1,4 @@
+import { OwnNote } from "@/components/ClassFields"
 import { StyleFields } from "@/components/StyleFields"
 import { Button } from "@/components/ui/button"
 import { PanelSection } from "@/components/ui/panel"
@@ -37,6 +38,7 @@ export function OwnFields({ own, model, doing }: Props) {
           </SegmentedItem>
         </Segmented>
       )}
+      <OwnNote own={own.said} slot={own.slot} isBlock isHere onReset={doing.likeOthers} />
       <StyleFields
         key={`${own.el.id} ${own.isAll}`}
         title="Вид"
