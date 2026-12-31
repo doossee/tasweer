@@ -1,0 +1,46 @@
+import type { ReactNode } from "react"
+import { AppWindow, ArrowLeft, LayoutGrid } from "lucide-react"
+
+import { Button } from "@/components/ui/button"
+import { Segmented, SegmentedItem } from "@/components/ui/segmented"
+import { CALLED, capital } from "@/lib/called"
+
+type Props = {
+  name: string
+  /** In how many places it stands. */
+  reach: string
+  /** It is looked at apart from the page. Null where there is no such view of it. */
+  stage: boolean | null
+  onStage(on: boolean): void
+  onBack(): void
+  children?: ReactNode
+}
+
+/** Stands in the middle of the top line while a component is open: what it is, where to see it, and the way back. */
+export function ComponentHead({ name, reach, stage, onStage, onBack, children }: Props) {
+  return (
+    <div data-head="" className="app-no-drag flex min-w-0 items-center gap-2">
+      <Button variant="component" size="sm" onClick={onBack}>
+        <ArrowLeft />
+        {capital(CALLED.to)}
+      </Button>
+      <span className="min-w-0 truncate" title={`${name} · ${reach}`}>
+        {name}
+        <span className="text-muted-foreground"> · {reach}</span>
+      </span>
+      {stage !== null && (
+        <Segmented aria-label="Как показать компонент" value={stage ? "all" : "site"} onValueChange={(v) => onStage(v === "all")}>
+          <SegmentedItem value="site" aria-label="На странице" title="На странице: там, где он стоит, с настоящими данными">
+            <AppWindow />
+            <span className="@max-[1180px]:hidden">На странице</span>
+          </SegmentedItem>
+          <SegmentedItem value="all" aria-label="Все варианты" title="Все варианты рядом, отдельно от страницы">
+            <LayoutGrid />
+            <span className="@max-[1180px]:hidden">Все варианты</span>
+          </SegmentedItem>
+        </Segmented>
+      )}
+      {children}
+    </div>
+  )
+}

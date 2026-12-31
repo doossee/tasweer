@@ -58,6 +58,8 @@ type Props = {
   usual: string[]
   /** Limits the list, e.g. to placement for a copy of a component. */
   only?: string[]
+  /** The states that it can have another look in, where it does not ask about screens. */
+  whens?: string[]
   onPreview(look: Look | null): void
   onChange(given: Given[]): void
   /** Claude is asked for what comes from somewhere else in the code. */
@@ -74,7 +76,7 @@ const ICONS: Record<string, (style: CSSStyleDeclaration) => string> = {
 }
 
 /** The look of an element, property by property, in groups. What is set stands there, and the rest is one press away. */
-export function StyleFields({ title, slots, theme, colors, resolveColor, width, style, usual, only, onPreview, onChange, onAsk, onCopy }: Props) {
+export function StyleFields({ title, slots, theme, colors, resolveColor, width, style, usual, only, whens, onPreview, onChange, onAsk, onCopy }: Props) {
   /** Null is the usual view: what works on this screen. Otherwise only what is given for one condition. */
   const [when, setWhen] = useState<string | null>(null)
   const [adding, setAdding] = useState<string[]>([])
@@ -202,7 +204,7 @@ export function StyleFields({ title, slots, theme, colors, resolveColor, width, 
     <>
       <div className="flex items-center justify-between gap-2">
         <PanelTitle>{title}</PanelTitle>
-        {!theme.plain && <WhenSelect theme={theme} value={when} others={others} onChange={look} />}
+        {!theme.plain && <WhenSelect theme={theme} value={when} whens={whens} usual={whens && "обычный вид"} others={others} onChange={look} />}
       </div>
       {when === null && hidden.length > 0 && (
         <p className="-mt-1 text-xs text-pretty text-muted-foreground">

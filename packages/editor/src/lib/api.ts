@@ -226,6 +226,8 @@ export type Where = {
   also?: { id: string; label: string }[]
   /** The one thing of a list that is meant in it, and where the code has it. */
   thing?: { name: string; file: string; line: number; code: string }
+  /** A part of the component that no tag of the code shows: what the person sees it as, and what the page calls it. */
+  piece?: { name: string; code: string }
 }
 
 export type DataSource = { name?: string; url: string; paths?: string[] }

@@ -62,6 +62,9 @@ export function around(piece: Piece, ground: Ground): Piece[] {
   return found
 }
 
+/** The things right in one. */
+export const inside = (piece: Piece, ground: Ground): Piece[] => [...(piece.at(-1)?.children ?? [])].flatMap((dom) => (ground.isIn(dom) && isSeen(dom) ? [pieceOf(dom, ground)] : [])).filter((one) => one.length)
+
 /** What a press there means: with `deep` the smallest thing, otherwise the button, the field or the cell that it is in. */
 export function pieceAt(dom: Element, ground: Ground, deep = false): Piece {
   let from: Element | null = dom
@@ -160,6 +163,8 @@ const FRAME = ["bg", "radius", "borderWidth", "borderT", "borderR", "borderB", "
 const INSIDE = ["direction", "gap", "gapX", "gapY", "items", "justify", "wrap"]
 /** All that can be said of a part in one line of CSS. */
 const CAN = [...TEXT, ...FRAME, ...INSIDE, ...codesOf("p"), ...codesOf("m"), "opacity", "w", "h", "minW", "minH", "maxW", "maxH"]
+/** Stylesheets and themes are written for any screen, so the widest is what a part is changed on. */
+export const WIDE = 100_000
 /** States that a part can have another look in, wherever it is said. */
 export const WHENS = ["hover", "active", "focus-visible", "disabled"]
 

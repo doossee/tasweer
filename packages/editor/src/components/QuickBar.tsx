@@ -1,7 +1,7 @@
 import type { ReactNode } from "react"
 import { useEffect, useLayoutEffect, useRef } from "react"
 import { propertyOf, splitClass, tokens } from "tasweer/classes"
-import { ChevronUp, Component, ImageUp, Move, Replace, SlidersHorizontal } from "lucide-react"
+import { ChevronUp, ImageUp, Move, Paintbrush, Replace, SlidersHorizontal } from "lucide-react"
 
 import { ClassControl } from "@/components/ClassFields"
 import { IconFace, IconSwap, type IconDoing } from "@/components/IconSwap"
@@ -14,12 +14,13 @@ import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/compone
 import { RowButton } from "@/components/ui/row-button"
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select"
 import { Tooltip } from "@/components/ui/tooltip"
-import type { Model } from "@/lib/api"
+import type { Changes, Model, Slot } from "@/lib/api"
 import { useCut } from "@/lib/framing"
 import { squareOf } from "@/lib/icons"
-import { fixedLook, hasOwnLook, quickOf, slotOf } from "@/lib/kinds"
+import { hasOwnLook, propsIn, quickOf, slotOf } from "@/lib/kinds"
 import type { Match } from "@/lib/match"
 import { inCode, propName, valueName } from "@/lib/names"
+import type { Look } from "@/lib/preview"
 import { acting, chainTo, conditionFor, conditionLabel, PROPERTIES, shownNow, themeFor } from "@/lib/properties"
 import { decides, restated, sideChanges, sidesOf } from "@/lib/sides"
 import { useStyle } from "@/lib/style"
@@ -125,6 +126,47 @@ export function Floating({ rect, around, height, within: own, press, hides, chil
   )
 }
 
+type FieldsProps = {
+  properties: string[]
+  slot: Slot
+  style: CSSStyleDeclaration | null
+  /** Width of the screen it is changed on. */
+  width: number
+  model: Model
+  resolveColor(token: string): string
+  onPreview(look: Look | null): void
+  onChange(changes: Changes): void
+}
+/** A few properties in a row, each with nothing but its value. */
+export function QuickFields({ properties, slot, style, width, model, resolveColor, onPreview, onChange }: FieldsProps) {
+  const { classes } = slot
+  return properties.map((property) => {
+    const sides = sidesOf(property)
+    const find = (properties: string[]) => acting(classes, properties, width, model.theme)
+    const at = sides ? decides(sides, find) : find([property])
+    const condition = conditionFor(classes, sides ? [...new Set(sides.codes.flatMap((code) => chainTo(sides.box + code)))] : property === "size" ? [property, "w"] : [property], width, model.theme)
+    const when = (next: string | null) => next && (condition ? `${condition}:${next}` : next)
+    const theme = themeFor(model.theme, property, at?.util, slot)
+    return (
+      <ClassControl
+        key={property}
+        property={property}
+        note={conditionLabel(condition, model.theme) ?? ""}
+        util={at ? (sides ? restated(property, at.util) : at.util) : ""}
+        shown={shownNow(property, style, theme)}
+        now={at && PROPERTIES[property].color ? style?.[PROPERTIES[property].css![0] as "color"] : undefined}
+        kept={Boolean(at && at.condition !== condition)}
+        theme={theme}
+        colors={model.colors}
+        resolveColor={resolveColor}
+        look="bare"
+        onPreview={onPreview}
+        onChange={(next) => onChange(sides ? sideChanges(sides, classes, condition, next) : property === "size" ? squareOf(classes, condition, next, model.theme.pair) : { [`${condition}/${property}`]: when(next) })}
+      />
+    )
+  })
+}
+
 type Props = {
   model: Model
   id: string
@@ -133,6 +175,8 @@ type Props = {
   /** Width of the screen it is changed on. */
   width: number
   match: Match | null
+  /** A library has made what is in it, and its look is changed part by part. */
+  made: boolean
   /** The component that it is a part of, when that is not only here. */
   part: Part | null
   /** The thing of a list that is selected: a part of the element, or all of it. */
@@ -155,7 +199,7 @@ type Props = {
 }
 
 /** The few properties an element of this kind is usually opened for. The rest is one press away. */
-export function QuickBar({ model, id, dom, copies, width, match, part, thing, onThing, onWhole, full, actions, onFull, outside, onSelect, picture, icon, onSwap, onMove }: Props) {
+export function QuickBar({ model, id, dom, copies, width, match, made, part, thing, onThing, onWhole, full, actions, onFull, outside, onSelect, picture, icon, onSwap, onMove }: Props) {
   const el = model.elements[id]
   const instance = isComponent(model, el) ? model.components[el.component!] : null
   const style = useStyle(dom, model)
@@ -169,6 +213,15 @@ export function QuickBar({ model, id, dom, copies, width, match, part, thing, on
   const isOwn = hasOwnLook(model, el)
   const slot = !isOwn && ((instance && !ownCorners) || (el.component && !model.components[el.component].takesClass)) ? null : own
   const groups = Object.entries(instance?.cva?.groups ?? {}).slice(0, 2)
+  /** What the look of it comes from is opened right here, on the page. */
+  const toLook = (instance || made) && (
+    <Tooltip label={!instance ? "Цвета, форма и отступы готового блока меняются по частям" : isOwn ? "Открыть компонент: общее для всех копий меняется в нём" : `Цвета, форма и отступы меняются в самом ${instance.name}, сразу везде, где он стоит`}>
+      <Button variant="ghost" size="sm" className="px-2" aria-label={instance ? `Изменить вид ${instance.name}` : "Изменить вид"} onClick={() => (instance ? actions.open(instance.key, { look: propsIn(el) }) : actions.openBlock(id))}>
+        <Paintbrush />
+        {!isOwn && "Изменить вид"}
+      </Button>
+    </Tooltip>
+  )
   const swap = icon && (
     <IconSwap model={model} doing={icon} by="bar">
       <Button variant="ghost" size="sm" className="px-2" aria-label="Сменить иконку">
@@ -184,6 +237,7 @@ export function QuickBar({ model, id, dom, copies, width, match, part, thing, on
         <>
           <ThingBar thing={thing} name={nameOfThing(thing, thing.index)} doing={onThing} />
           {swap}
+          {toLook}
           <Tooltip label={`Выбрать ${nameOf(model, el)} целиком`} keys="⇧Enter">
             <Button variant="ghost" size="sm" className={cn("max-w-32 px-2", instance && "text-component", custom && "text-custom")} onClick={onWhole}>
               <span className="truncate">{nameOf(model, el)}</span>
@@ -274,43 +328,20 @@ export function QuickBar({ model, id, dom, copies, width, match, part, thing, on
                 </Select>
               )
             })}
-          {instance && (
-            <Tooltip label={fixedLook(model, instance) ? "Посмотреть все варианты" : isOwn ? "Открыть компонент: общее для всех копий меняется в нём" : "Цвет, скругление и форма меняются в компоненте, сразу у всех копий"}>
-              <Button variant="ghost" size="sm" className="px-2" aria-label={`Открыть ${instance.name}`} onClick={() => actions.open(instance.key, Object.fromEntries(Object.entries(el.props).map(([k, v]) => [k, String(v)])))}>
-                <Component />
-                {!isOwn && "Вид"}
-              </Button>
-            </Tooltip>
-          )}
+          {toLook}
 
-          {!custom &&
-            slot &&
-            (instance && !isOwn ? ["radius"] : quickOf(el, dom).filter((property) => !isElsewhere(slot, property) && !slot.own?.[property])).map((property) => {
-              const { classes, target, picked } = slot
-              const sides = sidesOf(property)
-              const find = (properties: string[]) => acting(classes, properties, width, model.theme)
-              const at = sides ? decides(sides, find) : find([property])
-              const condition = conditionFor(classes, sides ? [...new Set(sides.codes.flatMap((code) => chainTo(sides.box + code)))] : property === "size" ? [property, "w"] : [property], width, model.theme)
-              const when = (next: string | null) => next && (condition ? `${condition}:${next}` : next)
-              const theme = themeFor(model.theme, property, at?.util, slot)
-              return (
-                <ClassControl
-                  key={property}
-                  property={property}
-                  note={conditionLabel(condition, model.theme) ?? ""}
-                  util={at ? (sides ? restated(property, at.util) : at.util) : ""}
-                  shown={shownNow(property, style, theme)}
-                  now={at && PROPERTIES[property].color ? style?.[PROPERTIES[property].css![0] as "color"] : undefined}
-                  kept={Boolean(at && at.condition !== condition)}
-                  theme={theme}
-                  colors={model.colors}
-                  resolveColor={actions.resolveColor}
-                  look="bare"
-                  onPreview={actions.preview}
-                  onChange={(next) => actions.stage({ type: "class", target, picked, changes: sides ? sideChanges(sides, classes, condition, next) : property === "size" ? squareOf(classes, condition, next, model.theme.pair) : { [`${condition}/${property}`]: when(next) } })}
-                />
-              )
-            })}
+          {!custom && slot && (
+            <QuickFields
+              properties={instance && !isOwn ? ["radius"] : quickOf(el, dom).filter((property) => !isElsewhere(slot, property) && !slot.own?.[property])}
+              slot={slot}
+              style={style}
+              width={width}
+              model={model}
+              resolveColor={actions.resolveColor}
+              onPreview={actions.preview}
+              onChange={(changes) => actions.stage({ type: "class", target: slot.target, picked: slot.picked, changes })}
+            />
+          )}
           {thing && <ThingBar thing={thing} name={`${thing.index + 1} из ${thing.list.things.length}`} doing={onThing} />}
         </>
       )}

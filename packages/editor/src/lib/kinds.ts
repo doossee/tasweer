@@ -43,6 +43,8 @@ export function slotOf(model: Model, el: ElementInfo, dom: Element | undefined):
 export const keysOf = (model: Model, el: ElementInfo) =>
   el.phrases.length || !el.component ? el.phrases : [...new Set(Object.values(model.elements).flatMap((e) => (e.owner === el.component ? e.phrases : [])))]
 
+/** What a copy of a component is told in its tag. */
+export const propsIn = (el: ElementInfo) => Object.fromEntries(Object.entries(el.props).map(([name, value]) => [name, String(value)]))
 /** The block that a component starts with. */
 export const rootOf = (model: Model, component: ComponentInfo) => Object.values(model.elements).find((el) => el.owner === component.key && !el.parent)
 

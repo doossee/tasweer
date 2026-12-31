@@ -30,6 +30,8 @@ const SCOPE = /:where\((?:\.svelte-|\.astro-|\[data-)[^)]*\)|\[data-(?:v|astro-c
 const UNSCOPED = /(?::deep|::v-deep|:global|:slotted)\(((?:[^()]|\([^()]*\))*)\)|::v-deep\s+|:global\s+/g
 /** Classes that are made by a program, and are other ones tomorrow. */
 const MADE = /^(css|sc|jss|emotion|makeStyles)-|^_|__[\w-]{5,}$|^[a-z]{1,2}[A-Z\d][\w]{3,6}$/
+/** Libraries of components call the parts of theirs so, even where they dress them by other classes. */
+const LIBRARIES = /^(Mui|mantine-|chakra-|p-|el-|v-|rs-|bp\d-|ant-|q-|mat-|mdc-)[\w-]*[A-Za-z]/
 const CLASSES = /\.((?:\\.|[\w-]|[^\x00-\x7f])+)/gu
 const classesIn = (selector: string) => [...selector.matchAll(CLASSES)].map(([, name]) => name.replace(/\\(.)/g, "$1"))
 /** What a selector asks to be there, without what it asks to be missing. */
@@ -200,9 +202,18 @@ export function writtenOn(doc: Document, { rules, library }: Sheets) {
   }
 
   /** The class that says what an element is, of those that a library or the project goes by. */
-  const nameOf = (dom: Element): string | null => libraryClass(dom) ?? [...dom.classList].find((name) => own.has(name)) ?? [...dom.classList].find((name) => !MADE.test(name) && !propertyOf(splitClass(name).util) && libraryClasses().has(name)) ?? null
+  const nameOf = (dom: Element): string | null => libraryClass(dom) ?? [...dom.classList].find((name) => own.has(name)) ?? [...dom.classList].find((name) => !MADE.test(name) && !propertyOf(splitClass(name).util) && (LIBRARIES.test(name) || libraryClasses().has(name))) ?? null
   let theirs: Set<string> | null = null
-  const libraryClasses = () => (theirs ??= new Set(cascade.rules.flatMap((rule) => (sourceOf(rule) ? [] : classesIn(asked(rule.selector))))))
+  const sheetOf = ({ style }: PageRule) => style.parentRule?.parentStyleSheet
+  /** Classes such as `gap-2`, which a tool has made from what the code asks for, stand in a sheet of their own kind. They tell nothing of what an element is. */
+  const isUtility = ({ file, selector }: PageRule) => !file.includes("/node_modules/") && /^\.[^\s:.>+~[]+$/.test(selector) && Boolean(propertyOf(classesIn(selector)[0]))
+  const libraryClasses = () => {
+    if (!theirs) {
+      const made = new Set(cascade.rules.filter((rule) => !sourceOf(rule) && isUtility(rule)).map(sheetOf))
+      theirs = new Set(cascade.rules.flatMap((rule) => (sourceOf(rule) || made.has(sheetOf(rule)) ? [] : classesIn(asked(rule.selector)))))
+    }
+    return theirs
+  }
   /** An element in the words of a selector: what it is, and with `by` also what state or kind of it those rules are about. */
   const wordsFor = (dom: Element, by: string[] = []): string | null => {
     const name = nameOf(dom)
@@ -235,6 +246,15 @@ export function writtenOn(doc: Document, { rules, library }: Sheets) {
     return [doubled, `${start}${end.replace(/\.(?:\\.|[\w-])+/, "$&$&$&")}`].find((one) => wins(one) && fits(one)) ?? null
   }
 
+  /** The nearest class around an element, or its own, that the project has only for this component: a rule that begins with it is about nothing else. */
+  const anchorFor = (dom: Element, tops: Element[], isOwn: (name: string) => boolean): string | null => {
+    for (let at: Element | null = dom; at && isInside(at, tops); at = at.parentElement) {
+      const found = [...at.classList].find((name) => own.has(name) && !(prefix && name.startsWith(`${prefix}-`)) && isOwn(name))
+      if (found) return found
+    }
+    return null
+  }
+
   const strongest = (lines: (Said | null)[]) => lines.filter((line) => line !== null).sort((a, b) => Number(b.important) - Number(a.important) || (b.rule ? b.by.weight : Infinity) - (a.rule ? a.by.weight : Infinity) || (b.rule?.order ?? 0) - (a.rule?.order ?? 0))[0] ?? null
   const place = ({ file, selector, at, nth }: SheetRule): Way => ({ to: "rule", file, selector, at, nth })
 
@@ -247,8 +267,7 @@ export function writtenOn(doc: Document, { rules, library }: Sheets) {
     const now = winner && sourceOf(winner.rule) && isPrecise(winner) && isInside(winner.dom, tops) ? sourceOf(winner.rule)! : null
     const ways: Way[] = []
     if (now && (isForState(winner!, state) || now.applies)) ways.push(place(now))
-    let anchor: string | null = null
-    for (let at: Element | null = dom; at && isInside(at, tops) && !anchor; at = at.parentElement) anchor = [...at.classList].find((name) => own.has(name) && !(prefix && name.startsWith(`${prefix}-`)) && isOwn(name)) ?? null
+    const anchor = anchorFor(dom, tops, isOwn)
     const others = cascade.about(dom, state).flatMap(([rule, by]) => {
       const source = sourceOf(rule)
       const line = source && !rule.at.length && names.length ? { dom, rule, by, name: names[0], value: "", important: false } : null
@@ -278,5 +297,5 @@ export function writtenOn(doc: Document, { rules, library }: Sheets) {
     return ways.filter((way, i) => ways.findIndex((other) => JSON.stringify(other) === JSON.stringify(way)) === i)
   }
 
-  return { cascade, sourceOf, componentAt, componentOf, nameOf, wordsFor, saidBy, waysTo, prefix, own }
+  return { cascade, sourceOf, componentAt, componentOf, nameOf, wordsFor, saidBy, waysTo, anchorFor, prefix, own }
 }
