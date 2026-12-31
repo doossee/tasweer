@@ -453,7 +453,9 @@ export function parseSvelte(code, file, flat = false) {
     const shown = markup.children(nodes.filter((n) => !isBlank(n)), false)
     // Words between blocks are no lines of code, so they stand in something that may hold them.
     const lines = shown.map((node) => (node.type === 'JSXElement' ? node : { type: 'ExpressionStatement', expression: node, start: node.start, end: node.end, loc: node.loc }))
-    return fileOf([...shared, ...script, ...lines].sort((a, b) => a.start - b.start))
+    const words = css?.content.end > css?.content.start ? [{ type: 'Text', data: css.content.styles, start: css.content.start, end: css.content.end }] : []
+    const others = markup.children([...(css ? [{ ...css, type: 'RegularElement', name: 'style', fragment: { nodes: words } }] : []), ...(options ? [{ ...options, type: 'SvelteOptions', name: 'svelte:options', fragment: { nodes: [] } }] : [])], false)
+    return fileOf([...shared, ...script, ...lines, ...others].sort((a, b) => a.start - b.start))
   }
 
   const lines = script.filter((n) => n.type !== 'ImportDeclaration' && !isType(n))

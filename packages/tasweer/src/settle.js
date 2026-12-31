@@ -115,6 +115,19 @@ function weave({ file, texts, trees, M, T, keep, whole, bound, pick, looks }) {
     return side ?? (isHarmless({ kind, base }) ? 'both' : 'theirs')
   }
 
+  const askLines = askingLines(pick, disputes)
+  /** Styles and the like in a component go together the way they do in a file of their own. */
+  const lined = (b, m, t) => {
+    const [was = '', own, now] = [b, m, t].map((u) => u?.own)
+    if (own === now || own === was) return now
+    if (now === was) return own
+    const from = texts.mine.slice(0, m.start).split('\n').length - 1
+    return joinLines(own, was, now, (part) => {
+      if (isQuiet) throw LOUD
+      return askLines({ ...part, line: part.line + from })
+    })
+  }
+
   const isIn = (u, holder) => Boolean(u && holder) && [...holdersOf(u)].includes(holder)
   /** The closest block that holds all of these in every version, and `m` and `t` in those of the two sides. */
   const holding = (units, m = null, t = null) => [...holdersOf(units[0])].find((h) => [[M, m], [T, t]].every(([{ to }, x]) => to.has(h) && (!x || isIn(x, to.get(h))) && units.every((b) => isIn(b, h) && (!to.has(b) || isIn(to.get(b), to.get(h)))))) ?? B
@@ -421,8 +434,9 @@ function weave({ file, texts, trees, M, T, keep, whole, bound, pick, looks }) {
       }
       if (isGone && !stays(b, { mine: m })) return null
       const [from, there] = [indentOf(m, MINE), T.to.get(b)]
-      const text = there ? shift(join(b, m, there), indentOf(there, THEIRS), margin) : shift(fresh(m, MINE), from, margin)
-      return !there && isEmpty(m) ? null : { lead: shift(m.lead, from, margin), after: m.after, text, unit: m }
+      const at = m.isRaw ? from : margin
+      const text = there ? shift(join(b, m, there), indentOf(there, THEIRS), at) : shift(fresh(m, MINE), from, at)
+      return !there && isEmpty(m) ? null : { lead: shift(m.lead, from, at), after: m.after, text, unit: m }
     }
     const isThing = (u) => row.kind === 'children' || (row.kind === 'items' && (u.kind === 'element' || u.size > 1))
     /** What stood in a place of the row before both have put something else there. */
@@ -596,6 +610,7 @@ function weave({ file, texts, trees, M, T, keep, whole, bound, pick, looks }) {
   const join = (b, m, t) => {
     if (m.sum === t.sum && !stirred.has(m) && !stirred.has(t)) return codeOf(t, THEIRS)
     if (b && whole.has(b)) return clash(b, m, t)
+    if ([b ?? t, m, t].every((u) => u.kind === 'text' && u.isRaw)) return lined(b, m, t)
     if (b && m.sum === b.sum && !stirred.has(t)) return codeOf(t, THEIRS)
     if (b && t.sum === b.sum && !stirred.has(m) && !hasLost(t)) return rewritten(b, m, t) ?? shift(codeOf(m, MINE), indentOf(m, MINE), indentOf(t, THEIRS))
     return merged(b, m, t)
@@ -622,6 +637,12 @@ function weave({ file, texts, trees, M, T, keep, whole, bound, pick, looks }) {
       const [{ units: own }, row] = [m.rows[0], t.rows[0]]
       const items = [...row.units.map((u) => [u, THEIRS]), ...own.filter((u) => !row.units.some((one) => one.sum === u.sum)).map((u) => [u, MINE])]
       return compose(t, THEIRS, [lay(row, items.map(([unit, side], i) => ({ lead: side === THEIRS || !i ? unit.lead : (row.units.at(-1)?.lead || ' '), after: unit.after, text: codeOf(unit, side), unit })), row.tail, row.comma, marginOf(row, THEIRS))])
+    }
+    // Both have begun the styles of a component.
+    if (!b && m.isRaw && t.isRaw && m.own === t.own && [m, t].every(({ rows }) => rows[1]?.units.length === 1)) {
+      const [own, row] = [m.rows[1].units[0], t.rows[1]]
+      const [{ lead, after }] = row.units
+      return compose(t, THEIRS, [namedRow(undefined, m.rows[0], t.rows[0]), lay(row, [{ lead, after, text: lined(null, own, row.units[0]), unit: row.units[0] }], row.tail, false, '')])
     }
     // Without a version before them nobody can say what in a list of the one stands for what in that of the other.
     if (!b && (m.own !== t.own || t.rows.some((row, i) => isFlow(row) && row.sum !== m.rows[i].sum))) return clash(b, m, t)
@@ -847,11 +868,10 @@ function bySentences(part, ask) {
   return { text: join((one) => ask({ ...one, line: part.line + one.line - 1 })) }
 }
 
-/** Styles, notes and whatever else is not read as code: line by line. */
-function settleLines({ base, mine, theirs }, pick, isProse) {
-  const disputes = []
+/** Asks about lines that both have changed. The questions go to `disputes`. */
+function askingLines(pick, disputes) {
   const asked = new Map()
-  const ask = (part) => {
+  return (part) => {
     const n = asked.get(part.theirs) ?? 0
     asked.set(part.theirs, n + 1)
     const key = createHash('sha1').update(`lines|${part.base}|${part.theirs}|${n}`).digest('base64url').slice(0, 12)
@@ -860,6 +880,12 @@ function settleLines({ base, mine, theirs }, pick, isProse) {
     disputes.push({ key, side, ...part, ...what })
     return side ?? (isHarmless(what) ? 'both' : 'theirs')
   }
+}
+
+/** Styles, notes and whatever else is not read as code: line by line. */
+function settleLines({ base, mine, theirs }, pick, isProse) {
+  const disputes = []
+  const ask = askingLines(pick, disputes)
   const text = joinLines(mine, base, theirs, (part) => (isProse && part.base.trim() && bySentences(part, ask)) || ask(part))
   return { text, disputes }
 }

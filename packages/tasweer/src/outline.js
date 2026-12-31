@@ -50,6 +50,8 @@ function isDressed(node, field, classy) {
 const isGap = (node) => (node.type === 'JSXText' && !node.value.trim()) || isComment(node) || (node.type === 'JSXExpressionContainer' && node.expression.type === 'StringLiteral' && !node.expression.value.trim())
 
 const isElement = (node) => node.type === 'JSXElement' || node.type === 'JSXFragment'
+/** What stands in it is neither markup nor code that is read here, and is told line by line: styles, words in `<i18n>`. */
+const isRaw = (node) => node.type === 'JSXElement' && (Boolean(node.isRaw) || /^(style|script)$/.test(tagName(node.openingElement.name)))
 /** Names that tell one object of a list from another. */
 const NAMES = ['id', 'key', 'accessorKey', 'field', 'value', 'name', 'path', 'href', 'to', 'slug', 'url']
 
@@ -75,6 +77,7 @@ class Reader {
       return named ? `${named.key.name}=${named.value.value}` : null
     }
     if (kind !== 'lines') return null
+    if (isRaw(node)) return `<${tagName(node.openingElement.name)}>`
     const made = node.declaration ?? node
     if (node.type === 'ImportDeclaration') return `import ${node.source.value}`
     if (/^Export(All|Named)Declaration$/.test(node.type) && !node.declaration) return `export ${node.source?.value ?? ''}`
@@ -86,9 +89,14 @@ class Reader {
   }
 
   /** @returns {Unit} */
-  unit(node, kind, key = null, classy = false) {
+  unit(node, kind, key = null, classy = false, holder = null) {
     const unit = unitAt(node, kind, key)
-    if (node.type === 'JSXText') {
+    if (node.type === 'JSXText' && holder?.isRaw) {
+      // Whole lines, each with its margin: there are languages where that says what a line belongs to.
+      const [lead, tail] = [/^(?:[^\S\n]*\n)*/, /(?<=\n)\s*$|(?<=\S)[^\S\n]*$/].map((blank) => this.code.slice(node.start, node.end).match(blank)?.[0].length ?? 0)
+      Object.assign(unit, { isRaw: true, start: node.start + lead, end: node.end - tail })
+      unit.own = this.code.slice(unit.start, unit.end).replaceAll('\r\n', '\n')
+    } else if (node.type === 'JSXText') {
       const text = this.code.slice(node.start, node.end)
       unit.start += text.length - text.trimStart().length
       unit.end -= text.length - text.trimEnd().length
@@ -105,6 +113,7 @@ class Reader {
     const types = open.typeParameters ?? open.typeArguments
     unit.tag = open.name ? tagName(open.name) : ''
     unit.isIcon = this.icons.has(unit.tag.split('.')[0])
+    unit.isRaw = isRaw(node)
     unit.own = `<${unit.tag}${types ? this.say(types) : ''}`
     // A template among the settings of a class of Angular begins with nothing but a quote.
     const isQuoted = open.end - open.start === 1
@@ -158,7 +167,7 @@ class Reader {
       return `▢${kind}`
     }
     const wordOf = (node) => (isElement(node) ? 'element' : node.type === 'JSXText' ? 'text' : kind === 'children' ? 'value' : node.type === 'ImportDeclaration' ? 'import' : KINDS[kind])
-    const units = nodes.filter((node) => kind !== 'children' || !isGap(node)).map((node) => this.unit(node, wordOf(node), this.keyOf(kind, node), classy))
+    const units = nodes.filter((node) => kind !== 'children' || !isGap(node)).map((node) => this.unit(node, wordOf(node), this.keyOf(kind, node), classy, holder))
     return seated(this.code, holder, kind, units, start, end)
   }
 }

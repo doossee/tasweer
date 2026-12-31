@@ -4,9 +4,10 @@ import { createHash } from 'node:crypto'
 /**
  * A thing that is changed on its own. `own` is what it says itself, without what stands in its rows, and `sum` is all of
  * it: two units with the same sum differ in nothing but blanks. `key` tells a unit from its neighbours, where something does.
- * `lead` is what stands before it, blanks and notes, and `after` is a note at the end of its line. `isIcon` is there for a tag that comes from a set of icons.
+ * `lead` is what stands before it, blanks and notes, and `after` is a note at the end of its line. `isIcon` is there for a tag that comes from a set of icons,
+ * and `isRaw` for one whose words are told line by line, such as `<style>`, and for these words.
  * What the last line lists is told by the reader of Dart: see `Told` in dart/outline.js.
- * @typedef {{ kind: string, key: string | null, own: string, sum: string, size: number, start: number, end: number, node: object, tag?: string, isIcon?: boolean,
+ * @typedef {{ kind: string, key: string | null, own: string, sum: string, size: number, start: number, end: number, node: object, tag?: string, isIcon?: boolean, isRaw?: boolean,
  *   lead: string, after: string, notes: string, gap: boolean, rows: Row[], row: Row | null } & import('./dart/outline.js').Told} Unit
  * `of` is what is told by the units of a row, where only the same thing takes them, and in a row that is `isLoose` they say the same in any order.
  * `isEnded` is there when each of them says itself where it ends, and `isNeeded` when the row cannot be empty.
@@ -82,8 +83,11 @@ export function noted(root, comments) {
   }
 }
 
+/** The lines that such words are made of, whatever their margins are. */
+export const linesIn = (unit) => (unit.isRaw && unit.kind === 'text' ? unit.own.split('\n').flatMap((line) => line.trim() || []) : null)
+
 export function summed(unit) {
-  unit.size = 1
+  unit.size = linesIn(unit)?.length || 1
   for (const row of unit.rows) {
     if (row.kind !== 'classes') row.units.forEach(summed)
     const said = row.units.filter((u) => !u.isAside).map((u) => `${u.notes}${u.gap ? '␣' : ''}|${u.sum}|${notesOf(u.after)}`)
