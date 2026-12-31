@@ -189,7 +189,8 @@ try {
   })
   const cells = site.locator('[data-cell]')
   await step('все варианты вкладок стоят со словами этой страницы', async () => {
-    for (let i = 0; i < 4 && (await head()); i++) { press('escape'); await wait(400) }
+    // The bar of the button may lie over the tabs.
+    for (let i = 0; i < 6 && ((await head()) || (await bar())); i++) { press('escape'); await wait(400) }
     await pressOn(editor, roles)
     await until('кнопка', () => inBar(/^Изменить вид/).isVisible(), 6000)
     await pressOn(editor, inBar(/^Изменить вид/))

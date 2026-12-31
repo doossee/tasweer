@@ -217,12 +217,21 @@ try {
     picture('1-line')
     return bar()
   })
-  await step('«Удалить» убирает один пункт, ⌘Z возвращает', async () => {
-    await pressOn(editor, inBar('Удалить'))
-    await until('без пункта', async () => (await lines()) === 'Cars Places / Bills Refunds', 6000)
+  for (const time of [1, 2, 3]) await step(`«Удалить» убирает один пункт, ⌘Z возвращает, раз ${time}`, async () => {
+    if (!/Пункт «Gates»/.test(await bar())) { await pressOn(editor, line('Gates').locator('span')); await until('пункт', async () => /Пункт «Gates»/.test(await bar()), 6000) }
+    const spot = await place(editor, inBar('Удалить'))
+    const under = () => editor.evaluate(([x, y]) => { const all = document.elementsFromPoint(x - screenX, y - screenY); return all.slice(0, 2).map((e) => e.getAttribute('aria-label') ?? e.localName).join(' < ') }, spot).catch(() => '?')
+    const before = await under()
+    click(spot)
+    const from = Date.now(), seen = []
+    const note = (what) => { if (seen.at(-1)?.what !== what) seen.push({ at: Date.now() - from, what }) }
+    try {
+      await until('без пункта', async () => { note(`${(await says()) || '-'} · ${(await bar()).slice(0, 24) || 'ничего'} · ${(await edits()).join() || 'нет правок'}`); return (await lines()) === 'Cars Places / Bills Refunds' }, 6000)
+    } catch (e) { throw new Error(`${e.message}; под курсором ${before}; ${seen.map(({ at, what }) => `${at}: ${what}`).join(' → ')}`) }
     press('mod+z')
     await until('снова на месте', async () => (await lines()) === START, 6000)
     if ((await edits()).length) throw new Error(`осталась правка: ${await edits()}`)
+    return seen.map(({ at, what }) => `${at}: ${what}`).join(' → ')
   })
   await step('пункт перетаскивается за иконку в другую группу', async () => {
     const [from, to] = [await place(editor, line('Gates').locator('svg')), await place(editor, line('Bills'), 0.5, 0.9)]
