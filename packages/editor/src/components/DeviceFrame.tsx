@@ -32,6 +32,7 @@ import { hear } from "@/lib/pictures"
 import { groundOf, pathTo, pieceAt, pieceBy, type Piece } from "@/lib/pieces"
 import { usePointed } from "@/lib/pointed"
 import { hasMenu, isPressable, leaveOpen, pressAt } from "@/lib/press"
+import { GUARD, ONE } from "@/lib/samples"
 import { seamAt, textAround } from "@/lib/seams"
 import { seenAt } from "@/lib/seen"
 import { ASK, besides, blockOf, chainOf, findDrops, homeOf, isAsleep, isOpen, isProse, line, lookOf, meant, partAt, pulledBy, readTree, rectOf, sameTree, sentFrom, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
@@ -328,7 +329,7 @@ export function DeviceFrame(props: Props) {
       // A click puts it away, and the page is as empty as before.
       if (complaint?.message && !fault.current?.caught) fault.current = { message: complaint.message, at: performance.now(), caught: false }
       const { message = null, caught = false } = fault.current ?? {}
-      const empty = !tree.roots.length
+      const empty = !tree.roots.length && !tree.samples
       if (isPosed(d) && !complaint?.built) return latest.current.onHealth(!caught && (complaint?.message || empty) ? message : null, true)
       const mirror = mirrorOf(d)
       setComing(isComing())
@@ -449,7 +450,7 @@ export function DeviceFrame(props: Props) {
     const { console: log } = d.defaultView as unknown as { console: Console }
     const { error } = log
     log.error = (...said: unknown[]) => {
-      if (said.some((part) => typeof part === 'string' && part.includes('The above error occurred in'))) failed((said.find((part) => (part as Error | null)?.message) as Error | undefined)?.message, true)
+      if (said.some((part) => typeof part === 'string' && part.includes('The above error occurred in')) && !said.some((part) => String(part).includes(GUARD))) failed((said.find((part) => (part as Error | null)?.message) as Error | undefined)?.message, true)
       error.apply(log, said)
     }
     const heard = () => {
@@ -1014,8 +1015,8 @@ export function DeviceFrame(props: Props) {
   /** All copies of an element, of which one may be meant. */
   const outline = (id: string, kind: OutlineKind, label?: string, one?: TreeNode) =>
     tree?.byId.get(id)?.map((n, i) => {
-        // The block and the part of it that has the same id are one thing.
-        if (n !== one && (n.of || n === one?.of)) return null
+        // The block and the part of it that has the same id are one thing. The samples of a component are not: each of them looks different.
+        if (n !== one && (n.of || n === one?.of || (one && tree.samples))) return null
         const r = partOf([n], openings)
         return r && <Outline key={`${kind}${id}${i}`} kind={one && one !== n ? "twin" : kind} tone={toneOf(model, id)} style={{ ...place(r), borderRadius: round(n) }} label={(one ? one === n : i === 0) ? label : undefined} inside={onCanvas(r).top < 20} />
       })
@@ -1044,6 +1045,8 @@ export function DeviceFrame(props: Props) {
     ? hover && !isPicked(hover.id) ? rectOf([hover]) : chainOf(chosen[0]).slice(1).map((n) => rectOf([n])).find((r) => r && distances(anchor, r).length > 0)
     : null
   const dialog = near && chosen[0].doms[0].closest("[role=dialog], [role=alertdialog], dialog")
+  /** The copy that is worked in. Its other parts are what is pressed next. */
+  const copyOpen = near && design.isOpen ? [chosen[0].doms[0].closest(ONE) ?? scopes.find((n) => n.doms.some((d) => d.contains(chosen[0].doms[0])))?.doms ?? []].flat() : []
 
   return (
     <figure className="flex min-w-0 flex-col gap-2">
@@ -1098,9 +1101,9 @@ export function DeviceFrame(props: Props) {
                   onContextMenu={onContextMenu}
                 >
                   {marks && [...model.custom, ...model.strays].filter((c) => c.id !== selected).map((c) => outline(c.id, "mark"))}
-                  {design.isOpen ? <Veil holes={scopes.flatMap((n) => { const r = partOf([n], openings); return r ? { ...place(r), radius: round(n) } : [] })} paper={paper} /> : entered && model.components[entered]?.usages.map((id) => outline(id, "scope"))}
+                  {design.isOpen ? !tree?.samples && <Veil holes={scopes.flatMap((n) => { const r = partOf([n], openings); return r ? { ...place(r), radius: round(n) } : [] })} paper={paper} /> : entered && !design.open.stage && model.components[entered]?.usages.map((id) => outline(id, "scope"))}
                   {!editing && design.alike.map((dom, i) => piece(dom, "twin", i))}
-                  {!editing && !drop && !aimed && known(hover?.id) && (over && isTaken(hover) ? over[0] !== inside?.[0] && piece(over[0], "hover", "over", design.nameOf(over)) : !isPicked(hover.id) && outline(hover.id, "hover"))}
+                  {!editing && !drop && !aimed && known(hover?.id) && (over && isTaken(hover) ? over[0] !== inside?.[0] && piece(over[0], "hover", "over", design.nameOf(over)) : (tree?.samples ? hover !== chosen[0] : !isPicked(hover.id)) && outline(hover.id, "hover", undefined, tree?.samples ? hover : undefined))}
                   {loose?.isConnected && !editing && !drop && !aimed && <Outline kind="hover" tone="plain" style={place(loose.getBoundingClientRect())} inside={false} />}
                   {known(pointed) && !isPicked(pointed) && outline(pointed, "hover", nameOf(model, model.elements[pointed]))}
                   {!editing && !aimed && more.filter(known).map((id) => outline(id, "selected"))}
@@ -1174,7 +1177,7 @@ export function DeviceFrame(props: Props) {
               if (!page) return 0
               const box = { left: (b.left - zoom.x) / shown, top: (b.top - zoom.y) / shown, right: (b.right - zoom.x) / shown, bottom: (b.bottom - zoom.y) / shown }
               // Its own buttons, and those of the window around it, are what the person looks at.
-              return contentIn(page, box, STEP / shown) + 1000 * controlsIn(dialog ? [dialog] : chosen[0].doms, box)
+              return contentIn(page, box, STEP / shown, copyOpen) + 1000 * controlsIn(dialog ? [dialog] : chosen[0].doms, box)
             }}
           >
             {/* It would be in the way of the hand, and it has to be where it was after that. */}

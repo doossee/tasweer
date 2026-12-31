@@ -1,12 +1,48 @@
 import { useEffect, useState, type RefObject } from "react"
 
-import { STAGE } from "@/lib/api"
+import { STAGE, type ComponentInfo } from "@/lib/api"
 import { complaintIn } from "@/lib/complaints"
 import { addressIn, useReturn } from "@/lib/frame"
 import type { Cell } from "@/lib/match"
+import { propName, valueName } from "@/lib/names"
+import { fillOf, given } from "@/lib/variants"
 
-export type Section = { title: string; cells: Cell[] }
-/** `drawn` counts how often the stage has become another one, where that takes it some time. */
+/** What a component is told to look like, by its variants. */
+export type Look = Record<string, string>
+type Section = { title: string; cells: Cell[] }
+
+/** What tells a component of a state that it is in, and not of what it is. */
+const STATES = ["disabled", "loading", "readOnly", "checked", "expanded"]
+/** The order of what a component shows is none of its looks. */
+const ORDER = /^(asc|desc)$/
+/** Everything the component can look like: each state, variant and size. */
+export function sectionsOf(c: ComponentInfo, look: Look) {
+  const groups = Object.entries(c.cva?.groups ?? {}).filter(([, values]) => !Object.keys(values).every((value) => ORDER.test(value)))
+  const cell = (group: string, value: string, look: Look, label = valueName(value), more = {}) => ({
+    id: `${group}|${value}`,
+    component: c.key,
+    label,
+    look,
+    props: { ...(c.empty && { placeholder: "Подсказка" }), ...given(c.cva, look), ...more },
+    more: fillOf(c),
+    children: c.empty ? null : c.name,
+    icon: (look.size ?? "").startsWith("icon"),
+  })
+  const own = [c.cva?.base ?? c.slot, ...groups.map(([group, values]) => values[look[group]])].flatMap((slot) => (slot?.classes ?? "").split(/\s+/))
+  // The hover look is shown without a mouse: the same classes, minus the "hover:" condition.
+  const hover = own.flatMap((cls) => (cls.startsWith("hover:") ? cls.slice(6) : [])).join(" ")
+  const states = [
+    cell("Состояния", "обычное", look, "Обычное"),
+    ...(hover ? [cell("Состояния", "наведение", look, "Под мышкой", { className: hover })] : []),
+    ...STATES.filter((name) => c.props.some((prop) => prop.name === name && prop.kind === "flag") || (name === "disabled" && own.some((cls) => cls.startsWith("disabled:")))).map((name) => cell("Состояния", name, look, propName(name), { [name]: true })),
+  ]
+  // The usual look alone is among the variants already.
+  return [...(states.length > 1 || !groups.length ? [{ title: "Состояния", cells: states }] : []), ...groups.map(([group, values]) => ({ title: propName(group), cells: Object.keys(values).map((value) => cell(group, value, { ...look, [group]: value })) }))]
+}
+
+/** Whether there is anything to compare. */
+export const hasLooks = (c: ComponentInfo) => sectionsOf(c, c.cva?.defaults ?? {}).flatMap(({ cells }) => cells).length > 1
+
 type StageWindow = Window & { tasweerStage?: { ready?: boolean; shown?: string; drawn?: number; components?: Record<string, unknown>; render(spec: { sections: Section[] }): void } }
 /** "none": the server has said in the frame why it cannot show any. */
 export type Staged = "coming" | "ready" | "none"

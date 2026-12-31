@@ -2,35 +2,8 @@ import { useEffect, useRef, useState } from "react"
 
 import { STAGE, type ComponentInfo } from "@/lib/api"
 import { PRESS } from "@/lib/keys"
-import { drawnIn, type Cell } from "@/lib/match"
-import { propName, valueName } from "@/lib/names"
-import { hasOnStage, useStage, type Section } from "@/lib/stage"
-import { given } from "@/lib/variants"
-
-export type Look = Record<string, string>
-
-/** Everything the component can look like: each state, variant and size. */
-function sections(c: ComponentInfo, look: Look): Section[] {
-  const groups = Object.entries(c.cva?.groups ?? {})
-  const cell = (group: string, look: Look, value: string, label = value, more = {}): Cell => ({
-    id: `${group}|${value}`,
-    component: c.key,
-    label,
-    props: { ...(c.empty && { placeholder: "Подсказка" }), ...given(c.cva, look), ...more },
-    children: c.empty ? null : c.name,
-    icon: (look.size ?? "").startsWith("icon"),
-  })
-  // The hover look is shown without a mouse: the same classes, minus the "hover:" condition.
-  const hover = [c.cva?.base ?? c.slot, ...groups.map(([g, values]) => values[look[g]])]
-    .flatMap((slot) => (slot?.classes ?? "").split(/\s+/))
-    .filter((cls) => cls.startsWith("hover:"))
-    .map((cls) => cls.slice(6))
-    .join(" ")
-  const states = [cell("Состояния", look, "обычное")]
-  if (hover) states.push(cell("Состояния", look, "наведение", undefined, { className: hover }))
-  if (/disabled:/.test((c.cva?.base ?? c.slot)?.classes ?? "")) states.push(cell("Состояния", look, "недоступно", undefined, { disabled: true }))
-  return [{ title: "Состояния", cells: states }, ...groups.map(([group, values]) => ({ title: propName(group), cells: Object.keys(values).map((v) => cell(group, { ...look, [group]: v }, v, valueName(v))) }))]
-}
+import { drawnIn } from "@/lib/match"
+import { hasOnStage, sectionsOf, useStage, type Look } from "@/lib/stage"
 
 /** It gets its look a little after its props. */
 const SETTLED = 400
@@ -41,10 +14,11 @@ const isBlank = (doc: Document | null | undefined) => {
 }
 
 /** Said in the place of samples that cannot be seen. */
-const StageNote = ({ children }: { children: React.ReactNode }) => (
-  <p className="absolute inset-0 grid place-items-center bg-card p-8 text-center text-sm text-pretty text-muted-foreground">
-    <span className="max-w-sm">{children}</span>
-  </p>
+export const StageNote = ({ children, act }: { children: React.ReactNode; act?: React.ReactNode }) => (
+  <div data-stage-note="" className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-card p-8 text-center text-sm text-pretty text-muted-foreground">
+    <p className="max-w-sm">{children}</p>
+    {act}
+  </div>
 )
 
 /** Why a component is not among the samples: its file keeps it to itself, or Next runs it only on a server. */
@@ -52,7 +26,7 @@ const missing = ({ name, exported }: ComponentInfo, platform: string) => (!expor
 
 export function ComponentStage({ component, platform, look, onPick, onReady }: { component: ComponentInfo; platform: string; look: Look; onPick(look: Look): void; onReady(): void }) {
   const iframe = useRef<HTMLIFrameElement>(null)
-  const { staged, drawn, fault } = useStage(iframe, sections(component, look))
+  const { staged, drawn, fault } = useStage(iframe, sectionsOf(component, look))
   const ready = staged === "ready"
   useEffect(() => void (ready && onReady()), [ready])
   const [blank, setBlank] = useState(false)

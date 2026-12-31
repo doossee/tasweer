@@ -141,13 +141,15 @@ export function writtenOn(doc: Document, { rules, library }: Sheets) {
   const isPrecise = ({ by }: Said) => by.weight >= 1000 && !/^\W*(html|:root|body)?[.[][\w-]*(light|dark|theme)[\w-]*\]?$/.test(by.text)
 
   type Named = ReturnType<typeof tokensOf>[number]
-  /** Gives a name of the theme other values for a moment, and tells what the element has with them. What it has only in a state is held up for that long. */
+  /** Gives a name of the theme other values for a moment, and tells what the element has with them. What it has only in a state is held up for that long, and nothing around it may take its time to change. */
   function trying<T>({ variable, at }: Pick<Named, "variable" | "at">, { dom, names, state }: Pick<Goal, "dom" | "names" | "state">, test: (tryOut: (text: string) => string[], look: CSSStyleDeclaration) => T): T {
-    const held = ["transition", ...(state ? names : [])].map((name) => [name, dom.style.getPropertyValue(name), dom.style.getPropertyPriority(name)])
+    const held = (state ? names : []).map((name) => [name, dom.style.getPropertyValue(name), dom.style.getPropertyPriority(name)])
+    const slow: { style: CSSStyleDeclaration; had: string; how: string }[] = []
+    for (let one: HTMLElement | null = dom; one; one = one === at ? null : one.parentElement) slow.push({ style: one.style, had: one.style.transition, how: one.style.getPropertyPriority("transition") })
     const had = at.style.getPropertyValue(variable)
     const look = win.getComputedStyle(dom)
     const lines = state ? names.map((name) => cascade.said(dom, name, state)) : []
-    dom.style.transition = "none"
+    for (const { style } of slow) style.setProperty("transition", "none", "important")
     for (const line of lines) if (line) dom.style.setProperty(line.name, line.value, "important")
     try {
       return test((text) => (at.style.setProperty(variable, text), names.map((name) => look.getPropertyValue(name))), look)
@@ -155,6 +157,7 @@ export function writtenOn(doc: Document, { rules, library }: Sheets) {
       had ? at.style.setProperty(variable, had) : at.style.removeProperty(variable)
       for (const line of lines) if (line) dom.style.removeProperty(line.name)
       for (const [name, value, priority] of held) value ? dom.style.setProperty(name, value, priority) : dom.style.removeProperty(name)
+      for (const { style, had, how } of slow) had ? style.setProperty("transition", had, how) : style.removeProperty("transition")
     }
   }
   /** Whether the look of an element changes with a name of the theme: a line may go by several of them, of which each says something else. */

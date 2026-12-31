@@ -36,7 +36,7 @@ export function ComponentHead({ name, reach, stage, back, onStage, onBack, child
             <AppWindow />
             <span className="@max-[1180px]:hidden">На странице</span>
           </SegmentedItem>
-          <SegmentedItem value="all" aria-label="Все варианты" title="Все варианты рядом, отдельно от страницы">
+          <SegmentedItem value="all" aria-label="Все варианты" title="Все варианты рядом: на любой можно нажать и изменить его">
             <LayoutGrid />
             <span className="@max-[1180px]:hidden">Все варианты</span>
           </SegmentedItem>

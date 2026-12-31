@@ -70,6 +70,18 @@ test('only those copies change with it that have it from the same place', () => 
   assert.deepEqual([on(button.cva.base, 'radius'), on(button.cva.groups.size.lg, 'radius'), on(button.cva.base, 'weight').length], [[one], [large], 3])
 })
 
+test('a sample has the look that it was made to show, whatever its copy on the page says', () => {
+  /** An element of the sample of a look. */
+  const sampleOf = (look, classes) => ({ ...dom(classes), closest: (selector) => (selector.includes('data-look') ? { dataset: { look: JSON.stringify(look) } } : null) })
+  const copy = element('a', { component: button.key, props: { size: 'lg' }, className: { target: 'a', classes: 'rounded-full' }, dynamic: ['variant'] })
+  const [ghost, usual] = [sampleOf({ variant: 'ghost', size: 'md' }), sampleOf({}, 'bg-transparent')]
+  assert.deepEqual([variantsOn(button, copy, ghost), variantsOn(button, copy, usual)], [{ variant: 'ghost', size: 'md' }, { variant: 'solid', size: 'md' }])
+  const model = modelOf([copy], { [button.key]: button })
+  const on = (one, target, property) => wearers(model, treeOf({ id: 'a', doms: [one] }), button, target, property, 1200).length
+  // What only the copy on the page says about itself is not on its samples.
+  assert.deepEqual([on(ghost, button.cva.base, 'radius'), on(dom(), button.cva.base, 'radius'), on(ghost, button.cva.groups.variant.ghost, 'bg'), on(usual, button.cva.groups.variant.ghost, 'bg')], [1, 0, 1, 0])
+})
+
 test('an edit of a part is told in words, and leads back to its component', () => {
   const model = modelOf([element('a', { component: 'ui/tabs' }), element('b', { owner: 'ui/tabs' }), element('c')], { 'ui/tabs': { key: 'ui/tabs', name: 'Tabs' }, 'ui/card': { key: 'ui/card', name: 'Card' } })
   const home = (id, name) => homeOfPiece(model, { type: 'rule', id, name })

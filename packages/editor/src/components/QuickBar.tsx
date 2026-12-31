@@ -36,18 +36,23 @@ const SPACE = 8
 const CONTENT = "a, button, input, select, textarea, img, svg, video, canvas, [role=button], [role=tab]"
 export const STEP = 14
 
-/** How much of what a page shows lies in a box of it: links, pictures and words, but not the empty room between them. */
-export function contentIn(doc: Document, { left, top, right, bottom }: Rect, step = STEP) {
+function showsAt(doc: Document, dom: Element | null, x: number, y: number, step: number) {
+  if (dom?.closest(CONTENT)) return true
+  const caret = doc.caretRangeFromPoint(x, y)
+  if (!caret?.startContainer.nodeValue?.trim()) return false
+  const at = caret.getBoundingClientRect()
+  return Math.abs(at.left - x) < step && at.top <= y && at.bottom >= y
+}
+
+/** How much of what a page shows lies in a box of it: links, pictures and words, but not the empty room between them. What lies in one of the `dear` is worth more than all the rest. */
+export function contentIn(doc: Document, { left, top, right, bottom }: Rect, step = STEP, dear: Element[] = []) {
   let found = 0
   for (let y = top + 2; y < bottom; y += step) {
     for (let x = left + 2; x < right; x += step) {
-      if (doc.elementFromPoint(x, y)?.closest(CONTENT)) found++
-      else {
-        const caret = doc.caretRangeFromPoint(x, y)
-        if (!caret?.startContainer.nodeValue?.trim()) continue
-        const at = caret.getBoundingClientRect()
-        if (Math.abs(at.left - x) < step && at.top <= y && at.bottom >= y) found++
-      }
+      const dom = doc.elementFromPoint(x, y)
+      const isDear = dear.some((d) => d.contains(dom))
+      if (showsAt(doc, dom, x, y, step)) found += isDear ? 1000 : 1
+      else if (isDear) found++
     }
   }
   return found

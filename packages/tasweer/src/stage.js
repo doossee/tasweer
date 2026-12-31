@@ -24,14 +24,16 @@ const icon = h('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColo
 class Guard extends React.Component {
   state = { failed: false }
   static getDerivedStateFromError() { return { failed: true } }
-  render() { return this.state.failed ? h('span', { style: caption }, 'Не показать без данных') : this.props.children }
+  render() { return this.state.failed ? this.props.instead : this.props.children }
 }
 
 function Cell({ cell }) {
   const Component = store.components[cell.component]
   if (!Component) return null
+  const inside = cell.icon ? icon : cell.children
+  const tries = [cell.more, {}].flatMap((more) => [...new Set([inside, null])].map((inside) => h(Component, { ...more, ...cell.props }, ...(inside === null ? [] : [inside]))))
   return h('div', { 'data-cell': cell.id, style: { display: 'grid', gap: 8, justifyItems: 'start', padding: 12, borderRadius: 6 } },
-    h(Guard, null, h(Component, cell.props, ...(cell.children === null ? [] : [cell.icon ? icon : cell.children]))),
+    tries.reduceRight((instead, one) => h(Guard, { instead }, one), h('span', { style: caption }, 'Не показать без данных')),
     cell.label && h('span', { style: caption }, cell.label))
 }
 
@@ -66,6 +68,21 @@ ${pieces(components, files, [...(gate?.router ? ['MemoryRouter'] : []), ...wrap.
 ${gate ? `globalThis.tasweerInside = Inside
 setTimeout(() => store.ready || location.replace('?plain'), ${PATIENCE})` : `store.root ??= createRoot(document.getElementById('stage'))
 store.root.render(h(Inside))`}
+import.meta.hot?.accept()
+`
+}
+
+/** What a page of the site makes samples with by itself: its own React, and the components, each of them read when it is asked for. */
+export function samplesModule(model, { fileAt = (file) => `/${file}` } = {}) {
+  return `
+import * as React from 'react'
+import { createRoot } from 'react-dom/client'
+window.tasweerSamples = {
+  React, createRoot,
+  components: {
+${shownIn(model).map((c) => `    ${JSON.stringify(c.key)}: () => import(${JSON.stringify(fileAt(c.file))}).then((m) => m[${JSON.stringify(c.exportedAs)}]),`).join('\n')}
+  },
+}
 import.meta.hot?.accept()
 `
 }
