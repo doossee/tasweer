@@ -1,0 +1,215 @@
+// How a block stands where an edit has put it. A field takes all the room that its row has, and a list all of the page, and neither can do without an end of that. So what has none
+// in its new place is told how much there is for it: a share of the row, or a size. Where neither helps, the edit is not done.
+import MagicString from 'magic-string'
+import { EditError } from '../errors.js'
+import { bornId } from '../ids.js'
+import { markOf } from './lex.js'
+import { redress } from './look.js'
+import { librariesNow, parseDart } from './module.js'
+import { Pen } from './pen.js'
+import { fateOf, GONE, isEnded, isMeasured, isStretched, mainOf, siteOf, STOPS, UNKNOWN, WANTS, WHOLE, WORSE } from './room.js'
+import { remove, rowOf } from './rows.js'
+import { countsOf, habitOf, sizedAs } from './units.js'
+import { argOf, bare, isCounted, madeIn, unfix } from './values.js'
+
+/**
+ * @typedef {import('./room.js').Axis} Axis
+ * @typedef {{ element: object, axis: Axis, fate: number }} Trouble a widget that has no end where it stands, and what becomes of it
+ */
+
+const AXES = /** @type {Axis[]} */ (['x', 'y'])
+/** What a widget gets along an axis where nobody has said how large it is. */
+const SIZE = { x: { name: 'width', property: 'w', kind: 'across', size: '200' }, y: { name: 'height', property: 'h', kind: 'along', size: '300' } }
+const isFlex = ({ tag }) => /^(Row|Column|Flex)$/.test(tag)
+/** All that a widget of this kind is, is a share of its row. */
+const isShare = ({ tag }) => /^(Expanded|Flexible|Spacer)$/.test(tag)
+const shareOf = ({ around }) => around.findLast((call) => /^(Expanded|Flexible)$/.test(madeIn(call).name)) ?? null
+
+/** What the app begins with: `runApp(ProviderScope(…))`. */
+const isApp = (element) => Boolean(element) && !element.holds && element.way.some((node) => node.type === 'Call' && /^run(App|Widget)$/.test(node.callee.name))
+
+const valueIn = (mod, { node, way, look }) => ({ node, site: siteOf(way, { unit: mod.unit, abroad: look?.at.abroad }) })
+/** Whether the room has an end where a widget stands: false where it has none, undefined when nobody can tell. */
+const hasEnd = (mod, element, axis) => isEnded(element.way.slice(0, -1), axis, { unit: mod.unit, isShare: isShare(element) })
+const fateIn = (mod, element, axis) => fateOf(valueIn(mod, element), axis)
+/** The row that a widget stands in, if that goes along an axis. */
+function rowAlong(mod, { parent }, axis) {
+  const row = parent ? mod.elements.get(parent) : null
+  return row && isFlex(row) && mainOf(valueIn(mod, row)) === axis ? row : null
+}
+const inRow = (mod, row) => [...mod.elements.values()].filter((one) => one.parent === row.id)
+
+const noEnd = (axis) => new EditError(axis === 'x' ? 'Ширина здесь ничем не ограничена, растягиваться некуда. Задайте её числом.' : 'Высота здесь ничем не ограничена, растягиваться некуда. Задайте её числом.')
+const unsized = (axis) => new EditError(`Без ${axis === 'x' ? 'ширины' : 'высоты'} этому блоку здесь не хватит границы, и экран сломается. Сначала задайте размер ему или блоку вокруг.`)
+const lone = () => new EditError('Свободному месту здесь некуда растянуться: оно бывает только в ряду или колонке с границей.')
+const whole = () => new EditError('Это всё приложение целиком, рядом с ним ничего не поставить.')
+
+/**
+ * A widget is as wide as the row that it stands in by a share of that, and not by a size without an end.
+ * @param {Record<string, string | null>} changes of a look
+ */
+export function asShares(mod, element, changes) {
+  const next = { ...changes }
+  for (const axis of AXES) {
+    const { property } = SIZE[axis]
+    if (next[`/${property}`] !== `${property}-full` || hasEnd(mod, element, axis) !== false) continue
+    const row = rowAlong(mod, element, axis)
+    if (!row || hasEnd(mod, row, axis) === false) throw noEnd(axis)
+    Object.assign(next, { [`/${property}`]: null, '/stretch': 'flex-1' })
+  }
+  return next
+}
+
+/** One step of what puts things right. It finds the file as the one before has left it. */
+function step(mod, change) {
+  const s = new MagicString(mod.code)
+  change(s)
+  return parseDart(mod.file, s.toString(), true)
+}
+
+/** Gives the widgets that an edit has brought the ids that they are going to have. */
+function named(mod, uid) {
+  const fresh = [...mod.elements.values()].filter((element) => !element.mark)
+  if (!fresh.length) return mod
+  return step(mod, (s) => fresh.forEach(({ node, id }, n) => s.appendLeft((node.types ?? node.args).start, markOf(uid ? bornId(mod.file, uid, n) : id))))
+}
+
+/** Puts a widget around another one. `told` is what it is told beside that. */
+function around(s, mod, { cover, way, look }, name, told = '') {
+  const isConst = !isCounted(told)
+  if (!isConst) unfix(s, mod, [...way.slice(0, way.indexOf(cover)), { type: 'New' }])
+  new Pen(s, mod, way, look ?? { needs: new Set(), at: null }).wrap(cover, name, told, isConst)
+}
+/** The same for something that others can see, and that can be chosen later. */
+const holding = (mod, edit, name, n) => `${name}${markOf(bornId(mod.file, edit.uid, 1010 + n))}`
+
+/** Takes away what says how the widgets of a row share the room that is left. */
+function unshare(s, mod, row) {
+  const pen = new Pen(s, mod, row.way, row.look)
+  const gone = new Set()
+  for (const element of inRow(mod, row)) {
+    const share = shareOf(element)
+    if (share) pen.unwrap(share, bare(argOf(share, 'child').value))
+    if (!isShare(element)) continue
+    const isAll = element.listNode && (element.whole === element.node || (element.whole?.type === 'IfElement' && !element.whole.no && element.whole.yes === element.node))
+    if (isAll) gone.add(element.whole)
+    else s.overwrite(element.node.start, element.node.end, 'SizedBox.shrink()')
+  }
+  if (gone.size) remove(s, mod, rowOf(argOf(row.node, 'children').value), ...gone)
+}
+
+/** How large the place was that a widget comes from, as the code there says it. */
+function sizeBefore(before, id, axis) {
+  for (let up = before.elements.get(id)?.holds, n = 0; up && n < 3; up = up.holds, n++) {
+    const size = argOf(up.node, SIZE[axis].name)?.value
+    const text = size && before.code.slice(size.start, size.end)
+    if (/^\d+(\.\d+)?(\.[a-z]{1,2})?$/.test(text)) return text
+  }
+  return null
+}
+/** Tells a widget how much there is for it. A list goes on by itself, and is as long as what it shows. */
+function sized(s, mod, element, axis, { edit, before, n }) {
+  const { name, property, kind, size } = SIZE[axis]
+  const has = (one) => element.told.some((told) => told.name === one)
+  if (has('shrinkWrap') && has('physics') && mainOf(valueIn(mod, element)) === axis) {
+    const physics = argOf(element.node, 'physics') ? {} : { physics: 'const NeverScrollableScrollPhysics()' }
+    return new Pen(s, mod, element.way, element.look).many(element.node, { shrinkWrap: 'true', ...physics })
+  }
+  const text = sizeBefore(before, element.id, axis) ?? sizedAs(size, kind, habitOf(countsOf(mod), librariesNow().counts?.()))
+  // A box says itself how large it is.
+  if (/^(Animated)?Container$/.test(element.tag) && element.className?.can.includes(property) && !argOf(element.node, name)) return new Pen(s, mod, element.way, element.look).many(element.node, { [name]: text })
+  around(s, mod, element, holding(mod, edit, 'SizedBox', n), `${name}: ${text}, `)
+}
+
+/** All in a file that an edit may have left without an end: what it has brought or changed, what stands in that, and all around it. */
+function near(mod, ids) {
+  const found = new Set()
+  for (const element of mod.elements.values()) {
+    if (ids.has(element.id)) for (let up = element; up; up = up.holds) found.add(up)
+    if (element.holds && ids.has(element.holds.id)) found.add(element)
+  }
+  return [...mod.elements.values()].filter((element) => found.has(element))
+}
+/** @returns {Trouble[]} what has lost its end by an edit. What had none before is not for this edit to put right. */
+function troublesIn(before, now, ids) {
+  return near(now, ids).flatMap((element) => AXES.flatMap((axis) => {
+    if (hasEnd(now, element, axis) !== false) return []
+    const fate = fateIn(now, element, axis)
+    if (fate < WORSE) return []
+    const was = before.elements.get(element.id)
+    const isOld = was && hasEnd(before, was, axis) === false && (fate < GONE || fateIn(before, was, axis) >= GONE)
+    return isOld ? [] : [{ element, axis, fate }]
+  }))
+}
+
+/**
+ * Puts right what an edit has left without an end.
+ * @param {object} before the file as it was
+ * @param {object} now the file with the edit
+ * @returns {object} the file with all of it that works
+ */
+export function withRoom(before, now, edit) {
+  const { changes = {} } = edit
+  const isTurned = Object.hasOwn(changes, '/direction')
+  // What somebody has told a widget himself is not told otherwise behind his back.
+  const isTold = edit.type === 'prop' || (edit.type === 'class' && !isTurned)
+  let mod = named(now, edit.uid)
+  const asked = [edit.id, edit.target, edit.last]
+  if (edit.type !== 'prop' && [edit.id, edit.place?.before, edit.place?.after].some((id) => isApp(before.elements.get(id)))) throw whole()
+  const ids = new Set([...mod.elements.keys()].filter((id) => !before.elements.has(id) || asked.includes(id)))
+  for (const element of mod.elements.values()) if (ids.has(element.id) && element.tag === 'Spacer' && element.parent && !isFlex(mod.elements.get(element.parent))) throw lone()
+
+  for (let n = 0; n < 40; n++) {
+    const troubles = troublesIn(before, mod, ids)
+    if (troubles.some(({ fate }) => fate === WHOLE)) throw whole()
+    const change = mending(mod, troubles, { edit, before, n, isTurned, isTold, isNew: ({ id }) => !before.elements.has(id) })
+    if (!change) return mod
+    mod = step(mod, change)
+  }
+  throw new EditError('С этой правкой блокам не хватит места, поэтому она не сделана.')
+}
+
+/**
+ * The next thing to put right.
+ * @param {Trouble[]} troubles from the outermost widget to the innermost
+ * @returns {((s: MagicString) => void) | null}
+ */
+function mending(mod, troubles, { edit, before, n, isTurned, isTold, isNew }) {
+  /** The shares in a row that has no end for them. */
+  const sharesIn = ({ element, axis }) => (isFlex(element) && mainOf(valueIn(mod, element)) === axis ? inRow(mod, element).filter((one) => shareOf(one) || isShare(one)) : [])
+  /** Whether one of them cannot do without. */
+  const isNeeded = (axis) => (one) => (isShare(one) ? !isTurned : fateIn(mod, one, axis) >= WANTS)
+  const isLoose = (trouble) => sharesIn(trouble).length > 0 && !sharesIn(trouble).some(isNeeded(trouble.axis))
+
+  for (const trouble of troubles) {
+    const { element, axis, fate } = trouble
+    if (isLoose(trouble) && !isTold) return (s) => unshare(s, mod, element)
+    const row = rowAlong(mod, element, axis)
+    if (!row || shareOf(element) || isShare(element)) continue
+    const end = hasEnd(mod, row, axis)
+    // A line between two blocks is not for the other direction.
+    if (fate >= WANTS && !(isTurned && fate === GONE)) {
+      if (end !== false && element.id === edit.target && edit.changes?.['/stretch'] === null) throw unsized(axis)
+      if (end !== false) return (s) => around(s, mod, element, 'Expanded')
+    } else if (axis === 'x' && fate <= UNKNOWN && (end || (end !== false && isNew(row))) && !inRow(mod, row).some((one) => shareOf(one) || isShare(one))) return (s) => around(s, mod, element, 'Flexible')
+  }
+
+  const trouble = troubles.findLast(({ fate }) => fate >= (isTurned ? STOPS : GONE))
+  if (!trouble) return null
+  const { element, axis } = trouble
+  if (sharesIn(trouble).length) {
+    const isMoved = ['insert', 'move'].includes(edit.type) && sharesIn(trouble).some(isShare)
+    if (isMoved) throw lone()
+    if (isTold) throw noEnd(axis)
+    return (s) => unshare(s, mod, element)
+  }
+  if (isFlex(element) && mainOf(valueIn(mod, element)) !== axis && isStretched(valueIn(mod, element))) {
+    const isAsked = edit.changes?.['/items'] === 'items-stretch' && element.id === edit.target
+    if (isAsked && !isMeasured(valueIn(mod, element))) throw noEnd(axis)
+    if (isAsked || (!isTurned && isMeasured(valueIn(mod, element)))) return (s) => around(s, mod, element, holding(mod, edit, axis === 'x' ? 'IntrinsicWidth' : 'IntrinsicHeight', n))
+    if (isTold) throw noEnd(axis)
+    return (s) => void redress(s, mod, { ...element.look, room: {}, asks: element.className.asks }, element.way, { '/items': 'items-start' })
+  }
+  if (isTold) throw unsized(axis)
+  return (s) => sized(s, mod, element, axis, { edit, before, n })
+}

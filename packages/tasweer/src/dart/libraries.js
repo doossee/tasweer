@@ -73,8 +73,8 @@ const isStyle = (type) => type?.name === 'TextStyle' && !type.maybe
 /** What a constructor says to the class before. */
 const handedBy = ({ starts }) => starts.find(({ value }) => value?.type === 'Call' && [value.callee.type, value.callee.value?.type].includes('Super'))?.value
 
-/** Flutter has thousands of classes, and what an app may ask of them is known here by name. */
-const OWN_CODE = /\/packages\/flutter\/lib\//
+/** The code of Flutter itself. Newer apps take Material from a package of its own, which has its version in its name. */
+export const OF_FLUTTER = /\/(packages\/flutter|(material|cupertino)_ui(-[\w.+-]+)?)\/lib\//
 
 function classOf(node, code, unit) {
   const fields = new Map()
@@ -112,7 +112,7 @@ function classOf(node, code, unit) {
   const also = [...node.mixed, ...node.keeps].map(kindOf).filter(Boolean)
   return {
     sort: node.kind === 'enum' ? 'enum' : node.kind === 'extension' ? 'extension' : 'class', name: node.name, unit, parent: kindOf(node.parent), ...(also.length && { also }), isAbstract: node.words.has('abstract') || node.words.has('sealed'),
-    ways, fixed, note: noteAbove(code, node.start), ...(node.kind === 'enum' && { values: node.constants.map(({ name }) => name) }), ...(node.kind === 'extension' && { members: membersOf(node), on: kindOf(node.on[0]), says }), ...(node.kind === 'class' && open.size && !OWN_CODE.test(unit.path) && { fields: open }),
+    ways, fixed, note: noteAbove(code, node.start), ...(node.kind === 'enum' && { values: node.constants.map(({ name }) => name) }), ...(node.kind === 'extension' && { members: membersOf(node), on: kindOf(node.on[0]), says }), ...(node.kind === 'class' && open.size && !OF_FLUTTER.test(unit.path) && { fields: open }),
     ...(node.parent?.name === 'ThemeExtension' && { isAdded: true }), ...(of && { of: kindOf(of.returns) }), ...(gives.size && { gives }), ...(styled.size && { styles: styled }),
   }
 }

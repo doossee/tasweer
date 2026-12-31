@@ -40,7 +40,7 @@ function plain(asked, at) {
 function toldTo(way, i, at) {
   const [call, , arg] = way.slice(i - 3, i)
   if (call?.type !== 'Call') return null
-  const nth = placesOf(call).indexOf(arg.value)
+  const nth = placesOf(call).indexOf(arg)
   const mine = (list) => list?.find((one, j) => (arg.name ? one.name === arg.name : j === nth && !one.named))
   const made = madeIn(call)
   if (made?.name) {

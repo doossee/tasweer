@@ -1,27 +1,9 @@
 // Where in the code of Dart a block can stand, and what has to change in it on its way there.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { pageWith, shop } from './flutter.js'
+import { copy, dress, edited, move, PAGE, pageWith, remove, shop, shownBy, wrap } from './flutter.js'
 
 process.env.TASWEER_OFFLINE = '1'
-const PAGE = 'lib/trial.dart'
-
-/** Makes edits of a page in a project of its own. Every edit gets `at(tag, nth)` for the place of a widget in the page as it is by then. */
-async function edited(code, makes, { files, ...more } = {}) {
-  const lab = await shop({ [PAGE]: code.includes('class ') ? code : pageWith(code, more), ...files })
-  for (const make of [makes].flat()) await lab.project.stage(make((tag, nth) => lab.at(PAGE, tag, nth), lab), 'правка')
-  return lab
-}
-/** What the page gives after that, on one line. */
-async function shownBy(...told) {
-  const now = (await edited(...told)).code(PAGE)
-  return now.slice(now.indexOf('return ') + 7, now.lastIndexOf(';\n  }\n}')).replace(/\s*\n\s*/g, ' ').replace(/([([]) /g, '$1').replace(/,? ([)\]])/g, '$1')
-}
-const wrap = (tag, nth = 0) => (at) => ({ type: 'wrap', id: at(tag, nth), direction: 'row', name: 'ряд' })
-const move = (tag, nth, place) => (at) => ({ type: 'move', id: at(tag, nth), place: place(at) })
-const remove = (tag, nth = 0) => (at) => ({ type: 'remove', id: at(tag, nth) })
-const copy = (tag, nth = 0) => (at) => ({ type: 'duplicate', id: at(tag, nth) })
-const dress = (tag, changes, nth = 0) => (at) => ({ type: 'class', target: at(tag, nth), changes })
 
 const MENU = `Column(children: [
       Text('текст'),
@@ -59,6 +41,18 @@ test('в меню, таблицу и на место сообщения вход
   await assert.rejects(edited(cards, move('Text', 0, (at) => ({ into: at('Column', 1) }))), onlyThis('Card'))
   await assert.rejects(edited(cards, wrap('Card')), noWrap('Card'))
   assert.match(await shownBy(cards, move('Card', 0, (at) => ({ after: at('Card', 1) }))), /<Card>\[Card\(\), Card\(child: Text\('б'\)\)\]/)
+})
+
+test('часть прокручиваемой страницы остаётся её частью, а пункт нижней панели стоит только в ней', async () => {
+  const page = `CustomScrollView(slivers: [SliverPadding(padding: EdgeInsets.zero, sliver: SliverToBoxAdapter(child: Text('а')))])`
+  const two = `SliverMainAxisGroup(slivers: [SliverToBoxAdapter(child: Text('а')), SliverToBoxAdapter(child: Text('а'))])`
+  assert.equal(await shownBy(page, copy('SliverToBoxAdapter')), page.replace(`SliverToBoxAdapter(child: Text('а'))`, two))
+  assert.match(await shownBy(page, copy('Text')), /sliver: SliverToBoxAdapter\(child: Column\(/)
+
+  const item = (name) => `NavigationDestination(icon: Icon(Icons.home), label: '${name}')`
+  const bar = `Column(children: [Text('а'), NavigationBar(destinations: [${item('один')}, ${item('два')}])])`
+  await assert.rejects(edited(bar, move('NavigationDestination', 0, (at) => ({ after: at('Text') }))), { message: 'NavigationDestination может стоять только в NavigationBar.' })
+  assert.match(await shownBy(bar, move('NavigationDestination', 1, (at) => ({ before: at('NavigationDestination') }))), /два.*один/)
 })
 
 test('то же видно и там, где блок стоит отдельно от места, для которого он сделан', async () => {
@@ -206,4 +200,31 @@ test('с правкой приходит и файл, из которого вз
   const code = (await edited(plain, dress('Container', { '/shadow': 'shadow-4' }))).code(PAGE)
   assert.match(code, /boxShadow: kElevationToShadow\[4\]/)
   assert.match(code, /^import 'package:flutter\/material\.dart';$/m)
+})
+
+test('скопированные блоки с данными своего экрана встают подряд, а в чужом списке их данных нет', async () => {
+  const page = (body) => `import 'package:flutter/material.dart';\n\nclass Page extends StatelessWidget {\n  const Page({super.key, required this.titles});\n  final List<String> titles;\n\n  @override\n  Widget build(BuildContext context) {\n${body}\n  }\n}\n`
+  /** Copies blocks and puts them elsewhere, after an edit that comes between. */
+  const pasted = async (body, tags, place, between) => {
+    const lab = await shop({ [PAGE]: page(body) })
+    const at = (tag, nth = 0) => lab.at(PAGE, tag, nth)
+    lab.project.copy(tags.map((tag) => at(...[tag].flat())), 'clip')
+    if (between) await lab.project.stage(between(at), 'правка')
+    await lab.project.paste(place(at), 'clip', 'блоки')
+    return lab.code(PAGE).slice(page(body).indexOf(body), -'\n  }\n}\n'.length)
+  }
+  const plain = `    final first = titles.first;\n    return Column(children: [Text(first), Card(child: Text(titles[1])), Divider()]);`
+  // The second of them stands beside the first one, and that was not there when they were copied.
+  assert.equal(await pasted(plain, ['Text', 'Card'], (at) => ({ after: at('Divider') })), plain.replace('Divider()', 'Divider(), Text(first), Card(child: Text(titles[1]))'))
+
+  const lists = `    return Column(children: [ListView.builder(itemCount: titles.length, itemBuilder: (context, index) => Column(children: [Text(titles[index]), Divider()])), ListView.builder(itemCount: 3, itemBuilder: (context, index) => Card())]);`
+  const both = lists.replace('Divider()', 'Divider(), Text(titles[index]), Text(titles[index])')
+  assert.equal(await pasted(lists, ['Text', 'Text'], (at) => ({ after: at('Divider') })), both)
+  // It is the same list also when it has got another look by then.
+  assert.equal(await pasted(lists, ['Text', 'Text'], (at) => ({ after: at('Divider') }), (at) => ({ type: 'class', target: at('ListView.builder'), changes: { '/p': 'p-3' } })), both.replace(')), ListView', '), padding: const EdgeInsets.all(3)), ListView'))
+  await assert.rejects(pasted(lists, ['Text'], (at) => ({ after: at('Card') })), { message: 'Блок использует данные, которых в этом месте нет: index.' })
+
+  const loops = `    return Column(children: [for (final title in titles) Column(children: [Text(title), Divider()]), ...titles.map((title) => Card(child: Text(title)))]);`
+  assert.equal(await pasted(loops, ['Text', 'Text'], (at) => ({ after: at('Divider') })), loops.replace('Divider()', 'Divider(), Text(title), Text(title)'))
+  await assert.rejects(pasted(loops, ['Text'], (at) => ({ into: at('Card') })), { message: 'Блок использует данные, которых в этом месте нет: title.' })
 })

@@ -316,10 +316,10 @@ export class Pen {
   nameOf(call) {
     return this.mod.code.slice(call.callee.start, this.classIn(call).end)
   }
-  /** Puts a widget around another one. */
-  wrap(call, name, told = '') {
+  /** Puts a widget around another one. What is made once for the whole app stays so, but for one that `isConst` says cannot be. */
+  wrap(call, name, told = '', isConst = true) {
     const { s, mod } = this
-    const from = call.start + constAt(mod.code, call).length
+    const from = call.start + (isConst ? constAt(mod.code, call).length : 0)
     if (!mod.code.slice(call.start, call.end).includes('\n')) {
       s.appendRight(from, `${name}(${told}child: `)
       return void s.appendLeft(call.end, ')')

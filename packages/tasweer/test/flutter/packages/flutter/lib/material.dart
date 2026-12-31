@@ -87,6 +87,19 @@ class Tab extends StatelessWidget implements PreferredSizeWidget {
   final Widget? child;
 }
 
+/// It asks the bar around it which of them it is.
+class NavigationDestination extends StatelessWidget {
+  const NavigationDestination({super.key, required this.icon, required this.label});
+  final Widget icon;
+  final String label;
+}
+
+class NavigationBar extends StatelessWidget {
+  const NavigationBar({super.key, this.selectedIndex = 0, required this.destinations});
+  final int selectedIndex;
+  final List<Widget> destinations;
+}
+
 class TabBar extends StatefulWidget implements PreferredSizeWidget {
   const TabBar({super.key, required this.tabs});
   final List<Widget> tabs;

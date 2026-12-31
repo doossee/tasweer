@@ -26,6 +26,8 @@ export const isDart = (file) => /\.dart$/.test(file)
  * @property {(thing: import('./libraries.js').Thing) => boolean} [isSliver] whether a widget of the project is a part of a page that scrolls
  * @property {() => import('./units.js').Counts} [counts] what the sizes of the project are counted in
  * @property {() => import('./fields.js').Fields} [fields] what the theme says of all fields to write in
+ * @property {(thing: import('./libraries.js').Thing, unit: import('./libraries.js').Unit) => { way: object[], unit: import('./libraries.js').Unit }[]} [copiesOf] all places where a widget of the project is used, with those of a file as they are in `unit`
+ * @property {() => Set<string>} [wide] the kinds of buttons that the theme makes as wide as they can be
  */
 /** @type {Known} */
 let known = { libraries: new Libraries({ resolve: () => null, read: () => null }), root: '', name: '' }
@@ -94,10 +96,11 @@ export function parseDart(file, code, draft = false) {
   const { file: tree, comments, errors } = found
   if (errors.length) throw refuse(errors[0])
   const path = `${root}/${file}`
-  const unit = Object.assign(unitOf(path, code, tree), { tree })
+  const elements = new Map()
+  const unit = Object.assign(unitOf(path, code, tree), { tree, elements })
   const mod = {
     file, code, ast: tree, sfc: null, dart: true, unit, notes: comments,
-    elements: new Map(), imports: [], importNodes: tree.list.filter((n) => n.type === 'Import'),
+    elements, imports: [], importNodes: tree.list.filter((n) => n.type === 'Import'),
     exports: new Map([...topNames(tree)].filter((name) => !name.startsWith('_')).map((name) => [name, name])), passed: new Map(), stars: [],
     names: topNames(tree), components: new Map(), cvas: new Map(),
     /** What the constants come to that the looks of this file name. */
@@ -179,7 +182,7 @@ export function parseDart(file, code, draft = false) {
     const { thing, way: how, tag, at } = found
     const args = node.args.list
     // One that only says where another stands is a part of that one.
-    const inner = AROUND.has(tag) ? args.find((a) => a.name === 'child') : null
+    const inner = AROUND.has(tag.split('.')[0]) ? args.find((a) => a.name === 'child') : null
     const held = inner && heldIn(inner.value)
     if (held) {
       const next = { ...ctx, way: { node, up: ctx.way }, around: [...ctx.around, node] }

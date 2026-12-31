@@ -4,6 +4,7 @@
 import { classKey } from '../classes.js'
 import { children } from '../nodes.js'
 import { namesOf, PARTS as LETTERS } from './letters.js'
+import { OF_FLUTTER } from './libraries.js'
 import { endsOf, isDressed, squared, usual } from './look.js'
 import { madeBy } from './names.js'
 import { wayOf } from './pen.js'
@@ -23,15 +24,12 @@ const LONG = 400_000
 /** So many widgets may stand in one another before one is reached that is known. */
 const DEEP = 6
 
-/** What Flutter itself has. Nobody has to look into that: what its widgets take has names that everybody knows. */
-const OWN = /\/packages\/(flutter|material_ui|cupertino_ui)\/lib\//
-
 const kinds = new WeakMap()
 /** What a widget looks like, by a name that is known here. `FaIcon` of a package is an `Icon` with something more to it, and is told its size and colour like any other. */
 export function kindOf(thing, tag, libraries) {
   if (isDressed(tag)) return tag
   if (!kinds.has(thing)) {
-    const isKnown = (one) => isDressed(one.name) && OWN.test(one.unit.path)
+    const isKnown = (one) => isDressed(one.name) && OF_FLUTTER.test(one.unit.path)
     let at = libraries.parentOf(thing)
     for (let n = 0; at && !isKnown(at); n++) at = n < 5 ? libraries.parentOf(at) : null
     kinds.set(thing, at?.name ?? null)
@@ -43,11 +41,14 @@ export function kindOf(thing, tag, libraries) {
 
 /** The function, the block or the class that a name belongs to. */
 function homeOf(way, name) {
-  for (let at = way; at; at = at.up) if (at.node.type !== 'File' && madeBy(at.node).has(name)) return at.node
+  for (let at = way, from = null; at; from = at.node, at = at.up) {
+    // `if (footer case final footer?)` asks for the outer one first.
+    if (at.node.type !== 'File' && from !== at.node.test && madeBy(at.node).has(name)) return at.node
+  }
   return null
 }
 /** What the code asks for there: `widget.options.color`. A name that is only known in a block goes by the place of that too. */
-function keyOf(node, way) {
+export function keyOf(node, way) {
   const e = bare(node)
   if (e.type === 'This') return 'this'
   if (e.type === 'Name') {
@@ -71,17 +72,24 @@ function scan(node) {
     if (node.type === 'Made' && node.value) keep(made, keyOf({ type: 'Name', name: node.name }, way), way)
     if (node.type === 'Assign' && node.sign === '=') keep(made, keyOf(node.left, way), way)
     if (/^(Method|Getter)$/.test(node.type)) keep(made, node.name, way)
+    if (node.type === 'NamedFunction' && up) keep(made, keyOf({ type: 'Name', name: node.name }, up), way)
     for (const child of children(node)) visit(child, way)
   }
   visit(node, null)
   return { node, asked, made }
 }
+const scans = new WeakMap()
+/** The same for code that is looked through again and again. @returns {Scan} */
+export function scanOf(node) {
+  if (!scans.has(node)) scans.set(node, scan(node))
+  return scans.get(node)
+}
 
 /** The files that have been read last. Many a file has several widgets. */
 const files = new Map()
 const MANY = 50
-/** @returns {{ own: Scan, state: Scan | null } | null} a widget as it is in the code now, and the state that builds it */
-function codeOf({ name, unit }) {
+/** The code of a file as it is now, with the widgets in it that have been looked through. */
+function fileOf(unit) {
   const { code } = unit
   if (files.get(unit)?.code !== code) {
     let { tree = null } = unit
@@ -93,12 +101,17 @@ function codeOf({ name, unit }) {
     files.set(unit, { code, tree, found: new Map() })
     if (files.size > MANY) files.delete(files.keys().next().value)
   }
-  const { tree, found } = files.get(unit)
+  return files.get(unit)
+}
+export const treeOf = (unit) => fileOf(unit).tree
+/** @returns {{ own: Scan, state: Scan | null } | null} a widget as it is in the code now, and the state that builds it */
+export function codeOf({ name, unit }) {
+  const { tree, found } = fileOf(unit)
   if (!tree) return null
   if (!found.has(name)) {
     const all = tree.list.filter((node) => node.type === 'Class')
     const [own, state] = [all.find((node) => node.name === name), all.find((node) => node.parent?.args?.list[0]?.name === name)]
-    found.set(name, own ? { own: scan(own), state: state ? scan(state) : null } : null)
+    found.set(name, own ? { own: scanOf(own), state: state ? scanOf(state) : null } : null)
   }
   return found.get(name)
 }
@@ -260,7 +273,7 @@ function toldTo(thing, how, libraries) {
     if (isLook(kind)) return [{ name, path, kind: kind.name, isNeeded: required }]
     if (!kind || kind.makes || !/^[A-Z]/.test(kind.name) || typeof path[0] !== 'string') return []
     const inner = libraries.find(thing.unit, kind.name, kind.prefix)
-    if (inner?.sort !== 'class' || inner.isAbstract || OWN.test(inner.unit.path) || !inner.ways.has('') || libraries.sortOf(inner)) return []
+    if (inner?.sort !== 'class' || inner.isAbstract || OF_FLUTTER.test(inner.unit.path) || !inner.ways.has('') || libraries.sortOf(inner)) return []
     return list(inner, '', [name, kind.name]).flatMap((t) => (isLook(t.kind) ? [{ name: t.name, path: t.path, kind: t.kind.name, isNeeded: t.required }] : []))
   })
 }
@@ -311,7 +324,7 @@ export function wornBy(thing, how, at) {
 
 function look(thing, how, at) {
   const told = toldTo(thing, how, at.libraries)
-  const code = told.length && !OWN.test(thing.unit.path) ? codeOf(thing) : null
+  const code = told.length && !OF_FLUTTER.test(thing.unit.path) ? codeOf(thing) : null
   const uses = code ? usesIn(thing, how, code, at) : null
   const parts = []
   const taken = new Set()

@@ -17,6 +17,7 @@ import { narrowAt, narrowIn } from './narrow.js'
 import { repicture } from './pictures.js'
 import { reach } from './reach.js'
 import { insert, isTall, indented, noteOf, outdented, remove, rowOf, startOf } from './rows.js'
+import { withRoom } from './stand.js'
 import { unsure } from './sure.js'
 import { counted, countsOf, habitOf, sizedAs } from './units.js'
 import { argOf, bare, canBeConst, constAt, constsIn, contextAt, fixedBy, fixPoints, isCounted, madeIn, placesOf, saysConst, unfix, valueOf } from './values.js'
@@ -59,6 +60,9 @@ function fitsThere(call, from, to) {
   if (name === 'Positioned') return to === 'Stack'
   return isFlex(to) && (from === to || !isFlex(from))
 }
+
+/** These ask for what is around them, and the app stops where that is not there. */
+const HOMES = new Map([['NavigationDestination', 'NavigationBar'], ['NavigationDrawerDestination', 'NavigationDrawer'], ['FlexibleSpaceBar', 'SliverAppBar']])
 
 /** Where a piece of a file is that has this around it. */
 const placeIn = (mod, way) => ({ code: mod.code, scope: mod.unit, libraries: librariesNow().libraries, way })
@@ -109,10 +113,13 @@ export function blockOf(mod, element, parent, names = new Map(), open = new Set(
   const { whole, way, listNode } = element
   const wasFixed = Boolean(fixedBy(above(way, whole)))
   const from = holderOf(mod, element)?.tag ?? null
+  const all = [...mod.elements.values()].filter((el) => el.whole === whole)
+  const lost = parent === null || parent === from ? null : all.find(({ tag }) => HOMES.has(tag) && HOMES.get(tag) !== parent)
+  if (lost) throw new EditError(`${lost.tag} может стоять только в ${HOMES.get(lost.tag)}.`)
   const row = listNode && rowOf(listNode)
   const start = row ? startOf(mod, whole) : whole.start
   // One condition may show several blocks, and each of them has its own place in the row.
-  const stripped = [...mod.elements.values()].filter((el) => el.whole === whole && el.around.length && el.around.some((call) => !fitsThere(call, from, parent)) && parent !== null)
+  const stripped = parent === null ? [] : all.filter((el) => el.around.some((call) => !fitsThere(call, from, parent)))
   const at = placeIn(mod, above(way, whole))
   return {
     isConst: wasFixed || saysConst(whole) || canBeConst(whole, at),
@@ -132,7 +139,7 @@ export function blockOf(mod, element, parent, names = new Map(), open = new Set(
     note: row ? noteOf(mod, row, whole) : '',
     isMany: isMany(whole),
     isFit: fits(mod, whole),
-    isSliver: [...mod.elements.values()].some((el) => el.whole === whole && isSliver(el)),
+    isSliver: all.some(isSliver),
   }
 }
 
@@ -490,7 +497,7 @@ const change = {
       if (!listNode) {
         // Where there may be nothing, there is nothing still when the condition says so.
         const shown = shownIn(last.whole)
-        return beside(s, mod, edit, { ...last, unitNode: shown }, 'after', { isConst: true, code: () => unmarked(pieceOf(copyOf(mod, shown), mod, shown.start, shown.end)) })
+        return beside(s, mod, edit, { ...last, unitNode: shown }, 'after', { isConst: true, isSliver: isSliver(last), code: () => unmarked(pieceOf(copyOf(mod, shown), mod, shown.start, shown.end)) })
       }
       const row = rowOf(listNode)
       const texts = items.map((item) => unmarked(pieceOf(copyOf(mod, item), mod, startOf(mod, item), item.end)))
@@ -591,8 +598,14 @@ function checkAsserts(before, now) {
   return now
 }
 
+/** What of a look says how much room a widget has, or gives to those in it. */
+const ROOM = /^\/(w|h|size|minW|minH|maxW|maxH|stretch|direction|items)$/
+/** Whether an edit may leave a widget where the room has no end. */
+const isMoving = ({ type, changes = {} }) => ['insert', 'move', 'duplicate', 'wrap', 'prop'].includes(type) || Object.keys(changes).some((key) => ROOM.test(key))
+
 /** Source of the file after one edit. */
 export function applyDart(mod, edit) {
   if (!Object.hasOwn(change, edit.type)) throw new EditError('Во Flutter такую правку сделать нельзя. Попросите Claude.')
-  return checkAsserts(mod, withSureNames(mod, withImports(mod, change[edit.type](mod, edit)))).code
+  const changed = change[edit.type](mod, edit)
+  return checkAsserts(mod, withSureNames(mod, withImports(mod, isMoving(edit) ? withRoom(mod, changed, edit) : changed))).code
 }

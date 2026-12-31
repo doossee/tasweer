@@ -41,7 +41,7 @@ function draws(node, unit, libraries) {
 }
 const functions = new WeakMap()
 /** The function of another file, read anew: of those only their names are kept. */
-function functionOf(thing) {
+export function functionOf(thing) {
   if (!functions.has(thing)) functions.set(thing, read(thing.unit.code).file.list.find((line) => line.type === 'NamedFunction' && line.name === thing.name) ?? null)
   return functions.get(thing)
 }

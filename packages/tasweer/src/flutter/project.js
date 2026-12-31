@@ -7,12 +7,14 @@ import { blockOf, parentAt, unitsIn } from '../dart/change.js'
 import { fieldsIn } from '../dart/fields.js'
 import { wayOf } from '../dart/imports.js'
 import { iconNamed, isIconWidget, isSetOfIcons, placesIn, setBy, shownIn, stylesOf, takesFrom, widgetFor } from '../dart/icons.js'
-import { Libraries } from '../dart/libraries.js'
+import { Libraries, OF_FLUTTER } from '../dart/libraries.js'
 import { spokenIn } from '../dart/locales.js'
 import { isDart, keysIn, knowProject } from '../dart/module.js'
 import { askedOf, freeNames } from '../dart/names.js'
 import { isAddress, packageOf, placesIn as picturesIn } from '../dart/pictures.js'
 import { reach } from '../dart/reach.js'
+import { wideIn } from '../dart/room.js'
+import { asShares } from '../dart/stand.js'
 import { countsOf, sizedAs, sumOf } from '../dart/units.js'
 import { isSame } from '../dart/uses.js'
 import { contextAt, themed, UNITS } from '../dart/values.js'
@@ -41,7 +43,6 @@ const MADE = /\.(g|gr|gen|freezed|config|mocks|pb|pbenum|pbjson|pbserver|chopper
 const PLATFORMS = new Set(['android', 'ios', 'macos', 'windows', 'linux', 'web'])
 /** Libraries that everything on a page is made of. Newer apps take Material from a package of its own. */
 const DRAWS = /^package:(flutter|material_ui|cupertino_ui)\/(material|material_ui|cupertino|cupertino_ui|widgets)\.dart$/
-const OF_FLUTTER = /\/(flutter|(material|cupertino)_ui(-[\w.+-]+)?)\/lib\//
 const USUAL = ['package:material_ui/material_ui.dart', 'package:flutter/material.dart', 'package:flutter/widgets.dart']
 
 /** Sizes that grow with the screen come from here. */
@@ -176,7 +177,7 @@ export class FlutterProject extends Project {
 
   /** The parser asks what is known of the project that it reads for. */
   introduce() {
-    knowProject({ libraries: this.libraries, root: this.root, name: this.name, way: this.takes.way, homes: (name) => this.home(name), addressOf: (set) => this.addressOfSet(set), isSliver: (thing) => this.isSliver(thing), counts: () => this.counts(), fields: () => this.fields() })
+    knowProject({ libraries: this.libraries, root: this.root, name: this.name, way: this.takes.way, homes: (name) => this.home(name), addressOf: (set) => this.addressOfSet(set), isSliver: (thing) => this.isSliver(thing), counts: () => this.counts(), fields: () => this.fields(), copiesOf: (thing, unit) => this.copiesOf(thing, unit), wide: () => this.wide() })
   }
   parse(rel, code) {
     this.introduce()
@@ -207,6 +208,19 @@ export class FlutterProject extends Project {
   /** How the sizes of the whole project are counted. */
   counts() {
     return sumOf([...this.cache.values()].filter((mod) => mod.dart).map(countsOf))
+  }
+
+  /** All places in the files where a widget of the project is used. One of them may be read as it is now, with its drafts. */
+  copiesOf({ name, unit }, now) {
+    const units = [...this.cache.values()].filter((mod) => mod.dart && mod.unit.path !== now.path).map((mod) => mod.unit)
+    const isSame = ({ thing }) => thing.name === name && thing.unit.path === unit.path
+    return [now, ...units].flatMap((unit) => [...unit.elements.values()].filter(isSame).map(({ way }) => ({ way, unit })))
+  }
+  /** The kinds of buttons that the theme makes as wide as they can be. */
+  wide() {
+    const mods = [...this.cache.values()].filter((mod) => mod.dart && mod.code.includes('ButtonThemeData('))
+    if (this.broad?.mods.length !== mods.length || mods.some((mod, i) => mod !== this.broad.mods[i])) this.broad = { mods, kinds: wideIn(mods) }
+    return this.broad.kinds
   }
 
   /** What a widget of the project shows first is a part of a page that scrolls. */
@@ -550,6 +564,7 @@ export class FlutterProject extends Project {
   }
 
   async prepare(edit, live, mods) {
+    if (edit.type === 'class' && live.elements.has(edit.target)) edit.changes = asShares(live, live.elements.get(edit.target), edit.changes)
     if (edit.type === 'text') edit.was = live.elements.get(edit.id)?.texts.find((t) => t.index === edit.index)?.value
     if (edit.type === 'wrap') {
       if (!Object.hasOwn(WRAPS, edit.direction)) throw new EditError('Неизвестное направление.')
