@@ -1,5 +1,6 @@
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronDown, Copy, Trash2, type LucideIcon } from "lucide-react"
 
+import { ThingQuick } from "@/components/ThingFields"
 import { ThingRows } from "@/components/ThingRows"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -41,6 +42,7 @@ export function ThingBar({ thing, name, doing }: { thing: Thing; name: string; d
       )}
       {button("Сделать копию", Copy, () => doing.copy(index), "duplicate")}
       {button("Удалить", Trash2, () => doing.remove(index), "remove")}
+      <ThingQuick things={thing} index={index} doing={doing} />
     </div>
   )
 }

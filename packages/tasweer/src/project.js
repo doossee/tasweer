@@ -21,7 +21,7 @@ import { cut, startOf } from './layout.js'
 import { findLiterals, literalsBy, plainText, rarest, stringsIn, writeLiteral } from './literals.js'
 import { findSaid, isProse, mayTell, proseAt, writeProse } from './prose.js'
 import { everyClass } from './looks.js'
-import { changeText, fillGaps, isChoice, kinOf, listsIn, pairUp, placeIn, thingAt, thingOf } from './lists.js'
+import { changeText, fillGaps, isChoice, kinOf, listsIn, NAMES, pairUp, placeIn, thingAt, thingOf } from './lists.js'
 import { findPhrases, fits, formsOf, isAsked, isJoined, languageOf, likeOf, mayHold, plainKey, readLocales, sayer } from './locales.js'
 import { dialectOf, langOf } from './dialect.js'
 import { isOfReact } from './astrofile.js'
@@ -35,6 +35,7 @@ import { freeNames, topNames } from './names.js'
 import { stagePiece } from './pieces.js'
 import { codeAt, editsAt, fileOf, isCalledSo, moves, otherwise, relativeImport, takenBy } from './renames.js'
 import { classesOf, EditError, missing, sourceOf, unmarked } from './render.js'
+import { settingsOf, toldIn } from './settings.js'
 import { fileKey, keyIn, settle } from './settle.js'
 import { besideOld, isColor, isSameWay, rawFor, readSkin, saysColors, STYLES, valueAt } from './skin.js'
 import { isPicture, names } from './sources.js'
@@ -1451,8 +1452,9 @@ export class Project {
    * @param {{ groups: { items: string[][], at: number }[], files?: string[], page?: string[], beside?: { file: string, path: string } }} asked the things around a place, the closest ones first:
    *   `items` holds the words of each, and `at` tells which one the place is in. One that stands alone may be the chosen one of a closed list.
    *   `beside`: only those are looked for that the things of this list may go to as well
-   * @returns {Promise<{ lists: { group: number, file: string, path: string, index: number, ordered: boolean, items: number[], things: { name: string, was: string, line: number, named?: true, words?: object }[] }[] }>}
-   *   at most one list for a group, or with `beside` one group for a list. `items` tells which of its things each one on the page is, or -1, and `words` is the edit that gives a thing another name
+   * @returns {Promise<{ lists: { group: number, file: string, path: string, index: number, ordered: boolean, items: number[], settings: object[], things: { name: string, was: string, line: number, named?: true, words?: object, props?: object, codes?: string[] }[] }[] }>}
+   *   at most one list for a group, or with `beside` one group for a list. `items` tells which of its things each one on the page is, or -1, and `words` is the edit that gives a thing another name.
+   *   `settings` are what its things can be told, `props` what one is told in plain values, and `codes` what other code decides there
    */
   async findLists({ groups = [], files = [], page = [], beside }) {
     const shown = groups.map(({ items, at }) => ({ items: items.map((words) => words.map(plainText)), at }))
@@ -1466,7 +1468,7 @@ export class Project {
       try {
         return { file, code, ...listsIn(file, code) }
       } catch {
-        return { file, code, lists: [], named: new Map(), keys: [], sources: [] } // The page shows what is wrong with the file.
+        return { file, code, ast: { program: { body: [] } }, lists: [], named: new Map(), keys: [], sources: [] } // The page shows what is wrong with the file.
       }
     }
     const read = []
@@ -1479,7 +1481,21 @@ export class Project {
       next = [...new Set(sources)].filter((file) => file && /\.([jt]sx?|vue|svelte|astro)$/.test(file) && !all.files.has(file) && !read.some((r) => r.file === file))
       if (far || !next.length) best = this.matchLists(shown, read, says, locale, beside)
     }
-    return { lists: best.flatMap((found) => (found ? [found.list] : [])) }
+    const lists = best.flatMap((found) => (found ? [found.list] : []))
+    if (beside) return { lists }
+    const treeOf = async (source, from) => {
+      const file = await this.resolveFile(source, from)
+      return file ? { file, ast: (read.find((r) => r.file === file) ?? listsOf(file)).ast } : { library: source.split('/').slice(0, source[0] === '@' ? 2 : 1).join('/').replace(/-(pro|premium)$/, '') }
+    }
+    const told = async (list) => {
+      const { ast, lists } = read.find((r) => r.file === list.file)
+      const { node, things } = lists.find((l) => l.path === list.path)
+      const objects = things.map(({ body }) => toldIn(body))
+      const settings = objects.some(({ props, codes }) => codes.length || Object.keys(props).length) ? await settingsOf({ file: list.file, ast, node, objects }, treeOf) : []
+      // What a thing is called stands with its name.
+      return { ...list, settings: settings.filter(({ name }) => !NAMES.test(name)), things: list.things.map((thing, i) => ({ ...thing, ...(things[i].body && objects[i]) })) }
+    }
+    return { lists: await Promise.all(lists.map(told)) }
   }
 
   /** The list that fits each group best, or the best group for each one `beside` a list. `whole` is set when nothing in the group is left without a thing of the list. */
@@ -1929,17 +1945,18 @@ export class Project {
   }
 
   /**
-   * A thing of a list goes to another place in it, gets a copy, or goes away. Moving the same one again only changes where it lands.
-   * @param {{ file: string, path: string, index: number, was: string, act: 'move' | 'copy' | 'remove', to?: number, into?: string, said?: string, name: string, id?: string }} input
-   *   `was` is what the code says of it, `into` the way to another list that it goes to, `said` the words it is called by on the page, and `id` the element that shows the list
+   * A thing of a list goes to another place in it, gets a copy, goes away, or is told something else, like how wide it is. Doing the same again goes on with the same edit.
+   * @param {{ file: string, path: string, index: number, was: string, act: 'move' | 'copy' | 'remove' | 'set', to?: number, into?: string, key?: string, value?: string | number | boolean | null, said?: string, name: string, id?: string }} input
+   *   `was` is what the code says of it, `into` the way to another list that it goes to, `key` and `value` what it is told, null when nothing any more, `said` the words it is called by on the page, and `id` the element that shows the list
    */
-  stageList({ file, path: way, index, was, act, to, into = way, said, name, id }) {
+  stageList({ file, path: way, index, was, act, to, into = way, key, value, said, name, id }) {
     this.writable(file)
     const mod = this.isModule(file) ? this.read(file) : null
     const before = this.edits
     const mine = before.filter((e) => e.file === file && (!mod || e.rev === mod.rev))
     const last = mine.at(-1)
-    const again = act === 'move' && last?.type === 'list' && last.act === 'move' && (last.into?.path ?? last.path) === way && last.to === index && last.was === was ? last : null
+    const isSame = { move: () => (last.into?.path ?? last.path) === way && last.to === index && last.was === was, set: () => last.path === way && last.index === index && last.key === key }[act]
+    const again = isSame && last?.type === 'list' && last.act === act && isSame() ? last : null
     const rest = mine.filter((e) => e !== again)
     const draft = mod ? fold(mod, rest).draft : { code: foldText(file, this.disk(file), rest).code }
     const pair = newId()
@@ -1947,14 +1964,15 @@ export class Project {
     const isHome = into === from.path
     try {
       const copied = act === 'copy' ? this.copyWords(thingAt(file, draft.code, { path: way, index, was }), said, pair) : null
-      const goal = act === 'move' && { to, ...(!isHome && { into: placeIn(file, draft.code, into, to) }) }
-      const edit = { type: 'list', uid: newId(), file, rev: mod?.rev ?? '', ...from, was, act, ...goal, ...(copied?.files.length && { keys: copied.keys, pair }), name, ...(id && { id }), ...(again && { uid: again.uid, v: (again.v ?? 0) + 1 }) }
+      const goal = act === 'move' ? { to, ...(!isHome && { into: placeIn(file, draft.code, into, to) }) } : act === 'set' && { key, value }
+      const edit = { type: 'list', uid: newId(), file, rev: mod?.rev ?? '', ...from, was: again?.was ?? was, act, ...goal, ...(copied?.files.length && { keys: copied.keys, pair }), name, ...(id && { id }), ...(again && { uid: again.uid, v: (again.v ?? 0) + 1 }) }
       if (mod) {
         this.sources[mod.rev] = mod.code
         play(draft, edit)
       } else changeText(file, draft.code, edit)
-      // Moved back to where it was, it has not moved.
-      this.edits = [...this.edits.filter((e) => e !== again), ...(again && isHome && again.index === to ? [] : [edit])]
+      // Moved back to where it was, it has not moved, and told what it was told before, it is told nothing.
+      const isBack = again && (act === 'move' ? isHome && again.index === to : (toldIn(thingAt(file, draft.code, again).body).props[key] ?? null) === value)
+      this.edits = [...this.edits.filter((e) => e !== again), ...(isBack ? [] : [edit])]
       return { files: [file, ...(copied?.files ?? [])], select: null }
     } catch (error) {
       this.edits = before

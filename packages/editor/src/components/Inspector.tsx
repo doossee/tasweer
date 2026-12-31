@@ -10,6 +10,7 @@ import { PictureField } from "@/components/PictureField"
 import { PhraseFields } from "@/components/PhraseFields"
 import { PropFields, propsOf } from "@/components/PropFields"
 import type { Doing } from "@/components/Selection"
+import { ThingFields } from "@/components/ThingFields"
 import { ThingRows } from "@/components/ThingRows"
 import { StyleFields } from "@/components/StyleFields"
 import { Badge } from "@/components/ui/badge"
@@ -219,6 +220,7 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
         </PanelSection>
       )}
 
+      {things?.index != null && <ThingFields things={things} index={things.index} doing={onThing} />}
       {things && (
         <PanelSection data-section="things">
           <PanelTitle>{things.kind.all}</PanelTitle>

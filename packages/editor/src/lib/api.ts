@@ -141,7 +141,7 @@ export type Cva = {
 }
 
 /** What a copy of a component can be told, by its props type. `note` is what the developers have written about it. */
-export type Prop = { name: string; kind: 'choice' | 'flag' | 'text' | 'number'; values?: (string | number)[]; optional: boolean; fallback: string | number | boolean | null; note?: string; /** It is a part of its look, and stands with that. */ isLook?: boolean }
+export type Prop = { name: string; kind: 'choice' | 'flag' | 'text' | 'number'; values?: (string | number)[]; /** A text that is a number when it reads like one. */ numbers?: true; optional: boolean; fallback: string | number | boolean | null; note?: string; /** It is a part of its look, and stands with that. */ isLook?: boolean }
 
 export type ComponentInfo = {
   key: string
@@ -287,7 +287,7 @@ export type EditInput =
   /** `id` is the block that shows the words. */
   | { type: 'literal'; file: string; index: number; was: string; value: string; id?: string }
   /** A thing of a list of the code. `was` is what the code says of it, and `said` what the page calls it. */
-  | { type: 'list'; file: string; path: string; index: number; was: string; act: 'move' | 'copy' | 'remove'; to?: number; /** The way to another list that it goes to. */ into?: string; said: string; name: string; id?: string }
+  | { type: 'list'; file: string; path: string; index: number; was: string; act: 'move' | 'copy' | 'remove' | 'set'; to?: number; /** The way to another list that it goes to. */ into?: string; /** What it is told, or null when nothing of this any more. */ key?: string; value?: Setting; said: string; name: string; id?: string }
   | { type: 'wrap'; id: string; last?: string; direction: Around; name: string }
   | { type: 'insert'; place: Place; componentKey: string; block?: undefined; from?: undefined }
   | { type: 'insert'; place: Place; block: 'heading' | 'text' | 'row' | 'column'; componentKey?: undefined; from?: undefined }
@@ -595,8 +595,10 @@ export const findWords = (query: { text: string; keys: string[]; files: string[]
  * A list of the code. `items` tells which of its things each one on the page is, or -1, and `ordered` is false when the page sorts them by itself.
  * One that is `named` has only its name in the list: what it is the code says somewhere else. `words` is the edit that calls it something else.
  */
-export type ThingList = { group: number; file: string; path: string; index: number; ordered: boolean; items: number[]; things: ListThing[] }
-type ListThing = { name: string; was: string; line: number; named?: true; words?: { type: 'locale'; space: string; path: string[]; locale: string } | { type: 'literal'; file: string; index: number; was: string } }
+export type ThingList = { group: number; file: string; path: string; index: number; ordered: boolean; items: number[]; /** What each of them can be told. */ settings?: Prop[]; things: ListThing[] }
+export type Setting = string | number | boolean | null
+/** `props` is what it is told in plain values, and `codes` what other code decides there. */
+type ListThing = { name: string; was: string; line: number; named?: true; props?: Record<string, string | number | boolean>; codes?: string[]; words?: { type: 'locale'; space: string; path: string[]; locale: string } | { type: 'literal'; file: string; index: number; was: string } }
 /** Lists behind what stands side by side around a place, the closest first: `items` holds the words of each thing, and `at` tells which one the place is in, or null when any will do. */
 /** `beside`: only those are looked for that the things of this list may go to as well. */
 export const findLists = (query: { groups: { items: string[][]; at: number | null }[]; files: string[]; page: string[]; beside?: { file: string; path: string } }) => call<{ lists: ThingList[] }>('lists', query)

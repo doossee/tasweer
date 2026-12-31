@@ -2,7 +2,7 @@
 // their things stand side by side, and by their words the server finds which list of the code it is.
 import { useEffect, useRef, useState } from "react"
 
-import { findLists, type EditInput, type Model, type ThingList } from "@/lib/api"
+import { findLists, type EditInput, type Model, type Prop, type ThingList, type Setting } from "@/lib/api"
 import { seenOf } from "@/lib/photos"
 import { chainOf, line, wordsOn, type Rect, type Tree, type TreeNode } from "@/lib/tree"
 import { isComponent } from "@/lib/words"
@@ -41,16 +41,23 @@ export type ThingDoing = {
   beside(): Promise<Among[]>
   copy(index: number): void
   remove(index: number): void
+  /** It is told something else, like how wide it is. */
+  set(index: number, key: string, value: Setting): void
   rename(index: number, words: string): Promise<unknown>
 }
 /** What a thing is called, with dots for what the page puts into its name. */
 export const calledOf = ({ name }: { name: string }) => name.replace(/\{\{[^}]*\}\}/g, "…")
 export const nameOfThing = ({ kind, list }: Things, index: number) => `${kind.one} «${calledOf(list.things[index])}»`
 /** What is done with one of them in the code, for the block `id` that shows it. */
-export function listEdit(things: Things, id: string, act: "move" | "copy" | "remove", index: number, to?: number, into?: string): EditInput {
+export function listEdit(things: Things, id: string, act: "move" | "copy" | "remove" | "set", index: number, more: { to?: number; into?: string; key?: string; value?: Setting } = {}): EditInput {
   const { file, path, things: all } = things.list
   const { name, was } = all[index]
-  return { type: "list", file, path, index, was, act, to, into, said: name, name: nameOfThing(things, index), id }
+  return { type: "list", file, path, index, was, act, ...more, said: name, name: nameOfThing(things, index), id }
+}
+/** What one of them can be told here: some of it other code decides. */
+export const settingsOf = ({ list }: Pick<Things, "list">, index: number): Prop[] => {
+  const { props, codes } = list.things[index]
+  return props ? (list.settings ?? []).filter(({ name }) => !codes!.includes(name)) : []
 }
 /** What there is of it on the page. */
 export const itemOf = (thing: Things | null) => (thing && thing.at !== null ? thing.items[thing.at] : null)
@@ -417,7 +424,7 @@ export function useThings({ model, frame, chosen, touched, open, onTouch, onGone
       const isGone = act === "remove" && index === things!.index
       if (into) aim({ file, path: into.list.path, index: to!, count: into.list.things.length + 1, unseen: false, away: true })
       else if (act !== "remove") aim({ file, path, index: act === "copy" ? index + 1 : to!, count: all.length, unseen: !shownAt(index) })
-      const done = await onStage(listEdit(things!, chosen!.id, act, index, to, into?.list.path))
+      const done = await onStage(listEdit(things!, chosen!.id, act, index, { to, into: into?.list.path }))
       if (!done) goal.current = null
       else if (isGone) things!.at === null ? leave() : onGone(things!)
     }
@@ -435,6 +442,7 @@ export function useThings({ model, frame, chosen, touched, open, onTouch, onGone
       beside: async () => (things?.list.ordered ? besideOf(things) : []),
       copy: (index) => void change("copy", index),
       remove: (index) => void change("remove", index),
+      set: (index, key, value) => void onStage(listEdit(things!, chosen!.id, "set", index, { key, value })),
       async rename(index, value) {
         const { words } = things!.list.things[index]
         return words && onStage(words.type === "locale" ? { ...words, value, ids: [chosen!.id] } : { ...words, value, id: chosen!.id })

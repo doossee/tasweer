@@ -1,7 +1,7 @@
 import type { Changes, Edit, ElementInfo, Model, Session, SkinPlace } from "@/lib/api"
 import { isFlutter, mean, widgetName } from "@/lib/flutter"
 import { isLarge } from "@/lib/icons"
-import { colorWords, cornerName, propName, rawName, valueName } from "@/lib/names"
+import { colorWords, cornerName, propName, rawName, valueOf } from "@/lib/names"
 import { changedBy, describeChange } from "@/lib/properties"
 import { TONGUES } from "@/lib/tongues"
 import { chainOf, firstWords, homesOf, isFrame, type Tree, type TreeNode } from "@/lib/tree"
@@ -123,10 +123,10 @@ export function partOf(model: Model, tree: Tree, node: TreeNode): Part | null {
 }
 
 /** The value of a setting: a word of the design system or what was typed. */
-const toldOf = (value: string | number | boolean | null) => {
+const toldOf = (value: string | number | boolean | null, of?: string) => {
   if (value === null) return "по умолчанию"
   if (typeof value !== "string") return value === true ? "да" : value === false ? "нет" : String(value)
-  return valueName(value) === value ? quote(value) : valueName(value).toLowerCase()
+  return valueOf(value, of) === value ? quote(value) : lowered(valueOf(value, of))
 }
 export const lowered = (s: string) => s && s[0].toLowerCase() + s.slice(1)
 export const quote = (s: string) => `«${s.length > 48 ? `${s.slice(0, 48)}…` : s}»`
@@ -212,6 +212,7 @@ function describe(model: Model, e: Edit): string {
     case "duplicate":
       return `Копия: ${e.name}`
     case "list":
+      if (e.act === "set") return `${e.name}, ${lowered(propName(e.key!))}: ${toldOf(e.value!, e.key)}`
       return `${{ move: "Перенос", copy: "Копия", remove: "Удаление" }[e.act]}: ${e.name}`
     case "wrap":
       return `${e.name}: в ${{ row: "ряд", column: "колонку", box: "блок" }[e.direction]}`

@@ -3,18 +3,19 @@ import { useState } from "react"
 import { Field, TextField } from "@/components/Field"
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
-import type { ElementInfo, Prop } from "@/lib/api"
-import { inCode, propName, propWords, valueName } from "@/lib/names"
+import type { ElementInfo, Prop, Setting } from "@/lib/api"
+import { inCode, propName, propWords, valueOf } from "@/lib/names"
 
 /** More switches than this, and those that nobody has touched wait in the list. */
 const MANY = 6
 
-type Value = string | number | boolean | null
+/** Stands for no value of its own in a list. */
+const USUAL = "(как обычно)"
 type Props = {
-  el: ElementInfo
+  el: Pick<ElementInfo, "props">
   props: Prop[]
   /** Null takes the prop away. */
-  onChange(name: string, value: Value): void
+  onChange(name: string, value: Setting): void
 }
 
 /** What one copy of a component or a tag can be told. */
@@ -24,7 +25,7 @@ export function PropFields({ el, props, onChange }: Props) {
   const isShown = (p: Prop) => p.name in el.props || p.name === adding || p.kind === "choice" || (p.kind === "flag" && few) || p === WANTED
   // What has a name that says something is more likely to be looked for.
   const missing = props.filter((p) => !isShown(p)).sort((a, b) => Number(!propWords(a.name)) - Number(!propWords(b.name)))
-  const set = (p: Prop, value: Value) => {
+  const set = (p: Prop, value: Setting) => {
     setAdding(null)
     onChange(p.name, value)
   }
@@ -42,21 +43,25 @@ export function PropFields({ el, props, onChange }: Props) {
             </Field>
           )
         }
-        if (p.kind === "choice")
+        if (p.kind === "choice") {
+          // One that nobody has to choose can be left again.
+          const isLeft = p.optional && p.fallback === null
           return (
             <Field key={p.name} label={label} title={title}>
-              <Select value={String(given ?? p.fallback ?? "")} onValueChange={(v) => set(p, p.values!.find((o) => String(o) === v)!)}>
+              <Select value={String(given ?? p.fallback ?? (isLeft ? USUAL : ""))} onValueChange={(v) => set(p, v === USUAL ? null : p.values!.find((o) => String(o) === v)!)}>
                 <SelectTrigger aria-label={label}>Выберите</SelectTrigger>
                 <SelectContent>
+                  {isLeft && <SelectItem value={USUAL}>Как обычно</SelectItem>}
                   {p.values!.map((v) => (
-                    <SelectItem key={v} value={String(v)} title={inCode(valueName(v), v)}>
-                      {valueName(v)}
+                    <SelectItem key={v} value={String(v)} title={inCode(valueOf(v, p.name), v)}>
+                      {valueOf(v, p.name)}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
             </Field>
           )
+        }
         const number = p.kind === "number"
         return (
           <TextField
@@ -69,7 +74,7 @@ export function PropFields({ el, props, onChange }: Props) {
             onLeave={() => setAdding(null)}
             onCommit={(v) => {
               if (number && v.trim() && Number.isNaN(Number(v))) return
-              set(p, !v.trim() && p.optional ? null : number ? Number(v) : v)
+              set(p, !v.trim() && p.optional ? null : number || (p.numbers && v.trim() && !Number.isNaN(Number(v))) ? Number(v) : v)
             }}
           />
         )

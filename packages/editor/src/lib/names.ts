@@ -30,6 +30,9 @@ const PROPS: Record<string, string> = {
   collapsible: "Сворачивается", closable: "Можно закрыть", dismissible: "Можно закрыть", clearable: "Можно очистить", allowClear: "Можно очистить", searchable: "С поиском", multiple: "Можно несколько", editable: "Можно править", removable: "Можно убрать",
   defaultOpen: "Сразу открыто", defaultValue: "Значение сначала", defaultChecked: "Сразу отмечено", autoFocus: "Сразу готово к вводу", autoPlay: "Начинается само", loop: "По кругу",
   onClick: "Что делает нажатие", onPressed: "Что делает нажатие", onTap: "Что делает нажатие", onLongPress: "Что делает долгое нажатие", onChange: "Что делает изменение", onChanged: "Что делает изменение", onSubmit: "Что делает отправка", onSubmitted: "Что делает отправка",
+  // Columns of tables are told these.
+  sortable: "Можно сортировать", enableSorting: "Можно сортировать", filterable: "Можно фильтровать", enableHiding: "Можно скрыть", resizable: "Ширина меняется мышью", enableResizing: "Ширина меняется мышью",
+  hideBelow: "Скрыть", fixed: "Закрепить", ellipsis: "Обрезать длинное", headerAlign: "Выравнивание заголовка", minSize: "Ширина не меньше", maxSize: "Ширина не больше",
   // Widgets are told these.
   style: "Вид", textStyle: "Вид текста", decoration: "Вид", backgroundColor: "Фон", foregroundColor: "Цвет текста", borderRadius: "Скругление", elevation: "Высота тени", opacity: "Непрозрачность", alignment: "Выравнивание", textAlign: "Выравнивание",
   textColor: "Цвет текста", fillColor: "Заливка", borderColor: "Цвет рамки", borderWidth: "Толщина рамки", iconColor: "Цвет иконки", iconSize: "Размер иконки", buttonSize: "Размер кнопки", fontSize: "Размер текста", obscureText: "Скрывать буквы",
@@ -103,6 +106,10 @@ export const valueName = (value: string | number) => {
   const words = String(value).split("-").map((part) => known(VALUES, part))
   return words.every(Boolean) ? words.map((word, i) => (i ? word!.toLowerCase() : word)).join(", ") : String(value)
 }
+/** `hideBelow: "lg"` hides a thing on every screen that is narrower than a laptop. */
+const NARROWER: Record<string, string> = { sm: "На телефоне", md: "На маленьком планшете и меньше", lg: "На планшете и меньше", xl: "На ноутбуке и меньше" }
+/** The same where the setting says what is meant by it. */
+export const valueOf = (value: string | number, setting = "") => (/Below$/.test(setting) && NARROWER[value]) || valueName(value)
 
 /** `Colors.grey.shade600` is a step of a hue, and `Colors.black87` a black that so much is seen of. */
 function stockWords(token: string): string | null {
