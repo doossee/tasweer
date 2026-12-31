@@ -41,7 +41,6 @@ const code = await check(async ({ app, window, list, open, editor: opened }) => 
   await field.press('Enter')
   await until('правка видна на сайте', async () => (await heading.innerText()) === 'Проверка на Mac')
   await shot(editor, 'editor')
-  // The list has given its room to the properties and comes back after them.
   await editor.getByRole('button', { name: 'Панель справа' }).click()
   await until('набор правок появился в списке', () => list.locator('[data-session][aria-selected=true]').isVisible())
   await shot(list, 'projects')
@@ -71,11 +70,23 @@ const code = await check(async ({ app, window, list, open, editor: opened }) => 
   await until('список скрыт клавишей', async () => (await list.locator('[data-sidebar]').count()) === 0)
   await editor.keyboard.press(`${mod}+KeyB`)
   await until('список открыт клавишей', () => list.locator('[data-sidebar][data-on]').count())
-  // The window is not wide enough for the list and a panel at once.
+  // The list and a panel stand together, and take turns in a window that is too narrow for both.
+  const size = (width) => app.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0].setContentSize(width, 860), width)
+  const listed = async () => (await list.locator('[data-sidebar]').count()) > 0
+  const panel = async () => (await editor.locator('[data-dock]').count()) > 0
+  await size(1400)
   await editor.locator('body').press('ControlOrMeta+Alt+KeyB')
-  await until('панель справа сменила список', async () => (await list.locator('[data-sidebar]').count()) === 0)
-  await editor.getByRole('button', { name: 'Показать список' }).click()
-  await until('список сменил панель справа', async () => (await list.locator('[data-sidebar]').isVisible()) && (await editor.getByRole('button', { name: 'Панель справа' }).getAttribute('aria-pressed')) === 'false')
+  await until('панель справа открылась рядом со списком', async () => (await panel()) && (await listed()))
+  await wait(600)
+  await shot(editor, 'both')
+  // A CI machine may have a display that is smaller than that, so what the window became is what counts.
+  if ((await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getContentSize()[0])) >= 1240) {
+    await size(1100)
+    await until('в узком окне список уступил место', async () => (await panel()) && !(await listed()))
+    await editor.getByRole('button', { name: 'Показать список' }).click()
+    await until('список сменил панель справа', async () => (await listed()) && !(await panel()))
+    await size(1400)
+  }
   // The talk with Claude, with the keyboard in its field.
   await editor.locator('body').press('c')
   await until('чат открывается готовым к письму', () => editor.locator('[data-chat] textarea').evaluate((e) => e === document.activeElement))

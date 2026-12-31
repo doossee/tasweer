@@ -1,5 +1,5 @@
 // The list of projects as an area of the window. In a browser it is a part of the editor's page, in the app it belongs to the window.
-import { useCallback, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 
 import { inDesktop, tell, useFrame } from "@/lib/desktop"
 import { keyOf } from "@/lib/kept"
@@ -23,7 +23,7 @@ export type List = {
 }
 
 /** Same as in the app's window (packages/desktop/src/main.js). */
-const TIGHT = 1760
+const TIGHT = 1240
 
 /** The list steps aside while panels need the room, unless it was asked back. */
 function usePageList(): List {
@@ -38,7 +38,24 @@ function usePageList(): List {
     setActive(on)
     localStorage.setItem(keyOf("sidebar"), on ? "on" : "off")
   }
-  const room = useCallback((taken: boolean) => setAside(taken && window.innerWidth < TIGHT), [])
+  const [tight, setTight] = useState(() => window.innerWidth < TIGHT)
+  const crowded = useRef(false)
+  const room = useCallback((taken: boolean) => {
+    crowded.current = taken
+    setAside(taken && window.innerWidth < TIGHT)
+  }, [])
+  useEffect(() => {
+    let was = window.innerWidth < TIGHT
+    const onResize = () => {
+      const is = window.innerWidth < TIGHT
+      if (is === was) return
+      was = is
+      setTight(is)
+      setAside(is && crowded.current)
+    }
+    window.addEventListener("resize", onResize)
+    return () => window.removeEventListener("resize", onResize)
+  }, [])
   return {
     shown,
     active: shown && active,
@@ -47,7 +64,7 @@ function usePageList(): List {
     leave: () => setActive(false),
     room,
     bare: setBare,
-    tight: window.innerWidth < TIGHT,
+    tight,
   }
 }
 

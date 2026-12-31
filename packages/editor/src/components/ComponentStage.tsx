@@ -68,7 +68,7 @@ export function ComponentStage({ component, platform, look, onPick, onReady }: {
     if (group && component.cva?.groups[group]) onPick({ ...look, [group]: value })
   }
   return (
-    <div className="absolute inset-0 overflow-hidden rounded-2xl border bg-card">
+    <div className="absolute inset-0 overflow-hidden bg-card">
       <iframe ref={iframe} src={STAGE} data-stage="" title={`Компонент ${component.name}`} className="size-full border-0" />
       <div className="absolute inset-0 mr-4 cursor-pointer" onClick={pick} onWheel={(e) => iframe.current?.contentDocument?.querySelector("[data-scroll]")?.scrollBy(e.deltaX, e.deltaY)} />
       {staged === "coming" && !fault && <p className="absolute inset-0 grid place-items-center text-sm text-muted-foreground">Готовлю компонент…</p>}

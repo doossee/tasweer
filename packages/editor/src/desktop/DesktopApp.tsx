@@ -1,47 +1,17 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from "react"
-import { ChevronsUpDown, Download, FolderPlus, PanelLeft } from "lucide-react"
+import { ChevronsUpDown, FolderPlus, PanelLeft } from "lucide-react"
 
 import { Sidebar, type SidebarProject } from "@/components/Sidebar"
+import { UpdateButton } from "@/components/UpdateButton"
 import { Button } from "@/components/ui/button"
 import { RowButton } from "@/components/ui/row-button"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { Choice, Notice, ProjectStatus, Welcome } from "@/desktop/Stage"
-import { useSlide } from "@/lib/slide"
+import { useGlide } from "@/lib/glide"
 import { desktop, type DesktopProject, type DesktopState } from "@/lib/desktop"
 import { useWindow } from "@/lib/heard"
 import { commandOf, isTyping, KeysContext, keysWith, pressOf } from "@/lib/keys"
 import { cn } from "@/lib/utils"
-
-const UPDATE = {
-  loading: { label: "Скачиваю обновление", hint: "Можно работать дальше. Когда всё будет готово, здесь появится «Обновить»" },
-  ready: { label: "Обновить", hint: "Приложение перезапустится, правки сохранятся" },
-  move: { label: "Обновить", hint: "Сначала приложение переедет в «Программы»: из «Загрузок» macOS не даёт ему обновляться" },
-  manual: { label: "Скачать обновление", hint: "Приложение лежит в папке, которую ему нельзя менять" },
-  failed: { label: "Скачать обновление", hint: "Сама новая версия не запустилась, поэтому работает прежняя" },
-}
-
-/** Restarts only when pressed, so that no edit is interrupted. */
-function UpdateButton({ update }: { update: NonNullable<DesktopState["update"]> }) {
-  const { label, hint } = UPDATE[update.status]
-  const [pressed, setPressed] = useState(false)
-  return (
-    <Button
-      variant="component"
-      title={`${hint}.`}
-      disabled={pressed || update.status === "loading"}
-      onClick={async () => {
-        setPressed(true)
-        await desktop.call("update")
-        // Still here: the person chose to wait, or a page was opened in the browser.
-        setTimeout(() => setPressed(false), 3000)
-      }}
-    >
-      <Download />
-      {label}
-      <span className="text-xs opacity-70 tabular-nums">{update.status === "loading" ? `${update.percent}%` : update.version}</span>
-    </Button>
-  )
-}
 
 /** The app's own line. Tasks for Claude need Claude Code with an account in it, so its state is always in sight. */
 function AppRow({ claude }: { claude: DesktopState["claude"] }) {
@@ -95,7 +65,7 @@ export function DesktopApp() {
     else if (command.id !== "go-list") desktop.call("key", { id: command.id })
   }
   useWindow({ keydown: onKey })
-  const [listDrawn, listBox] = useSlide<HTMLDivElement>(state && state.sidebar, "left")
+  const [listDrawn, listBox] = useGlide<HTMLDivElement>(state && state.sidebar, "left")
   if (!state) return null
 
   const project = state.projects.find((p) => p.root === state.active)
@@ -105,16 +75,16 @@ export function DesktopApp() {
     <KeysContext value={keys}>
       <TooltipProvider delayDuration={400}>
         <div
-          className="flex h-full select-none"
+          className="relative flex h-full overflow-clip select-none"
           onDragOver={(e) => e.preventDefault()}
           onDrop={(e) => {
             e.preventDefault()
             if (e.dataTransfer.files.length) desktop.drop(...e.dataTransfer.files)
           }}
         >
-          {listDrawn && part === "window" && <div ref={listBox} className="w-64 shrink-0" />}
+          {state.sidebar && part === "window" && <div className="w-64 shrink-0" />}
           {listDrawn && part !== "window" && (
-            <div ref={listBox} className="flex shrink-0 bg-background">
+            <div ref={listBox} className="relative inset-y-0 flex shrink-0 bg-side">
               <Sidebar
                 projects={projects}
                 active={state.active}
@@ -132,13 +102,14 @@ export function DesktopApp() {
                   </RowButton>
                 }
               >
-                {state.update && <UpdateButton update={state.update} />}
+                {state.update && <UpdateButton update={state.update} onPress={() => desktop.call("update")} />}
                 <AppRow claude={state.claude} />
               </Sidebar>
             </div>
           )}
           {part !== "list" && (
-            <div className="flex min-w-0 flex-1 flex-col">
+            <div className="relative isolate flex min-w-0 flex-1 flex-col">
+              <div aria-hidden data-glide="left" className="absolute inset-y-0 -left-px -z-10 w-screen border-l bg-background" />
               <header className={cn("app-drag flex h-11 shrink-0 items-center px-2", state.lights && !state.sidebar && "pl-20")}>
                 {!state.sidebar && (
                   <Button variant="ghost" size="icon-sm" className="app-no-drag" aria-label="Показать список" title="Проекты и наборы правок" onClick={() => desktop.call("sidebar")}>
@@ -146,7 +117,7 @@ export function DesktopApp() {
                   </Button>
                 )}
               </header>
-              <main className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-6 pb-11">
+              <main data-glide="center" className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-6 pb-11">
                 {state.choice ? (
                   <Choice choice={state.choice} />
                 ) : project ? (

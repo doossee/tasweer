@@ -272,11 +272,7 @@ export function ChatPanel({ chat, onChange, onGrow, on, model, busy, subject, op
             ) : null}
           </div>
           <div className="relative">
-            {/* An edge for as long as the field is higher than its strip: over a site of its own colour it would be lost. */}
-            <div aria-hidden className="pointer-events-none absolute inset-0 [container-type:size]">
-              <div className="size-full rounded-xl [@container_(height>3rem)]:shadow-lg [@container_(height>3rem)]:ring-1 [@container_(height>3rem)]:ring-border" />
-            </div>
-            <Panel docked data-on={on || undefined} className="flex-row items-end rounded-xl bg-input p-0.5">
+            <Panel docked data-on={on || undefined} className="flex-row items-end rounded-xl border bg-popover p-px">
               {requests.length > 0 ? (
                 <Tooltip label={sheet ? "Свернуть" : unread.length ? "Claude ответил" : "Задачи"}>
                   <Button
@@ -324,14 +320,14 @@ export function ChatPanel({ chat, onChange, onGrow, on, model, busy, subject, op
     <div
       ref={box}
       data-chat={place}
-      className={cn("relative flex min-h-0 shrink-0", bottom ? "max-h-7/10 px-2 pb-2" : "max-w-3/5", wide && (bottom ? "h-3/5" : "w-1/2"))}
+      className={cn("relative flex min-h-0 shrink-0", bottom ? "max-h-7/10 border-t" : "max-w-3/5 border-r", wide && (bottom ? "h-3/5" : "w-1/2"))}
       style={wide ? undefined : bottom ? { height: chat.height } : { width: chat.width }}
     >
       <div
         role="separator"
         aria-orientation={bottom ? "horizontal" : "vertical"}
         aria-label={bottom ? "Высота чата" : "Ширина чата"}
-        className={cn("absolute z-10 rounded-sm hover:bg-secondary", bottom ? "inset-x-5 -top-2 h-2 cursor-row-resize" : "inset-y-3 -right-2 w-2 cursor-col-resize")}
+        className={cn("absolute z-10 transition-colors hover:bg-ring/50", bottom ? "inset-x-0 -top-1 h-2 cursor-row-resize" : "inset-y-0 -right-1 w-2 cursor-col-resize")}
         onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
         onPointerMove={drag}
       />
