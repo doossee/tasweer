@@ -5,7 +5,7 @@ import type { ComponentInfo, ElementInfo, Model, Slot, Theme } from "@/lib/api"
 import { slotOf } from "@/lib/kinds"
 import { acting } from "@/lib/properties"
 import { decides, sidesOf } from "@/lib/sides"
-import type { Tree } from "@/lib/tree"
+import { toldAt, type Tree } from "@/lib/tree"
 
 export type Variants = Record<string, string>
 
@@ -57,6 +57,6 @@ export function wearers(model: Model, tree: Tree, component: ComponentInfo, slot
     const [dom] = node.doms
     // A sample has nothing of what only its copy on the page looks like.
     const own = lookIn(dom) ? null : slotOf(model, el, dom)
-    return slotFor([...(own ? [own] : []), ...slotsFor(component, variantsOn(component, el, dom))], property, width, model.theme)?.target === slot.target ? node.doms : []
+    return slotFor([...(own ? [own] : []), ...slotsFor(component, variantsOn(component, toldAt(model, node), dom))], property, width, model.theme)?.target === slot.target ? node.doms : []
   })
 }

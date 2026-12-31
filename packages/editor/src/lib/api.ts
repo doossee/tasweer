@@ -163,6 +163,8 @@ export type ComponentInfo = {
   props: Prop[]
   /** What stands in a sample for the data that it cannot do without. */
   stubs?: Record<string, unknown>
+  /** The block that it starts with and hands all that it is told on to. */
+  hands?: string
   /** A whole page, however many ways lead to it. */
   page?: boolean
 }
