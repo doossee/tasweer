@@ -107,8 +107,9 @@ test('пока приложение на странице ещё запуска�
   /** A page of the app: it hears the news, and says when its app is there. */
   const open = async (page) => {
     const line = new AbortController()
-    await fetch(`${lab.origin}/__tasweer/flutter/news?page=${page}`, { signal: line.signal })
-    return { close: () => line.abort(), isThere: (from = lab.origin) => fetch(`${lab.origin}/__tasweer/flutter/there?page=${page}`, { method: 'POST', headers: { origin: from } }) }
+    // A line that nobody holds is closed as soon as Node tidies up, and that would be a page that has gone.
+    const news = await fetch(`${lab.origin}/__tasweer/flutter/news?page=${page}`, { signal: line.signal })
+    return { news, close: () => line.abort(), isThere: (from = lab.origin) => fetch(`${lab.origin}/__tasweer/flutter/there?page=${page}`, { method: 'POST', headers: { origin: from } }) }
   }
   const id = await lab.at('Text')
   const edit = (value) => lab.call('edit', { edit: { type: 'text', id, index: 0, value }, title: 'текст', page: '/' })
