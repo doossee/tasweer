@@ -21,7 +21,7 @@ test('a switch that puts something in says so', () => {
 test('a setting of one thing in a component names both', () => {
   assert.deepEqual(['reasonRequired', 'footerAlign', 'titleSuffix', 'linkHref', 'saveDisabled', 'showReset', 'oldPriceColor'].map(propName), ['Причина: обязательно', 'Нижняя часть: выравнивание', 'Заголовок: что после него', 'Ссылка: куда ведёт', 'Кнопка сохранения: недоступно', 'Показать кнопку сброса', 'Старая цена: цвет'])
   // One word that nobody knows is enough to leave it as it is.
-  assert.deepEqual(['tenantOptional', 'reasonOf', 'timeZone', 'titleId'].map(propName), ['tenantOptional', 'reasonOf', 'timeZone', 'titleId'])
+  assert.deepEqual(['guestOptional', 'reasonOf', 'timeZone', 'titleId'].map(propName), ['guestOptional', 'reasonOf', 'timeZone', 'titleId'])
 })
 
 test('a value of several words is told only when all of them are known', () => {
