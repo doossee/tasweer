@@ -66,6 +66,15 @@ test('страница, которая не ответила вовремя, н�
   assert.equal(heard(), 'reload restart')
 })
 
+test('страница, которая споткнулась о конец прежнего запуска, ничего не говорит о коде, а код с ошибкой остаётся кодом с ошибкой', { skip }, async (t) => {
+  const stumbled = 'Hot restart failed: Hot restart failed in some clients: Bad state: Cannot add new events after calling close'
+  const { runner, heard } = tool(t, { answers: [[stumbled], ['lib/a.dart:3:7: Error: Expected an identifier.', stumbled]] })
+  await runner.open()
+  assert.equal(await runner.reload({ isFull: true }), null)
+  assert.match(await runner.reload({ isFull: true }), /Expected an identifier/)
+  assert.equal(heard(), 'restart restart')
+})
+
 test('почему приложение не запустилось, говорит и тот, кто сказал об этом только словом о конце', { skip }, async (t) => {
   const { runner } = tool(t, { start: '/project/.dart_tool/package_graph.json does not exist.' })
   await assert.rejects(runner.open(), /package_graph\.json does not exist/)

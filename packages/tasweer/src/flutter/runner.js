@@ -152,8 +152,8 @@ export class Runner {
     const { result, error } = await this.#ask('app.restart', { appId: this.app, fullRestart: isFull, pause: false, reason: 'save' })
     if (!error && result?.code === 0) return this.phraseProblem
     const problem = this.heard() || result?.message || String(error)
-    // A page that was closed or is busy has not answered in time. The code is there, and the page gets it when it is loaded again.
-    if (/timed out - received \d+\/\d+ responses/.test(problem)) return this.phraseProblem
+    // A page that was closed or is busy has not answered in time, or the engine of a page has stumbled over its own end. The code is there, and the page gets it when it is loaded again.
+    if (/timed out - received \d+\/\d+ responses/.test(problem) || (isFull && /failed in some clients/.test(problem) && !problemsIn(problem).length)) return this.phraseProblem
     // It may be all right, only not for an app that is in the middle of something: classes have become something else.
     if (!isFull && !problemsIn(problem).length && this.isOpen) return this.#reload({ isFull: true })
     return problem

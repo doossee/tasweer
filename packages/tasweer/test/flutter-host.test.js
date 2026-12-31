@@ -100,3 +100,44 @@ test('приложение, которое просит начать снача�
   await again(2, 'http://elsewhere.test')
   assert.deepEqual(lab.asked(), ['run', 'reload', 'restart'])
 })
+
+test('пока приложение на странице ещё запускается, новая правка его ждёт, но не вечно', async (t) => {
+  const lab = await openShop(t)
+  /** A page of the app: it hears the news, and says when its app is there. */
+  const open = async (page) => {
+    const line = new AbortController()
+    await fetch(`${lab.origin}/__tasweer/flutter/news?page=${page}`, { signal: line.signal })
+    return { close: () => line.abort(), isThere: (from = lab.origin) => fetch(`${lab.origin}/__tasweer/flutter/there?page=${page}`, { method: 'POST', headers: { origin: from } }) }
+  }
+  const id = await lab.at('Text')
+  const edit = (value) => lab.call('edit', { edit: { type: 'text', id, index: 0, value }, title: 'текст', page: '/' })
+  const soon = () => new Promise((done) => setTimeout(done, 250))
+
+  const [one, two] = [await open('one'), await open('two')]
+  const first = edit('Пекарня')
+  await one.isThere()
+  await two.isThere('http://elsewhere.test')
+  await soon()
+  assert.deepEqual(lab.asked(), ['run'], 'вторая страница ещё не готова, а чужой за неё не скажет')
+  await two.isThere()
+  assert.equal((await first).error, undefined)
+  assert.deepEqual(lab.asked(), ['run', 'reload'])
+
+  // It begins anew, and is on its way once more. The page that is closed is not waited for.
+  await fetch(`${lab.origin}/__tasweer/flutter/again?version=9`, { method: 'POST', headers: { origin: lab.origin } })
+  const second = edit('Булочная')
+  await soon()
+  assert.deepEqual(lab.asked(), ['run', 'reload', 'restart'])
+  two.close()
+  await one.isThere()
+  assert.equal((await second).error, undefined)
+  assert.deepEqual(lab.asked(), ['run', 'reload', 'restart', 'reload'])
+
+  // One that never comes.
+  const three = await open('three')
+  const from = Date.now()
+  assert.equal((await edit('Кондитерская')).error, undefined)
+  assert.ok(Date.now() - from > 2500)
+  assert.match(lab.shown(HOME), /Кондитерская/)
+  for (const page of [one, three]) page.close()
+})

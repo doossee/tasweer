@@ -36,7 +36,9 @@ const LATER = scripts('shelf', 'sqlite', 'sqflite', 'native')
 /** The files of the database engine. */
 const ENGINE = /^\/__tasweer\/flutter\/sqlite\/([\w-]+\.(?:mjs|wasm))$/
 const engineAt = (name) => path.join(path.dirname(createRequire(import.meta.url).resolve('@sqlite.org/sqlite-wasm/sqlite3.wasm')), name)
-const AGAIN = '/__tasweer/flutter/again'
+const [AGAIN, THERE] = ['/__tasweer/flutter/again', '/__tasweer/flutter/there']
+/** So long an app that is on its way to its page is waited for. */
+const WAY = 3000
 /** The app asks for its files here, by their places in the project. */
 const ASSETS = '/assets/'
 /** Before Flutter 3.44 these have the address of the tool in them, and a page may not read from another server than its own. */
@@ -98,15 +100,38 @@ const saidOf = (problem) => {
  */
 export async function startFlutter(root, { version, sdk }, { base = '/', port, doing }) {
   const logger = { info: (text) => console.log(text), error: (text) => console.error(text) }
-  const listeners = new Set()
+  /** Pages of the app that hear the news, each with its number. */
+  const listeners = new Map()
   /** What the page has to know when it is loaded, and what it hears later: where the widgets are, and which of them wear the look of another one. */
   let places = { version: 0, files: {}, wears: {} }
   /** What the app may still say, though the code does not any more. */
   let gone = new Gone()
   /** The code that the app has begun with, the last time that it did. */
   let startedWith = 0
-  const tell = (event, data = {}, to = listeners) => {
+  const tell = (event, data = {}, to = listeners.keys()) => {
     for (const res of to) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
+  }
+  /**
+   * Pages whose app is on its way, by their numbers. New code would come to an app that is only half there, and its engine fails at that. The tool does not see to it:
+   * before Flutter 3.47 it says that the app has started again when the page has not even got the code yet.
+   */
+  const coming = new Map()
+  const comes = (page) => {
+    if (coming.has(page)) return
+    let arrived
+    const there = new Promise((done) => (arrived = done))
+    coming.set(page, { there, arrived })
+  }
+  const isHere = (page) => {
+    coming.get(page)?.arrived()
+    coming.delete(page)
+  }
+  const allHere = async () => {
+    if (!coming.size) return
+    // One that never comes does not hold back every edit.
+    const late = setTimeout(() => [...coming.keys()].forEach(isHere), WAY)
+    await Promise.all([...coming.values()].map(({ there }) => there))
+    clearTimeout(late)
   }
   let answers
   const listening = new Promise((done) => (answers = done))
@@ -150,6 +175,7 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   }
   /** Puts the code as it is into the app. Where it is not enough that the app goes on with it, the app starts again. */
   const run = async (version, isFull = false) => {
+    await allHere()
     const { starts } = runner
     const problem = await runner.reload({ isFull })
     if (runner.starts !== starts) [gone, startedWith] = [new Gone(), version]
@@ -174,6 +200,7 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
       if (isDart(file)) [told[file.slice(4)], wears[file.slice(4)]] = [now.places, now.wears]
     }
     if (!hasOther && ![...texts].some(([file, text]) => hadOf(project, file) !== text)) return desk.project.problem
+    await allHere()
     const version = places.version + 1
     // Flutter makes code out of its own translations each time.
     const changes = [...texts].filter(([file]) => !isWords(file)).map(([file, text]) => [file, hadOf(project, file), text])
@@ -306,7 +333,10 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   project.compile = (files) => inTurn(() => compile(files))
 
   const log = process.env.TASWEER_LOG ? (line) => fs.appendFileSync(process.env.TASWEER_LOG, `${line}\n`) : () => {}
-  runner = new Runner({ sdk, dir: shadow.dir, start: shadow.start, port: await freePort(), args: desk.options.args ?? [], log, starting: () => tell('starts') })
+  runner = new Runner({ sdk, dir: shadow.dir, start: shadow.start, port: await freePort(), args: desk.options.args ?? [], log, starting: () => {
+    [...listeners.values()].forEach(comes)
+    tell('starts')
+  } })
   process.once('exit', () => runner.close())
   doing('Flutter собирает приложение. В первый раз это может занять несколько минут.', 10 * 60_000)
   const begin = async () => {
@@ -369,17 +399,26 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     const letter = letters.at(route)
     if (letter) return void fs.createReadStream(letter).on('error', () => res.destroy()).pipe(res.writeHead(200, { 'content-type': 'font/ttf', 'cache-control': 'max-age=86400' }))
     if (route.startsWith(OUT)) return void (desk.allowed(req.headers.host) ? goOut(req, res, { by }) : res.writeHead(403).end())
+    const asked = (name) => new URL(req.url, 'http://localhost').searchParams.get(name)
     if (route === NEWS) {
+      const page = asked('page')
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' })
-      listeners.add(res)
-      res.on('close', () => listeners.delete(res))
+      listeners.set(res, page)
+      comes(page)
+      res.on('close', () => {
+        listeners.delete(res)
+        isHere(page)
+      })
       tell('places', places, [res])
       if (project.problem) tell('problem', { text: saidOf(project.problem) }, [res])
       return
     }
-    if (route === AGAIN && req.method === 'POST' && req.headers.origin === `http://${req.headers.host}`) {
-      return void again(Number(new URL(req.url, 'http://localhost').searchParams.get('version'))).then(() => res.writeHead(204).end(), () => res.writeHead(500).end())
+    const isOwn = req.method === 'POST' && req.headers.origin === `http://${req.headers.host}`
+    if (route === THERE && isOwn) {
+      isHere(asked('page'))
+      return void res.writeHead(204).end()
     }
+    if (route === AGAIN && isOwn) return void again(Number(asked('version'))).then(() => res.writeHead(204).end(), () => res.writeHead(500).end())
     const failed = (error) => void res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' }).end(String(error.stack))
     const { url } = req
     const picture = route.startsWith(ASSETS) && isPicture(route) ? desk.project.images().fileAt(route) : null

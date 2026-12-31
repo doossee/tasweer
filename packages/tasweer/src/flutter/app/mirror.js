@@ -784,7 +784,12 @@
     for (const old of [...versions.keys()].slice(0, -MANY)) versions.delete(old)
     show(...last)
   }
-  const news = new EventSource('/__tasweer/flutter/news')
+  /** By this number the editor knows the page. It lets an app that is on its way come up before it sends it newer code. */
+  const number = Math.random().toString(36).slice(2)
+  const here = () => fetch(`/__tasweer/flutter/there?page=${number}`, { method: 'POST' }).catch(() => {})
+  const news = new EventSource(`/__tasweer/flutter/news?page=${number}`)
+  // A line that was lost is made anew, and the app was there all the time.
+  news.addEventListener('open', () => app && here())
   news.addEventListener('places', (e) => learn(JSON.parse(e.data)))
   news.addEventListener('problem', (e) => {
     bare()
@@ -862,6 +867,7 @@
       isOther = Boolean(app)
       app = next
       begin(true)
+      here()
     },
     failed,
     said(line) {

@@ -17,7 +17,7 @@ type Mirror = {
   go(path: string): void
   /** Lays a paragraph over the canvas, for its words to be written there, and the canvas shows each letter at once. What it returns ends that. */
   lift(dom: Element): (isSaved: boolean) => void
-  /** Tells the app that the computer is dark, or that it is not. Null leaves it to the computer. An app that has chosen for itself stays as it is. */
+  /** Shows the app in its dark theme, or in its light one, also when its `themeMode` says another. Null leaves it to the app. One that gives only the theme it has chosen stays as it is. */
   dark(is: boolean | null): void
   /** All colours that the app has painted its page with. Bars and switches of Flutter itself have no element there. */
   seen: { grounds: string[]; inks: string[]; lines: string[] }
