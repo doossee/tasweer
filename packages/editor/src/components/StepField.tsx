@@ -4,7 +4,7 @@ import { ChevronDown, type LucideIcon } from "lucide-react"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { RowButton } from "@/components/ui/row-button"
 import { codeName } from "@/lib/names"
-import { goOn, isSame, stepsWith, type Step } from "@/lib/properties"
+import { goOn, isSame, stepsWith, toCome, type Step } from "@/lib/properties"
 import { cn } from "@/lib/utils"
 
 /** A row of quick presses is one edit. */
@@ -47,28 +47,39 @@ function next(steps: Step[], from: number, way: number) {
 export function StepField({ label, title, step, steps, shown = "", find, kept, icon: Icon, focus, fresh = false, className, onPreview, onChange }: Props) {
   const [open, setOpen] = useState(fresh)
   const [typed, setTyped] = useState<string | null>(null)
-  /** What is chosen already, while the code does not have it yet. */
-  const [ahead, setAhead] = useState<Step | null>(null)
+  /** What is chosen already, while the code does not have it yet. Null is a choice too: nothing. */
+  const [ahead, setAhead] = useState<Step | null>()
+  /** What of that is on its way to the code, one after another. */
+  const sent = useRef<(Step | null)[]>([])
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
   const waiting = useRef<Step | null>(null)
   const pull = useRef<{ x: number; from: Step | null } | null>(null)
   const input = useRef<HTMLInputElement>(null)
-  const now = ahead ?? step
-  useEffect(() => setAhead(null), [step?.util])
+  const now = ahead === undefined ? step : ahead
   useEffect(() => {
-    const late = ahead && setTimeout(() => setAhead(null), LATE)
-    return () => clearTimeout(late ?? undefined)
+    sent.current = toCome(sent.current, step)
+    if (!sent.current.length && !waiting.current) setAhead(undefined)
+  }, [step?.util])
+  useEffect(() => {
+    if (ahead === undefined) return
+    const late = setTimeout(() => {
+      sent.current = []
+      setAhead(undefined)
+    }, LATE)
+    return () => clearTimeout(late)
   }, [ahead])
 
   const commit = (chosen: Step | null) => {
     clearTimeout(timer.current)
     waiting.current = null
     setTyped(null)
-    const same = isSame(chosen, step)
-    setAhead(same ? null : chosen)
+    const same = isSame(chosen, sent.current.length ? sent.current.at(-1)! : step)
+    setAhead(same && !sent.current.length ? undefined : chosen)
     // What was typed has not been on the page yet.
     onPreview?.(same ? null : chosen)
-    if (!same) onChange(chosen?.util ?? null)
+    if (same) return
+    sent.current.push(chosen)
+    onChange(chosen?.util ?? null)
   }
   // Left in the middle of it, the field still keeps what was chosen.
   const last = useRef(commit)
