@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import { AppWindow, Check, CircleAlert, CircleDashed, Columns2, Component, CornerDownRight, Eraser, Eye, FileDiff, GitBranch, GitPullRequestArrow, ImagePlus, Keyboard, Layers as LayersIcon, LoaderCircle, MessageSquare, Monitor, MousePointer2, PanelLeft, PanelRight, Plus, Redo2, RotateCw, ScanSearch, SlidersHorizontal, Smartphone, Sparkles, SwatchBook, Tablet, Undo2, X, type LucideIcon } from "lucide-react"
+import { strongly } from "tasweer/classes"
 
 import type { Say, Send, ToastAct } from "@/App"
 import { AboutPanel } from "@/components/AboutPanel"
@@ -47,12 +48,13 @@ import { CanvasNote, PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
 import { Segmented, SegmentedItem } from "@/components/ui/segmented"
 import { Tooltip } from "@/components/ui/tooltip"
-import { addressOf, findRefusal, getPages, openInEditor, SITE, STAGE, type Around, type Changes, type CommitTarget, type ComponentInfo, type Edit, type EditInput, type ElementInfo, type Model, type Place, type Seam, type Skin, type Task, type Where } from "@/lib/api"
+import { addressOf, findRefusal, getPages, openInEditor, SITE, STAGE, type Around, type Changes, type CommitTarget, type ComponentInfo, type Edit, type EditInput, type ElementInfo, type Model, type Place, type Seam, type Skin, type Task, type Where, type Slot } from "@/lib/api"
 import { alike, copyAll, inOneBox, moveAll, nthIn, nthOf, outermost, removeAll, wrapAll } from "@/lib/blocks"
 import { CALLED } from "@/lib/called"
+import { hasRules } from "@/lib/cascade"
 import { wholeChart } from "@/lib/charts"
 import { isBeside, useClip, type Clip } from "@/lib/clip"
-import { copyAround, isAbout } from "@/lib/copies"
+import { copyAround, isAbout, likeOthers, missedBy } from "@/lib/copies"
 import { inDesktop, tell, useFrame } from "@/lib/desktop"
 import { canReplace } from "@/lib/drawings"
 import { lookIn } from "@/lib/dress"
@@ -78,7 +80,7 @@ import { keep, usePictures } from "@/lib/pictures"
 import { fullName, groundOf, pathTo, pieceAt } from "@/lib/pieces"
 import { usePaints } from "@/lib/paints"
 import { keepPreview, preview } from "@/lib/preview"
-import { limitOf, listOf, turnsOf } from "@/lib/properties"
+import { acting, limitOf, listOf, splitKey, stronger, turnsOf, worksOn } from "@/lib/properties"
 import { isAmong, learnPages, learnRoutes, likeness, pageName, pageOf, placeName, saidOn, type Item, type Said } from "@/lib/search"
 import { shootPage } from "@/lib/shot"
 import { withRoom } from "@/lib/sides"
@@ -559,13 +561,39 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       const holder = selected && model.elements[selected]?.parent
       const moved = [edit].flat()[0]
       const turn = turns.current
-      const takeBack = keepPreview(dressed().map(({ dom }) => dom), () => {
-        const wanted = [edit].flat().flatMap((e) => (e.type === "class" ? Object.values(e.changes) : [])).filter(Boolean).join(" ")
-        say(`Правка записана, но ${CALLED.at} она не видна: этот вид задаёт код`, false, current && wanted ? entrust(current, `Сделай так, чтобы у этого элемента ${CALLED.at} были видны классы: ${wanted}`) : undefined)
+      const edits = [edit].flat()
+      const classes = edits.flatMap((e) => (e.type === "class" ? Object.values(e.changes) : [])).filter((cls) => cls !== null)
+      let given: Model | null = null
+      const give = async (edits: EditInput[]) => {
+        // What comes with another icon is about that one, and not about the one that is still there.
+        const [first, ...others] = moved.type === "icon" ? edits : edits.flatMap((e) => toldTo(model, withRoom(model, e, domOf), icon))
+        // The same said in another way is taken back in one step, unless something else has been done in between.
+        const goesOn = given !== null && JSON.stringify(given.edits) === JSON.stringify(latestModel.current.edits)
+        const body = { edit: others.length ? [first, ...others] : first, title: titleOf(edit), page: onSite(path), goesOn }
+        return (given = await send("edit", body, moved.type === "move" ? entrust(moved.id, `Перенеси этот блок ${placeInWords(moved.place)}, вместе со всем, что ему нужно для работы.`) : undefined))
+      }
+      const doms = design.dress ? [design.dress.dom] : dressed().map(({ dom }) => dom)
+      const { theme } = model
+      /** Something else may dress the element too, a library or the block around it, and win over a plain class. */
+      const strong = classes.length && theme.on && theme.signLast !== undefined ? edits.map((e) => (e.type === "class" ? { ...e, changes: stronger(e.changes, theme) } : e)) : null
+      /** An element has got all that one of the edits gives. Where its code has left out some of that for the sake of other classes, those are what the person has chosen for it. */
+      const hasGot = (dom: Element) => edits.some((e) => e.type === "class" && Object.values(e.changes).every((cls) => cls === null || dom.classList.contains(cls)))
+      let isTaken = false
+      let isStrong = false
+      const takeBack = keepPreview(doms, {
+        isTaken: () => isTaken,
+        isHere: () => !strong || !doms.length || hasRules(doms[0].ownerDocument, classes.map((cls) => [cls, strongly(cls, theme.signLast)])),
+        onWeak(dom) {
+          if (strong && [dom, doms[0]].some((one) => one && hasGot(one))) isStrong = Boolean(give(strong))
+          return isStrong
+        },
+        onLost: () => {
+          if (isStrong) void give(edits)
+          say(`Правка записана, но ${CALLED.at} она не видна: этот вид задаёт код`, false, current && classes.length ? entrust(current, `Сделай так, чтобы у этого элемента ${CALLED.at} были видны классы: ${classes.join(" ")}`) : undefined)
+        },
       })
-      // What comes with another icon is about that one, and not about the one that is still there.
-      const [first, ...others] = moved.type === "icon" ? [edit].flat() : [edit].flat().flatMap((e) => toldTo(model, withRoom(model, e, domOf), icon))
-      const next = await send("edit", { edit: others.length ? [first, ...others] : first, title: titleOf(edit), page: onSite(path) }, moved.type === "move" ? entrust(moved.id, `Перенеси этот блок ${placeInWords(moved.place)}, вместе со всем, что ему нужно для работы.`) : undefined)
+      const next = await give(edits)
+      isTaken = true
       if (!next) {
         takeBack()
         return null
@@ -581,8 +609,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
         const { uses, was } = next.shared
         say(`Изменено в ${places(uses)}`, false, was === null ? undefined : { label: "Только здесь", run: () => void actions.stage({ ...only, alone: was }) })
       }
-      const mine = only?.type === "class" && slot?.target === only.target && slot.own ? sayOwn(slot.own, only.changes) : false
-      if (only?.type === "class" && !mine) {
+      if (only?.type === "class" && !sayOwn([slot, ...(design.dress?.slots ?? [])].find((one) => one?.target === only.target), only.changes)) {
         // Blocks that take their look from the same line of the code change together.
         const where = next.shared ? ` в ${places(next.shared.uses)}` : ""
         const was = only.alone === undefined && slot && isForAll(slot, only.changes) ? next.edits.findLast((e) => e.type === "class" && e.target === only.target)?.was : undefined
@@ -668,6 +695,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       else say("Не нашлось страницы, на которой это видно", false, { label: "Открыть код", run: () => openInEditor(file, line) })
     },
     ask: (text) => askClaude(text),
+    likeOthers: () => likeOthersHere(),
     resolveColor(token) {
       const doc = Object.values(frames)[0]?.doc
       const style = doc?.defaultView?.getComputedStyle(doc.documentElement)
@@ -677,13 +705,22 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       return value.replace(/^\d+ \d+ \d+$/, "rgb($&)")
     },
   }
-  /** A change of what this copy of the component says itself is seen on the others. */
-  const sayOwn = (own: Record<string, string[]>, changes: Changes) => {
-    const properties = Object.keys(changes).map((key) => key.split("/").at(-1)!).filter((property) => own[property])
-    const place = copyAround(model, target!, chosen!.doms[0])
-    if (!properties.length || !place) return false
-    const names = [...new Set(properties.flatMap((property) => own[property]))]
-    say(`Изменено в компоненте. У этой копии своё: ${listOf(properties, slot!)}`, false, { label: "Сделать как в компоненте", run: () => void actions.stage(names.map((name) => ({ type: "prop", id: place.id, name, value: null }))) })
+  /** The copy of the open component that is looked at, and what it says itself of its look. */
+  const ownHere = () => {
+    if (design.mine) return design.mine
+    const [dom] = chosen?.doms ?? []
+    const place = slot?.own && target ? copyAround(model, target, dom) : null
+    return place && { copy: place, own: slot!.own!, dom }
+  }
+  const likeOthersHere = (properties?: string[]) => {
+    const here = ownHere()
+    if (here) void actions.stage(likeOthers(model, here.copy, here.own, properties ?? Object.keys(here.own), here.dom))
+  }
+  /** What this copy says itself does not change with the component, and the change of that `place` is seen on the others. */
+  const sayOwn = (place: Slot | null | undefined, changes: Changes) => {
+    const missed = place ? missedBy(ownHere()?.own ?? {}, place.classes, changes, design.width, model.theme) : []
+    if (!missed.length) return false
+    say(`Изменено в компоненте. У этой копии своё: ${listOf(missed, place!)}`, false, { label: "Сделать как в компоненте", run: () => likeOthersHere(missed) })
     return true
   }
   /** Where something is done. A start page without a name of its own says nothing. */
@@ -933,7 +970,12 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
 
   /** The part of a component that is selected: another look for it goes where the code says how it looks now. */
   const onDesign: DesignDoing = {
-    pick: ({ id, copy, path }) => (path ? setPart({ id, copy, path }) : select(id, { copy })),
+    pick({ id, copy, path }) {
+      if (path) return setPart({ id, copy, path })
+      // A part with a tag of its own is no part of the library, so it is worked with outside of this component. The panel that it was picked in stays.
+      if (open.block) wasOpen.current = dock
+      select(id, { copy })
+    },
     pickPiece: (piece) => at && setPart({ ...at, path: design.pathOf(piece) }),
     preview(look) {
       if (!look) return preview([], null)
@@ -952,17 +994,27 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       design.hold(changes)
       // What a part looks like only under the mouse is not on the page now.
       if (!isNow) preview([], null)
-      const takeBack = keepPreview([], () => say(`Правка записана, но ${CALLED.at} она не видна`, false, claude))
-      if (await send("edit", { edit, title: here(design.label), page: onSite(path) })) return
+      let isTaken = false
+      const takeBack = keepPreview([], { isTaken: () => isTaken, onLost: () => say(`Правка записана, но ${CALLED.at} она не видна`, false, claude) })
+      isTaken = Boolean(await send("edit", { edit, title: here(design.label), page: onSite(path) }))
+      if (isTaken) return void sayOwn(design.look?.slot, changes)
       design.hold(null)
       takeBack()
     },
-    previewWorn: (property, look) => preview(look ? design.worn(property) : [], look),
+    previewWorn: (property, look) => preview(look ? design.worn(property) : [], look, design.keeps),
+    previewIn(slot, key, look) {
+      const { condition, property } = splitKey(key)
+      const now = acting(slot.classes, [property], design.width, model.theme)
+      // What is for another screen or another state is not to be seen now.
+      const isNow = worksOn(condition, design.width, model.theme) && (!now || now.condition === condition)
+      preview(look && isNow ? design.wearing(slot, property) : [], look, design.keeps)
+    },
     wear(property, changes) {
       const slot = design.decider(property)
       if (slot) void actions.stage({ type: "class", target: slot.target, changes })
     },
     ask: (text) => askClaude(text),
+    likeOthers: actions.likeOthers,
     resolveColor: actions.resolveColor,
   }
 
@@ -1717,11 +1769,11 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
           <SkinContext value={openSkin}>
             <div data-inspector="" className="flex min-h-0 flex-1 flex-col overflow-y-auto">
               {staged ? (
-                <ComponentInspector model={model} component={staged} look={cell} actions={actions} onSite={false} />
+                <ComponentInspector model={model} component={staged} look={cell} actions={actions} onSite={null} />
               ) : design.look ? (
                 <PieceInspector design={design} model={model} doing={onDesign} />
               ) : design.isReading ? null : component && !current && (design.isOpen || apart) ? (
-                <ComponentInspector model={model} component={component} look={design.dress?.variants ?? cell} actions={actions} onSite parts={<PartList design={design} onPick={onDesign.pick} />} />
+                <ComponentInspector model={model} component={component} look={design.dress?.variants ?? cell} actions={actions} onSite={design} onPreview={onDesign.previewIn} parts={<PartList design={design} onPick={onDesign.pick} />} />
               ) : picks.length > 1 ? (
                 <SelectionInspector model={model} picks={picks} blocks={blocks} count={picks.length} dom={chosen?.doms[0]} width={devices.find((d) => d.id === barOn)!.width} actions={actions} doing={doing} onSelect={setSelected} />
               ) : current ? (
@@ -2041,7 +2093,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                     caption={devices.length > 1}
                     scale={scale}
                     bar={
-                      at && (design.look || design.dress?.quick.length) && !staged && !model.showOriginal && device.id === barOn && !choosingNow ? (
+                      at && (design.look || design.dress?.slots.length) && !staged && !model.showOriginal && device.id === barOn && !choosingNow ? (
                         <SkinContext value={openSkin}>
                           {design.look ? <PieceBar key={design.label} design={design} model={model} full={seen("props")} doing={onDesign} onFull={() => toggleTab("props")} /> : <DressBar design={design} model={model} full={seen("props")} doing={onDesign} onFull={() => toggleTab("props")} />}
                         </SkinContext>

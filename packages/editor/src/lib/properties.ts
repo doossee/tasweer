@@ -1,5 +1,5 @@
 import { ALargeSmall, AlignCenter, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalJustifyCenter, AlignHorizontalJustifyEnd, AlignHorizontalJustifyStart, AlignHorizontalSpaceBetween, AlignLeft, AlignRight, AlignStartHorizontal, ArrowDown, ArrowRight, BetweenHorizontalStart, Columns3, FoldHorizontal, MoveHorizontal, Scaling, SquareDashed, SquareRoundCorner, StretchHorizontal, UnfoldHorizontal, UnfoldVertical, type LucideIcon } from "lucide-react"
-import { changeClasses, colorName, countOf, inUnit, propertyOf, splitClass, tokens, unitFor } from "tasweer/classes"
+import { changeClasses, colorName, countOf, inUnit, propertyOf, splitClass, strongly, tokens, unitFor } from "tasweer/classes"
 
 import type { Changes, Slot, Theme } from "@/lib/api"
 import { colorWords, typeWords } from "@/lib/names"
@@ -27,8 +27,8 @@ export type Property = {
   css?: string[]
   /** Offer colour tokens with this class prefix. */
   color?: "bg" | "text" | "border"
-  /** Show as icon buttons: class -> icon and name. */
-  icons?: Record<string, [LucideIcon, string]>
+  /** Show as icon buttons: class -> icon, name and what it says in CSS. */
+  icons?: Record<string, [Icon: LucideIcon, name: string, css: string]>
   steps?(theme: Theme): Step[]
   /** Tells a bare number apart where there is no room for a label. */
   icon?: LucideIcon
@@ -107,7 +107,7 @@ export const PROPERTIES: Record<string, Property> = {
   fontSize: { label: "Размер", group: "text", icon: ALargeSmall, css: ["fontSize"], sized: true, steps: (t) => sizes(t.text).map(([code, px]) => ({ util: `text-${code}`, name: round(px), code, px, css: cssOf(px, t.units?.[code]) })) },
   weight: { label: "Жирность", group: "text", css: ["fontWeight"], steps: (t) => sizes(t.weight).map(([code, n]) => ({ util: `font-${code}`, name: WEIGHTS[code] ?? code, code: String(n), css: String(n) })) },
   color: { label: "Цвет", group: "text", color: "text", css: ["color"] },
-  align: { label: "Выравнивание", group: "text", css: ["textAlign"], icons: { "text-left": [AlignLeft, "Слева"], "text-center": [AlignCenter, "По центру"], "text-right": [AlignRight, "Справа"] } },
+  align: { label: "Выравнивание", group: "text", css: ["textAlign"], icons: { "text-left": [AlignLeft, "Слева", "left"], "text-center": [AlignCenter, "По центру", "center"], "text-right": [AlignRight, "Справа", "right"] } },
   leading: { label: "Высота строки", group: "text", css: ["lineHeight"], steps: leading },
   tracking: { label: "Между буквами", group: "text", css: ["letterSpacing"], steps: (t) => Object.entries(t.tracking).map(([code, value]) => ({ util: `tracking-${code}`, name: String(value).replace(/^(-?[\d.]+)em$/, (_, n) => `${round(n * 100)}%`), code, css: String(value) })) },
   font: { label: "Вид шрифта", group: "text", steps: (t) => Object.keys(t.font).map((code) => ({ util: `font-${code}`, name: FONTS[code] ?? code, code })) },
@@ -117,7 +117,7 @@ export const PROPERTIES: Record<string, Property> = {
   long: { label: "Длинный текст", group: "text", steps: words({ truncate: "Обрезать с точками", "line-clamp-2": "Не больше 2 строк", "line-clamp-3": "Не больше 3 строк", "whitespace-nowrap": "В одну строку", "whitespace-normal": "Переносить", "text-balance": "Ровные строки", "text-pretty": "Без слова в конце" }) },
 
   display: { label: "Показ", group: "inside", css: ["display"], steps: words({ block: "Блок", flex: "Ряд или колонка", grid: "Сетка", "inline-block": "Блок в строке", inline: "Как текст", "inline-flex": "Ряд в строке", hidden: "Скрыт" }, { block: "block", flex: "flex", grid: "grid", "inline-block": "inline-block", inline: "inline", "inline-flex": "inline-flex" }) },
-  direction: { label: "Направление", group: "inside", css: ["flexDirection"], icons: { "flex-row": [ArrowRight, "В ряд"], "flex-col": [ArrowDown, "В колонку"] } },
+  direction: { label: "Направление", group: "inside", css: ["flexDirection"], icons: { "flex-row": [ArrowRight, "В ряд", "row"], "flex-col": [ArrowDown, "В колонку", "column"] } },
   cols: { label: "Колонок", group: "inside", icon: Columns3, steps: () => ["1", "2", "3", "4", "5", "6", "8", "10", "12"].map((n) => ({ util: `grid-cols-${n}`, name: n, css: `repeat(${n}, minmax(0, 1fr))` })), css: ["gridTemplateColumns"] },
   gap: { label: "Промежуток", group: "inside", icon: BetweenHorizontalStart, css: ["rowGap", "columnGap"], steps: spacing("gap", PADDING), sized: true },
   gapX: { label: "Промежуток в ряду", group: "inside", css: ["columnGap"], steps: spacing("gap-x", PADDING), sized: true },
@@ -126,11 +126,11 @@ export const PROPERTIES: Record<string, Property> = {
   spaceY: { label: "Между блоками по высоте", group: "inside", steps: spacing("space-y", PADDING), sized: true },
   items: {
     label: "Поперёк", group: "inside", css: ["alignItems"],
-    icons: { "items-start": [AlignStartHorizontal, "К началу"], "items-center": [AlignCenterHorizontal, "По центру"], "items-end": [AlignEndHorizontal, "К концу"], "items-stretch": [StretchHorizontal, "Растянуть"] },
+    icons: { "items-start": [AlignStartHorizontal, "К началу", "flex-start"], "items-center": [AlignCenterHorizontal, "По центру", "center"], "items-end": [AlignEndHorizontal, "К концу", "flex-end"], "items-stretch": [StretchHorizontal, "Растянуть", "stretch"] },
   },
   justify: {
     label: "Вдоль", group: "inside", css: ["justifyContent"],
-    icons: { "justify-start": [AlignHorizontalJustifyStart, "К началу"], "justify-center": [AlignHorizontalJustifyCenter, "По центру"], "justify-end": [AlignHorizontalJustifyEnd, "К концу"], "justify-between": [AlignHorizontalSpaceBetween, "Развести"] },
+    icons: { "justify-start": [AlignHorizontalJustifyStart, "К началу", "flex-start"], "justify-center": [AlignHorizontalJustifyCenter, "По центру", "center"], "justify-end": [AlignHorizontalJustifyEnd, "К концу", "flex-end"], "justify-between": [AlignHorizontalSpaceBetween, "Развести", "space-between"] },
   },
   wrap: { label: "Если не влезает", group: "inside", css: ["flexWrap"], steps: words({ "flex-wrap": "Переносить", "flex-nowrap": "В один ряд" }, { "flex-wrap": "wrap", "flex-nowrap": "nowrap" }) },
 
@@ -366,13 +366,13 @@ export type Acting = { condition: string; property: string; util: string }
 export function acting(classes: string, properties: string[], width: number, theme: Theme): Acting | null {
   let found: (Acting & { at: number[] }) | null = null
   for (const cls of tokens(classes) as string[]) {
-    const { mod, util } = splitClass(cls)
+    const { mod, util, strong } = splitClass(cls)
     const property = propertyOf(util) as string | null
     const rank = properties.indexOf(property ?? "")
     if (rank < 0 || !worksOn(mod, width, theme)) continue
-    // The way Tailwind orders its rules: from wider screens on, then up to narrower ones, then the property.
+    // The way Tailwind orders its rules: from wider screens on, then up to narrower ones, then the property. Strong ones win over all others.
     const { from, to } = widthsOf(mod, theme)!
-    const at = [from, -to, rank]
+    const at = [Number(strong), from, -to, rank]
     const i = at.findIndex((n, i) => n !== found?.at[i])
     if (!found || i < 0 || at[i] > found.at[i]) found = { condition: mod, property: property!, util, at }
   }
@@ -397,13 +397,17 @@ export function conditionFor(classes: string, properties: string[], width: numbe
 export function given(classes: string, properties: string[], condition: string): Acting | null {
   let found: (Acting & { rank: number }) | null = null
   for (const cls of tokens(classes) as string[]) {
-    const { mod, util } = splitClass(cls)
+    const { mod, util, strong } = splitClass(cls)
     const property = propertyOf(util) as string | null
-    const rank = properties.indexOf(property ?? "")
-    if (mod === condition && rank >= 0 && (!found || rank >= found.rank)) found = { condition, property: property!, util, rank }
+    const at = properties.indexOf(property ?? "")
+    const rank = strong ? at + properties.length : at
+    if (mod === condition && at >= 0 && (!found || rank >= found.rank)) found = { condition, property: property!, util, rank }
   }
   return found && { condition, property: found.property, util: found.util }
 }
+
+/** The same classes, so that they win over whatever else dresses the element. */
+export const stronger = (changes: Changes, { signLast }: Theme): Changes => Object.fromEntries(Object.entries(changes).map(([key, cls]) => [key, cls && strongly(cls, signLast)]))
 
 const WHOLE: Record<string, string[]> = { gap: ["gapX", "gapY"], size: ["w", "h"], borderWidth: ["borderT", "borderR", "borderB", "borderL"] }
 /** Properties that set the same thing, the farthest first: for the left side `p`, `px` and `pl`. */
@@ -413,7 +417,7 @@ export function chainTo(property: string): string[] {
   return [...(box ? (/[xy]/.test(side) ? [box] : [box, box + (/[lr]/.test(side) ? "x" : "y")]) : whole ? [whole] : []), property]
 }
 /** The smallest things that a property sets: `px` sets `pl` and `pr`. */
-const endsOf = (property: string) => {
+export const endsOf = (property: string) => {
   const [, box, side = ""] = property.match(/^([pm])([xy])?$/) ?? []
   return box ? [...(side === "x" ? "lr" : side === "y" ? "tb" : "trbl")].map((one) => box + one) : (WHOLE[property] ?? [property])
 }

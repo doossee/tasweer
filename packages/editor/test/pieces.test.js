@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import './alias.js'
 import { dom, pageOf } from './page.js'
 
-const { readPiece } = await import('../src/lib/pieces.ts')
+const { cornersOf, readPiece } = await import('../src/lib/pieces.ts')
 const { writtenOn } = await import('../src/lib/written.ts')
 
 const theme = { platform: 'web', spacing: '0.25rem', colors: {}, radius: {}, text: {}, weight: {}, tracking: {}, shadow: {}, screens: {} }
@@ -22,4 +22,44 @@ test('the words of a selected tab get their look where it is told, and the other
   assert.deepEqual(['color', 'fontSize', 'weight'].map(look.whose), [on, label, label])
   const goesTo = (look, change) => Object.values(look.editOf(change, { name: 'Tabs', piece: 'Вкладка' }).changes)[0].ways[0].selector
   assert.deepEqual([goesTo(look, { '/color': 'text-primary' }), goesTo(read(off, other), { '/color': 'text-primary' }), goesTo(look, { '/fontSize': 'text-[16px]' })], ['.tab-selected', '.tab', '.tab-label'])
+})
+
+test('what one copy says itself is no look of the component, and a change from there goes to all the others', () => {
+  const [mine, other] = [dom('button.kit-btn.!px-0'), dom('button.kit-btn')]
+  const list = dom('div', [mine, other])
+  const page = pageOf(dom('body', [list]), { '/app/src/app.css': String.raw`.kit-btn { padding-left: 20px; padding-right: 20px } .\!px-0 { padding-left: 0px !important; padding-right: 0px !important }` })
+  const isRoom = (name) => /^padding-(left|right)$/.test(name)
+  page.defaultView.getComputedStyle = (one) => ({ ...PLAIN, getPropertyValue: (name) => (isRoom(name) ? one.style.getPropertyValue(name) || (one === mine ? '0px' : '20px') : '') })
+  const rules = [{ file: 'src/app.css', selector: '.kit-btn', at: [], nth: 0 }]
+  const read = (one, copy) => readPiece([one], writtenOn(page, { rules, library: null }), { theme: { ...theme, on: true, spacing: { 5: 20, 6: 24 } }, colorValues: {}, tops: [one], isOwn: () => false, copy })
+  const copy = { className: { target: 'copy', classes: '!px-0' } }
+  const [look, usual] = [read(mine, copy), read(other, { className: null })]
+
+  assert.deepEqual([look.slot.own, usual.slot.own], [{ pl: ['/px'], pr: ['/px'] }, undefined])
+  assert.deepEqual([look.slot.classes, usual.slot.classes], ['px-5', 'px-5'], 'the others have it, and so does the component')
+  const change = (from) => from.editOf({ '/px': 'px-6' }, { name: 'Button', piece: 'Кнопка' }).changes['/px'].ways
+  assert.deepEqual([change(look)[0].selector, change(look)], ['.kit-btn', change(usual)])
+  const { doms, keeps } = look.tryOn({ paddingLeft: '24px', paddingRight: '24px' }, null)
+  assert.ok(doms.length === 2 && doms.includes(other))
+  assert.deepEqual([keeps(mine, 'paddingLeft'), keeps(other, 'paddingLeft'), keeps(other, 'color')], [true, false, true])
+  assert.deepEqual([...mine.style], [], 'the page is left as it was')
+
+  // Said by the component as well, it is nothing that this copy has of its own.
+  assert.equal(read(mine, { className: null }).slot.own, undefined)
+})
+
+test('a frame is as round as what is seen, where a box without a look holds it', () => {
+  const sized = (what, children, width, height, look) => Object.assign(dom(what, children), { look, getBoundingClientRect: () => ({ width, height }) })
+  const corners = (outer) => {
+    Object.assign(pageOf(outer, {}).defaultView, { innerWidth: 1200, innerHeight: 800 }).getComputedStyle = (one) => ({ ...PLAIN, borderRadius: '0px', ...one.look })
+    return cornersOf(outer)
+  }
+  const round = { borderRadius: '12px', backgroundColor: 'rgb(255, 255, 255)' }
+  assert.equal(corners(sized('div.window', [sized('i', [], 0, 0), sized('div.body', [], 390, 206, round)], 390, 206)), '12px')
+  assert.equal(corners(sized('div.window', [sized('div.body', [], 390, 150, round)], 390, 206)), '0px', 'it is only a part of it')
+  assert.equal(corners(sized('div.card', [sized('div.body', [], 390, 206, round)], 390, 206, { backgroundColor: 'rgb(0, 0, 0)' })), '0px', 'its own corners are seen')
+  assert.equal(corners(sized('div.card', [], 390, 206, round)), '12px')
+  // What a window is opened in takes no room itself, and a veil lies over the whole page.
+  const veil = Object.assign(sized('div.veil', [], 0, 0, { position: 'fixed' }), { getBoundingClientRect: () => ({ left: 0, top: 0, right: 1200, bottom: 800, width: 1200, height: 800 }) })
+  assert.equal(corners(sized('div.root', [veil, sized('div.window', [sized('div.body', [], 390, 206, round)], 390, 206)], 1200, 0)), '12px')
 })

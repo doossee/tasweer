@@ -2,7 +2,7 @@
 import { tokens } from "tasweer/classes"
 
 import type { ComponentInfo, ElementInfo, Model, Slot, Theme } from "@/lib/api"
-import { slotOf } from "@/lib/kinds"
+import { isKept, wornFrom } from "@/lib/copies"
 import { acting } from "@/lib/properties"
 import { decides, sidesOf } from "@/lib/sides"
 import { toldAt, type Tree } from "@/lib/tree"
@@ -49,14 +49,15 @@ function says({ classes }: Slot, property: string, width: number, theme: Theme) 
 /** The one that decides a property. What none of them says anything about is common to all copies. */
 export const slotFor = (slots: Slot[], property: string, width: number, theme: Theme): Slot | undefined => slots.find((slot) => says(slot, property, width, theme)) ?? slots.at(-1)
 
-/** The elements on the page that a property of a slot is seen on: a copy may say something else, or be in another variant. */
+/** The elements on the page that a property of a slot is seen on: a copy may say it itself, or be in another variant that does. */
 export function wearers(model: Model, tree: Tree, component: ComponentInfo, slot: Slot, property: string, width: number): Element[] {
   return tree.all.flatMap((node) => {
     const el = model.elements[node.id]
     if (el?.component !== component.key || node.of) return []
     const [dom] = node.doms
-    // A sample has nothing of what only its copy on the page looks like.
-    const own = lookIn(dom) ? null : slotOf(model, el, dom)
-    return slotFor([...(own ? [own] : []), ...slotsFor(component, variantsOn(component, toldAt(model, node), dom))], property, width, model.theme)?.target === slot.target ? node.doms : []
+    if (dom && isKept(wornFrom(el, dom, model.theme), property)) return []
+    const all = slotsFor(component, variantsOn(component, toldAt(model, node), dom))
+    const at = all.findIndex((one) => one.target === slot.target)
+    return at >= 0 && !all.slice(0, at).some((one) => says(one, property, width, model.theme)) ? node.doms : []
   })
 }

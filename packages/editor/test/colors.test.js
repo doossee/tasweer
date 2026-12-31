@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import './alias.js'
 
-const { contrastOf, hexOf, hsvOf, rgbFrom, writtenLike } = await import('../src/lib/colors.ts')
+const { contrastOf, hexOf, hsvOf, isClear, rgbFrom, writtenLike } = await import('../src/lib/colors.ts')
 const rgb = (hex) => [...hex.slice(1).match(/../g).map((part) => Number.parseInt(part, 16)).slice(0, 3), 1]
 const COLORS = ['#000000', '#ffffff', '#edba00', '#0d1117', '#2563eb', '#16a34a', '#f43f5e', '#808080', '#010203', '#fefefe', '#7c3aed']
 
@@ -50,4 +50,9 @@ test('contrast goes from nothing to black on white', () => {
   assert.equal(contrastOf(rgb('#123456'), rgb('#123456')), 1)
   assert.ok(contrastOf(rgb('#777777'), rgb('#ffffff')) < 4.5)
   assert.ok(contrastOf(rgb('#767676'), rgb('#ffffff')) >= 4.5)
+})
+
+test('black and yellow are seen, though they end in a nought', () => {
+  assert.deepEqual(['rgb(0, 0, 0)', 'rgb(237, 186, 0)', 'rgba(255, 0, 0, 0.5)', 'oklch(0.5 0 0)', 'rgb(1 2 3 / 0.1)', '#000'].map(isClear), Array(6).fill(false))
+  assert.deepEqual(['transparent', 'rgba(0, 0, 0, 0)', 'rgba(255, 255, 255, 0)', 'oklch(0.5 0.1 20 / 0)', 'color(srgb 1 1 1 / 0)'].map(isClear), Array(5).fill(true))
 })

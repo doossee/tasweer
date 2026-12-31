@@ -14,6 +14,7 @@ import { Panel, PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
 import { findWords, type EditInput, type Git, type Model, type Place } from "@/lib/api"
 import { CALLED } from "@/lib/called"
+import { isClear } from "@/lib/colors"
 import { COMPLAINING, complaintIn, FAULT, faultIn, isPosed } from "@/lib/complaints"
 import { openingAt, partOf, seenPart, type Seen } from "@/lib/cuts"
 import { isMade, lineOf, ownAt, type Design } from "@/lib/design"
@@ -29,7 +30,7 @@ import { isStaged } from "@/lib/kinds"
 import { propName } from "@/lib/names"
 import { holderOf, isImage, pictureAt, seenOf, sourceOf, spotOf, type Question, type Spot } from "@/lib/photos"
 import { hear } from "@/lib/pictures"
-import { groundOf, pathTo, pieceAt, pieceBy, type Piece } from "@/lib/pieces"
+import { cornersOf, groundOf, pathTo, pieceAt, pieceBy, type Piece } from "@/lib/pieces"
 import { usePointed } from "@/lib/pointed"
 import { hasMenu, isPressable, leaveOpen, pressAt } from "@/lib/press"
 import { GUARD, ONE } from "@/lib/samples"
@@ -37,7 +38,7 @@ import { seamAt, textAround } from "@/lib/seams"
 import { seenAt } from "@/lib/seen"
 import { ASK, besides, blockOf, chainOf, findDrops, FROM_DATA, homeOf, isAsleep, isOpen, isProse, line, linesOf, lookOf, meant, partAt, pulledBy, readTree, rectOf, sameTree, sentFrom, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
 import { carry, judge, pullOf } from "@/lib/drag"
-import { gapAmong, isAt, isAtOthers, itemOf, nameOfThing, placeAt, rectOfThing, type Among, type Thing, type ThingDoing } from "@/lib/things"
+import { areaOf, gapAmong, isAt, isAtOthers, itemOf, nameOfThing, placeAt, rectOfThing, type Among, type Thing, type ThingDoing } from "@/lib/things"
 import { isOn, partsOf, rangeOf, saidBy, typeOver, wordsAt, type Part, type Words } from "@/lib/typing"
 import { cn } from "@/lib/utils"
 import { isComponent, labelOf, nameOf } from "@/lib/words"
@@ -194,7 +195,7 @@ const hush = (d: Document, { stuck }: Git) => {
 }
 
 /** The background of a page, which is white when it has none. */
-const paperOf = (d: Document) => [d.documentElement, d.body].map((el) => lookOf(el).backgroundColor).find((color) => !/^transparent$|, 0\)$/.test(color)) ?? "#fff"
+const paperOf = (d: Document) => [d.documentElement, d.body].map((el) => lookOf(el).backgroundColor).find((color) => !isClear(color)) ?? "#fff"
 /** Something that the app has drawn itself. What it opens stands beside it. */
 const appIn = (tree?: Tree | null) => tree?.roots[0]?.doms[0]
 
@@ -601,7 +602,8 @@ export function DeviceFrame(props: Props) {
   /** The thing whose name has been pressed: then all of it is meant. */
   const named = props.thing?.outer ? props.thing : null
   const seen = inside?.[0] ?? ((props.thing?.inner || named) && chosen.length ? itemOf(props.thing) : null)
-  const part = seen?.ownerDocument === doc() ? seenPart(rectOfThing(seen!), openingAt(seen!)) : null
+  // The heading of a column stands for all of it on the page, and only for itself in the component that the table is.
+  const part = seen?.ownerDocument === doc() ? seenPart((inside ? areaOf : rectOfThing)(seen!), openingAt(seen!)) : null
 
   const draws = (svg: Element) => canReplace(model, tree!, svg, entered)
   /** The lines of a drawing are not picked one by one: it is the whole that is meant. In a large one they are, once one of them is picked already. */
@@ -1035,7 +1037,7 @@ export function DeviceFrame(props: Props) {
     return { left, top, width: right - left, height: bottom - top }
   }
   /** A square frame would hide how round the block is. */
-  const roundOf = (dom: Element) => lookOf(dom).borderRadius.replace(/[\d.e+]+(?=px)/g, (n) => String(Number(n) * shown))
+  const roundOf = (dom: Element) => cornersOf(dom).replace(/[\d.e+]+(?=px)/g, (n) => String(Number(n) * shown))
   const round = ({ doms }: TreeNode) => (doms.length === 1 ? roundOf(doms[0]) : undefined)
   const known = (id: string | undefined | null): id is string => Boolean(id && model.elements[id])
   /** What a list has scrolled away lies behind other things, and nothing is drawn over them. */
@@ -1051,7 +1053,7 @@ export function DeviceFrame(props: Props) {
 
   /** The outline of a part that no block of the code stands for. */
   const piece = (dom: Element, kind: OutlineKind, key: string | number, label?: string) => {
-    const r = dom.isConnected && dom.ownerDocument === doc() ? seenPart(rectOfThing(dom), openingAt(dom, openings)) : null
+    const r = dom.isConnected && dom.ownerDocument === doc() ? seenPart(areaOf(dom), openingAt(dom, openings)) : null
     return r && <Outline key={`${kind}${key}`} kind={kind} tone="component" style={{ ...place(r), borderRadius: roundOf(dom) }} label={label} inside={onCanvas(r).top < 20} />
   }
   /** The copies of what is open. All that is beside them steps back. */

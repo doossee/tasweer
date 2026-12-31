@@ -174,12 +174,17 @@ const among = (items: Element[], list: ThingList): Among => {
   return { items: own.map((i) => items[i]), list: { ...list, items: own.map((i) => list.items[i]) } }
 }
 
+/** What is seen of an element, or null when nothing of it is. @param all what it takes when that is more than itself */
+export function areaOf(dom: Element, all?: Rect): Rect | null {
+  const seen = seenOf(dom, all)
+  return seen.right > seen.left && seen.bottom > seen.top ? seen : null
+}
+
 /** What a thing takes on the page. A column goes down to the end of its table, and may be scrolled out of sight there. */
 export function rectOfThing(item: Element): Rect | null {
   const { left, top, right, bottom } = item.getBoundingClientRect()
   const table = item.matches(HEAD) && item.closest(TABLE)
-  const seen = seenOf(item, { left, top, right, bottom: table ? table.getBoundingClientRect().bottom : bottom })
-  return seen.right > seen.left && seen.bottom > seen.top ? seen : null
+  return areaOf(item, { left, top, right, bottom: table ? table.getBoundingClientRect().bottom : bottom })
 }
 
 /** They stand in a line, and not one under another. */

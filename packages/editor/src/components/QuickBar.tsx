@@ -1,6 +1,5 @@
 import type { ReactNode } from "react"
 import { useEffect, useLayoutEffect, useRef } from "react"
-import { propertyOf, splitClass, tokens } from "tasweer/classes"
 import { ChevronUp, ImageUp, Move, Paintbrush, Replace, SlidersHorizontal } from "lucide-react"
 
 import { ClassControl } from "@/components/ClassFields"
@@ -16,10 +15,11 @@ import { RowButton } from "@/components/ui/row-button"
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select"
 import { Tooltip } from "@/components/ui/tooltip"
 import type { Changes, Model, Slot } from "@/lib/api"
+import { isKept } from "@/lib/copies"
 import { lookHome } from "@/lib/design"
 import { useCut } from "@/lib/framing"
 import { squareOf } from "@/lib/icons"
-import { hasOwnLook, quickOf, slotOf, wearerOf } from "@/lib/kinds"
+import { hasOwnLook, quickOf, quickOwn, slotOf, wearerOf } from "@/lib/kinds"
 import { isLike, type Match } from "@/lib/match"
 import { inCode, propName, propWords, valueName } from "@/lib/names"
 import type { Shown } from "@/lib/paints"
@@ -217,12 +217,12 @@ export function QuickBar({ model, id, dom, copies, width, match, made, part, thi
   const custom = model.custom.find((c) => c.id === id)
   const target = custom && model.components[custom.component]
 
-  /** Corners that this copy has of its own win over those of the component. */
   const own = slotOf(model, el, dom)
-  const ownCorners = tokens(own?.classes ?? "").some((cls: string) => propertyOf(splitClass(cls).util) === "radius")
   const isOwn = hasOwnLook(model, el)
+  /** Of a component this copy has only what it says itself. */
+  const said = instance && !isOwn ? quickOwn(own?.classes ?? "", width, model.theme) : null
   const wearer = wearerOf(model, el, dom)
-  const slot = !isOwn && ((instance && !ownCorners) || (wearer.component && !model.components[wearer.component].takesClass)) ? null : own
+  const slot = said?.length === 0 || (!isOwn && wearer.component && !model.components[wearer.component].takesClass) ? null : own
   // One that the code decides cannot be chosen here, and one without words for it says nothing to who has not read the code. The panel has them all.
   const choices = choicesOf(el, instance).filter(({ name }) => propWords(name) && !el.dynamic.includes(name)).slice(0, 2)
   /** What the look of it comes from is opened right here, on the page. */
@@ -343,7 +343,7 @@ export function QuickBar({ model, id, dom, copies, width, match, made, part, thi
 
           {slot && (
             <QuickFields
-              properties={instance && !isOwn ? ["radius"] : quickOf(wearer, dom).filter((property) => !isElsewhere(slot, property) && !slot.own?.[property] && !(thing?.outer && property === "align"))}
+              properties={(said ?? quickOf(wearer, dom)).filter((property) => !isElsewhere(slot, property) && !isKept(slot.own, property) && !(thing?.outer && property === "align"))}
               slot={slot}
               style={style}
               width={width}
