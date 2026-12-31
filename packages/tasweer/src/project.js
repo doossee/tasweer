@@ -1365,7 +1365,7 @@ export class Project {
   }
 
   /** Blocks as they are now. */
-  taken(ids) {
+  asNow(ids) {
     const { mods } = this.scan()
     return ids.map((id) => {
       const mod = mods.get(fileOf(id))
@@ -1377,7 +1377,7 @@ export class Project {
 
   /** Remember blocks. They can be put elsewhere even when they are gone from here by then. */
   copy(ids, clip) {
-    this.clip = { id: clip, blocks: this.taken(ids) }
+    this.clip = { id: clip, blocks: this.asNow(ids) }
   }
 
   /**
@@ -1385,11 +1385,13 @@ export class Project {
    * @param {string | string[]} clip those that were copied before under this name, or the ids of some that are there now
    */
   async paste(place, clip, name) {
-    const blocks = Array.isArray(clip) ? this.taken(clip) : this.clip?.id === clip ? this.clip.blocks : null
+    const blocks = Array.isArray(clip) ? this.asNow(clip) : this.clip?.id === clip ? this.clip.blocks : null
     if (!blocks) throw new EditError('Скопированного блока уже нет. Скопируйте его ещё раз.')
     const files = []
     let select = null
     let left
+    /** Each next one stands after the one before it, which nobody knew when they were copied: what is known in this place is asked of the first. */
+    let goal = place
     for (const { id, live } of blocks) {
       const { mods } = this.scan()
       const { whole } = live.elements.get(id) ?? {}
@@ -1400,10 +1402,10 @@ export class Project {
         left = live.code.slice(start, end)
         return this.packed(live, id, place, mods, true)
       })
-      const born = await this.stage({ type: 'insert', place, ...ready, name, from: live.file, of: id })
+      const born = await this.stage({ type: 'insert', place: goal, ...ready, name, from: live.file, of: id })
       files.push(...born.files)
       select = born.select ?? select
-      if (born.select && !place.into) place = { after: born.select }
+      if (born.select && !place.into) goal = { after: born.select }
     }
     return { files: [...new Set(files)], select, left }
   }
@@ -2285,7 +2287,7 @@ export class Project {
   /** Fill in what the server knows and the editor does not. */
   async prepare(edit, live, mods) {
     // The first import of a page gives it a script, and that is to be one like those of the other files.
-    if (live.sfc && !live.sfc.setup && this.isTyped(mods)) edit.typed = live.sfc.typed = true
+    if (live.sfc && !live.sfc.setup && this.hasTypes(mods)) edit.typed = live.sfc.typed = true
     if (edit.type === 'text') edit.was = live.elements.get(edit.id)?.texts.find((t) => t.index === edit.index)?.value
     const styled = edit.type === 'class' && live.elements.get(edit.target)
     if (styled && !styled.hasClassName) {
@@ -2362,7 +2364,7 @@ export class Project {
   }
 
   /** Whether most components of Vue or Svelte here are written in TypeScript. */
-  isTyped(mods) {
+  hasTypes(mods) {
     const scripted = [...mods.values()].filter(({ sfc }) => sfc?.setup ?? sfc?.plain)
     return scripted.filter((mod) => isTyped(mod)).length * 2 > scripted.length
   }

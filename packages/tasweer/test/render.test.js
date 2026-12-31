@@ -584,6 +584,14 @@ export function Side() {
   await assert.rejects(paste({ into: id('aside') }, ['src/Home.tsx:1:1']))
 })
 
+test('several blocks that show data of their component go together to another place in it', async () => {
+  const { p } = project({ 'src/Sums.tsx': 'export function Sums({ sums }) {\n  return (\n    <ul>\n      <li>First</li>\n      <b>{sums.all}</b>\n      <i>{sums.paid}</i>\n    </ul>\n  )\n}\n' })
+  const { elements } = await p.model()
+  const id = (tag) => Object.values(elements).find((e) => e.tag === tag).id
+  await p.track(() => p.paste({ before: id('li') }, [id('b'), id('i')], 'copy'))
+  assert.match((await p.output())[0].after, /<ul>\n {6}<b>\{sums\.all\}<\/b>\n {6}<i>\{sums\.paid\}<\/i>\n {6}<li>/)
+})
+
 test('rewritten code keeps the ids of what stayed', async () => {
   const { p, read } = project(files)
   const h1 = Object.values((await p.model()).elements).find((e) => e.tag === 'h1').id
