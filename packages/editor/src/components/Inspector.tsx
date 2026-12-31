@@ -24,6 +24,7 @@ import { openInEditor, type ComponentInfo, type EditInput, type ElementInfo, typ
 import type { Block } from "@/lib/blocks"
 import { CALLED } from "@/lib/called"
 import { isInChart, toldFor } from "@/lib/charts"
+import { lookHome } from "@/lib/design"
 import { isFlutter } from "@/lib/flutter"
 import { useKeyName } from "@/lib/keys"
 import { settledIn } from "@/lib/icons"
@@ -194,6 +195,7 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
   const earlier = row.findLast((e) => e.unit < block.unit)
   const later = row.find((e) => e.unit > block.unit)
   const groups = Object.entries(instance?.cva?.groups ?? {})
+  const home = instance && lookHome(model, id)
   const look = Object.fromEntries(groups.map(([g]) => [g, String(el.props[g] ?? instance!.cva!.defaults[g])]))
   const wearer = wearerOf(model, el, dom)
   const slot = slotOf(model, el, dom)
@@ -279,11 +281,11 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
             </Field>
           ))}
           <PropFields el={el} props={settings} onChange={setProp} />
-          <Button variant="component" onClick={() => actions.open(instance.key, { look })}>
+          <Button variant="component" onClick={() => actions.open(home!.key, { look: home!.look })}>
             <Paintbrush />
             Изменить вид
           </Button>
-          <PanelNote>{isOwn ? "Ниже меняется вид этой копии. Общее для всех копий меняется внутри компонента." : `Цвет, скругление и форма меняются в самом ${instance.name}, сразу везде, где он стоит.`}</PanelNote>
+          <PanelNote>{isOwn ? "Ниже меняется вид этой копии. Общее для всех копий меняется внутри компонента." : `Цвет, скругление и форма меняются в самом ${home!.name}, сразу везде, где он стоит.`}</PanelNote>
         </PanelSection>
       )}
 

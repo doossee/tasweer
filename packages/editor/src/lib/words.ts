@@ -5,7 +5,7 @@ import { isLarge } from "@/lib/icons"
 import { colorWords, cornerName, paintName, propName, rawName, valueOf } from "@/lib/names"
 import { changedBy, describeChange } from "@/lib/properties"
 import { TONGUES } from "@/lib/tongues"
-import { chainOf, firstWords, homesOf, isFrame, type Tree, type TreeNode } from "@/lib/tree"
+import { blockOf as blockAt, chainOf, firstWords, homesOf, isFrame, type Tree, type TreeNode } from "@/lib/tree"
 import { tokens } from "tasweer/classes"
 
 export function plural(n: number, one: string, few: string, many: string) {
@@ -60,12 +60,16 @@ const CALLED: Record<string, string> = {
 export const calledOf = (name: string) => name.split(/(?=[A-Z])/).flatMap((part) => CALLED[part.toLowerCase()] ?? []).join(" ")
 
 let page: Tree | undefined
-/** An element as it stands on the page, the copy that is picked before others. */
-export const domOf = (id: string): Element | undefined => (meant.find((n) => n.id === id) ?? page?.byId.get(id)?.[0])?.doms[0]
+/** A block as it stands on the page, the copy that is picked before others. */
+export const nodeOn = (id: string): TreeNode | undefined => meant.find((n) => n.id === id) ?? page?.byId.get(id)?.[0]
+export const domOf = (id: string): Element | undefined => nodeOn(id)?.doms[0]
 let meant: TreeNode[] = []
-/** The page that is open, and the blocks that are picked there. A block whose words come from somewhere else is told from others by what it shows there, and each of its copies shows its own. */
-export function knowPage(tree: Tree | undefined, picked: TreeNode[]) {
-  ;[page, meant] = [tree, picked]
+let pressed: Element | null = null
+/** The block that was pressed when the one that is picked was meant by that. */
+export const pressedOn = (): TreeNode | null => blockAt(page, pressed)
+/** The page that is open, the blocks that are picked there, and what of them was pressed. A block whose words come from somewhere else is told from others by what it shows there, and each of its copies shows its own. */
+export function knowPage(tree: Tree | undefined, picked: TreeNode[], at: Element | null = null) {
+  ;[page, meant, pressed] = [tree, picked, at]
   mean(picked.map((n) => n.id))
 }
 

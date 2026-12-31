@@ -16,9 +16,10 @@ import { RowButton } from "@/components/ui/row-button"
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select"
 import { Tooltip } from "@/components/ui/tooltip"
 import type { Changes, Model, Slot } from "@/lib/api"
+import { lookHome } from "@/lib/design"
 import { useCut } from "@/lib/framing"
 import { squareOf } from "@/lib/icons"
-import { hasOwnLook, propsIn, quickOf, slotOf, wearerOf } from "@/lib/kinds"
+import { hasOwnLook, quickOf, slotOf, wearerOf } from "@/lib/kinds"
 import { isLike, type Match } from "@/lib/match"
 import { inCode, propName, valueName } from "@/lib/names"
 import type { Shown } from "@/lib/paints"
@@ -224,9 +225,10 @@ export function QuickBar({ model, id, dom, copies, width, match, made, part, thi
   const slot = !isOwn && ((instance && !ownCorners) || (wearer.component && !model.components[wearer.component].takesClass)) ? null : own
   const groups = Object.entries(instance?.cva?.groups ?? {}).slice(0, 2)
   /** What the look of it comes from is opened right here, on the page. */
-  const toLook = (instance || made) && (
-    <Tooltip label={!instance ? "Цвета, форма и отступы готового блока меняются по частям" : isOwn ? "Открыть компонент: общее для всех копий меняется в нём" : `Цвета, форма и отступы меняются в самом ${instance.name}, сразу везде, где он стоит`}>
-      <Button variant="ghost" size="sm" className="px-2" aria-label={instance ? `Изменить вид ${instance.name}` : "Изменить вид"} onClick={() => (instance ? actions.open(instance.key, { look: propsIn(el) }) : actions.openBlock(id))}>
+  const home = instance && lookHome(model, id)
+  const toLook = (home || made) && (
+    <Tooltip label={!home ? "Цвета, форма и отступы готового блока меняются по частям" : isOwn ? "Открыть компонент: общее для всех копий меняется в нём" : `Цвета, форма и отступы меняются в самом ${home.name}, сразу везде, где он стоит`}>
+      <Button variant="ghost" size="sm" className="px-2" aria-label={home ? `Изменить вид ${home.name}` : "Изменить вид"} onClick={() => (home ? actions.open(home.key, { look: home.look }) : actions.openBlock(id))}>
         <Paintbrush />
         {!isOwn && "Изменить вид"}
       </Button>
