@@ -1,0 +1,344 @@
+// The parts of a component that no tag of the code shows: a library makes them, and a stylesheet or a theme dresses them. Here each of them is a thing with a name and a look, like any block.
+import { changeClasses, colorName, tokens } from "tasweer/classes"
+
+import type { Changes, EditInput, Slot, Theme, Way, Wish } from "@/lib/api"
+import type { Look } from "@/lib/preview"
+import { chainTo, given, PROPERTIES, splitKey, stepBy, stepFor, stepsOf } from "@/lib/properties"
+import { codesOf } from "@/lib/sides"
+import { lookOf } from "@/lib/tree"
+import type { Want, Written } from "@/lib/written"
+
+/** Elements that lie one in the other and are one thing for whoever looks at them, from the outside in. */
+export type Piece = HTMLElement[]
+
+const SIDES = ["Top", "Right", "Bottom", "Left"] as const
+const isClear = (color: string) => /^transparent$|[,/] 0\)$/.test(color)
+const hasLine = (style: CSSStyleDeclaration) => SIDES.some((side) => Number.parseFloat(style[`border${side}Width`]) > 0 && !isClear(style[`border${side}Color`]))
+const hasFrame = (style: CSSStyleDeclaration) => !isClear(style.backgroundColor) || style.backgroundImage !== "none" || style.boxShadow !== "none" || hasLine(style)
+const roomIn = (style: CSSStyleDeclaration) => SIDES.reduce((sum, side) => sum + (Number.parseFloat(style[`padding${side}`]) || 0), 0)
+const isHtml = (dom: Element | null): dom is HTMLElement => dom !== null && "style" in dom
+const speaks = (dom: Element) => [...dom.childNodes].some((node) => node.nodeType === 3 && node.nodeValue!.trim())
+const isSeen = (dom: Element) => {
+  const { width, height } = dom.getBoundingClientRect()
+  const { visibility, opacity } = lookOf(dom)
+  return width > 1 && height > 1 && visibility !== "hidden" && opacity !== "0"
+}
+
+/** Blocks that hold many of a kind. None of those is the same thing as the whole. */
+const HOLDS = /^(table|thead|tbody|tfoot|tr|ul|ol|dl)$/
+/** What is in one of these belongs to it: a press on the words of a button is one on the button. */
+const CONTROL = "button, a, label, td, th, li, option, summary, [role=button], [role=tab], [role=option], [role=menuitem], [role=treeitem], [role=switch], [role=checkbox], [role=radio], [role=gridcell], [role=columnheader]"
+/** A field or a line of a list is hardly higher. */
+const LOW = 64
+
+/** The only thing that an element shows. Null when there are several, or words of its own. */
+function onlyIn(dom: Element): HTMLElement | null {
+  if (HOLDS.test(dom.localName) || speaks(dom)) return null
+  const all = [...dom.children].filter((one) => isSeen(one) && !/^(absolute|fixed)$/.test(lookOf(one).position))
+  const [only] = all
+  if (all.length !== 1 || !isHtml(only)) return null
+  // A box in a box that has a look of its own is another thing.
+  const [outer, inner] = [lookOf(dom), lookOf(only)]
+  return hasFrame(outer) && hasFrame(inner) && !(isClear(outer.backgroundColor) && !hasLine(outer)) ? null : only
+}
+
+/** The whole thing that an element is a part of. `tops` are the outermost elements that it can have. */
+export function pieceOf(dom: Element, tops: Element[]): Piece {
+  let first = dom
+  while (!tops.includes(first) && first.parentElement && tops.some((top) => top.contains(first.parentElement)) && onlyIn(first.parentElement) === first) first = first.parentElement
+  const all = isHtml(first) ? [first] : []
+  for (let next = all.length ? onlyIn(first) : null; next; next = onlyIn(next)) all.push(next)
+  return all
+}
+/** The things around one, the nearest first. */
+export function around(piece: Piece, tops: Element[]): Piece[] {
+  const found: Piece[] = []
+  for (let at = piece[0]; at && !tops.includes(at) && isHtml(at.parentElement) && tops.some((top) => top.contains(at.parentElement)); at = found.at(-1)![0]) found.push(pieceOf(at.parentElement, tops))
+  return found
+}
+
+/** What a press there means: with `deep` the smallest thing, otherwise the button, the field or the cell that it is in. */
+export function pieceAt(dom: Element, tops: Element[], deep = false): Piece {
+  const at = pieceOf(dom, tops)
+  if (deep || !at.length) return at
+  const control = at[0].closest<HTMLElement>(CONTROL)
+  if (control && tops.some((top) => top.contains(control))) return pieceOf(control, tops)
+  if (at.some((one) => hasFrame(lookOf(one)))) return at
+  const [near] = around(at, tops)
+  return near && near[0].getBoundingClientRect().height <= LOW && near.some((one) => hasFrame(lookOf(one))) ? near : at
+}
+
+/** Which of the children to go to, from the outermost element on: the page may be drawn anew, and the thing is found again. */
+export function pathTo(piece: Piece, tops: Element[]): number[] | null {
+  const path: number[] = []
+  for (let at: Element = piece[0]; at; at = at.parentElement!) {
+    const top = tops.indexOf(at)
+    if (top >= 0) return [top, ...path]
+    if (!at.parentElement) return null
+    path.unshift([...at.parentElement.children].indexOf(at))
+  }
+  return null
+}
+export function pieceBy(path: number[], tops: Element[]): Piece | null {
+  const [top, ...rest] = path
+  const dom = rest.reduce<Element | undefined>((at, i) => at?.children[i], tops[top])
+  return dom?.isConnected ? pieceOf(dom, tops) : null
+}
+
+/** What the parts of components are called, by their classes: "item" of a row of tabs is `segmented-item`. */
+const NAMES: Record<string, string> = {
+  btn: "Кнопка", button: "Кнопка", segmented: "Ряд вкладок", "segmented-item": "Вкладка", tabs: "Вкладки", "tabs-nav": "Ряд вкладок", "tabs-tab": "Вкладка", tab: "Вкладка", "tabs-ink-bar": "Черта под вкладкой", "tabs-content": "Содержимое",
+  table: "Таблица", "table-thead": "Шапка таблицы", "table-tbody": "Строки таблицы", "table-row": "Строка", "table-cell": "Ячейка", "table-column-title": "Название столбца", "table-column-sorter": "Стрелки сортировки", "table-placeholder": "Пустая таблица",
+  pagination: "Номера страниц", "pagination-item": "Номер страницы", "pagination-prev": "Стрелка назад", "pagination-next": "Стрелка вперёд", "pagination-total-text": "Сколько всего",
+  input: "Поле", "input-affix-wrapper": "Поле", textarea: "Поле", "input-number": "Поле", "input-search": "Поле поиска", select: "Поле со списком", "select-content": "Выбранное значение", "select-dropdown": "Открытый список", "select-item": "Пункт списка", "select-suffix": "Стрелка списка", "select-arrow": "Стрелка списка",
+  picker: "Поле даты", "picker-panel": "Календарь", "picker-cell": "День", "picker-dropdown": "Открытый календарь", tag: "Метка", chip: "Метка", badge: "Метка", card: "Карточка", "card-head": "Шапка карточки", "card-head-title": "Заголовок карточки", "card-body": "Содержимое карточки", "card-extra": "Справа в шапке", "card-actions": "Кнопки карточки",
+  modal: "Окно", "modal-header": "Шапка окна", "modal-title": "Заголовок окна", "modal-body": "Содержимое окна", "modal-footer": "Низ окна", "modal-close": "Крестик", "modal-mask": "Затемнение", "modal-wrap": "Место вокруг окна", drawer: "Боковое окно", dialog: "Окно",
+  "form-item": "Поле с подписью", "form-item-label": "Подпись поля", "form-item-explain": "Пояснение под полем", "form-item-extra": "Пояснение под полем", checkbox: "Галочка", "checkbox-wrapper": "Галочка с подписью", radio: "Кружок выбора", "radio-wrapper": "Кружок с подписью", switch: "Переключатель", "switch-handle": "Бегунок", "switch-inner": "Надпись в переключателе",
+  descriptions: "Список сведений", "descriptions-item": "Строка сведений", "descriptions-item-label": "Название", "descriptions-item-content": "Значение", "dropdown-menu": "Меню", "dropdown-menu-item": "Пункт меню", menu: "Меню", "menu-item": "Пункт меню", tooltip: "Подсказка", popover: "Всплывающее окно", alert: "Сообщение", avatar: "Фото", divider: "Линия", empty: "Пустой список", spin: "Загрузка", progress: "Полоса прогресса", steps: "Шаги", "steps-item": "Шаг", collapse: "Раскрывающийся блок", "collapse-header": "Шапка блока", breadcrumb: "Путь", statistic: "Показатель", upload: "Загрузка файла", tree: "Дерево", "tree-node": "Пункт дерева", notification: "Уведомление", message: "Сообщение", list: "Список", "list-item": "Пункт списка", skeleton: "Заглушка", rate: "Оценка", slider: "Ползунок",
+}
+/** The same by the last word alone, for components that are not known. */
+const ENDS: Record<string, string> = {
+  item: "Пункт", label: "Подпись", title: "Заголовок", heading: "Заголовок", header: "Шапка", head: "Шапка", body: "Содержимое", content: "Содержимое", footer: "Низ", icon: "Значок", arrow: "Стрелка", close: "Крестик", clear: "Крестик", prefix: "Слева в поле", suffix: "Справа в поле", description: "Описание", text: "Текст", cell: "Ячейка", row: "Строка", input: "Поле", placeholder: "Подсказка в поле", extra: "Дополнение", actions: "Кнопки", mask: "Затемнение", backdrop: "Затемнение", handle: "Бегунок", thumb: "Бегунок", track: "Дорожка", rail: "Дорожка", dot: "Точка", option: "Пункт списка", trigger: "Кнопка", overlay: "Затемнение",
+}
+const ROLES: Record<string, string> = { button: "Кнопка", tab: "Вкладка", tablist: "Ряд вкладок", option: "Пункт списка", listbox: "Список", menu: "Меню", menuitem: "Пункт меню", dialog: "Окно", switch: "Переключатель", checkbox: "Галочка", radio: "Кружок выбора", textbox: "Поле", combobox: "Поле со списком", tooltip: "Подсказка", alert: "Сообщение", img: "Картинка", progressbar: "Полоса прогресса", separator: "Линия" }
+const TAGS: Record<string, string> = { button: "Кнопка", a: "Ссылка", input: "Поле", textarea: "Поле", select: "Поле со списком", th: "Заголовок столбца", td: "Ячейка", tr: "Строка", table: "Таблица", thead: "Шапка таблицы", tbody: "Строки таблицы", img: "Картинка", svg: "Значок", h1: "Заголовок", h2: "Заголовок", h3: "Заголовок", h4: "Заголовок", h5: "Заголовок", h6: "Заголовок", p: "Текст", li: "Пункт", ul: "Список", ol: "Список", label: "Подпись", hr: "Линия" }
+/** A noun decides how what is said of it ends. */
+const ENDINGS: [RegExp, string][] = [[/^\S*[ая](\s|$)/, "ая"], [/^\S*[ое](\s|$)/, "ое"], [/^\S*[ыи](\s|$)/, "ые"], [/./, "ый"]]
+const STATES: Record<string, string> = { selected: "выбранн", active: "выбранн", checked: "отмеченн", disabled: "недоступн", open: "открыт", expanded: "раскрыт", error: "с ошибкой", loading: "с загрузкой" }
+
+const parted = (name: string, prefix: string | null) => {
+  const bare = prefix && name.startsWith(`${prefix}-`) ? name.slice(prefix.length + 1) : name.replace(/^(Mui|mantine-|chakra-|p-|v-|el-|bp\d-|rs-)/, "")
+  return bare.replace(/([a-z\d])([A-Z])/g, "$1-$2").toLowerCase().split(/[-_]+/).filter((word) => word && word !== "root")
+}
+const wordFor = (words: string[]) => {
+  for (let n = words.length; n; n--) if (NAMES[words.slice(0, n).join("-")] && (n === words.length || !ENDS[words.at(-1)!])) return NAMES[words.slice(0, n).join("-")]
+  return ENDS[words.at(-1) ?? ""] ?? null
+}
+/** What a person calls it: "Вкладка", and with its state "Вкладка, выбранная". */
+export function nameOf(piece: Piece, written: Pick<Written, "prefix" | "nameOf">): { name: string; state: string } {
+  const by = (dom: HTMLElement) => {
+    // A cell of the head and one of a row have the same class.
+    if (/^(th|td)$/.test(dom.localName)) return TAGS[dom.localName]
+    const cls = written.nameOf(dom)
+    return (cls && wordFor(parted(cls, written.prefix))) ?? ROLES[dom.getAttribute("role") ?? ""] ?? TAGS[dom.localName] ?? null
+  }
+  const name = piece.map(by).find((one) => one !== null) ?? (piece.some(speaks) ? "Текст" : piece.at(-1)?.querySelector("svg") ? "Значок" : "Часть")
+  const classes = piece.flatMap((dom) => [...dom.classList].flatMap((cls) => parted(cls, written.prefix).at(-1) ?? []))
+  const said = Object.keys(STATES).find((state) => classes.includes(state) || piece.some((dom) => dom.getAttribute(`aria-${state}`) === "true" || dom.dataset.state === state))
+  const state = !said ? "" : / /.test(STATES[said]) ? STATES[said] : STATES[said] + ENDINGS.find(([end]) => end.test(name))![1]
+  return { name, state }
+}
+export const fullName = ({ name, state }: { name: string; state: string }) => (state ? `${name}, ${state}` : name)
+
+/** Every kind of thing that a component is made of, one of each, in the order that they stand in. `isOther` tells what comes from another block of the code. */
+export function kindsIn(tops: Element[], written: Written, isOther: (dom: Element) => boolean, most = 14): Piece[] {
+  const found = new Map<string, Piece>()
+  const visit = (dom: Element) => {
+    if (found.size >= most || !isHtml(dom) || !isSeen(dom)) return
+    const piece = pieceOf(dom, tops)
+    const { name, state } = nameOf(piece, written)
+    const key = `${name} ${state} ${written.nameOf(piece[0]) ?? ""}`
+    if (!found.has(key) && name !== "Часть") found.set(key, piece)
+    for (const child of (piece.at(-1) ?? dom).children) if (!isOther(child)) visit(child)
+  }
+  tops.forEach(visit)
+  return [...found.values()]
+}
+
+const TEXT = ["fontSize", "weight", "color", "align", "leading", "tracking", "italic", "line", "letters"]
+const FRAME = ["bg", "radius", "borderWidth", "borderT", "borderR", "borderB", "borderL", "borderColor", "borderStyle", "shadow"]
+const INSIDE = ["direction", "gap", "gapX", "gapY", "items", "justify", "wrap"]
+/** All that can be said of a part in one line of CSS. */
+const CAN = [...TEXT, ...FRAME, ...INSIDE, ...codesOf("p"), ...codesOf("m"), "opacity", "w", "h", "minW", "minH", "maxW", "maxH"]
+/** States that a part can have another look in, wherever it is said. */
+export const WHENS = ["hover", "active", "focus-visible", "disabled"]
+
+const kebab = (name: string) => name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)
+const CORNERS = ["top-left", "top-right", "bottom-right", "bottom-left"].map((corner) => `border-${corner}-radius`)
+const EDGE = { t: "top", r: "right", b: "bottom", l: "left" }
+const edges = (what: string) => Object.entries(EDGE).map(([code, side]) => [`border${code.toUpperCase()}`, `border-${side}-${what}`] as Line)
+/** One line of CSS, and the property that is about nothing but it: "pl" for `padding-left`. */
+type Line = [code: string, name: string]
+/** The lines that a property is about. */
+function linesOf(property: string): Line[] {
+  const [, box, code] = property.match(/^([pm])([xytrbl]?)$/) ?? []
+  if (box) return (code === "x" ? ["l", "r"] : code === "y" ? ["t", "b"] : code ? [code] : ["t", "r", "b", "l"]).map((side) => [box + side, `${box === "p" ? "padding" : "margin"}-${EDGE[side as "t"]}`])
+  if (property === "gap") return [["gapY", "row-gap"], ["gapX", "column-gap"]]
+  if (property === "radius") return CORNERS.map((name) => ["radius", name])
+  if (property === "borderWidth") return edges("width")
+  if (property === "borderColor") return edges("color").map(([, name]) => ["borderColor", name])
+  if (property === "borderStyle") return edges("style").map(([, name]) => ["borderStyle", name])
+  return (PROPERTIES[property].css ?? []).map((name) => [property, kebab(name)])
+}
+
+/** The words of CSS that a class stands for, where the class says it with an icon. */
+const WORDS: Record<string, string> = {
+  "text-left": "left", "text-center": "center", "text-right": "right", "flex-row": "row", "flex-col": "column",
+  "items-start": "flex-start", "items-center": "center", "items-end": "flex-end", "items-stretch": "stretch", "justify-start": "flex-start", "justify-center": "center", "justify-end": "flex-end", "justify-between": "space-between",
+}
+/** Names of shadows mean these where the site does not say anything else. */
+const SHADOWS: Record<string, string> = {
+  "shadow-none": "none", "shadow-xs": "0 1px 2px 0 rgb(0 0 0 / 0.05)", "shadow-sm": "0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1)", "shadow-md": "0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1)",
+  "shadow-lg": "0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1)", "shadow-xl": "0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1)", "shadow-2xl": "0 25px 50px -12px rgb(0 0 0 / 0.25)",
+}
+/** What a class says in CSS. A colour is only named here: the code has its own words for it. */
+function cssOf(property: string, util: string, theme: Theme): string | null {
+  if (WORDS[util]) return WORDS[util]
+  if (property === "shadow") return (theme.shadow[util.slice(7)] ? String(theme.shadow[util.slice(7)]) : null) ?? SHADOWS[util] ?? null
+  return stepBy(property, util, theme)?.css ?? null
+}
+
+/** A colour without what Tailwind adds to every one of them. */
+const plainColor = (value: string) => value.replace(/\s*\/\s*(var\(--tw-[\w-]+(,\s*[\d.]+)?\)|<alpha-value>|1|100%)\s*(?=\))/, "").replace(/\s+/g, " ").trim()
+const hexOf = (color: string) => {
+  const [r, g, b, a = "1"] = color.match(/[\d.]+/g) ?? []
+  const two = (n: number) => Math.round(n).toString(16).padStart(2, "0")
+  return /^rgba?\(/.test(color) ? `#${[r, g, b].map((n) => two(Number(n))).join("")}${Number(a) < 1 ? two(Number(a) * 255) : ""}` : null
+}
+/** The name that the site has for a colour of its code, `primary/50` with some of it see-through. */
+function colorIn(value: string, values: Record<string, string>): string | null {
+  const said = plainColor(value)
+  const [, prop] = said.match(/^var\(--color-([\w-]+)\)$/) ?? []
+  if (prop && prop in values) return prop
+  const names = Object.keys(values)
+  const whole = names.find((name) => plainColor(values[name]) === said)
+  if (whole) return whole
+  const [, base, share] = said.match(/^(.+?)\s*\/\s*([\d.]+%?)\)$/) ?? []
+  const name = base && names.find((name) => plainColor(values[name]) === `${base})`)
+  return name ? `${name}/${share.endsWith("%") ? share.slice(0, -1) : Math.round(Number(share) * 100)}` : null
+}
+
+export type PieceLook = ReturnType<typeof readPiece>
+type Site = {
+  theme: Theme
+  colorValues: Record<string, string>
+  /** All that the component shows of itself in this place. */
+  tops: Element[]
+  /** Whether a class of the project is there only for this component. */
+  isOwn(name: string): boolean
+}
+/** The look of a part, in the same words as that of any block, and how to write another one. */
+export function readPiece(piece: Piece, written: Written, site: Site) {
+  const { theme, colorValues, tops, isOwn } = site
+  const looks = new Map(piece.map((dom) => [dom, lookOf(dom)]))
+  const styleOf = (dom: HTMLElement) => looks.get(dom)!
+  const [outer, inner] = [piece[0], piece.at(-1)!]
+  const box = piece.find((dom) => hasFrame(styleOf(dom))) ?? piece.find((dom) => Number.parseFloat(styleOf(dom).borderTopLeftRadius) > 0) ?? outer
+  const roomy = piece.reduce((best, dom) => (roomIn(styleOf(dom)) > roomIn(styleOf(best)) ? dom : best), box)
+  const row = piece.findLast((dom) => /flex|grid/.test(styleOf(dom).display)) ?? null
+  /** What is high because it is told so, at least so much. */
+  const tall = piece.find((dom) => ["height", "min-height"].some((name) => { const line = written.cascade.said(dom, name); return line && !/^(auto|0|0px|100%|none|initial)$/.test(line.value) })) ?? outer
+  const isAtLeast = /^(auto|100%|)$/.test(written.cascade.said(tall, "height")?.value ?? "") && (written.cascade.said(tall, "min-height")?.value ?? "0px") !== "0px"
+  /** Which of the elements a property is about. */
+  const whose = (property: string): HTMLElement =>
+    TEXT.includes(property) ? inner : FRAME.includes(property) ? box : INSIDE.includes(property) ? (row ?? inner) : /^p[xytrbl]?$/.test(property) ? roomy : property === "h" ? tall : outer
+  const lines = (property: string) => (property === "h" && isAtLeast ? ([["h", "min-height"]] as Line[]) : linesOf(property))
+
+  /** The class that says the same as the project does. Nothing where the project says nothing itself. */
+  const utilOf = (property: string, state: string): string | null => {
+    const dom = whose(property)
+    const all = lines(property).map(([, name]) => written.saidBy(dom, name, tops, state))
+    const [first] = all
+    if (!first || all.some((one) => !one)) return null
+    const now = lines(property).map(([, name]) => styleOf(dom).getPropertyValue(name))
+    if (!state && now.some((value) => value !== now[0])) return null
+    const said = state ? first.line.value : now[0]
+    const def = PROPERTIES[property]
+    if (def.color) {
+      const name = first.theme?.color ?? colorIn(first.line.value, colorValues)
+      const hex = name ? null : hexOf(state ? "" : now[0])
+      return name || hex ? `${def.color}-${name ?? `[${hex}]`}` : null
+    }
+    if (property === "h" && isAtLeast && first.theme === null && first.line.name !== "min-height") return null
+    const size = first.theme?.px !== undefined && state ? `${first.theme.px}px` : said
+    if (/^-?[\d.]+px$/.test(size) && def.sized) return stepFor(property, String(Math.round(Number.parseFloat(size) * 100) / 100), theme)?.util ?? null
+    if (def.icons) return Object.keys(def.icons).find((util) => WORDS[util] === (said === "start" ? "left" : said === "normal" ? "" : said)) ?? null
+    return stepsOf(property, theme).find((step) => step.css === said || (property === "shadow" && SHADOWS[step.util] === said))?.util ?? null
+  }
+  const classes: string[] = []
+  const put = (util: string | null, state: string) => util && classes.push(state ? `${state}:${util}` : util)
+  for (const state of ["", ...WHENS]) {
+    for (const property of [...TEXT, "bg", "radius", "borderColor", "borderStyle", "shadow", ...(row ? ["direction", "items", "justify", "wrap"] : []), "opacity", "w", "h", "minW", "maxW"]) put(utilOf(property, state), state)
+    // Sides that are the same are said together, as anyone would say it.
+    for (const whole of ["p", "m", "borderWidth", ...(row ? ["gap"] : [])]) {
+      const parts = whole === "borderWidth" ? ["borderT", "borderR", "borderB", "borderL"] : whole === "gap" ? ["gapY", "gapX"] : ["t", "r", "b", "l"].map((side) => whole + side)
+      const utils = parts.map((part) => utilOf(part, state))
+      const values = utils.map((util) => util && util.replace(/^(-?)(?:[pm][trbl]|gap-[xy]|border-[trbl])(?=-|$)/, "$1"))
+      const said = (name: string, value: string | null) => value !== null && put(value.startsWith("-") && !value.slice(1).startsWith("-") ? `-${name}${value.slice(1)}` : `${name}${value}`, state)
+      const word = whole === "borderWidth" ? "border" : whole
+      if (values.every((value) => value !== null && value === values[0])) said(word, values[0])
+      else if (parts.length < 4 || whole === "borderWidth") utils.forEach((util) => put(util, state))
+      else {
+        values[1] === values[3] ? said(`${whole}x`, values[1]) : [utils[1], utils[3]].forEach((util) => put(util, state))
+        values[0] === values[2] ? said(`${whole}y`, values[0]) : [utils[0], utils[2]].forEach((util) => put(util, state))
+      }
+    }
+  }
+  const slot: Slot = { target: "", classes: classes.join(" ") }
+
+  /** Each thing as the element has it that it is about. */
+  const owners = new Map(CAN.flatMap((property) => (PROPERTIES[property].css ?? []).map((name) => [name, whose(property)] as const)).reverse())
+  const style = new Proxy(styleOf(outer), {
+    get: (whole, name: string) => (name === "getPropertyValue" ? (prop: string) => whole.getPropertyValue(prop) : name === "height" && isAtLeast ? styleOf(tall).height : (owners.has(name) ? styleOf(owners.get(name)!) : whole)[name as "color"]),
+  })
+  const hasWords = piece.some(speaks) || inner.matches("input, textarea")
+  const isDrawing = !hasWords && Boolean(inner.closest("svg") ?? inner.querySelector("svg"))
+  const usual = [...(hasWords ? ["fontSize", "weight", "color"] : isDrawing ? ["color"] : []), "bg", "radius", ...(hasLine(styleOf(box)) ? ["borderWidth", "borderColor"] : []), ...(row && row.children.length > 1 ? ["gap"] : [])]
+  const cell = /^(td|th|tr)$/.test(outer.localName)
+  const only = CAN.filter((property) => (row || !INSIDE.includes(property)) && !(cell && (/^m/.test(property) || property === "radius")))
+  /** The few for the bar beside it. */
+  const sides = roomIn(styleOf(roomy)) > 0 ? ["px", "py"] : []
+  const quick = hasWords ? [...(hasFrame(styleOf(box)) ? ["bg"] : []), "color", "fontSize", ...(hasFrame(styleOf(box)) && !cell ? ["radius"] : ["weight"]), ...(cell ? sides : [])] : isDrawing ? ["color"] : ["bg", ...(cell ? [] : ["radius"]), ...sides]
+
+  /** What each line is to be after a change, by the property that decides it then. */
+  const wanted = (changes: Changes) => {
+    const after: string = changeClasses(slot.classes, changes)
+    const wishes: Record<string, { property: string; state: string; names: string[]; util: string | null }> = {}
+    for (const key of Object.keys(changes)) {
+      const { condition: state, property } = splitKey(key)
+      for (const [code, name] of lines(property)) {
+        const by = given(after, chainTo(code), state)
+        const at = `${state}/${by?.property ?? property}`
+        const wish = (wishes[at] ??= { property: by?.property ?? property, state, names: [], util: by?.util ?? null })
+        if (!wish.names.includes(name)) wish.names.push(name)
+      }
+    }
+    return wishes
+  }
+  const wantOf = (property: string, css: string | null): Want => (PROPERTIES[property].color ? { color: true } : css === null ? null : /^-?[\d.]+px$/.test(css) ? { px: Number.parseFloat(css) } : { text: css })
+  /** The edit for a change that was made in these words. Null when a line of it has no place in the code. */
+  const editOf = (changes: Changes, about: { name: string; piece: string; id?: string }): EditInput | null => {
+    const wishes = Object.entries(wanted(changes)).map(([key, { property, state, names, util }]): [string, Wish] => {
+      const color = util && PROPERTIES[property].color ? util.slice(PROPERTIES[property].color.length + 1) : undefined
+      const css = util && color === undefined ? cssOf(property, util, theme) : null
+      const dom = whose(property)
+      const ways: Way[] = written.waysTo({ dom, names, state, want: wantOf(property, css), tops, isOwn })
+      const line: Record<string, string> = property.startsWith("border") && util && /^border(Width|[TRBL])$/.test(property) && css !== "0px" && styleOf(box).borderTopStyle === "none" ? { "border-style": "solid" } : {}
+      return [key, { css: { ...Object.fromEntries(names.map((name) => [name, util === null ? null : (css ?? "")])), ...line }, util: util && (state ? `${state}:${util}` : util), ...(color !== undefined && { color }), ways }]
+    })
+    return wishes.some(([, wish]) => !wish.ways.length) ? null : { type: "piece", ...about, changes: Object.fromEntries(wishes) }
+  }
+
+  /** The elements of the page that a line is about, wherever the same part stands. `within` narrows it down to the copies of one component. */
+  const alikeBy = (property: string, within: Element[] | null): HTMLElement[] => {
+    const dom = whose(property)
+    const [[, name]] = lines(property)
+    const line = written.cascade.said(dom, name)
+    const by = line?.rule && line.dom === dom ? [line.by.text, ...written.cascade.trail(line).flatMap(({ said }) => (said?.dom === dom && said.rule ? said.by.text : []))] : []
+    const words = written.wordsFor(dom, by)
+    const all = words ? [...dom.ownerDocument.querySelectorAll<HTMLElement>(words)] : [dom]
+    return within ? all.filter((one) => within.some((top) => top.contains(one))) : all
+  }
+  /** A look to try on the page: each line of it with the element that it is for. */
+  const tryOn = (look: Look, within: Element[] | null) => {
+    const propertyBy = (name: string) => CAN.find((property) => PROPERTIES[property].css?.includes(name)) ?? "opacity"
+    const lines = Object.keys(look).map((name) => ({ name: name === "height" && isAtLeast ? "minHeight" : name, value: look[name], doms: new Set(alikeBy(name === "height" ? "h" : propertyBy(name), within)) }))
+    const shown = Object.fromEntries(lines.map(({ name, value }) => [name, value]))
+    return { doms: [...new Set(lines.flatMap(({ doms }) => [...doms]))], look: shown, keeps: (dom: Element, name: string) => !lines.some((line) => line.name === name && line.doms.has(dom as HTMLElement)) }
+  }
+
+  return { piece, box, slot, style, usual, only, quick, editOf, tryOn, whose, alikeBy, isEmpty: !tokens(slot.classes).length }
+}
+
+/** Whether a colour of the look is one of the site. */
+export const isOfSite = (util: string, colors: string[]) => colors.includes(colorName(util))

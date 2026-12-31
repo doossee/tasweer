@@ -90,7 +90,7 @@ export function stagePiece(project, { name, piece, id, changes }) {
         if (!isGone && (!value || (value.text === undefined && 'text' in value))) return false
         const put = libraryEdit(project, { component: way.component, token: way.token, value })
         if (!put) return false
-        add((e) => isSameToken(e, put), (last) => ({ type: 'library', ...told, key, ...put, was: last ? last.was : put.was, css: lines }))
+        add((e) => isSameToken(e, put), (last) => ({ type: 'library', ...told, key, ...put, was: last ? last.was : put.was, css: lines, util }))
         return true
       }
       const file = way.file ?? homeFor(project, way.selector)

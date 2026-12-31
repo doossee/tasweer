@@ -128,6 +128,7 @@ const toldOf = (value: string | number | boolean | null) => {
   if (typeof value !== "string") return value === true ? "да" : value === false ? "нет" : String(value)
   return valueName(value) === value ? quote(value) : valueName(value).toLowerCase()
 }
+const lowered = (s: string) => s[0].toLowerCase() + s.slice(1)
 export const quote = (s: string) => `«${s.length > 48 ? `${s.slice(0, 48)}…` : s}»`
 
 /** A side that gives way to other sides of the same edit needs no words of its own: "Отступ внутри по бокам: 12" says it all. */
@@ -233,6 +234,12 @@ function describe(model: Model, e: Edit): string {
     case "asset":
       if (shown) return `${e.picture!.light ? "Картинка легче" : "Другая картинка"}: ${shown}`
       return `Claude: ${quote(e.name ?? "")}`
+    case "piece":
+      return `Вид ${e.name}`
+    case "rule":
+      return `${e.name}, ${lowered(e.piece)}: ${changesOf(Object.fromEntries(Object.entries(e.changes).map(([key, { util = null }]) => [key, util]))).map(([key, value]) => describeChange(key, value, model.theme)).join(", ")}`
+    case "library":
+      return `${e.name}, ${lowered(e.piece)}: ${describeChange(e.key, e.util, model.theme)}`
     case "variant":
       return `Новый вариант ${e.name}`
     case "head":

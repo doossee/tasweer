@@ -1,0 +1,269 @@
+// Why an element looks the way it does: the line of a stylesheet that wins for each thing, found the way the browser finds it.
+
+/** A rule that a stylesheet of the page has. */
+export type PageRule = {
+  /** With those that it is nested in. */
+  selector: string
+  /** The selectors of the list one by one. */
+  each: Selector[]
+  style: CSSStyleDeclaration
+  /** Where it comes from, as far as the page tells. */
+  file: string
+  /** On which screens and where else it works, the outer condition first. */
+  at: string[]
+  layer: number[]
+  order: number
+}
+type Selector = { text: string; weight: number }
+
+/** The line that wins. `rule` is null for what the element says in its own `style`. */
+export type Said = { dom: Element; rule: PageRule | null; by: Selector; name: string; value: string; important: boolean }
+
+const isClosing: Record<string, string> = { "(": ")", "[": "]" }
+/** Cuts a text at signs that stand in no brackets and in no quotes. */
+export function split(text: string, at = ","): string[] {
+  const parts: string[] = []
+  const open: string[] = []
+  let from = 0
+  let quote = ""
+  for (let i = 0; i < text.length; i++) {
+    const sign = text[i]
+    if (sign === "\\") i++
+    else if (quote) quote = sign === quote ? "" : quote
+    else if (sign === '"' || sign === "'") quote = sign
+    else if (isClosing[sign]) open.push(isClosing[sign])
+    else if (sign === open.at(-1)) open.pop()
+    else if (!open.length && at.includes(sign)) {
+      parts.push(text.slice(from, i))
+      from = i + 1
+    }
+  }
+  return [...parts, text.slice(from)].map((part) => part.trim()).filter(Boolean)
+}
+
+/** Where the bracket that opens at a place is closed. */
+function endOf(text: string, from: number): number {
+  const open: string[] = []
+  let quote = ""
+  for (let i = from; i < text.length; i++) {
+    const sign = text[i]
+    if (sign === "\\") i++
+    else if (quote) quote = sign === quote ? "" : quote
+    else if (sign === '"' || sign === "'") quote = sign
+    else if (isClosing[sign]) open.push(isClosing[sign])
+    else if (sign === open.at(-1)) {
+      open.pop()
+      if (!open.length) return i
+    }
+  }
+  return text.length
+}
+
+const [ID, CLASS, TAG] = [1e6, 1e3, 1]
+const NAME = String.raw`(?:\\.|[\w-]|[^\x00-\x7f])+`
+const PIECE = new RegExp(String.raw`(?<id>#${NAME})|(?<cls>\.${NAME})|(?<attr>\[)|(?<element>::${NAME})|:(?<state>${NAME})|(?<tag>${NAME})|.`, "gsu")
+/** Written with one colon, as they were before there were two. */
+const OLD = /^(before|after|first-line|first-letter)$/
+const heaviest = (list: string) => Math.max(0, ...split(list).map(weigh))
+
+/** How much a selector weighs against the others: first its ids, then its classes, then its tags. */
+export function weigh(selector: string): number {
+  let sum = 0
+  PIECE.lastIndex = 0
+  for (let found = PIECE.exec(selector); found; found = PIECE.exec(selector)) {
+    const { id, cls, attr, element, state, tag } = found.groups!
+    const at = PIECE.lastIndex
+    if (id) sum += ID
+    else if (cls) sum += CLASS
+    else if (attr) {
+      sum += CLASS
+      PIECE.lastIndex = endOf(selector, at - 1) + 1
+    } else if (tag) sum += TAG
+    else if (element || state) {
+      const isCalled = selector[at] === "("
+      const end = isCalled ? endOf(selector, at) : at
+      const within = isCalled ? selector.slice(at + 1, end) : ""
+      if (element) sum += TAG
+      else if (/^(is|not|has|matches|-webkit-any|-moz-any)$/.test(state)) sum += heaviest(within)
+      else if (/^nth-(last-)?child$/.test(state)) sum += CLASS + heaviest(within.split(/\sof\s/)[1] ?? "")
+      else if (state !== "where") sum += OLD.test(state) ? TAG : CLASS
+      const last = PIECE.lastIndex
+      PIECE.lastIndex = isCalled ? end + 1 : last
+    }
+  }
+  return sum
+}
+
+/** A selector with the one it is nested in. */
+export function nested(selector: string, parent: string): string {
+  if (!parent) return selector
+  const around = split(parent).length > 1 || /[\s>+~]/.test(parent) && /\S&/.test(selector) ? `:is(${parent})` : parent
+  return split(selector).map((one) => (/&/.test(one) ? one.replaceAll("&", around) : `${around} ${one}`)).join(", ")
+}
+
+type AnyRule = CSSRule & { selectorText?: string; style?: CSSStyleDeclaration; cssRules?: CSSRuleList; conditionText?: string; name?: string; nameList?: readonly string[]; styleSheet?: CSSStyleSheet | null; layerName?: string | null; media?: MediaList }
+
+/** All rules of the page that work on this screen, in the order that the page has them. */
+export function rulesOn(doc: Document): PageRule[] {
+  const win = doc.defaultView!
+  const found: PageRule[] = []
+  /** Layers go by the order in which they are named for the first time. */
+  const layers = new Map<string, string[]>()
+  const layerAt = (within: string, name: string) => {
+    const path = [within, name].filter(Boolean).join(".")
+    path.split(".").forEach((part, i, all) => {
+      const above = all.slice(0, i).join(".")
+      const known = layers.get(above) ?? []
+      if (!known.includes(part)) layers.set(above, [...known, part])
+    })
+    return path
+  }
+  /** One without a layer, or right in a layer that has more of them inside, is stronger than those. */
+  const placeOf = (path: string) => [...(path ? path.split(".").map((part, i, all) => layers.get(all.slice(0, i).join("."))!.indexOf(part)) : []), Infinity]
+  let nameless = 0
+  const paths = new Map<PageRule, string>()
+  const read = (rules: CSSRuleList, file: string, parent: string, at: string[], layer: string) => {
+    for (const rule of [...rules] as AnyRule[]) {
+      const kind = rule.constructor.name
+      if (kind === "CSSStyleRule" || kind === "CSSNestedDeclarations") {
+        const selector = rule.selectorText === undefined ? parent : nested(rule.selectorText, parent)
+        if (rule.style!.length) {
+          const one: PageRule = { selector, each: split(selector).map((text) => ({ text, weight: weigh(text) })), style: rule.style!, file, at, layer: [], order: found.length }
+          paths.set(one, layer)
+          found.push(one)
+        }
+        if (rule.cssRules?.length) read(rule.cssRules, file, selector, at, layer)
+      } else if (kind === "CSSMediaRule") win.matchMedia(rule.conditionText!).matches && read(rule.cssRules!, file, parent, [...at, `@media ${rule.conditionText}`], layer)
+      else if (kind === "CSSSupportsRule") (win as unknown as { CSS: typeof CSS }).CSS.supports(rule.conditionText!) && read(rule.cssRules!, file, parent, [...at, `@supports ${rule.conditionText}`], layer)
+      else if (kind === "CSSLayerStatementRule") rule.nameList!.forEach((name) => layerAt(layer, name))
+      else if (kind === "CSSLayerBlockRule") read(rule.cssRules!, file, parent, at, layerAt(layer, rule.name || `(${nameless++})`))
+      else if (kind === "CSSScopeRule") read(rule.cssRules!, file, parent, at, layer)
+      else if (kind === "CSSImportRule" && rule.styleSheet && (!rule.media?.mediaText || win.matchMedia(rule.media.mediaText).matches)) {
+        const within = rule.layerName === null || rule.layerName === undefined ? layer : layerAt(layer, rule.layerName || `(${nameless++})`)
+        try {
+          read(rule.styleSheet.cssRules, file, parent, at, within)
+        } catch {} // It comes from another site.
+      }
+    }
+  }
+  for (const sheet of [...doc.styleSheets, ...(doc.adoptedStyleSheets ?? [])]) {
+    if (sheet.disabled || (sheet.media.mediaText && !win.matchMedia(sheet.media.mediaText).matches)) continue
+    const from = sheet.ownerNode as Element | null
+    try {
+      read(sheet.cssRules, from?.getAttribute?.("data-vite-dev-id") ?? sheet.href ?? "", "", [], "")
+    } catch {} // It comes from another site.
+  }
+  for (const [rule, path] of paths) rule.layer = placeOf(path)
+  return found
+}
+
+const SIDES = { top: ["block", "start"], right: ["inline", "end"], bottom: ["block", "end"], left: ["inline", "start"] }
+const CORNERS = { "top-left": "start-start", "top-right": "start-end", "bottom-right": "end-end", "bottom-left": "end-start" }
+/** Other names that say the same, the narrowest first. */
+const ALSO: Record<string, string[]> = {
+  ...Object.fromEntries(Object.entries(SIDES).flatMap(([side, [way, end]]) => [
+    ...["padding", "margin"].map((box) => [`${box}-${side}`, [`${box}-${way}-${end}`, `${box}-${way}`, box]]),
+    [side, [`inset-${way}-${end}`, `inset-${way}`, "inset"]],
+    ...["width", "style", "color"].map((what) => [`border-${side}-${what}`, [`border-${way}-${end}-${what}`, `border-${way}-${what}`, `border-${what}`, `border-${side}`, `border-${way}-${end}`, `border-${way}`, "border"]]),
+  ])),
+  ...Object.fromEntries(Object.entries(CORNERS).map(([corner, logical]) => [`border-${corner}-radius`, [`border-${logical}-radius`, "border-radius"]])),
+  ...Object.fromEntries(["font-size", "font-weight", "font-style", "font-family", "line-height"].map((name) => [name, ["font"]])),
+  ...Object.fromEntries(["", "min-", "max-"].flatMap((limit) => [[`${limit}width`, [`${limit}inline-size`]], [`${limit}height`, [`${limit}block-size`]]])),
+  "background-color": ["background"], "background-position": ["background"],
+  "row-gap": ["gap"], "column-gap": ["gap"],
+  "align-items": ["place-items"], "justify-content": ["place-content"], "align-self": ["place-self"],
+  "flex-grow": ["flex"], "flex-shrink": ["flex"], "flex-basis": ["flex"], "flex-direction": ["flex-flow"], "flex-wrap": ["flex-flow"],
+  "text-decoration-line": ["text-decoration"], "overflow-x": ["overflow"], "overflow-y": ["overflow"],
+}
+/** What an element takes from the one around it when nobody says it about the element itself. */
+const INHERITED = new Set(["color", "font-size", "font-weight", "font-style", "font-family", "line-height", "letter-spacing", "text-align", "text-transform", "white-space", "word-spacing", "visibility", "cursor"])
+
+/** What nobody does with the page while it is edited. */
+const IDLE = /:(hover|active|focus|focus-visible|focus-within)(?![\w-])/g
+const POSED: Record<string, RegExp> = { hover: /:hover(?![\w-])/g, active: /:(hover|active)(?![\w-])/g, focus: /:(focus|focus-visible|focus-within)(?![\w-])/g, "focus-visible": /:(focus|focus-visible|focus-within)(?![\w-])/g, disabled: /:disabled(?![\w-])/g }
+/** The states of an element that its look can be read for as if it was in them. */
+export const STATES = Object.keys(POSED)
+/** The selector as if the element was in a state, or in none. */
+export const posed = (selector: string, state: string) => (state ? selector.replace(POSED[state], ":where(*)") : selector).replace(IDLE, ":not(*)")
+
+const isStronger = (a: Said, b: Said) => {
+  if (a.important !== b.important) return a.important
+  if (!a.rule || !b.rule) return !a.rule
+  const [one, other] = [a.rule.layer, b.rule.layer]
+  const i = one.findIndex((place, i) => place !== other[i])
+  // Among those that are important the first layer wins.
+  if (i >= 0) return a.important ? one[i] < other[i] : one[i] > (other[i] ?? -1)
+  return a.by.weight !== b.by.weight ? a.by.weight > b.by.weight : a.rule.order > b.rule.order
+}
+
+/** The names of the variables in a value, as they come. */
+export const variablesIn = (value: string) => [...new Set([...value.matchAll(/var\(\s*(--[\w-]+)/g)].map(([, name]) => name))]
+
+export type Cascade = ReturnType<typeof cascadeOn>
+/** Reads the page as it is now. Once it has changed, it has to be read anew. */
+export function cascadeOn(doc: Document) {
+  const rules = rulesOn(doc)
+  const known = new Map<string, Map<Element, [PageRule, Selector][]>>()
+  const texts = new Map<string, string>()
+  const isMet = (dom: Element, { text }: Selector, state: string) => {
+    const key = `${state} ${text}`
+    if (!texts.has(key)) texts.set(key, posed(text, state))
+    try {
+      return dom.matches(texts.get(key)!)
+    } catch {
+      return false // Parts of an element that only another browser has.
+    }
+  }
+  /** The rules that are about an element, each with the heaviest of its selectors that is. */
+  const about = (dom: Element, state = ""): [PageRule, Selector][] => {
+    if (!known.has(state)) known.set(state, new Map())
+    const kept = known.get(state)!
+    if (!kept.has(dom))
+      kept.set(dom, rules.flatMap((rule) => {
+        const [by] = rule.each.filter((one) => isMet(dom, one, state)).sort((a, b) => b.weight - a.weight)
+        return by ? [[rule, by] as [PageRule, Selector]] : []
+      }))
+    return kept.get(dom)!
+  }
+  const saidIn = (style: CSSStyleDeclaration, name: string) => {
+    for (const one of [name, ...(ALSO[name] ?? [])]) {
+      const value = style.getPropertyValue(one).trim()
+      if (value) return { name: one, value, important: style.getPropertyPriority(one) === "important" }
+    }
+    return null
+  }
+  /** The line that says `name`, `padding-left`, about an element in a state, or about the one that it has it from. */
+  const said = (dom: Element, name: string, state = ""): Said | null => {
+    const isPassedOn = name.startsWith("--") || INHERITED.has(name)
+    for (let at: Element | null = dom; at; at = at.parentElement) {
+      let best: Said | null = null
+      const own = "style" in at ? saidIn((at as HTMLElement).style, name) : null
+      if (own) best = { dom: at, rule: null, by: { text: "", weight: Infinity }, ...own }
+      for (const [rule, by] of about(at, state)) {
+        const line = saidIn(rule.style, name)
+        const one = line && { dom: at, rule, by, ...line }
+        if (one && (!best || isStronger(one, best))) best = one
+      }
+      const asks = best && (best.value === "inherit" || (isPassedOn && /^(unset|revert|revert-layer)$/.test(best.value)))
+      if (best && !asks) return best
+      if (!best && !isPassedOn) return null
+    }
+    return null
+  }
+  /** What a line goes by: the variables in its value, then those in what they say, each with the line that says it. */
+  const trail = (line: Said, state = ""): { name: string; said: Said | null }[] => {
+    const found = new Map<string, Said | null>()
+    let next: Said[] = [line]
+    while (next.length)
+      next = next.flatMap((one) =>
+        variablesIn(one.value).flatMap((name) => {
+          if (found.has(name)) return []
+          const from = said(one.dom, name, state)
+          found.set(name, from)
+          return from ?? []
+        })
+      )
+    return [...found].map(([name, said]) => ({ name, said }))
+  }
+  return { rules, about, said, trail }
+}

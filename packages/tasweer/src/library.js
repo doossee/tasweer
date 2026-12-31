@@ -82,14 +82,14 @@ const literalOf = (value) => {
   return node.type === 'NumericLiteral' || node.type === 'StringLiteral' ? node.value : node.type === 'UnaryExpression' && node.operator === '-' && node.argument.type === 'NumericLiteral' ? -node.argument.value : null
 }
 
-/** Objects of the code that give names to values, by what they hold. */
-function tablesIn(project) {
+/** Objects of the code that give names to values, by what they hold: those of the theme's own file, and of the files that it takes something from. */
+function tablesFor(project, { file: own, code }) {
+  const asked = new Set([...code.matchAll(/\bfrom\s*['"]([^'"]+)['"]/g)].map(([, from]) => path.basename(from).replace(/\.[cm]?[jt]sx?$/, '')))
+  const called = (file) => path.basename(file).replace(/\.\w+$/, '')
   const tables = []
   for (const file of project.filesLike(/\.[cm]?[jt]sx?$/)) {
+    if (file !== own && !asked.has(called(file)) && !(called(file) === 'index' && asked.has(path.basename(path.dirname(file))))) continue
     const code = project.disk(file)
-    // Only those that a theme can be made of.
-    if (!/\b(const|let|var|export default)\b/.test(code) || code.length > 200_000) continue
-    if (!/radi|size|space|colou?r|palette|theme|token/i.test(code)) continue
     const visit = (node) => {
       if (node.type === 'ObjectExpression' && node.properties.length > 1) tables.push(new Map(node.properties.flatMap((one) => (one.type === 'ObjectProperty' && nameOf(one) !== null ? [[nameOf(one), literalOf(one.value)]] : []))))
       for (const child of children(node)) visit(child)
@@ -108,16 +108,30 @@ function* linesOf({ tokens, components }) {
   }
 }
 
-/** Where the theme of the library is. With several of them nobody can tell which one a page has. */
+/**
+ * The one that says how the library looks all over the site. One part of it may have a small theme of its own, and what is only made from another one is none.
+ * With two that say as much, nobody can tell which one a page has.
+ * @template {{ theme: Theme }} T
+ * @param {T[]} themes
+ * @returns {T | null}
+ */
+function mainOf(themes) {
+  const [main, next] = themes
+    .filter(({ theme }) => theme.node.properties[0]?.type !== 'SpreadElement')
+    .map((one) => ({ one, size: [...linesOf(one.theme)].length }))
+    .sort((a, b) => b.size - a.size)
+  return main && (!next || main.size > 2 * next.size) ? main.one : null
+}
+
 function homeOf(project) {
   const book = bookOf(project.root)
   if (!book) return null
   const homes = project.filesLike(/\.[cm]?[jt]sx?$/).flatMap((file) => {
-    const disk = project.disk(file)
-    if (!/\bantd\b|ConfigProvider|ThemeConfig/.test(disk)) return []
+    if (!project.isCode(file) || !/\bantd\b|ConfigProvider|ThemeConfig/.test(project.disk(file))) return []
     return themesIn(file, project.current(file)).map((theme) => ({ file, theme }))
   })
-  return { book, home: homes.length === 1 ? { ...homes[0], code: project.current(homes[0].file) } : null }
+  const home = mainOf(homes)
+  return { book, home: home && { ...home, code: project.current(home.file) } }
 }
 
 /** The colour of the site that a name of the code means. */
@@ -145,11 +159,12 @@ export function libraryOf(project) {
  * How the code of this theme says a value: the way the values around it are said. Null for one that it has no words for.
  * @param {{ token?: string, color?: string, px?: number, text?: string | number }} wanted `token` is a colour of the site, `color` any other one
  */
-function wordsFor(project, { theme, code }, { token, color, px, text }) {
+function wordsFor(project, home, { token, color, px, text }) {
+  const { theme, code } = home
   const names = [...linesOf(theme)].flatMap(({ line }) => namedBy(line.value, code) ?? [])
   if (token !== undefined) {
     const own = names.filter(({ name }) => colorCalled(project, name))
-    const tables = own.length ? tablesIn(project) : []
+    const tables = own.length ? tablesFor(project, home) : []
     for (const [by, one] of new Map(own.map((one) => [one.by, one]))) {
       const used = new Set(own.filter((other) => other.by === by).map(({ name }) => name))
       const table = tables.filter((names) => [...used].every((name) => names.has(name))).find((names) => [...names.keys()].some((name) => plain(name) === plain(token)))
@@ -161,7 +176,7 @@ function wordsFor(project, { theme, code }, { token, color, px, text }) {
   if (px !== undefined) {
     // `radii.card`, where such a size has a name of its own among those that the theme goes by.
     const sizes = names.filter(({ name }) => !colorCalled(project, name))
-    const tables = sizes.length ? tablesIn(project) : []
+    const tables = sizes.length ? tablesFor(project, home) : []
     for (const one of sizes) {
       const [name] = tables.filter((names) => typeof names.get(one.name) === 'number').flatMap((names) => [...names].filter(([, value]) => value === px).map(([name]) => name))
       if (name) return one.say(name)
@@ -189,8 +204,8 @@ const indentAt = (code, { start }) => code.slice(0, start).match(/[ \t]*$/)[0]
  * @returns {Put[]}
  */
 export function libraryPuts(file, code, { component, token, value }) {
-  const [theme, other] = themesIn(file, code)
-  if (!theme || other) throw new EditError('Темы библиотеки здесь больше нет.')
+  const theme = mainOf(themesIn(file, code).map((theme) => ({ theme })))?.theme
+  if (!theme) throw new EditError('Темы библиотеки здесь больше нет.')
   const object = component ? objectAt(theme.components, component) : theme.tokens
   const line = lineOf(object, token)
   if (value === null) {
