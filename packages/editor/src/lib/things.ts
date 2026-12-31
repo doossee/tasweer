@@ -292,7 +292,7 @@ type Asked = {
   onGone(thing: Things): void
   onStage(edit: EditInput): Promise<unknown>
   /** What a copy needs is written in other places too. */
-  onStuck(name: string): void
+  onStuck(): void
 }
 
 /** The list that the selected block is in, or that is shown inside of it, and what can be done with its things. */
@@ -420,7 +420,7 @@ export function useThings({ model, frame, chosen, touched, open, onTouch, onGone
     const change = async (act: "move" | "copy" | "remove", index: number, to?: number, into?: Among) => {
       const { file, path, things: all } = things!.list
       const { named } = all[index]
-      if (act === "copy" && named) return onStuck(nameOfThing(things!, index))
+      if (act === "copy" && named) return onStuck()
       const isGone = act === "remove" && index === things!.index
       if (into) aim({ file, path: into.list.path, index: to!, count: into.list.things.length + 1, unseen: false, away: true })
       else if (act !== "remove") aim({ file, path, index: act === "copy" ? index + 1 : to!, count: all.length, unseen: !shownAt(index) })

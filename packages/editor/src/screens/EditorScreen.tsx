@@ -875,7 +875,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     },
     onGone: ({ inner, outer }) => (inner ? setTouched(null) : outer ? setSelected(null) : setSelected(target?.parent && model.elements[target.parent] ? target.parent : null)),
     onStage: async (edit) => !busy && (await actions.stage(edit)),
-    onStuck: (name) => say(`${name}: в списке только имя, а всё остальное описано в другом месте кода`, false, { label: "Поручить Claude", run: () => askClaude("Сделай рядом копию и назови её ") }),
+    onStuck: () => say("Для копии нужно изменить сразу несколько мест кода. Это сделает Claude", false, { label: "Поручить Claude", run: () => askClaude("Сделай рядом копию и назови её ") }),
   })
   const paints = usePaints({ model, id: free && picks.length === 1 ? current : null, copies, copy })
   const paste = (from: Clip) => {
