@@ -30,6 +30,9 @@ export const TAGS: Record<string, string> = {
 /** What a person would call this element, instead of its tag. */
 export function nameOf(model: Model, el: ElementInfo): string {
   if (el.component) return model.components[el.component].name
+  // `Primitive.Content` is all that is seen of a `DialogContent`.
+  const home = model.components[el.owner ?? ""]
+  if (home?.face === el.id) return home.name
   if (el.chart) return chartName(model, el)
   if (isFlutter(model)) return widgetName(el)
   if (el.icon) return TAGS.svg
