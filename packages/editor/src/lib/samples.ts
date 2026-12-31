@@ -5,7 +5,7 @@ import type { Root } from "react-dom/client"
 import { SITE, type ComponentInfo } from "@/lib/api"
 import { isClear } from "@/lib/colors"
 import { reactIn } from "@/lib/marks"
-import { sectionsOf, type Look } from "@/lib/stage"
+import { loneCell, openingOf, sectionsOf, type Look, type Section } from "@/lib/stage"
 import { HOST_TAGS, lookOf, PORTAL, type Fiber } from "@/lib/tree"
 
 /** What a page has to make samples with. */
@@ -41,6 +41,23 @@ function drawnBy(fiber: Fiber): Element | null {
     if (dom) return dom
   }
   return null
+}
+
+/** The outermost elements that are seen of what React has made: in the place where that stands, and over the page, where a window is. */
+export function seenOf(first: Fiber | null): { here: Element[]; over: Element[] } {
+  const found = { here: [] as Element[], over: [] as Element[] }
+  const walk = (first: Fiber | null, isOver: boolean) => {
+    for (let fiber = first; fiber; fiber = fiber.sibling) {
+      const dom = HOST_TAGS.has(fiber.tag) ? (fiber.stateNode as Element) : null
+      const isAbove = isOver || fiber.tag === PORTAL || Boolean(dom && lookOf(dom).position === "fixed")
+      const { width = 0, height = 0 } = dom?.getBoundingClientRect() ?? {}
+      // What holds a window often has no size itself.
+      if (dom && (isAbove ? dom.getClientRects().length : width && height)) found[isAbove ? "over" : "here"].push(dom)
+      else walk(fiber.child, isAbove)
+    }
+  }
+  walk(first, false)
+  return found
 }
 
 /** Goes through all that React has made on a page, and is told by `take` when that is enough. */
@@ -149,6 +166,35 @@ export function samplesOver(doc: Document, { React, createRoot }: Kit) {
   at.dataset.samples = ""
   at.style.display = "contents"
   const root = createRoot(at, { onCaughtError: nothing })
+  /** What the samples show, without what stands around them. */
+  const seenNow = () => {
+    const found = { here: [] as Element[], over: [] as Element[] }
+    const walk = (first: Fiber | null) => {
+      for (let fiber = first; fiber; fiber = fiber.sibling) {
+        if (!HOST_TAGS.has(fiber.tag) || (fiber.stateNode as Element).localName !== ONE) walk(fiber.child)
+        else for (const [where, doms] of Object.entries(seenOf(fiber.child))) found[where as "here"].push(...doms)
+      }
+    }
+    walk(reactIn(at))
+    return found
+  }
+  /** What shows itself over the page is seen there, as it is when it opens, and nothing of what the samples lie in. */
+  const lieOver = (isAlone: boolean) => Object.assign(holder.style, isAlone ? { background: "none", visibility: "hidden", pointerEvents: "none" } : { background: holder.dataset.paper ?? "", visibility: "", pointerEvents: "" })
+  type Draw = (isAll: boolean, isOpen: boolean) => ReactOf.ReactNode
+  /** One sample comes first. It stays alone where it shows itself over the page, since all others would lie in the same place, and where nothing is seen of it, it is told to be open. */
+  const Samples = ({ draw }: { draw: Draw }) => {
+    const [isAll, setAll] = React.useState(false)
+    const [isOpen, setOpen] = React.useState(false)
+    // Before anything of it is painted.
+    React.useLayoutEffect(() => {
+      const { here, over } = seenNow()
+      const isAlone = !isAll && !here.length && over.length > 0
+      lieOver(isAlone)
+      if (isAlone) return over.forEach((dom) => dom.hasAttribute("data-samples") || dom.setAttribute("data-samples", ""))
+      if (!isAll) (here.length || isOpen ? setAll : setOpen)(true)
+    })
+    return draw(isAll, isOpen)
+  }
   let wraps: HTMLElement[] = []
   /** Puts the samples among the same elements as the copy. */
   const settle = (dom: Element | null) => {
@@ -162,7 +208,9 @@ export function samplesOver(doc: Document, { React, createRoot }: Kit) {
     }
     wraps.forEach((one, i) => liken(one, outer[i]))
     const paper = paperUnder(dom, doc)
-    if (holder.dataset.paper !== paper) holder.style.background = holder.dataset.paper = paper
+    if (holder.dataset.paper === paper) return
+    holder.dataset.paper = paper
+    if (holder.style.background !== "none") holder.style.background = paper
   }
 
   let shown: { copy: Copy; spec: string } | null = null
@@ -185,12 +233,13 @@ export function samplesOver(doc: Document, { React, createRoot }: Kit) {
       const wide = room > 0 && width > room * WIDE ? Math.round(width) : null
       const guarded = (instead: ReactOf.ReactNode, sample: ReactOf.ReactNode) => h(Guard, { instead, turn }, h(React.Suspense, { fallback: null }, sample))
       const lack = h("tasweer-note", { "data-lack": "", style: CAPTION }, LACK)
-      const drawn = sections.map(({ title, cells }) =>
+      const drawn = (sections: Section[], opening: object) => sections.map(({ title, cells }) =>
         h("tasweer-row", { key: title, style: { display: "block" } },
           h("tasweer-note", { style: { ...CAPTION, fontWeight: 600, padding: "0 12px 4px" } }, title),
           h("tasweer-cells", { style: { display: "flex", flexWrap: "wrap", alignItems: "end", gap: 4 } },
-            cells.map(({ id, label, look, props, more, icon, children }) => {
-              const { placeholder: _, ...own } = props
+            cells.map(({ id, label, look, props: told, more, icon, children }) => {
+              const props = { ...told, ...opening }
+              const { placeholder: _, ...own } = props as Record<string, unknown>
               const inside = icon ? plus : children
               const make = (told: object, inside: ReactOf.ReactNode) => h(now.type, { ...told, "data-tsv": now.id }, ...(inside === null ? [] : [inside]))
               const tries = [
@@ -198,18 +247,21 @@ export function samplesOver(doc: Document, { React, createRoot }: Kit) {
                 ...[more, {}].flatMap((more) => [...new Set([inside, null])].map((inside) => make({ ...more, ...props }, inside))),
               ]
               return h("tasweer-cell", { key: id, "data-cell": id, "data-look": JSON.stringify(look), style: { display: "grid", gridTemplateColumns: "minmax(0, 1fr)", justifyItems: "start", gap: 8, padding: 12, boxSizing: "border-box", maxWidth: "100%", width: wide ? wide + 24 : undefined } },
-                h(ONE, { style: { display: "block", maxWidth: "100%", width: wide ? "100%" : undefined } },
+                h(ONE, { style: { display: "block", maxWidth: "100%", width: wide ? "100%" : undefined, visibility: "visible", pointerEvents: "auto" } },
                   tries.reduceRight<ReactOf.ReactNode>(guarded, lack)),
                 h("tasweer-note", { style: CAPTION }, label))
             }))))
-      const all = h("tasweer-rows", { style: { display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 32, padding: 32, boxSizing: "border-box", width: "100%" } }, ...drawn)
-      root.render(now.around.reduceRight((inside, { type, value }) => h(type, { value }, inside), all))
+      const draw: Draw = (isAll, isOpen) =>
+        h("tasweer-rows", { style: { display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 32, padding: 32, boxSizing: "border-box", width: "100%" } },
+          ...drawn(isAll ? sections : [{ title: sections[0].title, cells: [loneCell(component, look)] }], isOpen ? openingOf(component) : {}))
+      root.render(now.around.reduceRight((inside, { type, value }) => h(type, { value }, inside), h(Samples, { draw })))
     },
     lack(): Lack {
       const cells = [...at.querySelectorAll(ONE)]
       if (!cells.length) return null
       if (cells.every((cell) => cell.querySelector("[data-lack]"))) return "data"
-      return cells.some((cell) => [...cell.querySelectorAll("*")].some((dom) => dom.getClientRects().length)) ? null : "place"
+      const { here, over } = seenNow()
+      return here.length || over.length ? null : "place"
     },
     stop() {
       holder.remove()

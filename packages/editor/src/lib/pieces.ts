@@ -164,7 +164,8 @@ export function nameOf(piece: Piece, written: Pick<Written, "prefix" | "nameOf">
     const cls = written.nameOf(dom)
     return (cls && wordFor(parted(cls, written.prefix))) ?? ROLES[dom.getAttribute("role") ?? ""] ?? TAGS[dom.localName] ?? null
   }
-  const name = piece.map(by).find((one) => one !== null) ?? (piece.some(speaks) ? "Текст" : piece.at(-1)?.querySelector("svg") ? "Значок" : "Часть")
+  // What only holds a window in its place is not what is seen of it.
+  const name = [...piece.filter((dom) => hasFrame(lookOf(dom))), ...piece].map(by).find((one) => one !== null) ?? (piece.some(speaks) ? "Текст" : piece.at(-1)?.querySelector("svg") ? "Значок" : "Часть")
   const classes = piece.flatMap((dom) => [...dom.classList].flatMap((cls) => parted(cls, written.prefix).at(-1) ?? []))
   const said = Object.keys(STATES).find((state) => classes.includes(state) || piece.some((dom) => dom.getAttribute(`aria-${state}`) === "true" || dom.dataset.state === state))
   const state = !said ? "" : / /.test(STATES[said]) ? STATES[said] : STATES[said] + ENDINGS.find(([end]) => end.test(name))![1]
@@ -179,7 +180,12 @@ export function kindsIn(ground: Ground, written: Written, most = 14): Piece[] {
   const found = new Map<string, Piece>()
   let left = MANY
   const visit = (dom: Element) => {
-    if (found.size >= most || left-- < 0 || !isHtml(dom) || !ground.isIn(dom) || !isSeen(dom) || (isBlank(dom) && !ground.tops.includes(dom))) return
+    if (found.size >= most || left-- < 0 || !isHtml(dom) || !ground.isIn(dom) || (isBlank(dom) && !ground.tops.includes(dom))) return
+    if (!isSeen(dom)) {
+      // What holds a window has no size itself, and all that is in it lies over the page.
+      if (ground.tops.includes(dom) && lookOf(dom).overflow === "visible") for (const child of dom.children) visit(child)
+      return
+    }
     const piece = pieceOf(dom, ground)
     const called = nameOf(piece, written)
     if (!found.has(fullName(called)) && called.name !== "Часть") found.set(fullName(called), piece)

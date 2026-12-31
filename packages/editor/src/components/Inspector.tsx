@@ -163,6 +163,8 @@ type ElementProps = {
   page: string[]
   /** The component that it is a part of, when that is not only here. */
   part: Part | null
+  /** The other parts of the component that is open. */
+  parts?: ReactNode
   /** The picture that it is, or only frames, on this page. */
   picture: Element | null
   tree: Tree | undefined
@@ -188,7 +190,7 @@ type ElementProps = {
   onCopy?: (() => void) | null
 }
 
-export function ElementInspector({ model, id, block, match, dom, copies, width, shown, files, page, part, onCopy, picture, tree, made, icon, paints, things, onThing, actions, doing, send, onSelect, onSwap, onMove, onUnbend, onLighten, onTake }: ElementProps) {
+export function ElementInspector({ model, id, block, match, dom, copies, width, shown, files, page, part, parts, onCopy, picture, tree, made, icon, paints, things, onThing, actions, doing, send, onSelect, onSwap, onMove, onUnbend, onLighten, onTake }: ElementProps) {
   const keyName = useKeyName()
   const el = model.elements[id]
   const { stage } = actions
@@ -235,6 +237,8 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
           </p>
         </PanelSection>
       )}
+
+      {parts}
 
       {things?.index != null && <ThingFields things={things} index={things.index} doing={onThing} />}
       {things && (

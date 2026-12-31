@@ -86,3 +86,21 @@ test('a press on the empty field that lies over what is chosen means the field w
   assert.ok(open.at(typed, true) === typed && open.kinds.includes('Поле'), open.kinds.join())
   assert.ok(day.at(date, true) === date, 'an empty date shows how one is written')
 })
+
+test('the parts of a window are told, though what holds it has no size, and it is called by what is seen of it', () => {
+  const white = { backgroundColor: 'rgb(255, 255, 255)' }
+  const part = (name, children = [], look = {}, height = 200) => Object.assign(dom(`div.ui-modal-${name}`, children), { look, getBoundingClientRect: () => ({ width: 600, height }) })
+  const words = (name) => Object.assign(part(name), { childNodes: [{ nodeType: 3, nodeValue: 'Delete?' }] })
+  const wrap = part('wrap', [part('dialog', [part('container', [part('header', [words('title'), words('close')]), words('body')], white)])], { position: 'fixed' })
+  const root = part('root', [part('mask', [], { position: 'fixed', backgroundColor: 'rgba(0, 0, 0, 0.45)' }), wrap], { overflow: 'visible' }, 0)
+  const all = [root, ...root.querySelectorAll('*')]
+  const page = pageOf(dom('body', [root]), { '/app/src/ui.css': ':root { --ui-color-primary: gold }' })
+  page.defaultView.getComputedStyle = (one) => ({ ...PLAIN, visibility: 'visible', opacity: '1', ...one.look })
+  const node = { doms: [root] }
+  const ground = groundOf({ byDom: new Map(all.map((one) => [one, node])) }, node)
+  const written = writtenOn(page, { rules: [], library: 'ui' })
+  const kinds = () => kindsIn(ground, written).map((piece) => fullName(nameOf(piece, written)))
+  assert.deepEqual(kinds(), ['Затемнение', 'Окно', 'Шапка окна', 'Заголовок окна', 'Крестик', 'Содержимое окна'])
+  root.look = { overflow: 'hidden' }
+  assert.deepEqual(kinds(), [], 'one that is folded up shows none of them')
+})
