@@ -134,6 +134,8 @@ test('то же видно и там, где блок стоит отдельн�
     [page('', `    final bar = AppBar(title: Text('верх'));\n    return Scaffold(appBar: bar, body: Text('низ'));`), 'AppBar', sized],
     [page('', `    final tabs = <Tab>[];\n    tabs.add(Tab(text: 'а'));\n    return TabBar(tabs: tabs);`), 'Tab', 'Tab'],
     [page('', `    final items = [PopupMenuItem(value: 1, child: Text('а'))];\n    return PopupMenuButton<int>(itemBuilder: (context) => items);`), 'PopupMenuItem', 'PopupMenuEntry'],
+    [page(`  final Color? tint = null;\n  factory Page.red() => Page();`, `    return Text('а');`), 'Page', 'Page'],
+    [page(`  factory Page.red() {\n    return const Page();\n  }`, `    return Text('а');`), 'Page', 'Page'],
   ]) await assert.rejects(edited(code, wrap(tag)), noWrap(name), code)
   // Nobody says here that it has to be a tab.
   assert.equal(await shownBy(`TabBar(tabs: [Tab(text: 'а')])`, wrap('Tab')), `TabBar(tabs: [Row(mainAxisSize: MainAxisSize.min, spacing: AppSpacing.md, children: [Tab(text: 'а')])])`)

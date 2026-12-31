@@ -18,7 +18,7 @@ import { bare, madeIn, madeOnce, placesOf, typeAround } from './values.js'
 const ASKED = { showSnackBar: 'SnackBar', showMaterialBanner: 'MaterialBanner' }
 /** Of these a list comes out with other things in it. */
 const OTHER = /^(map\w*|expand\w*|fold|reduce|cast|asMap|join)$/
-const FUNCTION = /^(Function|NamedFunction|Method|Getter)$/
+const FUNCTION = /^(Function|NamedFunction|Method|Getter|Constructor)$/
 
 const typed = (type, unit) => {
   const kind = kindOf(type)
@@ -113,6 +113,8 @@ function listedIn(name, at) {
 /** What a function has to give, which is on the way. */
 function givenBy(way, i, at) {
   const { type, returns, body } = way[i]
+  // One that gives anything at all makes a thing of its own class: `factory Notice.sale() => Notice(…)`.
+  if (type === 'Constructor') return { kind: { name: way[i - 1].name, prefix: null, args: [], maybe: false }, unit: at.scope }
   const open = (asked) => (body?.later ? inside(plain(asked, at)) : asked)
   if (type !== 'Function') return open(typed(returns, at.scope))
   const call = way[i - 3]
@@ -226,7 +228,7 @@ export function isTyped(way) {
     case 'Gives': case 'Return': {
       const i = way.findLastIndex((one) => FUNCTION.test(one.type))
       const { type, returns } = way[i]
-      if (type !== 'Function') return Boolean(returns)
+      if (type !== 'Function') return Boolean(returns) || type === 'Constructor'
       // `names.expand((name) => […])` gives what the function does.
       const call = way[i - 1].type === 'Arg' ? way[i - 3] : null
       return isTyped(way.slice(0, /^(map|expand|generate)$/.test(call?.callee.name) && !call.types ? i - 2 : i + 1))
