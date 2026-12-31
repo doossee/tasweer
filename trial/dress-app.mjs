@@ -23,12 +23,14 @@ const FILES = {
   'tsconfig.json': JSON.stringify({ compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', jsx: 'react-jsx', strict: true, noEmit: true, skipLibCheck: true }, include: ['src'] }, null, 2) + '\n',
   'src/main.tsx': "import { ConfigProvider } from 'antd'\nimport { createRoot } from 'react-dom/client'\nimport { People } from './pages/People'\nimport './styles.css'\nimport { theme } from './theme'\n\ncreateRoot(document.getElementById('root')!).render(\n  <ConfigProvider theme={theme}>\n    <People />\n  </ConfigProvider>,\n)\n",
   'src/theme.ts': "import type { ThemeConfig } from 'antd'\n\nexport const theme: ThemeConfig = {\n  token: {\n    colorPrimary: '#2f6fed',\n    borderRadius: 8,\n  },\n  components: {\n    Button: {\n      controlHeight: 36,\n    },\n  },\n}\n",
-  'src/styles.css': "body {\n  margin: 0;\n  font-family: system-ui, sans-serif;\n}\n\nmain {\n  display: grid;\n  gap: 24px;\n  padding: 32px;\n}\n\n.tabs .ant-segmented-item {\n  color: #6b7280;\n  padding: 4px 8px;\n}\n\n.tabs .ant-segmented-item-selected {\n  color: #111827;\n}\n\n.tabs-fill .ant-segmented-item-selected {\n  background: #2f6fed;\n  color: #ffffff;\n}\n",
+  'src/styles.css': "body {\n  margin: 0;\n  font-family: system-ui, sans-serif;\n}\n\n.search {\n  display: flex;\n  gap: 8px;\n  align-items: center;\n  width: 320px;\n}\n\nmain {\n  display: grid;\n  gap: 24px;\n  padding: 32px;\n}\n\n.tabs .ant-segmented-item {\n  color: #6b7280;\n  padding: 4px 8px;\n}\n\n.tabs .ant-segmented-item-selected {\n  color: #111827;\n}\n\n.tabs-fill .ant-segmented-item-selected {\n  background: #2f6fed;\n  color: #ffffff;\n}\n",
   'src/ui/Tabs.tsx': "import { Segmented } from 'antd'\n\nexport function Tabs({ variant = 'line', value, options, onChange }: { variant?: 'line' | 'fill'; value: string; options: string[]; onChange: (value: string) => void }) {\n  return <Segmented className={variant === 'fill' ? 'tabs tabs-fill' : 'tabs'} value={value} options={options} onChange={onChange} />\n}\n",
   'src/ui/Button.tsx': "import { Button as Base, type ButtonProps } from 'antd'\n\nexport function Button({ type = 'primary', ...props }: ButtonProps) {\n  return <Base type={type} {...props} />\n}\n",
   // It hands all that it is told on to the button, and has nothing of its own to change.
   'src/ui/Create.tsx': "import type { ButtonProps } from 'antd'\nimport { Button } from './Button'\n\nexport function Create(props: ButtonProps) {\n  return <Button size=\"large\" {...props} />\n}\n",
-  'src/pages/People.tsx': "import { Table } from 'antd'\nimport { useState } from 'react'\nimport { Button } from '../ui/Button'\nimport { Create } from '../ui/Create'\nimport { Tabs } from '../ui/Tabs'\n\nconst people = [\n  { key: '1', name: 'Ada', mail: 'ada@example.com' },\n  { key: '2', name: 'Alan', mail: 'alan@example.com' },\n]\n\nexport function People() {\n  const [tab, setTab] = useState('Users')\n  return (\n    <main>\n      <h1>People</h1>\n      <Tabs value={tab} options={['Users', 'Roles']} onChange={setTab} />\n      <div>\n        <Create>Create</Create>\n        <Button>Export</Button>\n      </div>\n      <Table dataSource={people} pagination={false} columns={[{ title: 'Name', dataIndex: 'name' }, { title: 'Mail', dataIndex: 'mail' }]} />\n    </main>\n  )\n}\n",
+  // The field stands beside a word, and is told all that the component is.
+  'src/ui/Search.tsx': "import { Input, type InputProps } from 'antd'\n\nexport function Search(props: InputProps) {\n  return (\n    <div className=\"search\">\n      <span>Find</span>\n      <Input {...props} />\n    </div>\n  )\n}\n",
+  'src/pages/People.tsx': "import { Table } from 'antd'\nimport { useState } from 'react'\nimport { Button } from '../ui/Button'\nimport { Create } from '../ui/Create'\nimport { Search } from '../ui/Search'\nimport { Tabs } from '../ui/Tabs'\n\nconst people = [\n  { key: '1', name: 'Ada', mail: 'ada@example.com' },\n  { key: '2', name: 'Alan', mail: 'alan@example.com' },\n]\n\nexport function People() {\n  const [tab, setTab] = useState('Users')\n  return (\n    <main>\n      <h1>People</h1>\n      <Tabs value={tab} options={['Users', 'Roles']} onChange={setTab} />\n      <div>\n        <Create>Create</Create>\n        <Button>Export</Button>\n      </div>\n      <Search placeholder=\"Name\" />\n      <Search placeholder=\"Mail\" />\n      <Table dataSource={people} pagination={false} columns={[{ title: 'Name', dataIndex: 'name' }, { title: 'Mail', dataIndex: 'mail' }]} />\n    </main>\n  )\n}\n",
 }
 if (!fs.existsSync(site_ + '/node_modules')) {
   fs.rmSync(site_, { recursive: true, force: true })
@@ -225,6 +227,25 @@ try {
     press('escape')
     await until('страница', async () => (await cells.count()) === 0 && !(await head()), 5000)
     picture('8-page')
+  })
+  const field = site.locator('.search input').first()
+  await step('поле внутри блока: выбрано само поле, и меняется оно', async () => {
+    const [was, around] = await Promise.all([style(field, 'borderTopLeftRadius'), style(site.locator('.search').first(), 'borderTopLeftRadius')])
+    await pressOn(editor, field, 0.7)
+    await until('кнопка', () => inBar(/^Изменить вид/).isVisible(), 6000)
+    if (!(await bar()).startsWith('Search')) throw new Error(`выбрано не то: ${await bar()}`)
+    await pressOn(editor, inBar(/^Изменить вид/))
+    await until('название', async () => /Search/.test(await head()), 6000)
+    await until('поле', async () => /Поле|Input/.test(await bar()), 6000)
+    const name = await bar()
+    await pressOn(editor, inBar('Скругление'))
+    await pressOn(editor, inMenu(/полное/))
+    await until('вид', async () => (await style(field, 'borderTopLeftRadius')) !== was, 6000)
+    await until('правка', async () => (await edits()).length === 4, 6000)
+    await wait(1200)
+    picture('9-field')
+    if ((await style(site.locator('.search').first(), 'borderTopLeftRadius')) !== around) throw new Error('изменилась рамка вокруг поля')
+    return `${name}: ${was} → ${await style(field, 'borderTopLeftRadius')}; ${JSON.stringify((await edits()).at(-1))}`
   })
   await step('«Применить» пишет в файлы', async () => {
     for (let i = 0; i < 4 && (await head()); i++) { press('escape'); await wait(400) }
