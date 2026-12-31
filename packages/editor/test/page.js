@@ -87,7 +87,7 @@ export function dom(what, children = [], style = '') {
     className: classes.join(' '),
     classList: Object.assign([...classes], { contains: (name) => classes.includes(name) }),
     style: styleOf(style),
-    getAttribute: () => null,
+    getAttribute: (name) => (name === 'class' ? one.className : null),
     matches: (selector) => selector.split(/,(?![^(]*\))/).some((part) => fits(one, part)),
     closest: (selector) => { for (let at = one; at; at = at.parentElement) if (at.matches(selector)) return at; return null },
     querySelectorAll: (selector) => children.flatMap((child) => [...(child.matches(selector) ? [child] : []), ...child.querySelectorAll(selector)]),
@@ -105,7 +105,7 @@ export function pageOf(root, sheets, width = 1200) {
     const sheet = { disabled: false, media: { mediaText: '' }, ownerNode: { getAttribute: () => file } }
     return Object.assign(sheet, { cssRules: rulesIn(text, sheet) })
   })
-  const doc = { defaultView, styleSheets, adoptedStyleSheets: [] }
+  const doc = { defaultView, styleSheets, adoptedStyleSheets: [], querySelectorAll: (selector) => root.querySelectorAll(selector) }
   const visit = (one) => { one.ownerDocument = doc; one.children.forEach(visit) }
   visit(root)
   return doc

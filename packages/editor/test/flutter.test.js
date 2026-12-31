@@ -256,7 +256,7 @@ test('the look that a copy says itself is told apart from that of the component'
   const elements = Object.fromEntries([box, inside('words'), copy('round', KNOB, { radius: 10, pad: 4 }), copy('red', KNOB, {}, ['tone']), copy('plain', KNOB), copy('card', CARD, { radius: 2 })].map((el) => [el.id, el]))
   const { root } = page([['page'], '', [['round', 'box'], '', [['words'], '']], [['red'], '', [['box'], '']], [['card', 'plain', 'box'], '']])
   const [round, red, plain] = root.children[0].children
-  const around = (id, dom) => copyAround({ elements }, elements[id], dom)?.id ?? null
+  const around = (id, dom) => copyAround({ ...model, elements }, elements[id], dom)?.id ?? null
   // A copy and the first widget in it are one element of the page, or the copy is further out.
   assert.deepEqual([around('box', round), around('words', round.children[0]), around('box', red.children[0]), around('box', plain)], ['round', 'round', 'red', 'plain'])
   assert.deepEqual([around('box', undefined), around('box', root.children[0]), around('round', round)], [null, null, null])

@@ -86,10 +86,14 @@ const isSame = (one: string, other: string) => {
   return one === other || (parts.length === others.length && parts.every((part, i) => Math.abs(Number.parseFloat(part) - Number.parseFloat(others[i])) < HAIR))
 }
 
+/** The element that tells for all of them. */
+function witness(at: Shown): HTMLElement | undefined {
+  const there = at.elements.filter((one) => one.isConnected)
+  return there.find((one) => !at.set[at.elements.indexOf(one)].includes(null)) ?? there[0]
+}
 /** What the page shows of it now. */
 function read(at: Shown) {
-  const there = at.elements.filter((one) => one.isConnected)
-  const dom = there.find((one) => !at.set[at.elements.indexOf(one)].includes(null)) ?? there[0]
+  const dom = witness(at)
   if (!dom) return []
   const style = lookOf(dom)
   return at.names.flatMap(([name]) => (name === "transition" ? [] : style[name as "color"]))
@@ -106,8 +110,8 @@ type Turns = {
   isTaken?(): boolean
   /** The page has all that the new classes stand for. Its styles may come later than the classes do. */
   isHere?(): boolean
-  /** Something else wins over the new classes. True when the code gets to say them in a stronger way: then the look stays for one more turn. */
-  onWeak?(): boolean
+  /** Something else wins over the new classes on this element. True when the code gets to say them in a stronger way: then the look stays for one more turn. */
+  onWeak?(dom: Element): boolean
   /** The page is as it was before, even if it has got new classes. */
   onLost?(): void
 }
@@ -152,7 +156,7 @@ export function keepPreview(doms: Element[], { isTaken = () => true, isHere = ()
     // Something else has been chosen for the same in the meantime, and that one tells how it went.
     const isOver = !waits || mine.set.flat().filter((value) => value !== null).length < kept
     const isLost = !isOver && !isLike(wanted) && isLike(had)
-    if (isLost && !isLast && isHere() && onWeak!()) {
+    if (isLost && !isLast && isHere() && onWeak!(witness(mine)!)) {
       ;[from, come, isLast] = [now, Infinity, true]
       return
     }

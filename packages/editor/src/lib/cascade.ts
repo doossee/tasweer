@@ -257,15 +257,15 @@ export function cascadeOn(doc: Document) {
     }
     return null
   }
-  /** The line that says `name`, `padding-left`, about an element in a state, or about the one that it has it from. */
-  const said = (dom: Element, name: string, state = ""): Said | null => {
+  /** The line that says `name`, `padding-left`, about an element in a state, or about the one that it has it from. The rules in `but` are not asked. */
+  const said = (dom: Element, name: string, state = "", but: PageRule[] = []): Said | null => {
     const isPassedOn = name.startsWith("--") || INHERITED.has(name)
     for (let at: Element | null = dom; at; at = at.parentElement) {
       let best: Said | null = null
       const own = "style" in at ? saidIn((at as HTMLElement).style, name) : null
       if (own) best = { dom: at, rule: null, by: { text: "", weight: Infinity }, ...own }
       for (const [rule, by] of about(at, state)) {
-        const line = saidIn(rule.style, name)
+        const line = but.includes(rule) ? null : saidIn(rule.style, name)
         const one = line && { dom: at, rule, by, ...line }
         if (one && (!best || isStronger(one, best))) best = one
       }

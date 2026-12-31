@@ -108,7 +108,7 @@ test('a class that something else wins over is said in a stronger way, and the p
   const choose = (width) => {
     said.length = 0
     preview([title.dom], { width })
-    keepPreview([title.dom], { isTaken: () => isTaken, isHere: () => isHere, onWeak: () => Boolean(said.push('stronger')), onLost: () => said.push('lost') })
+    keepPreview([title.dom], { isTaken: () => isTaken, isHere: () => isHere, onWeak: (dom) => Boolean(said.push(dom === title.dom ? 'stronger' : 'another')), onLost: () => said.push('lost') })
   }
 
   choose('20px')

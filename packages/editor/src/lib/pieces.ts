@@ -1,7 +1,9 @@
 // The parts of a component that no tag of the code shows: a library makes them, and a stylesheet or a theme dresses them. Here each of them is a thing with a name and a look, like any block.
 import { changeClasses, colorName, tokens } from "tasweer/classes"
 
-import type { Changes, EditInput, Slot, Theme, Way, Wish } from "@/lib/api"
+import type { Changes, EditInput, ElementInfo, Slot, Theme, Way, Wish } from "@/lib/api"
+import type { PageRule } from "@/lib/cascade"
+import { isAbout, isKept, wornFrom, type Own } from "@/lib/copies"
 import type { Look } from "@/lib/preview"
 import { chainTo, given, PROPERTIES, splitKey, stepBy, stepFor, stepsOf } from "@/lib/properties"
 import { codesOf } from "@/lib/sides"
@@ -235,10 +237,12 @@ type Site = {
   tops: Element[]
   /** Whether a class of the project is there only for this component. */
   isOwn(name: string): boolean
+  /** The copy that this stands in, `<Button className="!px-0">`. */
+  copy?: ElementInfo | null
 }
 /** The look of a part, in the same words as that of any block, and how to write another one. */
 export function readPiece(piece: Piece, written: Written, site: Site) {
-  const { theme, colorValues, tops, isOwn } = site
+  const { theme, colorValues, tops, isOwn, copy = null } = site
   const looks = new Map(piece.map((dom) => [dom, lookOf(dom)]))
   const styleOf = (dom: HTMLElement) => looks.get(dom)!
   const [outer, inner] = [piece[0], piece.at(-1)!]
@@ -265,13 +269,28 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
   const lines = (property: string): Line[] =>
     property === "h" && isAtLeast ? [["h", "min-height"]] : /^border(Color|Style)$/.test(property) && drawn.length ? linesOf(property).filter(([, name]) => drawn.some((side) => name.includes(side))) : linesOf(property)
 
+  /** The classes that decide a property, line by line. Null when something else says one of them. */
+  const utilitiesOf = (property: string) => {
+    const rules = lines(property).map(([, name]) => written.cascade.said(whose(property), name)?.rule)
+    return rules.every((rule) => rule && written.isUtility(rule)) ? (rules as PageRule[]) : null
+  }
+  /** What its copy says itself by classes that win over all that a stylesheet says of the part. */
+  const own: Own = {}
+  const but: PageRule[] = []
+  for (const property of copy ? CAN : []) {
+    const keys = wornFrom(copy, whose(property), theme)[property]
+    const rules = keys && utilitiesOf(property)
+    if (rules) (own[property] = keys), but.push(...rules)
+  }
+
   /** The class that says the same as the project does. Nothing where the project says nothing itself. */
   const utilOf = (property: string, state: string): string | null => {
     const dom = whose(property)
-    const all = lines(property).map(([, name]) => written.saidBy(dom, name, tops, state))
+    const names = lines(property).map(([, name]) => name)
+    const all = names.map((name) => written.saidBy(dom, name, tops, state, but))
     const [first] = all
     if (!first || all.some((one) => !one)) return null
-    const now = lines(property).map(([, name]) => styleOf(dom).getPropertyValue(name))
+    const now = !state && isKept(own, property) ? written.without(dom, names, but) : names.map((name) => styleOf(dom).getPropertyValue(name))
     if (!state && now.some((value) => value !== now[0])) return null
     const said = state ? first.line.value : now[0]
     const def = PROPERTIES[property]
@@ -308,7 +327,7 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
       }
     }
   }
-  const slot: Slot = { target: "", classes: classes.join(" ") }
+  const slot: Slot = { target: "", classes: classes.join(" "), ...(Object.keys(own).length > 0 && { own }) }
 
   /** Each thing as the element has it that it is about. */
   const owners = new Map(CAN.flatMap((property) => (PROPERTIES[property].css ?? []).map((name) => [name, whose(property)] as const)).reverse())
@@ -320,7 +339,7 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
   const usual = [...(hasWords ? ["fontSize", "weight", "color"] : isDrawing ? ["color"] : []), "bg", "radius", ...(hasLine(styleOf(box)) ? ["borderWidth", "borderColor"] : []), ...(row && row.children.length > 1 ? ["gap"] : [])]
   const cell = /^(td|th|tr)$/.test(outer.localName)
   const only = CAN.filter((property) => (row || !INSIDE.includes(property)) && !(cell && (/^m/.test(property) || property === "radius")))
-  const quick = fewOf({ hasWords, isDrawing, isCell: cell, isFramed: hasFrame(styleOf(box)), hasRoom: roomIn(styleOf(roomy)) > 0 })
+  const quick = fewOf({ hasWords, isDrawing, isCell: cell, isFramed: hasFrame(styleOf(box)), hasRoom: roomIn(styleOf(roomy)) > 0 }).filter((property) => !isKept(own, property))
 
   /** What each line is to be after a change, by the property that decides it then. */
   const wanted = (changes: Changes) => {
@@ -344,7 +363,7 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
       const color = util && PROPERTIES[property].color ? util.slice(PROPERTIES[property].color.length + 1) : undefined
       const css = util && color === undefined ? cssOf(property, util, theme) : null
       const dom = whose(property)
-      const ways: Way[] = written.waysTo({ dom, names, state, want: wantOf(property, css), tops, isOwn })
+      const ways: Way[] = written.waysTo({ dom, names, state, want: wantOf(property, css), tops, isOwn, but })
       const line: Record<string, string> = property.startsWith("border") && util && /^border(Width|[TRBL])$/.test(property) && css !== "0px" && styleOf(box).borderTopStyle === "none" ? { "border-style": "solid" } : {}
       return [key, { css: { ...Object.fromEntries(names.map((name) => [name, util === null ? null : (css ?? "")])), ...line }, util: util && (state ? `${state}:${util}` : util), ...(color !== undefined && { color }), ways }]
     })
@@ -355,7 +374,7 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
   const alikeBy = (property: string, within: Element[] | null): HTMLElement[] => {
     const dom = whose(property)
     const [[, name]] = lines(property)
-    const line = written.cascade.said(dom, name)
+    const line = written.cascade.said(dom, name, "", but)
     const isOwn = line?.dom === dom
     const by = line?.rule && isOwn ? [line.by.text, ...written.cascade.trail(line).flatMap(({ said }) => (said?.dom === dom && said.rule ? said.by.text : []))] : []
     const words = written.wordsFor(dom, by)
@@ -378,7 +397,7 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
     const lines = Object.keys(look).map((name) => ({ name: name === "height" && isAtLeast ? "minHeight" : name, value: look[name], doms: new Set(alikeBy(name === "height" ? "h" : propertyBy(name), within)) }))
     const shown = Object.fromEntries(lines.map(({ name, value }) => [name, value]))
     // The page is asked about the first of them, and that is the one that was pressed.
-    return { doms: [...new Set([...piece, ...lines.flatMap(({ doms }) => [...doms])])], look: shown, keeps: (dom: Element, name: string) => !lines.some((line) => line.name === name && line.doms.has(dom as HTMLElement)) }
+    return { doms: [...new Set([...piece, ...lines.flatMap(({ doms }) => [...doms])])], look: shown, keeps: (dom: Element, name: string) => !lines.some((line) => line.name === name && line.doms.has(dom as HTMLElement)) || (piece.includes(dom as HTMLElement) && isAbout(Object.keys(own), name)) }
   }
 
   return { piece, box, slot, style, usual, only, quick, editOf, tryOn, whose, alikeBy, isEmpty: !tokens(slot.classes).length }

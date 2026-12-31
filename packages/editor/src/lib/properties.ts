@@ -417,7 +417,7 @@ export function chainTo(property: string): string[] {
   return [...(box ? (/[xy]/.test(side) ? [box] : [box, box + (/[lr]/.test(side) ? "x" : "y")]) : whole ? [whole] : []), property]
 }
 /** The smallest things that a property sets: `px` sets `pl` and `pr`. */
-const endsOf = (property: string) => {
+export const endsOf = (property: string) => {
   const [, box, side = ""] = property.match(/^([pm])([xy])?$/) ?? []
   return box ? [...(side === "x" ? "lr" : side === "y" ? "tb" : "trbl")].map((one) => box + one) : (WHOLE[property] ?? [property])
 }

@@ -51,6 +51,15 @@ export function sentFrom(words: Node): string[] {
   return ids
 }
 
+/** The blocks that something on the page has come from, the nearest first: itself, and all that it stands in, whether that shows anything or not. */
+export function* comesFrom(dom: Element): Generator<string> {
+  for (let fiber = fiberOf(dom); fiber; fiber = fiber.return ?? undefined)
+    for (const maker of makersOf(fiber).toReversed()) {
+      const id = isRemote(maker) ? maker.props?.['data-tsv'] : maker.memoizedProps?.['data-tsv']
+      if (typeof id === 'string') yield id
+    }
+}
+
 const isWithin = (node: TreeNode | null, outer: TreeNode): boolean => node === outer || Boolean(node && isWithin(node.parent, outer))
 const isRemote = (maker: Fiber | Remote): maker is Remote => maker.tag === undefined
 /** The component that has made it. */

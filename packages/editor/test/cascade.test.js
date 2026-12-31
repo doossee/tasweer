@@ -78,13 +78,15 @@ test('a name of the theme is found also where the look goes over into another on
   const tab = dom('div.ant-tabs-tab.ant-tabs-tab-active', [words], 'transition: color 1s')
   const tabs = dom('div.ant-tabs', [tab])
   const doc = pageOf(dom('body', [tabs]), { '/node_modules/antd/tabs.css': '.ant-tabs { --ant-color-primary: blue; --ant-tabs-item-selected-color: black } .ant-tabs-tab-active { color: var(--ant-tabs-item-selected-color) }' })
-  // As in a browser: what is in a transition still has the look from before.
-  doc.defaultView.getComputedStyle = () => ({ getPropertyValue: () => ([words, tab].every((one) => one.style.getPropertyValue('transition') === 'none') && tabs.style.getPropertyValue('--ant-tabs-item-selected-color')) || 'black' })
+  // As in a browser: what is in a transition still has the look from before, and it goes over from the one that was asked about last.
+  let last
+  const isStill = () => [words, tab].every((one) => one.style.getPropertyValue('transition') === 'none')
+  doc.defaultView.getComputedStyle = () => ({ getPropertyValue: () => ((last = (isStill() && tabs.style.getPropertyValue('--ant-tabs-item-selected-color')) || 'black'), last) })
   for (const one of [words, tab, tabs]) Object.defineProperty(one.style, 'transition', { get: () => one.style.getPropertyValue('transition') })
   const library = { name: 'antd', file: 'src/theme.ts', global: ['colorPrimary'], components: { Tabs: ['itemSelectedColor'] }, said: [] }
   const ways = writtenOn(doc, { rules: [], library }).waysTo({ dom: words, names: ['color'], state: '', want: { color: true }, tops: [tabs], isOwn: () => false })
   assert.deepEqual(ways[0], { to: 'library', component: 'Tabs', token: 'itemSelectedColor' })
-  assert.deepEqual([words, tab, tabs].map((one) => [...one.style]), [[], ['transition'], []], 'the page is left as it was')
+  assert.deepEqual([[words, tab, tabs].map((one) => [...one.style]), last], [[[], ['transition'], []], 'black'], 'the page is left as it was')
   assert.equal(tab.style.transition, 'color 1s')
 })
 
