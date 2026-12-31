@@ -21,7 +21,7 @@ test('размеры Tailwind 4 берутся из темы и из своих 
       --shadow-panel: 0 1px 2px black;
     }`
   const theme = themeOf(demo, css)
-  assert.deepEqual([theme.any, theme.max, theme.pair], [true, true, true])
+  assert.deepEqual([theme.any, theme.max, theme.pair, theme.signLast], [true, true, true, true])
   assert.deepEqual([theme.text.row, theme.text.sm, theme.text['row--line-height']], [14, 14, undefined])
   assert.deepEqual([theme.radius.lg, theme.radius.md, theme.radius.sm], [10, 8, 4])
   assert.deepEqual([theme.spacing['4'], theme.spacing['0.5'], theme.spacing.gutter, theme.spacing.px], [16, 2, 18, 1])
@@ -48,7 +48,7 @@ test('размеры Tailwind 3 берутся из его собранного 
   fs.writeFileSync(path.join(tw, 'loadConfig.js'), 'module.exports = () => ({ theme: { fontSize: { sm: ["0.875rem", { lineHeight: "1.25rem" }] }, borderRadius: { DEFAULT: "4px", "2xl": "var(--card)" }, spacing: { 4: "1rem", px: "1px" }, screens: { md: "768px", tall: { raw: "(min-height: 800px)" } }, boxShadow: { DEFAULT: "x", panel: "y" }, fontWeight: { bold: "700" }, size: { 4: "1rem" } } })')
   fs.writeFileSync(path.join(tw, 'resolveConfig.js'), 'module.exports = (config) => config')
   const theme = themeOf(root, ':root { --card: 12px }')
-  assert.deepEqual([theme.any, theme.pair], [false, true])
+  assert.deepEqual([theme.any, theme.pair, theme.signLast], [false, true, false])
   assert.deepEqual([theme.text, theme.radius, theme.spacing], [{ sm: 14 }, { DEFAULT: 4, '2xl': 12 }, { 4: 16, px: 1 }])
   assert.deepEqual([theme.screens, theme.shadow, theme.weight, theme.font], [{ md: 768 }, { panel: '' }, { bold: 700 }, {}])
   fs.rmSync(root, { recursive: true })

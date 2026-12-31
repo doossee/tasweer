@@ -5,7 +5,7 @@ import { StyleFields } from "@/components/StyleFields"
 import { Badge } from "@/components/ui/badge"
 import { PanelNote, PanelSection, PanelTitle } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
-import type { Changes, Model } from "@/lib/api"
+import type { Changes, Model, Slot } from "@/lib/api"
 import type { Design, PartOf } from "@/lib/design"
 import { fullName, WHENS, WIDE, type Piece } from "@/lib/pieces"
 import type { Look } from "@/lib/preview"
@@ -20,7 +20,11 @@ export type DesignDoing = {
   /** The same for one thing of a component that dresses itself by classes. */
   previewWorn(property: string, look: Look | null): void
   wear(property: string, changes: Changes): void
+  /** Shows one line of the classes that such a component has in one place. */
+  previewIn(slot: Slot, key: string, look: Look | null): void
   ask(text: string): void
+  /** Has the copy that is looked at look like the others again. */
+  likeOthers(): void
   resolveColor(token: string): string
 }
 
@@ -88,6 +92,7 @@ export function PieceInspector({ design, model, doing }: { design: Design; model
           onPreview={doing.preview}
           onChange={([{ changes }]) => doing.give(changes)}
           onAsk={doing.ask}
+          onReset={doing.likeOthers}
         />
       </PanelSection>
       {look.isEmpty && (

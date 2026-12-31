@@ -11,6 +11,12 @@ let waiting: Shown[] = []
 let tried: Shown | null = null
 const all = () => (tried ? [...waiting, tried] : waiting)
 
+/** Ours is seen whatever else dresses the element, also over what says that it is important. Returns it the way the browser writes it. */
+function lay(style: CSSStyleDeclaration, name: string, value: string) {
+  style.setProperty(name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`).replace(/^webkit/, "-webkit"), value, "important")
+  return style[name as "color"]
+}
+
 /** Takes the look off, but not where the page has written something of its own since then. Returns how to put it back. */
 function take({ elements, names, was, set }: Shown) {
   const ours = elements.flatMap(({ style }, i) => names.flatMap(([name, value], j) => (style[name as "color"] === set[i][j] ? [{ style, name: name as "color", value, i, j }] : [])))
@@ -19,7 +25,7 @@ function take({ elements, names, was, set }: Shown) {
     for (const { style, name, value, i, j } of ours) {
       if (set[i][j] === null) continue
       was[i][j] = style[name]
-      style[name] = value
+      lay(style, name, value)
     }
   }
 }
@@ -66,7 +72,7 @@ export function preview(doms: Element[], look: Look | null, keeps: (dom: Element
   const elements = [...new Set(doms)].filter((dom): dom is HTMLElement => "style" in dom && names.some(([name]) => name !== "transition" && !keeps(dom, name)))
   if (!elements.length) return
   const was = elements.map((dom) => names.map(([name]) => dom.style[name as "color"]))
-  const set = elements.map((dom) => names.map(([name, value]) => (keeps(dom, name) ? null : ((dom.style[name as "color"] = value), dom.style[name as "color"]))))
+  const set = elements.map((dom) => names.map(([name, value]) => (keeps(dom, name) ? null : lay(dom.style, name, value))))
   tried = { elements, names, was, set }
 }
 /** Nothing is waited for any more: the code goes back to what it was. */
@@ -80,10 +86,14 @@ const isSame = (one: string, other: string) => {
   return one === other || (parts.length === others.length && parts.every((part, i) => Math.abs(Number.parseFloat(part) - Number.parseFloat(others[i])) < HAIR))
 }
 
+/** The element that tells for all of them. */
+function witness(at: Shown): HTMLElement | undefined {
+  const there = at.elements.filter((one) => one.isConnected)
+  return there.find((one) => !at.set[at.elements.indexOf(one)].includes(null)) ?? there[0]
+}
 /** What the page shows of it now. */
 function read(at: Shown) {
-  const there = at.elements.filter((one) => one.isConnected)
-  const dom = there.find((one) => !at.set[at.elements.indexOf(one)].includes(null)) ?? there[0]
+  const dom = witness(at)
   if (!dom) return []
   const style = lookOf(dom)
   return at.names.flatMap(([name]) => (name === "transition" ? [] : style[name as "color"]))
@@ -95,8 +105,21 @@ const LATE = { classes: 1000, styles: 3000 }
 /** And a page that never gets them has to show what it is like. */
 const HELD = 8000
 
-/** What was tried has been chosen: the look stays until the page has it from the code, so nothing jumps in between. `doms` are to get other classes, and with none it is a stylesheet that brings the look. `onLost`: the page is as it was before, even if it has got new classes. Returns how to take it off when nothing comes of it. */
-export function keepPreview(doms: Element[], onLost?: () => void) {
+type Turns = {
+  /** The code has it. Before that nothing is late. */
+  isTaken?(): boolean
+  /** The page has all that the new classes stand for. Its styles may come later than the classes do. */
+  isHere?(): boolean
+  /** Something else wins over the new classes on this element. True when the code gets to say them in a stronger way: then the look stays for one more turn. */
+  onWeak?(dom: Element): boolean
+  /** The page is as it was before, even if it has got new classes. */
+  onLost?(): void
+}
+/**
+ * What was tried has been chosen: the look stays until the page has it from the code, so nothing jumps in between. `doms` are to get other classes,
+ * and with none it is a stylesheet that brings the look. Returns how to take it off when nothing comes of it.
+ */
+export function keepPreview(doms: Element[], { isTaken = () => true, isHere = () => true, onWeak, onLost }: Turns = {}) {
   const mine = tried
   if (!mine) return () => {}
   // What was chosen before for the same is not waited for any more.
@@ -107,6 +130,7 @@ export function keepPreview(doms: Element[], onLost?: () => void) {
   putBack()
   waiting = [...waiting, mine]
   tried = null
+  const kept = mine.set.flat().filter((value) => value !== null).length
 
   const goOn = still(mine.elements)
   const wanted = read(mine)
@@ -114,20 +138,32 @@ export function keepPreview(doms: Element[], onLost?: () => void) {
   const own = () => without(() => read(mine))
   const had = own()
   const isLike = (look: string[]) => own().every((value, i) => isSame(value, look[i]))
-  const from = performance.now()
+  let from = performance.now()
   let come = Infinity
+  let isLast = !onWeak
   const watch = new MutationObserver(() => (come = Math.min(come, performance.now())))
   for (const dom of [...doms, ...mine.elements]) watch.observe(dom, { attributes: true, attributeFilter: ["class"] })
   if (!doms.length) for (const { head } of new Set(mine.elements.map((dom) => dom.ownerDocument))) watch.observe(head, { childList: true, characterData: true, subtree: true })
   const late = doms.length ? LATE.classes : LATE.styles
   const timer = setInterval(() => {
     const now = performance.now()
+    if (!isTaken()) [from, come] = [now, Math.max(come, now)]
     const waits = waiting.includes(mine)
-    if (waits && now - from < HELD && now - come < late && !isLike(wanted)) return
+    if (waits && now - from < HELD && !isLike(wanted)) {
+      if (now - come < late) return
+      if (!isHere()) return void (come = now)
+    }
+    // Something else has been chosen for the same in the meantime, and that one tells how it went.
+    const isOver = !waits || mine.set.flat().filter((value) => value !== null).length < kept
+    const isLost = !isOver && !isLike(wanted) && isLike(had)
+    if (isLost && !isLast && isHere() && onWeak!(witness(mine)!)) {
+      ;[from, come, isLast] = [now, Infinity, true]
+      return
+    }
     clearInterval(timer)
     watch.disconnect()
     if (!waits) return
-    if (!isLike(wanted) && isLike(had)) onLost?.()
+    if (isLost) onLost?.()
     release([mine])
   }, ASKED)
   return () => release([mine])

@@ -43,6 +43,17 @@ const styleOf = (text, parentRule) => {
   }
 }
 
+/** What an element says itself, by the names that scripts have for it: `{ marginTop: '4px' }`. */
+export const inline = (says) => ({
+  ...says,
+  important: new Set(),
+  setProperty(name, value, priority) {
+    const key = name.replace(/-(\w)/g, (_, letter) => letter.toUpperCase())
+    this[key] = value
+    this.important[value && priority === 'important' ? 'add' : 'delete'](key)
+  },
+})
+
 class CSSStyleRule {
   constructor(selectorText, text, sheet) {
     Object.assign(this, { selectorText, parentStyleSheet: sheet })
@@ -79,7 +90,7 @@ export function dom(what, children = [], style = '') {
     classList: Object.assign([...classes], { contains: (name) => classes.includes(name) }),
     style: styleOf(style),
     attributes: marks.map((name) => ({ name, value: '' })),
-    getAttribute: () => null,
+    getAttribute: (name) => (name === 'class' ? one.className : null),
     matches: (selector) => selector.split(/,(?![^(]*\))/).some((part) => fits(one, part)),
     closest: (selector) => { for (let at = one; at; at = at.parentElement) if (at.matches(selector)) return at; return null },
     querySelectorAll: (selector) => children.flatMap((child) => [...(child.matches(selector) ? [child] : []), ...child.querySelectorAll(selector)]),
@@ -97,7 +108,7 @@ export function pageOf(root, sheets, width = 1200) {
     const sheet = { disabled: false, media: { mediaText: '' }, ownerNode: { getAttribute: () => file } }
     return Object.assign(sheet, { cssRules: rulesIn(text, sheet) })
   })
-  const doc = { defaultView, styleSheets, adoptedStyleSheets: [] }
+  const doc = { defaultView, styleSheets, adoptedStyleSheets: [], querySelectorAll: (selector) => root.querySelectorAll(selector) }
   const visit = (one) => { one.ownerDocument = doc; one.children.forEach(visit) }
   visit(root)
   return doc

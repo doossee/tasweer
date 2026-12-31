@@ -208,6 +208,14 @@ const ITSELF: [tag: string, names: RegExp][] = [
   ["code, kbd, samp, pre", /^font-(family|size)$/], ["small", /^font-size$/], ["pre, textarea", /^white-space$/], ["mark", /^color$/], ["a[href]", /^(color|cursor)$/],
 ]
 
+/** Whether the styles of the page have a rule for each of these classes, by one of its names. */
+export function hasRules(doc: Document, classes: string[][]): boolean {
+  const rules = rulesOn(doc)
+  // The name of one class may begin with that of another: "mt-2" and "mt-2.5".
+  const says = (selector: string, name: string) => selector.split(`.${CSS.escape(name)}`).slice(1).some((rest) => !/^[\w\\-]/.test(rest))
+  return classes.every((names) => rules.some(({ selector }) => names.some((name) => says(selector, name))))
+}
+
 /** What nobody does with the page while it is edited. */
 const IDLE = /:(hover|active|focus|focus-visible|focus-within)(?![\w-])/g
 const POSED: Record<string, RegExp> = { hover: /:hover(?![\w-])/g, active: /:(hover|active)(?![\w-])/g, focus: /:(focus|focus-visible|focus-within)(?![\w-])/g, "focus-visible": /:(focus|focus-visible|focus-within)(?![\w-])/g, disabled: /:disabled(?![\w-])/g }
@@ -265,22 +273,22 @@ export function cascadeOn(doc: Document) {
     }
     return null
   }
-  /** The line that wins about the element itself, also when that only sends on to the one around it. */
-  const saidOn = (dom: Element, name: string, state = ""): Said | null => {
+  /** The line that wins about the element itself, also when that only sends on to the one around it. The rules in `but` are not asked. */
+  const saidOn = (dom: Element, name: string, state = "", but: PageRule[] = []): Said | null => {
     const own = "style" in dom ? saidIn((dom as HTMLElement).style, name) : null
     let best: Said | null = own && { dom, rule: null, by: { text: "", weight: Infinity }, ...own }
     for (const [rule, by] of about(dom, state)) {
-      const line = saidIn(rule.style, name)
+      const line = but.includes(rule) ? null : saidIn(rule.style, name)
       const one = line && { dom, rule, by, ...line }
       if (one && (!best || isStronger(one, best))) best = one
     }
     return best
   }
   /** The line that says `name`, `padding-left`, about an element in a state, or about the one that it has it from. */
-  const said = (dom: Element, name: string, state = ""): Said | null => {
+  const said = (dom: Element, name: string, state = "", but: PageRule[] = []): Said | null => {
     const isPassedOn = name.startsWith("--") || INHERITED.has(name)
     for (let at: Element | null = dom; at; at = at.parentElement) {
-      const best = saidOn(at, name, state)
+      const best = saidOn(at, name, state, but)
       const asks = best && (best.value === "inherit" || (isPassedOn && /^(unset|revert|revert-layer)$/.test(best.value)))
       if (best && !asks) return best
       if (!best && (!isPassedOn || ITSELF.some(([tag, names]) => names.test(name) && at.matches(tag)))) return null

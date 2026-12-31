@@ -1,9 +1,10 @@
 // What an element is, as far as its look goes, and what is changed most often in one like it.
 import { propertyOf, splitClass, tokens } from "tasweer/classes"
 
-import type { ComponentInfo, ElementInfo, Model, Slot } from "@/lib/api"
-import { copyAround, saidBy } from "@/lib/copies"
+import type { ComponentInfo, ElementInfo, Model, Slot, Theme } from "@/lib/api"
+import { ownOf } from "@/lib/copies"
 import { isFlutter } from "@/lib/flutter"
+import { acting } from "@/lib/properties"
 import { lookOf, speaks } from "@/lib/tree"
 import { wornBy } from "@/lib/ways"
 
@@ -45,8 +46,8 @@ export function slotOf(model: Model, of: ElementInfo, dom: Element | undefined):
   const el = wearerOf(model, of, dom)
   if (el.className) {
     const taken = isFlutter(model) && dom && lookOf(dom).getPropertyValue("--taken")
-    const own = el.className.asks && saidBy(copyAround(model, el, dom), el)
-    return { ...wornBy(el.className, dom, Boolean(el.component)), ...(taken && { taken: taken.split(" ") }), ...(own && Object.keys(own).length > 0 && { own }) }
+    const own = ownOf(model, el, dom)
+    return { ...wornBy(el.className, dom, Boolean(el.component)), ...(taken && { taken: taken.split(" ") }), ...(Object.keys(own).length > 0 && { own }) }
   }
   return el.hasClassName || el.chart === "part" || isDeaf(model, el) ? null : { target: el.id, classes: "" }
 }
@@ -86,7 +87,7 @@ const isField = (el: ElementInfo, dom: Element | undefined) => {
 }
 
 export function kindOf(el: ElementInfo, dom: Element | undefined) {
-  const classes: string[] = tokens(el.className?.classes ?? "")
+  const classes = (tokens(el.className?.classes ?? "") as string[]).map(splitClass).flatMap(({ mod, util }) => (mod ? [] : [util]))
   const has = (...properties: string[]) => classes.some((cls) => properties.includes(propertyOf(cls) ?? ""))
   const grid = classes.some((cls) => cls === "grid" || cls === "inline-grid")
   const flex = classes.some((cls) => cls === "flex" || cls === "inline-flex")
@@ -117,6 +118,10 @@ const SIZES = ["w", "h", "maxW"]
 const USUAL = ["typo", "fontSize", "weight", "color", "align", "size", "cols", "direction", "items", "justify", "gap", "gapX", "gapY", "bg", "radius", "fit", "opacity", "aspect"]
 /** So many have room in the bar. */
 const FEW = 4
+
+/** What a copy of a component has been given of its own wins over the component, so the bar at it has that: the few of it that are changed most often. */
+export const quickOwn = (classes: string, width: number, theme: Theme) =>
+  FIRST.flatMap((property) => (property === "p" ? ["p", "px", "py"] : property)).filter((property) => acting(classes, [property], width, theme)).slice(0, FEW)
 
 /** The few for the bar by the element. */
 export function quickOf(el: ElementInfo, dom: Element | undefined): string[] {

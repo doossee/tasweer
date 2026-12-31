@@ -3,6 +3,7 @@ import { useEffect, useMemo, useReducer, useRef, useState } from "react"
 import { changeClasses, tokens } from "tasweer/classes"
 
 import { getSheets, type Changes, type EditInput, type ElementInfo, type Model, type Sheets, type Slot } from "@/lib/api"
+import { isAbout, isKept, wornFrom } from "@/lib/copies"
 import { slotFor, slotsFor, variantsOn, wearers, type Variants } from "@/lib/dress"
 import { isFlutter } from "@/lib/flutter"
 import { hasClasses, isWorded, ownLook, PLACING, propsIn } from "@/lib/kinds"
@@ -277,7 +278,7 @@ export function useDesign({ model, frame, open, at, chosen, soon, isAway }: Aske
   const piece = ground && (pieceBy(at!.path!, ground) ?? pieceBy([0], ground))
   const reach = useMemo(() => (scope?.doms.length ? reachFor(model, open, scope, tree) : null), [scope, open, model, tree])
   const look: PieceLook | null = useMemo(
-    () => (piece && written && reach ? without(() => readPiece(piece, written, { theme: model.theme, colorValues: model.colorValues, reach })) : null),
+    () => (piece && written && reach ? without(() => readPiece(piece, written, { theme: model.theme, colorValues: model.colorValues, reach, copy: model.elements[scope!.id] })) : null),
     [piece?.[0], piece?.length, written, reach]
   )
 
@@ -310,14 +311,26 @@ export function useDesign({ model, frame, open, at, chosen, soon, isAway }: Aske
     if (!dom || !component || el?.component !== key || !written || piece || model.theme.mute) return null
     const variants: Variants = variantsOn(component, toldAt(model, node!), dom)
     const slots = slotsFor(component, variants)
-    return { dom, variants, slots, quick: slots.length ? without(() => fewFor(dom)) : [] }
+    const own = wornFrom(el, dom, model.theme)
+    // What it says itself is changed at the copy.
+    return { dom, copy: el, variants, slots, own, quick: slots.length ? without(() => fewFor(dom)).filter((property) => !isKept(own, property)) : [] }
   }, [node, component, Boolean(piece), Boolean(written), model])
+  const about = scope && model.elements[scope.id]
+  /** The copy that is looked at, what it says itself of the look of the component, and the element that shows it. */
+  const mine = dress ?? (look?.slot.own && about ? { copy: about, own: look.slot.own, dom: piece!.find((dom) => Object.keys(wornFrom(about, dom, model.theme)).length) ?? piece![0] } : null)
   const width = doc?.defaultView?.innerWidth ?? 0
   const decider = (property: string) => (dress ? slotFor(dress.slots, property, width, model.theme) : undefined)
+  /** Where on the page a change of a slot is seen. */
+  const wearing = (slot: Slot, property: string) => (tree && component ? wearers(model, tree, component, slot, property, width) : [])
   /** Where on the page a thing of its look comes from the same place. */
   const worn = (property: string) => {
     const slot = decider(property)
-    return slot && tree && component ? wearers(model, tree, component, slot, property, width) : []
+    return slot ? wearing(slot, property) : []
+  }
+  /** Whether a copy of the component says a line of CSS itself. */
+  const keeps = (dom: Element, name: string) => {
+    const el = model.elements[tree?.byDom.get(dom)?.id ?? ""]
+    return Boolean(el) && isAbout(Object.keys(wornFrom(el, dom, model.theme)), name)
   }
   const alike = useMemo(() => {
     // What stands on the page behind the samples cannot be seen.
@@ -347,7 +360,7 @@ export function useDesign({ model, frame, open, at, chosen, soon, isAway }: Aske
 
   const label = called ? fullName(called) : ""
   return {
-    isOpen, open, component, title, label, node, piece, look, parts, outer, inner, alike, written, scope, holds, dress, decider, worn, width,
+    isOpen, open, component, title, label, node, piece, look, parts, outer, inner, alike, written, scope, holds, dress, mine, decider, wearing, worn, keeps, width,
     /** It is known what is meant, but not yet how that looks. */
     isReading: Boolean(node && at?.path && !written),
     /** The look of the part, with what has just been chosen. */

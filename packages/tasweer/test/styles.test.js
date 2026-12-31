@@ -78,6 +78,21 @@ test('из нескольких сайтов одного проекта у ка
   remove()
 })
 
+test('что Tailwind 3 нашёл в строке, ищется один раз', async () => {
+  const { write, drafts, named, remove } = project('{ prefix: "adm-", content: [] }')
+  write('node_modules/tailwindcss/resolveConfig.js', 'module.exports = (config) => ({ separator: ":", ...config })')
+  write('node_modules/tailwindcss/lib/lib/defaultExtractor.js', 'exports.asked = []\nexports.defaultExtractor = ({ tailwindConfig: { prefix, separator } }) => (line) => (exports.asked.push(line), [prefix, separator, line])')
+  const { file, content } = named(await drafts())
+  const { asked } = createRequire(file)('tailwindcss/lib/lib/defaultExtractor')
+  const look = content.extract.DEFAULT
+  assert.deepEqual([look('<a>'), look('<b>'), look('<a>')], [['adm-', ':', '<a>'], ['adm-', ':', '<b>'], ['adm-', ':', '<a>']])
+  assert.deepEqual(asked, ['<a>', '<b>'])
+  // A project that looks for classes in its own way goes on with that.
+  write('styles/own.config.js', 'module.exports = { content: { files: [], extract: () => ["own"] } }')
+  assert.deepEqual(named(await drafts('@config "../styles/own.config.js";\n' + STYLES)).content.extract.DEFAULT('<a>'), ['own'])
+  remove()
+})
+
 test('старому Tailwind 3 правила черновика дописываются в стили', async () => {
   for (const [config, version] of [['{ content: [] }', '3.1.8'], ['{ purge: [], content: [] }', '3.4.17']]) {
     const { drafts, remove } = project(config, version)

@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { createTwoFilesPatch } from 'diff'
-import { changeClasses, classKey, isToken, knowSizes, layoutClasses } from '../src/classes.js'
+import { changeClasses, classKey, isToken, knowSizes, layoutClasses, splitClass, strongly } from '../src/classes.js'
 import { parseModule } from '../src/parse.js'
 import { git } from '../src/git.js'
 import { fold, output, play, preview } from '../src/draft.js'
@@ -268,6 +268,28 @@ test('class edits touch one property only', () => {
   assert.equal(layoutClasses('mt-2 px-4 md:w-full bg-x'), 'mt-2 md:w-full')
 })
 
+test('класс с восклицательным знаком сильнее других, и то, что встаёт на его место, тоже', () => {
+  assert.deepEqual([splitClass('hover:!mb-0'), splitClass('mb-0!'), splitClass('mb-0')], [{ mod: 'hover', util: 'mb-0', strong: true }, { mod: '', util: 'mb-0', strong: true }, { mod: '', util: 'mb-0', strong: false }])
+  assert.deepEqual(['!mb-0', 'mb-0!', 'md:!p-4'].map(classKey), ['/mb', '/mb', 'md/p'])
+  assert.deepEqual([strongly('hover:mt-2'), strongly('mt-2', true), strongly('!mt-2', true)], ['hover:!mt-2', 'mt-2!', '!mt-2'])
+  const cases = [
+    ['!mb-0 flex', { '/mb': 'mb-2' }, '!mb-2 flex'],
+    ['flex mb-0!', { '/mb': 'mb-2' }, 'flex mb-2!'],
+    ['!mb-0', { '/mb': null }, ''],
+    // The strong one is what the page shows, wherever it stands.
+    ['!mb-0 mb-4', { '/mb': 'mb-2' }, '!mb-2 mb-4'],
+    // Other sides are no rivals, and those that it is about too are.
+    ['!mb-0', { '/mt': 'mt-2' }, '!mb-0 mt-2'],
+    ['!px-0', { '/pl': 'pl-2' }, '!px-0 !pl-2'],
+    ['!m-0', { '/m': null, '/mx': 'mx-0', '/my': 'my-2' }, '!mx-0 !my-2'],
+    ['!w-9', { '/size': 'size-4', '/w': null }, '!size-4'],
+    // What always holds wins over a state, and what a state says does not win over the rest.
+    ['!bg-white', { 'hover/bg': 'hover:bg-red' }, '!bg-white hover:!bg-red'],
+    ['hover:!bg-white', { '/bg': 'bg-red' }, 'hover:!bg-white bg-red'],
+  ]
+  for (const [classes, changes, after] of cases) assert.equal(changeClasses(classes, changes), after)
+})
+
 test('a base change also updates sizes that repeated it', () => {
   const cva = button.cvas.get('buttonVariants')
   const code = render(button, [{ type: 'class', target: cva.base.target, changes: { '/radius': 'rounded-xl' } }]).code
@@ -422,6 +444,24 @@ test('drafts merge, vanish when they cancel out, and leave one by one', async ()
   assert.match((await p.output())[0].after, /One<\/h1>\n {6}<h1 className="text-xl">Two/)
   p.unstage(p.edits[0].uid)
   assert.deepEqual(p.edits.map((e) => e.value), ['One'])
+})
+
+test('та же правка, записанная сильнее, отменяется вместе с первой', async () => {
+  const { p } = project(files)
+  const { id } = Object.values((await p.model()).elements).find((e) => e.file === 'src/Home.tsx' && e.tag === 'h1')
+  const say = (cls, goesOn) => p.track(() => p.stage({ type: 'class', target: id, changes: { '/mt': cls } }), goesOn)
+  const said = () => p.edits.map((e) => e.changes['/mt'])
+  await say('mt-4')
+  await say('!mt-4', true)
+  assert.deepEqual([said(), p.past.length], [['!mt-4'], 1])
+  p.travel('past', 'future')
+  assert.deepEqual(said(), [])
+  p.travel('future', 'past', false)
+  assert.deepEqual(said(), ['!mt-4'])
+  // Without a step before it, it is one itself.
+  p.past = []
+  await say('mt-6', true)
+  assert.equal(p.past.length, 1)
 })
 
 test('правка текста находит свои слова, что бы ни ушло рядом с ними', async () => {

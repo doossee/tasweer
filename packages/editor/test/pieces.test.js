@@ -37,3 +37,27 @@ test('a part is called by a word of its library, also where the project has a na
   assert.deepEqual(['div.el-card.order', 'div.order.el-card', 'div.order', 'span.mdc-evolution-chip__cell', 'div.mat-mdc-form-field', 'mat-toolbar.mat-toolbar'].map(called), ['Карточка', 'Карточка', 'Часть', 'Метка', 'Поле', 'Панель'])
   assert.deepEqual(['mat-card-title', 'mat-nav-list', 'router-outlet', 'div'].map(wordForTag), ['Заголовок карточки', 'Меню', null, null])
 })
+
+test('what one copy says itself is no look of the component, and a change from there goes to all the others', () => {
+  const [mine, other] = [dom('button.kit-btn.!px-0'), dom('button.kit-btn')]
+  const list = dom('div', [mine, other])
+  const page = pageOf(dom('body', [list]), { '/app/src/app.css': String.raw`.kit-btn { padding-left: 20px; padding-right: 20px } .\!px-0 { padding-left: 0px !important; padding-right: 0px !important }` })
+  const isRoom = (name) => /^padding-(left|right)$/.test(name)
+  page.defaultView.getComputedStyle = (one) => ({ ...PLAIN, getPropertyValue: (name) => (isRoom(name) ? one.style.getPropertyValue(name) || (one === mine ? '0px' : '20px') : '') })
+  const rules = [{ file: 'src/app.css', selector: '.kit-btn', at: [], nth: 0 }]
+  const read = (one, copy) => readPiece([one], writtenOn(page, { rules, library: null }), { theme: { ...theme, on: true, spacing: { 5: 20, 6: 24 } }, colorValues: {}, reach: { tops: [one], isOwn: () => false }, copy })
+  const copy = { className: { target: 'copy', classes: '!px-0' } }
+  const [look, usual] = [read(mine, copy), read(other, { className: null })]
+
+  assert.deepEqual([look.slot.own, usual.slot.own], [{ pl: ['/px'], pr: ['/px'] }, undefined])
+  assert.deepEqual([look.slot.classes, usual.slot.classes], ['px-5', 'px-5'], 'the others have it, and so does the component')
+  const change = (from) => from.editOf({ '/px': 'px-6' }, { name: 'Button', piece: 'Кнопка' }).changes['/px'].ways
+  assert.deepEqual([change(look)[0].selector, change(look)], ['.kit-btn', change(usual)])
+  const { doms, keeps } = look.tryOn({ paddingLeft: '24px', paddingRight: '24px' }, null)
+  assert.ok(doms.length === 2 && doms.includes(other))
+  assert.deepEqual([keeps(mine, 'paddingLeft'), keeps(other, 'paddingLeft'), keeps(other, 'color')], [true, false, true])
+  assert.deepEqual([...mine.style], [], 'the page is left as it was')
+
+  // Said by the component as well, it is nothing that this copy has of its own.
+  assert.equal(read(mine, { className: null }).slot.own, undefined)
+})
