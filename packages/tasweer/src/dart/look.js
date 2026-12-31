@@ -91,7 +91,7 @@ const gap = (() => {
       const found = fillIn(d)
       if (!found) return own.read(d)
       const value = found.arg ? size.read(found.arg.value, d) : null
-      return saidBy(['gap'], value === null ? [] : [`gap-${value}`], !found.arg || value !== null || isPlain(found.arg.value))
+      return saidBy(['gap'], value === null ? [] : [`gap-${value}`], !found.arg || value !== null || isPlain(found.arg.value, d.at))
     },
     write(pen, d, look) {
       const found = fillIn(d)
@@ -195,7 +195,7 @@ const share = {
     const flex = argOf(own, 'flex')
     const n = flex ? numberOf(flex.value, at) : 1
     const isLoose = madeIn(own).name === 'Flexible' && chosenIn(argOf(own, 'fit')?.value) !== 'tight'
-    return saidBy(['stretch'], [isLoose ? 'flex-auto' : `flex-${n ?? 1}`], !flex || isPlain(flex.value))
+    return saidBy(['stretch'], [isLoose ? 'flex-auto' : `flex-${n ?? 1}`], !flex || isPlain(flex.value, at))
   },
   write(pen, { around, cover }, look) {
     const own = around.findLast((one) => /^(Expanded|Flexible)$/.test(madeIn(one).name))

@@ -44,7 +44,7 @@ function namesTo(node, at, deep = 0) {
 /** What a phone keeps for its bars, a notch or the keyboard. Each phone has another size for it, and nobody sees that on the page. */
 const OF_PHONE = /(^|\.)(MediaQuery\.(maybeOf|of)\.padding|View\.of\.padding|\w*(view|mediaQuery)(Padding|Insets)(Of)?|(maybe)?paddingOf|(status|bottom)BarHeight)\b/i
 /** Whether another value may take the place of this one: it is written out, and no phone has a say in it. */
-export const isFree = (node, { at }) => isPlain(node) && !OF_PHONE.test(namesTo(node, at).join('.'))
+export const isFree = (node, { at }) => isPlain(node, at) && !OF_PHONE.test(namesTo(node, at).join('.'))
 
 /** What says that there is nothing, where copies are told something else and the code has to say it. */
 const NOTHING = { bg: 'Colors.transparent', borderColor: 'Colors.transparent', gap: '0', gapX: '0', gapY: '0', shadow: '0' }
@@ -102,7 +102,7 @@ export const spot = (property, prefix, path) => ({
     const [x, y] = at.map((n) => (n === null ? null : Math.round((n + 1) * 5000) / 100))
     const isTold = at.length === 2 && x !== null && y !== null
     const said = word ?? (!isTold ? null : [0, 50, 100].includes(x) && [0, 50, 100].includes(y) ? spotIn([x, y]) : `[${prefix === 'bg' ? 'position:' : ''}${x}%_${y}%]`)
-    return saidBy([property], said ? [`${prefix}-${said}`] : [], !isStuck && isPlain(arg.value))
+    return saidBy([property], said ? [`${prefix}-${said}`] : [], !isStuck && isPlain(arg.value, d.at))
   },
   write(pen, d, look) {
     const util = look.get(property)
@@ -123,7 +123,7 @@ export const tint = {
     if (!arg) return unsaid(['color'], d, ['colorFilter'], ['colorFilter'])
     const [value, how] = tintIn(arg.value)
     const said = value && /^src(In|ATop)$/.test(chosenIn(how?.value)) ? colorOf(value.value, d.at, d.colors) : null
-    return saidBy(['color'], said === null ? [] : [`text-${said}`], said !== null || isPlain(value ? value.value : arg.value))
+    return saidBy(['color'], said === null ? [] : [`text-${said}`], said !== null || isPlain(value ? value.value : arg.value, d.at))
   },
   write(pen, d, look) {
     const util = look.get('color')
@@ -356,7 +356,7 @@ export const breadth = (path) => ({
     const { arg, isStuck, missing } = follow(d.call, path)
     if (missing) return unsaid(this.props, d, path, missing)
     const width = isStuck ? null : size.read(arg.value, d)
-    return saidBy(this.props, width === null ? [] : [wide({ width })], width !== null || (!isStuck && isPlain(arg.value)))
+    return saidBy(this.props, width === null ? [] : [wide({ width })], width !== null || (!isStuck && isPlain(arg.value, d.at)))
   },
   write(pen, d, look) {
     const util = look.get('borderWidth')
@@ -393,7 +393,7 @@ export const side = (path) => ({
     const { arg, isStuck, missing } = follow(d.call, path)
     if (missing) return unsaid(this.props, d, path, missing)
     const line = isStuck ? null : sideOf(arg.value, d)
-    if (!line) return saidBy(this.props, [], !isStuck && isPlain(arg.value))
+    if (!line) return saidBy(this.props, [], !isStuck && isPlain(arg.value, d.at))
     return isUnseen(line) ? saidBy(this.props, [], true) : lineRead(line, ['borderWidth'], d)
   },
   write(pen, d, look) {
@@ -433,7 +433,7 @@ export const frame = (path) => ({
     const { arg, isStuck, missing } = follow(d.call, path)
     if (missing) return unsaid(this.props, d, path, missing)
     const found = isStuck ? null : linesIn(arg.value, d)
-    if (!found) return saidBy(this.props, [], !isStuck && isPlain(arg.value))
+    if (!found) return saidBy(this.props, [], !isStuck && isPlain(arg.value, d.at))
     if (found.isWhole) return lineRead(found.lines.T, this.props.filter((property) => property !== 'borderColor'), d)
     const lines = Object.entries(found.lines)
     const color = oneColor(found)
@@ -502,7 +502,7 @@ export const long = {
     const [lines, over, wraps] = ['maxLines', 'overflow', 'softWrap'].map((name) => argOf(d.call, name)?.value)
     const n = lines ? numberOf(lines, d.at) : null
     if (!['maxLines', 'overflow'].every((name) => d.told.has(name))) return { classes: [], can: [] }
-    const isWritten = [lines, over, wraps].every((node) => !node || isPlain(node))
+    const isWritten = [lines, over, wraps].every((node) => !node || isPlain(node, d.at))
     if (wraps && bare(wraps).value === false && n === null) return saidBy(['long'], ['whitespace-nowrap'], isWritten)
     if (n === null || !over || chosenIn(over) !== 'ellipsis') return saidBy(['long'], [], isWritten)
     return saidBy(['long'], [n === 1 ? 'truncate' : `line-clamp-${n}`], isWritten)
@@ -529,7 +529,7 @@ export const plainly = (property, path, how) => ({
     const { arg, isStuck, missing } = follow(d.call, path)
     if (missing) return unsaid([property], d, path, missing)
     const value = isStuck ? null : how.read(arg.value, d)
-    return saidBy([property], value === null ? [] : [value], value !== null || (!isStuck && isPlain(arg.value)))
+    return saidBy([property], value === null ? [] : [value], value !== null || (!isStuck && isPlain(arg.value, d.at)))
   },
   write(pen, d, look) {
     const util = look.get(property)

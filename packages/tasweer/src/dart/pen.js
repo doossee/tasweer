@@ -6,7 +6,7 @@ import { freeNames, homeOf } from './names.js'
 import { narrowAt, widen } from './narrow.js'
 import { cut, indented, insert, remove, rowOf } from './rows.js'
 import { isMixed, isPicked, isTold, markOf, openIn, real, typeOf, usesOf } from './told.js'
-import { argOf, bare, canBeConst, colorIn, constAt, fixedBy, isSettled, madeIn, placesOf, saysConst, solid, unfix, valueOf } from './values.js'
+import { argOf, bare, canBeConst, colorIn, constAt, fixedBy, isLiving, isSettled, madeIn, placesOf, saysConst, solid, unfix, valueOf } from './values.js'
 
 export const elsewhere = () => new EditError('Это значение собирается в коде, здесь его не изменить. Попросите Claude.')
 export const apiece = () => new EditError('Это задаётся у каждой копии отдельно. Выберите копию и поменяйте у неё.')
@@ -32,14 +32,18 @@ export function follow(call, path) {
   }
 }
 
-/** A value that is written out, and not picked by the code: another one may take its place. Neither may a part of it be picked, or told from somewhere else. */
-export function isPlain(node) {
+/**
+ * A value that is written out, and not picked by the code: another one may take its place. Neither may a part of it be picked, or told from somewhere else.
+ * @param {import('./values.js').Place} at
+ */
+export function isPlain(node, at) {
   const e = bare(node)
   if (isPicked(e)) return false
   switch (e?.type) {
-    case 'Call': return (e.callee.type !== 'Member' || isPlain(e.callee.value)) && e.args.list.every((arg) => isPlain(arg.value))
-    case 'List': return e.list.every((one) => !/^(IfElement|ForElement|Spread)$/.test(one.type) && isPlain(one))
-    case 'Index': return /^(Number|String)$/.test(bare(e.at)?.type)
+    case 'Name': case 'Member': return !isLiving(e, at)
+    case 'Call': return (e.callee.type !== 'Member' || isPlain(e.callee.value, at)) && e.args.list.every((arg) => isPlain(arg.value, at))
+    case 'List': return e.list.every((one) => !/^(IfElement|ForElement|Spread)$/.test(one.type) && isPlain(one, at))
+    case 'Index': return /^(Number|String)$/.test(bare(e.at)?.type) && isPlain(e.value, at)
   }
   return true
 }

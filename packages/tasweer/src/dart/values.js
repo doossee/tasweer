@@ -47,23 +47,57 @@ export function valueOf(text) {
 /** So many names may lead from one to another. More of them is one that leads to itself. */
 const DEEP = 12
 
+const turned = new WeakMap()
+/** Names that get another value somewhere in a piece of code: `_open = !_open`, `count++`. */
+function turnedIn(home) {
+  if (turned.has(home)) return turned.get(home)
+  const names = new Set()
+  const add = (goal) => {
+    if (goal?.type === 'Name') names.add(goal.name)
+    else if (goal?.type === 'Member' && goal.value.type === 'This') names.add(goal.name)
+    else if (goal?.type === 'Pattern') goal.parts.forEach(add)
+  }
+  const visit = (node) => {
+    if (node.type === 'Assign') add(node.left)
+    else if (/^(Unary|Postfix)$/.test(node.type) && /^(\+\+|--)$/.test(node.sign)) add(bare(node.value))
+    for (const child of children(node)) visit(child)
+  }
+  visit(home)
+  turned.set(home, names)
+  return names
+}
+/** Whether a name that a line of a block or of a class makes goes on standing for what it is made as: many write `var theme = Theme.of(context)` and never touch it again. */
+export const isSettledBy = ({ words }, name, home) => /final|const/.test([...words]) || !turnedIn(home).has(name)
 /** What a name in this code stands for: a value that the code around has made once, or null. */
 export function madeOnce(name, at) {
   for (let i = at.way.length - 1; i >= 0; i--) {
     const home = at.way[i]
     if (home.type === 'File' || !madeBy(home).has(name)) continue
     if (home.type === 'Class') {
-      const member = home.list.find((m) => (m.type === 'Getter' && m.name === name && comesTo(m.body)) || (m.type === 'Field' && /final|const/.test([...m.words]) && m.list.some((f) => f.name === name && f.value)))
+      const isAsked = [home, ...home.list].some(({ params }) => params?.list.some((p) => p.name === name && (p.from === 'this' || p.field)))
+      const member = home.list.find((m) => (m.type === 'Getter' && m.name === name && comesTo(m.body)) || (m.type === 'Field' && !isAsked && isSettledBy(m, name, home) && m.list.some((f) => f.name === name && f.value)))
       return member ? { node: member.type === 'Getter' ? comesTo(member.body) : member.list.find((f) => f.name === name).value, way: at.way.slice(0, i + 1) } : null
     }
     if (home.type !== 'Block') return null
     for (const line of home.list) {
-      const made = line.type === 'Making' && /final|const/.test([...line.words]) && line.list.find((m) => m.name === name)
-      if (made) return made.value ? { node: made.value, way: at.way.slice(0, i + 1) } : null
+      const made = line.type === 'Making' && line.list.find((m) => m.name === name)
+      if (made) return made.value && isSettledBy(line, name, home) ? { node: made.value, way: at.way.slice(0, i + 1) } : null
     }
     return null
   }
   return null
+}
+
+/** Whether a value is one that the app comes up with while it runs: what a function is told, a name that gets another value later, or the `value` of an animation. */
+export function isLiving(node, at) {
+  const e = bare(node)
+  const root = (one) => (one?.type === 'Member' ? root(bare(one.value)) : one?.type === 'Name' ? one.name : null)
+  const name = root(e)
+  const home = name && at.way.findLast((one) => one.type !== 'File' && madeBy(one).has(name))
+  if (!home) return false
+  const param = home.params?.list.find((p) => p.name === name)
+  if (param) return param.of?.name !== 'BuildContext' && name !== contextAt(at.way)
+  return !/^(Class|Block|CaseLines)$/.test(home.type) || (e.type === 'Member' && e.name === 'value') || turnedIn(home).has(name)
 }
 
 /** The type that the code around gives to a name: a field, or what a function is told. Null where it does not say. */
@@ -427,9 +461,9 @@ export function themed(parts, at) {
     }
     if (home.type !== 'Block') continue
     for (const line of home.list) {
-      if (line.type !== 'Making' || !/final|const/.test([...line.words]) || line.start >= (at.way[i + 1]?.start ?? Infinity)) continue
+      if (line.type !== 'Making' || line.start >= (at.way[i + 1]?.start ?? Infinity)) continue
       // A name that something nearer has taken for itself means another thing there.
-      for (const { name, value } of line.list) if (!at.way.slice(i + 1).some((n) => madeBy(n).has(name))) offer(name, value, place)
+      for (const { name, value } of line.list) if (isSettledBy(line, name, home) && !at.way.slice(i + 1).some((n) => madeBy(n).has(name))) offer(name, value, place)
     }
   }
   const context = contextAt(at.way)

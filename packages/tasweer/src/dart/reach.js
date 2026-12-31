@@ -5,7 +5,7 @@ import { children } from '../nodes.js'
 import { librariesNow } from './module.js'
 import { askedOf, freeNames, homeOf, isStatic, madeBy, references, topNames } from './names.js'
 import { heldBy, isDoubted } from './sure.js'
-import { bare, contextAt, textOf } from './values.js'
+import { bare, contextAt, isSettledBy, textOf } from './values.js'
 
 const elementAt = (mod, place) => mod.elements.get(place.into ?? place.before ?? place.after)
 /** All that stands around a place, from the whole file down to the block that it is beside, or in. */
@@ -85,7 +85,7 @@ const TIGHT = new Set(['Name', 'Member', 'Call', 'Index', 'Sure', 'Number', 'Str
  */
 function sameAnywhere(mod, name, home, way) {
   if (home.type !== 'Block') return null
-  const made = home.list.flatMap((line) => (line.type === 'Making' && !line.words.has('late') && /final|const/.test([...line.words]) ? line.list : [])).find((m) => m.name === name)
+  const made = home.list.flatMap((line) => (line.type === 'Making' && !line.words.has('late') && isSettledBy(line, name, home) ? line.list : [])).find((m) => m.name === name)
   if (!made?.value) return null
   const inner = way.slice(0, way.indexOf(home) + 1)
   const free = references(made.value).filter((r) => isLocal(homeOf(inner, r.name)))

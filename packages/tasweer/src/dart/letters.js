@@ -354,7 +354,7 @@ export const letters = (path) => ({
       const [first] = tellersOf(style, property, d.at)
       const value = first ? how.read(first.node, { ...d, at: first.at }) : null
       if (value !== null) classes.push(prefix + value)
-      ;((first ? value !== null || isPlain(first.node) : !isTheirs) ? can : busy).push(property)
+      ;((first ? value !== null || isPlain(first.node, first.at) : !isTheirs) ? can : busy).push(property)
     }
     return { classes, can, busy }
   },
