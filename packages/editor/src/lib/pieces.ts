@@ -6,7 +6,7 @@ import { split, type But, type PageRule } from "@/lib/cascade"
 import { isClear } from "@/lib/colors"
 import { isAbout, isKept, wornFrom, type Own } from "@/lib/copies"
 import type { Look } from "@/lib/preview"
-import { chainTo, endsOf, given, PROPERTIES, splitKey, stepBy, stepFor, stepsOf } from "@/lib/properties"
+import { chainTo, endsOf, given, isOfLetters, letterStep, PROPERTIES, splitKey, stepBy, stepFor, stepsOf } from "@/lib/properties"
 import { codesOf } from "@/lib/sides"
 import { lookOf, seenBy, speaks, typeOf, type Tree, type TreeNode } from "@/lib/tree"
 import { canGo, type Reach, type Want, type Written } from "@/lib/written"
@@ -372,6 +372,11 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
       return name || hex ? `${def.color}-${name ?? `[${hex}]`}` : null
     }
     if (property === "h" && isAtLeast && first.theme === null && first.line.name !== "min-height") return null
+    if (isOfLetters(property) && first.theme === null) {
+      // A share of other letters comes here in pixels.
+      const isItself = first.line.dom === dom || !/(em|%)$/.test(first.line.value)
+      return ((isItself ? letterStep(property, first.line.value, theme) : null) ?? (state ? null : letterStep(property, now[0], theme)))?.util ?? null
+    }
     const size = first.theme?.px !== undefined && state ? `${first.theme.px}px` : said
     // Nobody means the number, but corners that are as round as they can be.
     if (property === "radius" && Number.parseFloat(size) >= ROUND) return "rounded-full"

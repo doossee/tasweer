@@ -13,7 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/u
 import type { Changes, Slot, Theme } from "@/lib/api"
 import type { Own } from "@/lib/copies"
 import type { Look } from "@/lib/preview"
-import { addable, conditionLabel, listOf, nearestTo, PROPERTIES, propertiesOf, splitKey, stepBy, stepFor, stepsOf, stepsWith, themeFor, type Step } from "@/lib/properties"
+import { addable, conditionLabel, isOfLetters, letterStep, listOf, nearestTo, PROPERTIES, propertiesOf, splitKey, stepBy, stepFor, stepsOf, stepsWith, themeFor, type Step } from "@/lib/properties"
 import { cn } from "@/lib/utils"
 
 /** The component says one thing of it, and the copy that is looked at another. */
@@ -104,7 +104,7 @@ export function ClassControl({ property, util, shown, faint, now, fresh, kept, n
         />
       </Popover>
     )
-  return <StepField label={def.label} title={title} fresh={fresh} step={step} steps={steps} shown={shown} kept={kept} find={def.sized ? (typed) => stepFor(property, typed, theme) : undefined} onPreview={show} onChange={onChange} />
+  return <StepField label={def.label} title={title} fresh={fresh} step={step} steps={steps} shown={shown} kept={kept} find={def.sized ? (typed) => stepFor(property, typed, theme) : isOfLetters(property) && !theme.plain ? (typed) => letterStep(property, typed, theme) : undefined} onPreview={show} onChange={onChange} />
 }
 
 /** Said under a size that the design system does not have, where the site has one. A press takes the closest one of those it has. */

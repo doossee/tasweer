@@ -241,6 +241,25 @@ export const isSame = (a: Step | null, b: Step | null) => a?.util === b?.util ||
 /** What is chosen now has its place in the list, even when the design system does not know it. */
 export const stepsWith = (steps: Step[], now: Step | null) => (!now || steps.some((s) => isSame(s, now)) ? steps : steps.toSpliced(steps.findLastIndex((s) => s.px !== undefined && s.px < (now.px ?? -1)) + 1, 0, now))
 
+/** What goes by the size of the letters: a height of a line is a share of them, and so is the room between them. Each may also be so many pixels. Null for what is none of that. */
+function ofLetters(property: string, said: string): { name: string; css: string } | null {
+  const [, count, unit = ""] = said.trim().toLowerCase().replace(",", ".").match(/^(-?\d*\.?\d+)\s*(px|em|%|)$/) ?? []
+  const isLine = property === "leading"
+  const n = Number(count)
+  if (count === undefined || (isLine && n <= 0)) return null
+  const share = unit === "%" ? n / 100 : unit === "em" || (isLine && !unit && n <= 4) ? n : null
+  const css = share === null ? `${round(n)}px` : `${Math.round(share * 1e4) / 1e4}${isLine ? "" : "em"}`
+  return { css, name: share === null ? `${round(n)} px` : `${round(share * 100)}%` }
+}
+export const isOfLetters = (property: string) => property === "leading" || property === "tracking"
+/** The step for such a one as somebody typed it or the code says it, or one of its own: `1.45`, `145%`, `26px`. */
+export function letterStep(property: string, said: string, theme: Theme): Step | null {
+  const its = ofLetters(property, said)
+  if (!its) return null
+  const isIt = ({ css }: Step) => css === its.css || (Number.parseFloat(css ?? "") === 0 && Number.parseFloat(its.css) === 0)
+  return stepsOf(property, theme).find(isIt) ?? { util: `${property}-[${its.css}]`, ...its }
+}
+
 /** What a class sets, in the words of its property. One that is not among the steps is named by its size, or as it is written. */
 export function stepBy(property: string, util: string, theme: Theme): Step | null {
   if (!util) return null
@@ -253,6 +272,8 @@ export function stepBy(property: string, util: string, theme: Theme): Step | nul
     return { ...(x ? spotAt(property, Number(x), Number(y)) : { name: corner?.[1] ?? util, css: corner?.[0] }), util }
   }
   const [, sign, tail] = util.match(/^(-?)[a-z]+(?:-[a-z]+)*?-(\[.+\]|\d.*)$/) ?? []
+  const its = isOfLetters(property) && !sign && tail?.startsWith("[") ? ofLetters(property, tail.slice(1, -1)) : null
+  if (its) return { util, ...its }
   if (theme.plain && property === "leading" && Number(tail)) return { util, name: `${round(Number(tail) * 100)}%`, code: tail, css: tail }
   if (theme.plain && property === "stretch" && tail) return { util, name: `Свободное место, долей: ${tail}` }
   const count = theme.plain && (PROPERTIES[property].sized || property.startsWith("border")) ? countOf(util) : null
