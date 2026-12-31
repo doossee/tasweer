@@ -9,6 +9,7 @@ import { wayOf } from '../dart/imports.js'
 import { iconNamed, isIconWidget, isSetOfIcons, placesIn, setBy, shownIn, stylesOf, takesFrom, widgetFor } from '../dart/icons.js'
 import { Libraries, OF_FLUTTER } from '../dart/libraries.js'
 import { spokenIn } from '../dart/locales.js'
+import { isLone } from '../dart/lone.js'
 import { isDart, keysIn, knowProject } from '../dart/module.js'
 import { askedOf, freeNames } from '../dart/names.js'
 import { itemFor } from '../dart/pairs.js'
@@ -257,7 +258,10 @@ export class FlutterProject extends Project {
     // One of several choices is a matter of the look of a widget from elsewhere, and a picture is chosen in its own way.
     const isChosen = (name) => Boolean(this.libraries.choicesOf(thing, told.find((t) => t.name === name)?.kind))
     const props = component ? info.props : Object.fromEntries(Object.entries(info.props).filter(([name, value]) => typeof value !== 'string' || !(isAddress(value) || isChosen(name))))
-    return { ...info, props, className: info.className && { ...info.className, can, busy, asks, units: unitsIn(mod) ?? undefined }, component, icon: (set && this.addressOfSet(set)) || undefined }
+    return {
+      ...info, props, className: info.className && { ...info.className, can, busy, asks, units: unitsIn(mod) ?? undefined }, component, icon: (set && this.addressOfSet(set)) || undefined,
+      apart: (element.listNode && isLone(mod, element)) || undefined,
+    }
   }
 
   /** How the code gets a set of icons: `package:flutter/material.dart#Icons`. */

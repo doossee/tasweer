@@ -133,16 +133,16 @@ test('размер пишется так, как пишет их проект, �
   assert.match(lab.code(PAGE), /SizedBox\(height: 120, child: PageView/)
 })
 
-test('в начале и в конце строки списка блок не шире своего содержимого', async () => {
+test('в начале и в конце строки списка блок не шире своего содержимого, а новый встаёт сбоку', async () => {
   const tile = (end) => inList(`ListTile(title: Text('а'), trailing: ${end})`)
   const BOX = `Container(color: Colors.white, child: Row(children: [Icon(Icons.home), Expanded(child: Text('б'))]))`
   assert.equal(
     await shownBy(inList(`${BOX}, ListTile(title: Text('а'), trailing: Icon(Icons.add))`), move('Container', 0, after('Icon', 1))),
-    tile(`Column(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.add), Container(color: Colors.white, child: Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.home), Text('б')]))])`),
+    tile(`${ROW.replace('AppSpacing.md', '8')}[Icon(Icons.add), Container(color: Colors.white, child: Row(children: [Icon(Icons.home), Text('б')]))])`),
   )
   const turned = await shownBy(tile(`Column(crossAxisAlignment: CrossAxisAlignment.end, children: [Text('б'), Text('в')])`), dress('Column', { '/direction': 'flex-row' }))
   assert.equal(turned, tile(`Row(crossAxisAlignment: CrossAxisAlignment.end, mainAxisSize: MainAxisSize.min, children: [Text('б'), Text('в')])`))
-  assert.equal(await shownBy(inList(`Divider(), ListTile(title: Text('а'), trailing: Icon(Icons.add))`), move('Divider', 0, after('Icon'))), tile(`Column(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.add), SizedBox(width: 200, child: Divider())])`))
+  assert.equal(await shownBy(inList(`Divider(), ListTile(title: Text('а'), trailing: Column(children: [Text('б')]))`), move('Divider', 0, after('Text', 1))), tile(`Column(children: [Text('б'), SizedBox(width: 200, child: Divider())])`))
   await assert.rejects(shownBy(tile(`SizedBox(width: 20, child: Text('б'))`), dress('SizedBox', { '/w': 'w-full' })), /Ширина здесь ничем не ограничена/)
   // The title has all that is left.
   assert.equal(await shownBy(inList(`ListTile(title: Column(children: [Text('а'), Text('б')]))`), dress('Column', { '/direction': 'flex-row' })), inList(`ListTile(title: Row(children: [Text('а'), Text('б')]))`))

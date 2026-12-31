@@ -91,7 +91,30 @@ export function placedLook(dom: Element, style: CSSStyleDeclaration): CSSStyleDe
   return look
 }
 
-/** What an app has stumbled over at its start, in plain words, or null when its own words have to do. */
+const isWide = (side: string) => side === 'width'
+/** What goes wrong while a page is drawn, by the words that Flutter has for it. */
+const FAULTS: [said: RegExp, plain: string | ((...found: string[]) => string)][] = [
+  [/children have non-zero flex but incoming (width|height)/, (side) => (isWide(side) ? 'Ряду не задана ширина, а блоки в нём её делят.' : 'Колонке не задана высота, а блоки в ней её делят.')],
+  [/viewport was given unbounded (width|height)/, (side) => `Списку не задана ${isWide(side) ? 'ширина' : 'высота'}.`],
+  [/InputDecorator.+cannot have an unbounded width/, 'Полю ввода не задана ширина.'],
+  [/forces an infinite (width|height)|given an infinite size/, (side) => `Блоку некуда растянуться${side ? (isWide(side) ? ' в ширину' : ' в высоту') : ''}.`],
+  [/(Leading|Trailing) widget consumes the entire tile/, (end) => `Блок в ${end === 'Leading' ? 'начале' : 'конце'} строки занял её целиком.`],
+  [/exactly one item with \[Dropdown/, 'В списке выбора нет выбранного пункта, или таких два.'],
+  [/length property .+ does not match the number of/, 'Вкладок и страниц под ними не поровну.'],
+  [/No TabController for/, 'Вкладки не связаны со страницами под ними.'],
+  [/selectedIndex < \w+\.length/, 'Открыт пункт меню, которого больше нет.'],
+  [/isSelected\.length must be equal/, 'Кнопок и отметок о нажатии не поровну.'],
+  [/irregular row lengths/, 'В строках таблицы не поровну ячеек.'],
+  [/No (?:Material|Scaffold) widget(?: ancestor)? found/, 'Этот блок может стоять только внутри страницы.'],
+  [/Duplicate keys found|used the same GlobalKey/, 'У двух блоков один и тот же ключ.'],
+  [/multiple heroes that share the same tag/, 'У двух блоков одинаковая метка плавного перехода.'],
+  [/Incorrect use of ParentDataWidget/, 'Блок делит место с другими там, где это не действует.'],
+  [/correct Provider<(.+?)> above|does not contain an? (?:repository of type )?([^\s.]+)/, (one, other) => `Блоку нужны данные ${one ?? other}, а здесь их нет.`],
+  [/RangeError|IndexError/, 'Код берёт из списка то, чего в нём нет.'],
+  [/Unexpected null value|Null check operator|type 'Null' is not a subtype/, 'Коду не хватает значения, которое он ждал.'],
+]
+
+/** What an app has stumbled over at its start or on a page, in plain words, or null when its own words have to do. */
 export function plainTrouble(problem: string): string | null {
   if (/DefaultFirebaseOptions have not been configured|FirebaseOptions cannot be null|\[core\/no-app\]/.test(problem)) return 'Firebase в этом проекте настроен только для телефона.'
   const [, file] = /Unable to load asset: "?([^"\n]+?)"?(?:\.?\n|\.?$)/.exec(problem) ?? []
@@ -101,6 +124,10 @@ export function plainTrouble(problem: string): string | null {
   if (/Failed to fetch|SocketException|Connection (refused|timed out)|connection error/i.test(problem)) {
     const [host] = /https?:\/\/[^/\s,]+/.exec(problem) ?? []
     return `Приложение не дождалось ответа сервера${host ? ` ${host}` : ''}.`
+  }
+  for (const [said, plain] of FAULTS) {
+    const found = said.exec(problem)
+    if (found) return typeof plain === 'string' ? plain : plain(...found.slice(1))
   }
   return null
 }

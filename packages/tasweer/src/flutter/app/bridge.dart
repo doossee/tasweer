@@ -719,7 +719,9 @@ class _Look {
   void failed(FlutterErrorDetails details) {
     final String said = details.exceptionAsString();
     if (said.contains('overflowed by')) return;
-    final String line = said.split('\n').first;
+    // An assertion says first where it stands, then what it asks for, and why in the end.
+    final List<String> lines = said.trim().split('\n');
+    final String line = lines.first.startsWith('Assertion failed') ? lines.map((String line) => line.trim()).join(' ') : lines.first;
     final int code = version();
     final bool isNew = (_failures[line] ??= code) == code && _begun != null && _begun != code;
     final String from = details.library ?? '';

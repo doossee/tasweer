@@ -48,6 +48,9 @@ test('часть прокручиваемой страницы остаётся 
   const two = `SliverMainAxisGroup(slivers: [SliverToBoxAdapter(child: Text('а')), SliverToBoxAdapter(child: Text('а'))])`
   assert.equal(await shownBy(page, copy('SliverToBoxAdapter')), page.replace(`SliverToBoxAdapter(child: Text('а'))`, two))
   assert.match(await shownBy(page, copy('Text')), /sliver: SliverToBoxAdapter\(child: Column\(/)
+  // What such a part holds is a block like any other, and that is what comes to stand in something else.
+  for (const part of ['SliverPadding', 'SliverToBoxAdapter', 'Text']) assert.equal(await shownBy(page, wrap(part, 0, 'column')), page.replace(`Text('а')`, `Column(mainAxisSize: MainAxisSize.min, spacing: AppSpacing.md, children: [Text('а')])`))
+  await assert.rejects(edited(`CustomScrollView(slivers: [SliverPadding(padding: EdgeInsets.zero, sliver: SliverList(delegate: SliverChildListDelegate([Text('а')])))])`, wrap('SliverPadding')), /Части прокручиваемой страницы в ряд не собрать/)
 
   const item = (name) => `NavigationDestination(icon: Icon(Icons.home), label: '${name}')`
   const bar = `Column(children: [Text('а'), NavigationBar(destinations: [${item('один')}, ${item('два')}])])`

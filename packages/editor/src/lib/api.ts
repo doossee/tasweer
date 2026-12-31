@@ -125,6 +125,8 @@ export type ElementInfo = {
   takes?: boolean
   /** It is all that the block around it has room for. */
   alone?: boolean
+  /** It stands in a list, and what is put beside it goes into its own place there: a cell of a table. */
+  apart?: true
 }
 
 export type Cva = {

@@ -46,6 +46,9 @@ function isAsked(node, name) {
   return false
 }
 
+/** Whether there is more room beside a block than under it: at the ends of a tile, and in a field to write in. */
+export const isSideways = ({ listNode, slot }) =>
+  Boolean(slot) && !listNode && (/^(prefix|suffix)(Icon)?$/.test(slot.attr.name) || (/Tile$/.test(slot.holder?.tag) && /^(leading|trailing|secondary)$/.test(slot.attr.name)))
 /** Whether a block has a place that is for it alone, as what is told as a `child` does: a page under its tab, or a cell of a table. */
 export function isLone(mod, { listNode, way }) {
   if (!listNode) return true

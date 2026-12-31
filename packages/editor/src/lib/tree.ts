@@ -593,12 +593,13 @@ export function findDrops(model: Model, tree: Tree, entered: string | null, node
   const found = closest.map((target) => {
     const blocks = rows.find((row) => row.includes(target))!
     const r = target.rect
-    const inRow = blocks.length === 1 ? goesSideways(target.dom) : blocks.some((s) => s !== target && Math.min(s.rect.bottom, r.bottom) - Math.max(s.rect.top, r.top) > Math.min(s.rect.bottom - s.rect.top, r.bottom - r.top) / 2)
+    const { list, apart } = model.elements[target.id]
+    const own = Boolean(el?.list) && list === el!.list
+    const inRow = apart && !own ? false : blocks.length === 1 ? goesSideways(target.dom) : blocks.some((s) => s !== target && Math.min(s.rect.bottom, r.bottom) - Math.max(s.rect.top, r.top) > Math.min(s.rect.bottom - s.rect.top, r.bottom - r.top) / 2)
     const after = inRow ? x > (r.left + r.right) / 2 : y > (r.top + r.bottom) / 2
     const line = inRow
       ? { left: after ? r.right + 2 : r.left - 4, right: after ? r.right + 4 : r.left - 2, top: r.top, bottom: r.bottom }
       : { left: r.left, right: r.right, top: after ? r.bottom + 2 : r.top - 4, bottom: after ? r.bottom + 4 : r.top - 2 }
-    const own = Boolean(el?.list) && model.elements[target.id].list === el!.list
     return { line, into: false, own, place: own && target.unit === el!.unit ? null : after ? { after: target.id } : { before: target.id }, whole: wholeOf(model, tree, target.id, entered) === target.id }
   })
   // A component and what fills it are in the same place: its own neighbours come first, and then the one that has neighbours here.

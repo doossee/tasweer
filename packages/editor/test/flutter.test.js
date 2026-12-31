@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { plainDisputes } from '../../tasweer/src/disputes.js'
 import { settle } from '../../tasweer/src/settle.js'
-import { shop } from '../../tasweer/test/flutter.js'
+import { PAGE, pageWith, shop } from '../../tasweer/test/flutter.js'
 import './alias.js'
 
 const { copyAround, isAbout, saidBy } = await import('../src/lib/copies.ts')
@@ -13,7 +13,7 @@ const { listOf, propertiesOf, shownNow, stepBy, stepFor, stepsOf, themeFor } = a
 const { colorWords, typeWords } = await import('../src/lib/names.ts')
 const { preview } = await import('../src/lib/preview.ts')
 const { decidesOn, withRoom } = await import('../src/lib/sides.ts')
-const { homeIn, isBox, lookOf, readTree } = await import('../src/lib/tree.ts')
+const { findDrops, homeIn, isBox, lookOf, readTree } = await import('../src/lib/tree.ts')
 const { nameOf } = await import('../src/lib/words.ts')
 
 const [HOME, BADGE, BUTTON] = ['lib/pages/home_page.dart', 'lib/widgets/app_badge.dart', 'lib/widgets/app_button.dart']
@@ -114,6 +114,24 @@ test('what stands for the widgets is read as the tree of any page', () => {
   // A page is pressed, and a new block goes into the list on it, not beside its header.
   assert.equal(homeIn(model, tree, tree.roots[0], null).id, list)
   assert.deepEqual([list, title, row].map((id) => isBox(model, tree.byId.get(id)[0])), [true, false, true])
+})
+
+test('a block that comes to a cell of a table is shown a line in that cell, and one of its row another place in the row', async () => {
+  const lab = await shop({ [PAGE]: pageWith(`Table(children: [TableRow(children: [Text('а'), Text('б')])])`) })
+  const model = { ...(await lab.project.model()), platform: 'flutter' }
+  const [table, first, second] = [lab.at(PAGE, 'Table'), lab.at(PAGE, 'Text'), lab.at(PAGE, 'Text', 1)]
+  const { doc, root } = page([[table], '', [[first], ''], [[second], '']])
+  const [box] = root.children
+  const put = (dom, left, right, bottom) => (dom.getBoundingClientRect = () => ({ left, right, top: 0, bottom, width: right - left, height: bottom }))
+  put(box, 0, 400, 40)
+  box.children.forEach((dom, i) => put(dom, 200 * i, 200 * i + 200, 40))
+  const tree = readTree(doc)
+  const at = (carried) => {
+    const [{ place, line }] = findDrops(model, tree, null, carried && tree.byId.get(carried)[0], tree.byId.get(first)[0], 180, 30)
+    return [place, line.right - line.left < 5 ? 'beside' : 'under']
+  }
+  assert.deepEqual(at(null), [{ after: first }, 'under'])
+  assert.deepEqual(at(second), [{ after: first }, 'beside'])
 })
 
 test('a widget floats only when the app says so', () => {
@@ -243,7 +261,7 @@ test('what two sides have made of a widget is asked about in the words of a pers
   assert.deepEqual(press, [['AppButton: что делает нажатие', null, null, null]])
 })
 
-test('what stops an app at its start is told in plain words, where they are known', () => {
+test('what stops an app or breaks its page is told in plain words, where they are known', () => {
   const told = [
     ['Unsupported operation: DefaultFirebaseOptions have not been configured for web - you can reconfigure this by running the FlutterFire CLI again.', 'Firebase в этом проекте настроен только для телефона.'],
     ["Assertion failed: file:///x.dart:207:11\noptions != null\n\"FirebaseOptions cannot be null when creating the default app.\"", 'Firebase в этом проекте настроен только для телефона.'],
@@ -251,6 +269,19 @@ test('what stops an app at its start is told in plain words, where they are know
     ['Unsupported operation: Platform._version', 'Приложению нужно то, чего в браузере нет: Platform._version'],
     ['ClientException: Failed to fetch, uri=https://api.example.com/config?v=1', 'Приложение не дождалось ответа сервера https://api.example.com.'],
     ['Bad state: no key', null],
+    ['RenderFlex children have non-zero flex but incoming width constraints are unbounded.', 'Ряду не задана ширина, а блоки в нём её делят.'],
+    ['Vertical viewport was given unbounded height.', 'Списку не задана высота.'],
+    ['Assertion failed: file:///x.dart:3002:9 layoutConstraints.maxWidth < double.infinity "An InputDecorator, which is typically created by a TextField, cannot have an unbounded width."', 'Полю ввода не задана ширина.'],
+    ['RenderPointerListener object was given an infinite size during layout.', 'Блоку некуда растянуться.'],
+    ['BoxConstraints forces an infinite height.', 'Блоку некуда растянуться в высоту.'],
+    ['Trailing widget consumes the entire tile width (including ListTile.contentPadding).', 'Блок в конце строки занял её целиком.'],
+    [`Assertion failed: file:///x.dart:1027:10 items == null || items.isEmpty "There should be exactly one item with [DropdownButton]'s value: price."`, 'В списке выбора нет выбранного пункта, или таких два.'],
+    ["Controller's length property (3) does not match the number of children (4) present in TabBarView's children property.", 'Вкладок и страниц под ними не поровну.'],
+    ['Assertion failed: file:///x.dart:144:15 0 <= selectedIndex && selectedIndex < destinations.length is not true', 'Открыт пункт меню, которого больше нет.'],
+    ['Error: Could not find the correct Provider<CartModel> above this CartPage Widget', 'Блоку нужны данные CartModel, а здесь их нет.'],
+    ['        BlocProvider.of() called with a context that does not contain a ProfileCubit.', 'Блоку нужны данные ProfileCubit, а здесь их нет.'],
+    ['RangeError (length): Invalid value: Not in inclusive range 0..1: 2', 'Код берёт из списка то, чего в нём нет.'],
+    ['Unexpected null value.', 'Коду не хватает значения, которое он ждал.'],
   ]
   for (const [problem, words] of told) assert.equal(plainTrouble(problem), words)
 })

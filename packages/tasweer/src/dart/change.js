@@ -11,7 +11,7 @@ import { addImports, isFromFar, lackOf, stringOf } from './imports.js'
 import { markOf, written } from './lex.js'
 import { OF_FLUTTER } from './libraries.js'
 import { listIn } from './lists.js'
-import { isLone, isPicking } from './lone.js'
+import { isLone, isPicking, isSideways } from './lone.js'
 import { redress } from './look.js'
 import { CONTENT, librariesNow, parseDart } from './module.js'
 import { freeNames, renames } from './names.js'
@@ -219,7 +219,7 @@ function beside(s, mod, edit, goal, side, block, n = 0) {
   if (isNothing(bare(unitNode)) && listNode) return void s.overwrite(unitNode.start, unitNode.end, indented(alone(mod, edit, piece, isFixed, 'sure'), indentAt(mod.code, unitNode.start)))
   // An icon stands in one line with the words that it belongs to.
   const [holds, told] = attr.name === 'sliver' ? ['SliverMainAxisGroup', []]
-    : edit.icon ? ['Row', ['mainAxisSize: MainAxisSize.min,', `spacing: ${sizedAs('8', 'across', unitsIn(mod))},`]]
+    : edit.icon || isSideways(goal) ? ['Row', ['mainAxisSize: MainAxisSize.min,', `spacing: ${sizedAs('8', 'across', unitsIn(mod))},`]]
     : ['Column', ['mainAxisSize: MainAxisSize.min,']]
   // Where each of the two is made once for the whole app, both are together.
   const isOnce = !isFixed && saysConst(unitNode) && piece.isConst && !isCounted(told.join(' '))
@@ -323,6 +323,12 @@ const ACTS = /^(GestureDetector|InkWell|InkResponse|Tooltip|MouseRegion|Listener
 function withActs(element) {
   const { attr, holder } = element.slot ?? {}
   return !element.listNode && attr?.name === 'child' && ACTS.test(holder.tag) && holder.list && holder.whole ? withActs(holder) : element
+}
+
+/** A part of a page that scrolls may only hold a box, and that box can stand in something else like any other block. */
+function boxedIn(mod, element) {
+  const inner = /^Sliver(ToBoxAdapter|FillRemaining|Padding|SafeArea|Opacity)$/.test(element.tag) ? [...mod.elements.values()].find(({ slot }) => slot?.holder === element && /^(child|sliver)$/.test(slot.attr.name)) : null
+  return inner ? boxedIn(mod, inner) : element
 }
 
 /** Whether a condition still has something to show when this block is gone. */
@@ -519,12 +525,12 @@ const change = {
     })
   },
   wrap(mod, edit) {
-    const first = need(mod, edit.id)
+    const isAlone = !edit.last || edit.last === edit.id
+    const first = isAlone ? boxedIn(mod, need(mod, edit.id)) : need(mod, edit.id)
     if (first.loop && !first.list && argOf(first.node, 'key')) throw new EditError('Этот блок повторяется из списка в коде.')
     const kind = /\bflex-col\b/.test(edit.classes) ? 'Column' : /\bflex\b/.test(edit.classes) ? 'Row' : 'Container'
     const id = bornId(mod.file, edit.uid)
     const name = `${kind}${markOf(id)}`
-    const isAlone = !edit.last || edit.last === edit.id
     const items = isAlone ? [first.node] : run(movable(mod, edit.id), movable(mod, edit.last))
     const own = [...mod.elements.values()].filter((el) => items.includes(isAlone ? el.node : el.whole))
     if (own.some(isSliver)) throw new EditError('Части прокручиваемой страницы в ряд не собрать.')

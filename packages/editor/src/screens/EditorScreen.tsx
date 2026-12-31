@@ -274,6 +274,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const lacks = model.git.back && model.git.dependencies && inDesktop
   /** A file that cannot be read. Its name says more than the words of what has stumbled over it. */
   const flawed = model.broken.find(({ file }) => broken?.includes(file))
+  const plain = broken && isFlutter(model) ? plainTrouble(broken) : null
   /** An update that was begun elsewhere has left the marks of git in the code, and there is no page until it is finished. */
   const { stuck } = model.git
   const halfway = useBranch({
@@ -1918,7 +1919,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                 <CircleAlert className="size-4 shrink-0 text-destructive" />
                 <span className="max-w-104 min-w-0" title={broken ?? undefined}>
                   {stuckAt.state === "waits" ? "Первого экрана приложения всё нет. Похоже, оно ждёт ответа сервера или того, что есть только на телефоне." : "Приложение останавливается до первого экрана. "}
-                  {broken && <span className="line-clamp-3 text-muted-foreground">{plainTrouble(broken) ?? broken}</span>}
+                  {broken && <span className="line-clamp-3 text-muted-foreground">{plain ?? broken}</span>}
                 </span>
                 {model.edits.length > 0 && (
                   <Button size="sm" variant="secondary" disabled={busy || !model.canUndo} onClick={() => send("undo")}>
@@ -1941,7 +1942,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
               <CanvasNote data-broken="" className={cn("bottom-auto", model.git.back ? "top-18" : "top-4")}>
                 <CircleAlert className="size-4 shrink-0 text-destructive" />
                 <span className="max-w-120 min-w-0 truncate" title={broken}>
-                  После {model.git.back ? "обновления" : "правки"} страница сломалась: {flawed ? `ошибка в ${flawed.file.split("/").at(-1)}` : broken}
+                  После {model.git.back ? "обновления" : "правки"} страница сломалась{flawed ? `: ошибка в ${flawed.file.split("/").at(-1)}` : plain ? `. ${plain}` : `: ${broken}`}
                 </span>
                 {lacks && (
                   <Button size="sm" onClick={() => tell("install")}>
