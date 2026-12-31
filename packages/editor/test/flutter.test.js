@@ -2,19 +2,22 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { plainDisputes } from '../../tasweer/src/disputes.js'
 import { settle } from '../../tasweer/src/settle.js'
-import { shop } from '../../tasweer/test/flutter.js'
+import { PAGE, pageWith, shop } from '../../tasweer/test/flutter.js'
 import './alias.js'
 
+const { copyAll, outermost } = await import('../src/lib/blocks.ts')
 const { copyAround, isAbout, saidBy } = await import('../src/lib/copies.ts')
 const { optionsOf, storyOf, titleOf } = await import('../src/lib/disputes.ts')
-const { isHolder, mean, plainTrouble } = await import('../src/lib/flutter.ts')
+const { isHolder, mean, plainTrouble, readyName, smallName } = await import('../src/lib/flutter.ts')
+const { rowOf } = await import('../src/lib/icons.ts')
 const { hasOwnLook, isDeaf, isStaged, onlyInAll, quickOf, slotOf, usualOf } = await import('../src/lib/kinds.ts')
 const { listOf, propertiesOf, shownNow, stepBy, stepFor, stepsOf, themeFor } = await import('../src/lib/properties.ts')
-const { colorWords, typeWords } = await import('../src/lib/names.ts')
+const { colorWords, propName, typeWords, valueName } = await import('../src/lib/names.ts')
 const { preview } = await import('../src/lib/preview.ts')
 const { decidesOn, withRoom } = await import('../src/lib/sides.ts')
-const { homeIn, isBox, lookOf, readTree } = await import('../src/lib/tree.ts')
-const { nameOf } = await import('../src/lib/words.ts')
+const { findDrops, homeIn, isBox, lookOf, meant, pulledBy, readTree, wholeOf } = await import('../src/lib/tree.ts')
+const { choicesOf } = await import('../src/lib/variants.ts')
+const { linesOf, nameOf } = await import('../src/lib/words.ts')
 
 const [HOME, BADGE, BUTTON] = ['lib/pages/home_page.dart', 'lib/widgets/app_badge.dart', 'lib/widgets/app_button.dart']
 const { project, at } = await shop()
@@ -42,6 +45,18 @@ test('of a widget only that is shown which it can be told', () => {
   assert.deepEqual(onlyInAll([card, card], true, true), ['stretch'])
   assert.deepEqual([isDeaf(model, widget('lib/main.dart', 'MaterialApp')), isDeaf(model, widget(HOME, 'Text'))], [true, false])
   assert.ok(!isStaged(model, model.insertable[0].key), 'there is no page with its variants')
+})
+
+test('a widget that Flutter has ready comes in kinds, and is called by its name in the list of changes', () => {
+  assert.deepEqual(model.ready.map(readyName), ['Кнопка', 'Кнопка с иконкой', 'Поле', 'Карточка', 'Строка списка', 'Аккордеон', 'Галочка', 'Аватар', 'Линия'])
+  const button = widget(BUTTON, 'FilledButton')
+  const [kind, ...more] = choicesOf(button, null)
+  assert.deepEqual([kind.name, kind.now, kind.values.map(valueName), more], ['variant', 'solid', ['Сплошной', 'Мягкий', 'С тенью', 'Контурный'], []])
+  assert.deepEqual(kind.edit('outline'), { type: 'prop', id: button.id, name: 'variant', value: 'outline' })
+  assert.deepEqual(choicesOf(widget(HOME, 'Row'), null), [])
+  const said = (edit) => linesOf(model, edit).map(({ text }) => text)
+  assert.deepEqual(['FilledButton', 'TextField', 'row'].map((block) => said({ type: 'insert', block, place: { after: button.id } })), [['Вставка: кнопка'], ['Вставка: поле'], ['Вставка: ряд']])
+  assert.deepEqual(['labelText', 'hintText', 'helperText', 'centerTitle'].map(propName), ['Подпись', 'Подсказка в поле', 'Пояснение под полем', 'Заголовок по центру'])
 })
 
 test('a copy that is told its look is changed right where it stands', () => {
@@ -114,6 +129,97 @@ test('what stands for the widgets is read as the tree of any page', () => {
   // A page is pressed, and a new block goes into the list on it, not beside its header.
   assert.equal(homeIn(model, tree, tree.roots[0], null).id, list)
   assert.deepEqual([list, title, row].map((id) => isBox(model, tree.byId.get(id)[0])), [true, false, true])
+})
+
+test('a block that comes to a cell of a table is shown a line in that cell, and one of its row another place in the row', async () => {
+  const lab = await shop({ [PAGE]: pageWith(`Table(children: [TableRow(children: [Text('а'), Text('б')])])`) })
+  const model = { ...(await lab.project.model()), platform: 'flutter' }
+  const [table, first, second] = [lab.at(PAGE, 'Table'), lab.at(PAGE, 'Text'), lab.at(PAGE, 'Text', 1)]
+  const { doc, root } = page([[table], '', [[first], ''], [[second], '']])
+  const [box] = root.children
+  const put = (dom, left, right, bottom) => (dom.getBoundingClientRect = () => ({ left, right, top: 0, bottom, width: right - left, height: bottom }))
+  put(box, 0, 400, 40)
+  box.children.forEach((dom, i) => put(dom, 200 * i, 200 * i + 200, 40))
+  const tree = readTree(doc)
+  const at = (carried) => {
+    const [{ place, line }] = findDrops(model, tree, null, carried && tree.byId.get(carried)[0], tree.byId.get(first)[0], 180, 30)
+    return [place, line.right - line.left < 5 ? 'beside' : 'under']
+  }
+  assert.deepEqual(at(null), [{ after: first }, 'under'])
+  assert.deepEqual(at(second), [{ after: first }, 'beside'])
+})
+
+test('something small goes into the row, the field or the bar that it is held over, and anything else between them', async () => {
+  const lab = await shop({ [PAGE]: pageWith(`Scaffold(appBar: AppBar(title: Text('а')), body: ListView(children: [ListTile(title: Text('б')), TextField(), Row(children: [Icon(Icons.home), IconButton(onPressed: null, icon: Icon(Icons.home))]), Card(child: Text('в'))]))`) })
+  const model = { ...(await lab.project.model()), platform: 'flutter' }
+  const [scaffold, bar, title, list, tile, field, row, icon, button, card] = [['Scaffold'], ['AppBar'], ['Text'], ['ListView'], ['ListTile'], ['TextField'], ['Row'], ['Icon'], ['IconButton'], ['Card']].map(([tag]) => lab.at(PAGE, tag))
+  const { doc, root } = page([[scaffold], '', [[bar], '', [[title], '']], [[list], '', [[tile], ''], [[field], ''], [[row], '', [[icon], ''], [[button], '']], [[card], '']]])
+  const tree = readTree(doc)
+  const put = (id, left, top, right, bottom) => Object.assign(tree.byId.get(id)[0].doms[0], { getBoundingClientRect: () => ({ left, top, right, bottom, width: right - left, height: bottom - top }) })
+  put(scaffold, 0, 0, 400, 800)
+  put(bar, 0, 0, 400, 56)
+  put(title, 16, 16, 80, 40)
+  put(list, 0, 56, 400, 800)
+  put(tile, 0, 56, 400, 112)
+  put(field, 0, 112, 400, 168)
+  put(row, 0, 168, 400, 216)
+  put(icon, 0, 180, 24, 204)
+  put(button, 24, 168, 72, 216)
+  put(card, 0, 216, 400, 316)
+  const [placeOf, nodeOf] = [(node, over, x, y, fresh) => findDrops(model, tree, null, node && nodeOf(node), nodeOf(over), x, y, fresh)[0].place, (id) => tree.byId.get(id)[0]]
+  const found = { icon: { name: 'home', source: 'package:flutter/material.dart#Icons' } }
+  // In the middle of a row it goes in, and at its edge between the rows.
+  for (const [node, fresh] of [[null, found], [icon, null], [button, null], [null, { block: 'Checkbox' }]]) {
+    assert.deepEqual(placeOf(node, tile, 200, 84, fresh), { into: tile, first: true })
+    assert.deepEqual(placeOf(node, field, 200, 140, fresh), { into: field, first: true })
+    assert.deepEqual(placeOf(node, tile, 200, 108, fresh), { after: tile })
+    assert.deepEqual(placeOf(node, title, 40, 28, fresh), { into: bar, first: true })
+  }
+  // A card is too tall for the bar, and a new block that is not small goes beside a row.
+  assert.deepEqual(placeOf(card, title, 40, 28), { before: tile })
+  assert.deepEqual(placeOf(card, tile, 200, 70), { before: tile })
+  assert.deepEqual(placeOf(null, tile, 200, 90, { block: 'Card' }), { after: tile })
+  assert.deepEqual(placeOf(null, bar, 300, 28, { block: 'text' }), { into: bar })
+  // The page itself still means its list, and not the bar over it.
+  assert.equal(homeIn(model, tree, nodeOf(scaffold), null).id, list)
+  // Through the menu it goes into what is chosen, and the words of a bar stand for it.
+  const goal = (id, what) => rowOf(model, nodeOf(id), what)
+  assert.deepEqual([goal(tile), goal(tile, 'Checkbox'), goal(tile, 'Card'), goal(bar, 'IconButton'), goal(field), goal(card), goal(title, 'IconButton'), goal(title, 'Card'), goal(tile, null)], [tile, tile, null, bar, field, null, bar, null, null])
+  assert.deepEqual([{ tag: 'IconButton.filled' }, { tag: 'FaIcon' }, { block: 'Switch' }, found, { componentKey: 'a#B' }, { tag: 'Text', icon: 'x' }].map(smallName), ['IconButton', 'icon', 'Switch', 'icon', null, 'Text'])
+})
+
+test('a button and a row of a list go as a whole when they are taken by their words', async () => {
+  const lab = await shop({ [PAGE]: pageWith(`Column(children: [ListTile(title: Text('а'), subtitle: Text('б')), FilledButton(onPressed: () {}, child: Text('в')), Card(child: Text('г')), for (final name in ['д']) ListTile(title: Text('д'), subtitle: Text('е'))])`) })
+  const model = { ...(await lab.project.model()), platform: 'flutter' }
+  const [column, row, button, card, repeated] = [['Column'], ['ListTile'], ['FilledButton'], ['Card'], ['ListTile', 1]].map(([tag, nth]) => lab.at(PAGE, tag, nth))
+  const [title, second, words, plain, name, more] = [0, 1, 2, 3, 4, 5].map((nth) => lab.at(PAGE, 'Text', nth))
+  const { doc } = page([[column], '', [[row], '', [[title], ''], [[second], '']], [[button], '', [[words], '']], [[card], '', [[plain], '']], [[repeated], '', [[name], ''], [[more], '']]])
+  const tree = readTree(doc)
+  const whole = (id) => wholeOf(model, tree, id, null)
+  assert.deepEqual([title, second, words, plain, name, row].map(whole), [row, second, button, plain, repeated, row])
+  // On the page any words of a row will do, and they are what is pulled only where they stand for nothing else.
+  assert.deepEqual([title, second, words, plain, name, more, card].map((id) => pulledBy(model, tree.byId.get(id)[0]).id), [row, row, button, plain, repeated, repeated, card])
+  // It is the button that is copied, by its own name, and the row that something new stands under.
+  const [block] = outermost(model, [words], whole)
+  assert.deepEqual([block.id, block.picked, copyAll(model, [block])], [button, words, [{ type: 'duplicate', id: button, name: 'Кнопка' }]])
+  assert.deepEqual(outermost(model, [words, button, title], whole).map(({ id }) => id), [row, button])
+  // A press is about the button first, and about its words once it is selected, or they are. The words of a row are one thing of several in it.
+  const [at, pressed] = [(id) => tree.byId.get(id)?.[0] ?? null, (id, selected) => meant(model, tree, at(id), null, at(selected)).id]
+  assert.deepEqual([pressed(words), pressed(words, card), pressed(words, button), pressed(words, words), pressed(button), pressed(title), pressed(plain)], [button, button, words, words, button, title, plain])
+})
+
+test('a press on the words of a button is about the button, also where they stand in a row beside an icon', async () => {
+  const lab = await shop({ [PAGE]: pageWith(`Column(children: [FilledButton(onPressed: () {}, child: Row(children: [Icon(Icons.home), Text('а')])), ListTile(title: Text('б'), trailing: Row(children: [Text('в')]))])`) })
+  const model = { ...(await lab.project.model()), platform: 'flutter' }
+  const [column, button, icon, row] = ['Column', 'FilledButton', 'Icon', 'ListTile'].map((tag) => lab.at(PAGE, tag))
+  const [inner, beside] = [0, 1].map((nth) => lab.at(PAGE, 'Row', nth))
+  const [words, title, more] = [0, 1, 2].map((nth) => lab.at(PAGE, 'Text', nth))
+  const { doc } = page([[column], '', [[button], '', [[inner], '', [[icon], ''], [[words], '']]], [[row], '', [[title], ''], [[beside], '', [[more], '']]]])
+  const tree = readTree(doc)
+  const [at, pressed] = [(id) => tree.byId.get(id)?.[0] ?? null, (id, selected) => meant(model, tree, at(id), null, at(selected)).id]
+  assert.deepEqual([pressed(words), pressed(words, title), pressed(words, button), pressed(words, icon), pressed(title), pressed(more)], [button, button, words, words, title, more])
+  // An icon beside the words is chosen by itself.
+  assert.equal(pressed(icon), icon)
 })
 
 test('a widget floats only when the app says so', () => {
@@ -243,7 +349,7 @@ test('what two sides have made of a widget is asked about in the words of a pers
   assert.deepEqual(press, [['AppButton: что делает нажатие', null, null, null]])
 })
 
-test('what stops an app at its start is told in plain words, where they are known', () => {
+test('what stops an app or breaks its page is told in plain words, where they are known', () => {
   const told = [
     ['Unsupported operation: DefaultFirebaseOptions have not been configured for web - you can reconfigure this by running the FlutterFire CLI again.', 'Firebase в этом проекте настроен только для телефона.'],
     ["Assertion failed: file:///x.dart:207:11\noptions != null\n\"FirebaseOptions cannot be null when creating the default app.\"", 'Firebase в этом проекте настроен только для телефона.'],
@@ -251,6 +357,19 @@ test('what stops an app at its start is told in plain words, where they are know
     ['Unsupported operation: Platform._version', 'Приложению нужно то, чего в браузере нет: Platform._version'],
     ['ClientException: Failed to fetch, uri=https://api.example.com/config?v=1', 'Приложение не дождалось ответа сервера https://api.example.com.'],
     ['Bad state: no key', null],
+    ['RenderFlex children have non-zero flex but incoming width constraints are unbounded.', 'Ряду не задана ширина, а блоки в нём её делят.'],
+    ['Vertical viewport was given unbounded height.', 'Списку не задана высота.'],
+    ['Assertion failed: file:///x.dart:3002:9 layoutConstraints.maxWidth < double.infinity "An InputDecorator, which is typically created by a TextField, cannot have an unbounded width."', 'Полю ввода не задана ширина.'],
+    ['RenderPointerListener object was given an infinite size during layout.', 'Блоку некуда растянуться.'],
+    ['BoxConstraints forces an infinite height.', 'Блоку некуда растянуться в высоту.'],
+    ['Trailing widget consumes the entire tile width (including ListTile.contentPadding).', 'Блок в конце строки занял её целиком.'],
+    [`Assertion failed: file:///x.dart:1027:10 items == null || items.isEmpty "There should be exactly one item with [DropdownButton]'s value: price."`, 'В списке выбора нет выбранного пункта, или таких два.'],
+    ["Controller's length property (3) does not match the number of children (4) present in TabBarView's children property.", 'Вкладок и страниц под ними не поровну.'],
+    ['Assertion failed: file:///x.dart:144:15 0 <= selectedIndex && selectedIndex < destinations.length is not true', 'Открыт пункт меню, которого больше нет.'],
+    ['Error: Could not find the correct Provider<CartModel> above this CartPage Widget', 'Блоку нужны данные CartModel, а здесь их нет.'],
+    ['        BlocProvider.of() called with a context that does not contain a ProfileCubit.', 'Блоку нужны данные ProfileCubit, а здесь их нет.'],
+    ['RangeError (length): Invalid value: Not in inclusive range 0..1: 2', 'Код берёт из списка то, чего в нём нет.'],
+    ['Unexpected null value.', 'Коду не хватает значения, которое он ждал.'],
   ]
   for (const [problem, words] of told) assert.equal(plainTrouble(problem), words)
 })

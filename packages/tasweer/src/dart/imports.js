@@ -4,7 +4,7 @@ import { EditError } from '../errors.js'
 import { lineStart } from '../layout.js'
 import { written } from './lex.js'
 import { librariesNow } from './module.js'
-import { askedOf, freeNames, references } from './names.js'
+import { askedOf, freeNames } from './names.js'
 
 /** Dart itself comes first, then packages, and the files next door last. The usual rules for its code ask for that. */
 const rank = (uri) => (uri.startsWith('dart:') ? 0 : uri.startsWith('package:') ? 1 : 2)
@@ -78,10 +78,20 @@ const freeName = (mod, name) => {
 }
 
 const isSame = (a, b) => a && b && a.name === b.name && a.unit.path === b.unit.path
+/** Whether a library has other things by names that the file takes from elsewhere: with both of them nobody could tell which is meant. */
+function clashes(mod, file) {
+  const { libraries } = librariesNow()
+  return freeNames(mod.ast).some((name) => {
+    const theirs = mod.names.has(name) ? null : libraries.named(file, name)
+    const own = theirs && libraries.find(mod.unit, name)
+    return Boolean(own) && !isSame(own, theirs)
+  })
+}
 
 /**
  * Makes names of other libraries known in this file.
- * @param {{ component: string, importPath: string | null, isPrefix?: boolean }[]} wanted `importPath` is the address of the library, and null is this very file. `isPrefix` is there for the name that a library as a whole goes by
+ * @param {{ component: string, importPath: string | null, isPrefix?: boolean, isLater?: boolean }[]} wanted `importPath` is the address of the library, and null is this very file. `isPrefix` is there for the name that a library as a whole goes by,
+ *   and `isLater` for one that an app loads only when it needs it
  * @returns {Map<string, string>} what each of them is called here
  */
 export function addImports(s, mod, wanted = []) {
@@ -89,15 +99,15 @@ export function addImports(s, mod, wanted = []) {
   const { unit } = mod
   const locals = new Map()
   const lines = new Map()
-  for (const { component: name, importPath: uri, isPrefix } of wanted) {
+  for (const { component: name, importPath: uri, isPrefix, isLater = false } of wanted) {
     locals.set(name, name)
     if (!uri) continue
     if (isPrefix) {
       const file = libraries.where(uri, unit.path)
-      const known = unit.imports.find((line) => line.as && libraries.fileOf(line, unit.path) === file)
+      const known = unit.imports.find((line) => line.as && libraries.fileOf(line, unit.path) === file && Boolean(line.isLater) === isLater)
       const as = known?.as ?? freeName(mod, name)
       locals.set(name, as)
-      if (!known) addLine(s, mod, uri, ` as ${as}`)
+      if (!known) addLine(s, mod, uri, `${isLater ? ' deferred' : ''} as ${as}`)
       continue
     }
     const thing = libraries.named(libraries.where(uri, unit.path), name)
@@ -121,7 +131,7 @@ export function addImports(s, mod, wanted = []) {
       continue
     }
     if (!isTaken) {
-      addLine(s, mod, uri)
+      addLine(s, mod, uri, clashes(mod, file) ? ` show ${names.join(', ')}` : '')
       continue
     }
     const as = freeName(mod, path.posix.basename(uri, '.dart').replace(/\W+/g, '_'))
@@ -131,8 +141,10 @@ export function addImports(s, mod, wanted = []) {
   return locals
 }
 
-/** Names of classes in a piece of code that is written here. Words in quotes are no names. */
-const namesIn = (text) => new Set([...text.replace(/'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"/g, "''").matchAll(/(?<![\w$.])_?[A-Z]\w*/g)].map(([name]) => name))
+/** Names that say of themselves that they come from a library: those of classes, and of its constants, `kElevationToShadow`. */
+export const isFromFar = (name) => /^(_?[A-Z]|k[A-Z])/.test(name)
+/** Such names in a piece of code that is written here. Words in quotes are no names. */
+const namesIn = (text) => new Set([...text.replace(/'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"/g, "''").matchAll(/(?<![\w$.])[A-Za-z_]\w*/g)].map(([name]) => name).filter(isFromFar))
 
 /** What a piece of new code takes from libraries that this file does not have yet. */
 export function lackOf(mod, text) {
@@ -153,10 +165,18 @@ export function isUsedInside(libraries, file, code) {
   return false
 }
 
+/** Names that a file takes from others, and those that whole libraries go by in it. */
+function takenIn({ ast, unit }) {
+  const names = new Set(freeNames(ast))
+  const libraries = new Set(unit.imports.flatMap((line) => line.as ?? []))
+  if (libraries.size) for (const line of ast.list) if (line.type !== 'Import') for (const name of freeNames(line)) if (libraries.has(name)) names.add(name)
+  return names
+}
+
 /** Removes the lines that the drafts have left without use. Those that were already unused stay. */
 export function dropImports(s, mod, before) {
   const { libraries } = librariesNow()
-  const [was, now] = [before, mod].map((one) => new Set(references(one.ast).map(({ name }) => name)))
+  const [was, now] = [before, mod].map(takenIn)
   const [had, has] = [before, mod].map((one) => new Set(askedOf(one.ast).keys()))
   if ([...was].every((name) => now.has(name)) && [...had].every((name) => has.has(name)) && mod.importNodes.length === before.importNodes.length) return
   const old = new Set(before.importNodes.map(uriOf))

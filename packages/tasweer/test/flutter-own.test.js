@@ -227,3 +227,14 @@ test('виджет из библиотеки, части которой назв
   // In a part everything is known that its library has asked for.
   assert.deepEqual(lab.elements('lib/kit/box.dart').map(({ tag, className }) => [tag, className?.can?.includes('bg')]), [['Container', true]])
 })
+
+test('настройка, которую виджет хранит под закрытым именем, снаружи называется без подчёркивания', async () => {
+  // Since Dart 3.12 a class may say `this._title`, and whoever makes it says `title:`.
+  const own = widget('Sticker', 'String! _title, Color _ground, double _size = 20', `Container(color: _ground, child: Text(_title, style: TextStyle(fontSize: _size)))`)
+  await put(own, `Sticker(title: 'Чай', ground: Colors.white)`)
+  const { components, elements } = await lab.project.model()
+  assert.deepEqual(components[elements[lab.at(PAGE, 'Sticker')].component].props.map(({ name, isLook }) => (isLook ? `${name}*` : name)), ['title', 'size*'])
+  assert.deepEqual(await look(own, `Sticker(title: 'Чай', ground: Colors.white)`).then(({ classes }) => classes), 'bg-Colors.white')
+  assert.equal(await change(own, `Sticker(title: 'Чай', ground: Colors.white)`, { '/bg': 'bg-Colors.red' }), `Sticker(title: 'Чай', ground: Colors.red)`)
+  assert.equal(await change(own, `Sticker(title: 'Чай')`, { '/bg': 'bg-Colors.red' }), `Sticker(title: 'Чай', ground: Colors.red)`)
+})

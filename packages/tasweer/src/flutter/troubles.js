@@ -52,6 +52,8 @@ export function unmade(said) {
   }
   const [, lack] = /Couldn't resolve the package '(.+?)'/.exec(said) ?? []
   if (lack) return { text: `не установлен пакет ${lack}. Выполните flutter pub get в папке проекта и запустите снова.`, code: 'install' }
+  // An older Flutter has written only a part of what the one that is there now asks for.
+  if (/package_graph\.json/.test(said)) return { text: 'зависимости проекта установлены старой версией Flutter. Выполните flutter pub get в папке проекта и запустите снова.', code: 'install' }
   const [, only] = /([\w]+)-\d[^/\\\s]*[/\\]lib[/\\]\S*: Error: Dart library '[\w:]+' is not available/.exec(said) ?? []
   if (only) return { text: `пакет ${only} работает только на телефоне, а Tasweer показывает приложение в браузере, и с этим пакетом оно там не собирается.` }
   return null

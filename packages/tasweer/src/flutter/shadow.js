@@ -246,7 +246,7 @@ ${parts.length ? `  beginWith(<void Function()>[${parts.map(({ made }, i) => `pa
       const at = path.join(this.dir, file)
       if (!file.startsWith('lib/')) this.#apart(file)
       if (text === null) fs.rmSync(at, { force: true })
-      else write(at, isDart(file) ? forBrowser(text) : text)
+      else write(at, isDart(file) ? forBrowser(text, file) : text)
       this.texts.set(file, text)
       isNew = true
     }
@@ -258,7 +258,7 @@ ${parts.length ? `  beginWith(<void Function()>[${parts.map(({ made }, i) => `pa
     const [from, to] = [this.root, this.dir].map((dir) => path.join(dir, file))
     if (!fs.existsSync(from)) return false
     const own = fs.readFileSync(from)
-    const bytes = isDart(file) ? Buffer.from(forBrowser(own.toString())) : own
+    const bytes = isDart(file) ? Buffer.from(forBrowser(own.toString(), file)) : own
     if (fs.existsSync(to) && bytes.equals(fs.readFileSync(to))) return false
     fs.mkdirSync(path.dirname(to), { recursive: true })
     fs.writeFileSync(to, bytes)
@@ -394,5 +394,12 @@ export function filesIn(root) {
   const lib = path.join(root, 'lib')
   if (!fs.existsSync(lib)) return []
   return fs.readdirSync(lib, { recursive: true, withFileTypes: true }).filter((one) => one.isFile()).map((one) => path.relative(root, path.join(one.parentPath ?? one.path, one.name)).split(path.sep).join('/'))
+}
+/** The file that the app starts from: the usual one, or the first of those for different versions of it. */
+export function entryOf(root, options = {}) {
+  if (options.entry) return options.entry
+  if (fs.existsSync(path.join(root, 'lib', 'main.dart'))) return 'lib/main.dart'
+  const others = filesIn(root).filter((file) => /^lib\/main_\w+\.dart$/.test(file))
+  return others.find((file) => /dev|debug|local/.test(file)) ?? others[0] ?? null
 }
 export { isDart }

@@ -7,7 +7,9 @@ import { Button } from "@/components/ui/button"
 import { Popover, PopoverClose, PopoverTrigger } from "@/components/ui/popover"
 import { RowButton } from "@/components/ui/row-button"
 import { Swatch } from "@/components/ui/swatch"
+import { CALLED } from "@/lib/called"
 import { hexOf, paint, rgbOf, type Rgb } from "@/lib/colors"
+import { isApp } from "@/lib/flutter"
 import { colorWords, inCode, namesake } from "@/lib/names"
 import { SkinContext } from "@/lib/skin"
 import { cn } from "@/lib/utils"
@@ -58,6 +60,8 @@ export function ColorField({ label, title, look = "field", ink = false, value, n
   const chosen = known ? token : same
   const color = (known ? "" : now) || resolveColor(token) || "transparent"
   const [red, green, blue, alpha] = rgbOf(color)
+  /** `Colors.teal` is a colour of Flutter, and no app can make another one of it. */
+  const whole = chosen && /^(Cupertino)?Colors\./.test(chosen) ? undefined : chosen
   const taken = same ? colorWords(same) : seen === NOTHING ? "нет" : colors.length ? "не из дизайн-системы" : hexOf([red, green, blue, alpha])
   return (
     <Popover defaultOpen={fresh} onOpenChange={(open) => (setTurning(false), open || onPreview?.(null))}>
@@ -116,9 +120,9 @@ export function ColorField({ label, title, look = "field", ink = false, value, n
         {openSkin && colors.length > 0 && !onTurn && (
           <div className="sticky -bottom-1.5 -mx-1.5 mt-1 -mb-1.5 border-t bg-popover p-1.5" onPointerEnter={() => onPreview?.(null)}>
             <PopoverClose asChild>
-              <RowButton title={chosen && `Изменить «${colorWords(chosen)}» сразу везде`} onFocus={() => onPreview?.(null)} onClick={() => openSkin(chosen)}>
+              <RowButton title={whole && `Изменить «${colorWords(whole)}» сразу везде`} onFocus={() => onPreview?.(null)} onClick={() => openSkin(whole)}>
                 <SwatchBook className="text-muted-foreground" />
-                {chosen ? "Изменить на всём сайте" : "Цвета всего сайта"}
+                {whole ? `Изменить ${isApp ? "во всём приложении" : "на всём сайте"}` : `Цвета всего ${CALLED.of}`}
               </RowButton>
             </PopoverClose>
           </div>

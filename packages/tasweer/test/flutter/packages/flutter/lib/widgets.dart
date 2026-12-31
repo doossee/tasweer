@@ -4,6 +4,10 @@ abstract class Key {
   const Key();
 }
 
+class UniqueKey extends Key {
+  UniqueKey();
+}
+
 class ValueKey<T> extends Key {
   const ValueKey(this.value);
   final T value;
@@ -46,6 +50,8 @@ class Color {
   Color withValues({double? alpha}) => this;
 }
 
+enum Axis { horizontal, vertical }
+enum StackFit { loose, expand, passthrough }
 enum MainAxisAlignment { start, end, center, spaceBetween, spaceAround, spaceEvenly }
 enum CrossAxisAlignment { start, end, center, stretch, baseline }
 enum MainAxisSize { min, max }
@@ -83,6 +89,17 @@ class EdgeInsets {
   final double left;
   final double top;
   final double right;
+  final double bottom;
+}
+
+class EdgeInsetsDirectional {
+  const EdgeInsetsDirectional.fromSTEB(this.start, this.top, this.end, this.bottom);
+  const EdgeInsetsDirectional.all(double value);
+  const EdgeInsetsDirectional.only({this.start = 0.0, this.top = 0.0, this.end = 0.0, this.bottom = 0.0});
+  static const EdgeInsetsDirectional zero = EdgeInsetsDirectional.only();
+  final double start;
+  final double top;
+  final double end;
   final double bottom;
 }
 
@@ -146,6 +163,22 @@ class Offset {
   const Offset(double dx, double dy);
 }
 
+class Size {
+  const Size(double width, double height);
+  const Size.square(double dimension);
+  const Size.fromHeight(double height);
+  static const Size infinite = Size(double.infinity, double.infinity);
+}
+
+class BoxConstraints {
+  const BoxConstraints({this.minWidth = 0.0, this.maxWidth = double.infinity, this.minHeight = 0.0, this.maxHeight = double.infinity});
+  const BoxConstraints.expand({double? width, double? height}) : minWidth = width ?? double.infinity, maxWidth = width ?? double.infinity, minHeight = height ?? double.infinity, maxHeight = height ?? double.infinity;
+  final double minWidth;
+  final double maxWidth;
+  final double minHeight;
+  final double maxHeight;
+}
+
 class Radius {
   const Radius.circular(double radius);
 }
@@ -201,6 +234,12 @@ class Text extends StatelessWidget {
   final String? semanticsLabel;
 }
 
+class DefaultTextStyle extends StatelessWidget {
+  const DefaultTextStyle({super.key, required this.style, required this.child});
+  final TextStyle style;
+  final Widget child;
+}
+
 class Container extends StatelessWidget {
   Container({super.key, this.alignment, this.padding, this.color, this.decoration, double? width, double? height, this.margin, this.child});
   final Alignment? alignment;
@@ -228,8 +267,35 @@ class Center extends Widget {
   final Widget? child;
 }
 
+class SafeArea extends StatelessWidget {
+  const SafeArea({super.key, required this.child});
+  final Widget child;
+}
+
+class ConstrainedBox extends Widget {
+  const ConstrainedBox({super.key, required this.constraints, this.child});
+  final BoxConstraints constraints;
+  final Widget? child;
+}
+
+class IntrinsicWidth extends Widget {
+  const IntrinsicWidth({super.key, this.child});
+  final Widget? child;
+}
+
+class IntrinsicHeight extends Widget {
+  const IntrinsicHeight({super.key, this.child});
+  final Widget? child;
+}
+
+class LayoutBuilder extends Widget {
+  const LayoutBuilder({super.key, required this.builder});
+  final Widget Function(BuildContext context, BoxConstraints constraints) builder;
+}
+
 class SizedBox extends Widget {
   const SizedBox({super.key, this.width, this.height, this.child});
+  const SizedBox.shrink({super.key, this.child}) : width = 0.0, height = 0.0;
   final double? width;
   final double? height;
   final Widget? child;
@@ -261,12 +327,40 @@ class Wrap extends Widget {
 }
 
 class Stack extends Widget {
-  const Stack({super.key, this.children = const <Widget>[]});
+  const Stack({super.key, this.fit = StackFit.loose, this.children = const <Widget>[]});
+  final StackFit fit;
   final List<Widget> children;
+}
+
+class TableRow {
+  const TableRow({this.children = const <Widget>[]});
+  final List<Widget> children;
+}
+
+class IndexedStack extends StatelessWidget {
+  const IndexedStack({super.key, this.index = 0, this.children = const <Widget>[]});
+  final int? index;
+  final List<Widget> children;
+}
+
+class Dismissible extends StatefulWidget {
+  const Dismissible({required Key super.key, required this.child});
+  final Widget child;
+}
+
+class KeyedSubtree extends StatelessWidget {
+  const KeyedSubtree({super.key, required this.child});
+  final Widget child;
+}
+
+class Table extends Widget {
+  Table({super.key, this.children = const <TableRow>[]});
+  final List<TableRow> children;
 }
 
 class Positioned extends Widget {
   const Positioned({super.key, this.left, this.top, this.right, this.bottom, required this.child});
+  const Positioned.fill({super.key, this.left = 0.0, this.top = 0.0, this.right = 0.0, this.bottom = 0.0, required this.child});
   final double? left;
   final double? top;
   final double? right;
@@ -285,17 +379,87 @@ class Expanded extends Flexible {
   const Expanded({super.key, super.flex, required super.child});
 }
 
+class Spacer extends StatelessWidget {
+  const Spacer({super.key, this.flex = 1});
+  final int flex;
+}
+
 class GestureDetector extends StatelessWidget {
   const GestureDetector({super.key, this.onTap, this.child});
   final VoidCallback? onTap;
   final Widget? child;
 }
 
+abstract class ScrollPhysics {
+  const ScrollPhysics();
+}
+
+class NeverScrollableScrollPhysics extends ScrollPhysics {
+  const NeverScrollableScrollPhysics();
+}
+
+abstract class SliverGridDelegate {
+  const SliverGridDelegate();
+}
+
+class SliverGridDelegateWithFixedCrossAxisCount extends SliverGridDelegate {
+  const SliverGridDelegateWithFixedCrossAxisCount({required this.crossAxisCount, this.mainAxisSpacing = 0.0, this.crossAxisSpacing = 0.0});
+  final int crossAxisCount;
+  final double mainAxisSpacing;
+  final double crossAxisSpacing;
+}
+
+class GridView extends StatelessWidget {
+  GridView.builder({super.key, this.padding, required this.gridDelegate, required Widget Function(BuildContext context, int index) itemBuilder, int? itemCount});
+  final EdgeInsets? padding;
+  final SliverGridDelegate gridDelegate;
+}
+
 class ListView extends StatelessWidget {
-  ListView({super.key, this.padding, this.children = const <Widget>[]});
-  ListView.builder({super.key, this.padding, required Widget Function(BuildContext context, int index) itemBuilder, int? itemCount});
+  ListView({super.key, this.scrollDirection = Axis.vertical, this.physics, this.shrinkWrap = false, this.padding, this.children = const <Widget>[]});
+  ListView.builder({super.key, this.scrollDirection = Axis.vertical, this.physics, this.shrinkWrap = false, this.padding, required Widget Function(BuildContext context, int index) itemBuilder, int? itemCount});
+  final Axis scrollDirection;
+  final ScrollPhysics? physics;
+  final bool shrinkWrap;
   final EdgeInsets? padding;
   final List<Widget> children;
+}
+
+class SingleChildScrollView extends StatelessWidget {
+  const SingleChildScrollView({super.key, this.scrollDirection = Axis.vertical, this.padding, this.child});
+  final Axis scrollDirection;
+  final EdgeInsets? padding;
+  final Widget? child;
+}
+
+class PageView extends StatefulWidget {
+  PageView({super.key, this.scrollDirection = Axis.horizontal, this.children = const <Widget>[]});
+  final Axis scrollDirection;
+  final List<Widget> children;
+}
+
+class CustomScrollView extends StatelessWidget {
+  const CustomScrollView({super.key, this.scrollDirection = Axis.vertical, this.physics, this.shrinkWrap = false, this.slivers = const <Widget>[]});
+  final Axis scrollDirection;
+  final ScrollPhysics? physics;
+  final bool shrinkWrap;
+  final List<Widget> slivers;
+}
+
+class SliverToBoxAdapter extends Widget {
+  const SliverToBoxAdapter({super.key, this.child});
+  final Widget? child;
+}
+
+class SliverPadding extends Widget {
+  const SliverPadding({super.key, required this.padding, this.sliver});
+  final EdgeInsets padding;
+  final Widget? sliver;
+}
+
+class SliverMainAxisGroup extends Widget {
+  const SliverMainAxisGroup({super.key, this.slivers = const <Widget>[]});
+  final List<Widget> slivers;
 }
 
 class IconData {

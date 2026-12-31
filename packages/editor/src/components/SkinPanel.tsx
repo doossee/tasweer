@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
-import { ChevronDown, Undo2 } from "lucide-react"
+import { ChevronDown, Undo2, WandSparkles } from "lucide-react"
 
 import { ColorPicker, Slider } from "@/components/ColorPicker"
 import { Button } from "@/components/ui/button"
@@ -7,11 +7,13 @@ import { PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
 import { Segmented, SegmentedItem } from "@/components/ui/segmented"
 import { Swatch } from "@/components/ui/swatch"
-import type { Edit, EditInput, Model, Skin, SkinColor, SkinPlace } from "@/lib/api"
-import { pressOf } from "@/lib/keys"
+import type { Edit, EditInput, Model, Skin, SkinColor, SkinPlace, SkinValue } from "@/lib/api"
+import { CALLED } from "@/lib/called"
 import { contrastOf, hexOf, paint, rgbOf, writtenLike, type Rgb } from "@/lib/colors"
+import { isApp, turnDark } from "@/lib/flutter"
+import { pressOf } from "@/lib/keys"
 import { colorWords, cornerName, inCode, rawName } from "@/lib/names"
-import { cssOf, isStyles, namedOn, themeOn, type Trial } from "@/lib/skin"
+import { cssOf, groundUnder, isStyles, namedOn, onPage, shownOn, themeOn, type Trial } from "@/lib/skin"
 import type { Tree } from "@/lib/tree"
 import { cn } from "@/lib/utils"
 import { plural } from "@/lib/words"
@@ -30,34 +32,65 @@ type Props = {
   onLeave(): void
 }
 
-const isAt = (place: SkinPlace, e: Edit) => e.type === "token" && e.file === place.file && String(e.way) === String(place.way)
+type Spot = Pick<SkinPlace, "file" | "way">
+const isSame = (one: Spot, other: Spot) => one.file === other.file && String(one.way) === String(other.way)
+const isAt = (place: Spot, e: Edit) => e.type === "token" && isSame(place, e)
 
 /** Words on a colour have to be this far from it. */
 const READ = 4.5
 /** What stands on it, or what it stands on: `primary` and `primary-foreground`. */
 function pairOf(colors: SkinColor[], { name }: SkinColor) {
+  if (isApp) return colors.find((c) => c.name === groundUnder(name)) ?? colors.find((c) => groundUnder(c.name) === name)
   const other = name === "foreground" ? "background" : name === "background" ? "foreground" : name.endsWith("-foreground") ? name.slice(0, -"-foreground".length) : `${name}-foreground`
   return colors.find((c) => c.name === other)
 }
 
+/** Whether both themes have a colour from the same place. */
+const isShared = ({ values }: SkinColor) => Object.values(values).length > 1 && Object.values(values).every(({ at }, _, [first]) => isSame(at[0], first.at[0]))
+/** What a person should know before a colour of an app is changed. */
+function noteOn(color: SkinColor, { isMade, of }: SkinValue): string {
+  const isSeed = color.name === "seed"
+  if (isMade) return isSeed ? "Своей основы у темы пока нет, и Flutter берёт обычную. Выберите цвет, и остальные сложатся из него." : "Этот цвет Flutter делает сам, из основы темы. Выбранный здесь больше не будет меняться вместе с ней."
+  return [isSeed && "Из этого цвета Flutter складывает остальные.", of && `В коде это ${rawName(of)}, и он изменится везде, где стоит.`, !color.isConst && isShared(color) && "Он один для обеих тем."].filter(Boolean).join(" ")
+}
+/** An app takes so long to turn from one theme to the other, unless it has chosen for itself. */
+const TURNS = 1200
+
 const Title = ({ children }: { children: ReactNode }) => <h3 className="px-2 pb-1 text-xs font-medium text-muted-foreground">{children}</h3>
 
-/** The colours of the whole site and how round its corners are. Whatever is changed here changes on every page. */
+/** The colours of the whole site or app, and how round the corners of a site are. Whatever is changed here changes on every page. */
 export function SkinPanel({ model, page, asked, onTry, onChange, onDrop, onLeave }: Props) {
   const { skin } = model
   const doc = page?.doc
   /** The theme that the site shows now, and the one that was asked for here since. */
   const [now, setNow] = useState<string | null>(null)
   const [chosen, setChosen] = useState<string | null>(null)
+  /** All that an app has said of its colours. */
+  const [told, setTold] = useState("")
   useLayoutEffect(() => {
     if (!doc) return
-    const look = () => setNow(themeOn(doc, skin))
+    const look = () => {
+      setNow(themeOn(doc, skin))
+      if (isApp) setTold(doc.documentElement.style.cssText)
+    }
     look()
     const watch = new MutationObserver(look)
     for (const dom of [doc.documentElement, doc.body]) watch.observe(dom, { attributes: true })
     return () => watch.disconnect()
   }, [doc, skin])
   useEffect(() => setChosen(null), [now])
+  // An app goes by what the computer has, and shows the other theme while that is worked on.
+  const wanted = useRef<string | null>(null)
+  const [isLate, setLate] = useState(false)
+  useEffect(() => {
+    if (!isApp) return
+    wanted.current = chosen ?? wanted.current
+    if (wanted.current) turnDark(wanted.current === "dark")
+    setLate(false)
+    const timer = setTimeout(() => setLate(true), TURNS)
+    return () => clearTimeout(timer)
+  }, [chosen, doc])
+  useEffect(() => () => void (isApp && turnDark(null)), [])
   const theme = skin.themes.find(({ id }) => id === (chosen ?? now)) ?? skin.themes[0]
   const [open, setOpen] = useState<string | null>(null)
   useEffect(
@@ -67,13 +100,19 @@ export function SkinPanel({ model, page, asked, onTry, onChange, onDrop, onLeave
     },
     []
   )
+  const [all, setAll] = useState(false)
+  // A constant of an app that its theme goes by is there once, as the colour of the theme.
+  const led = new Set(skin.colors.flatMap(({ values, isConst }) => (theme && !isConst && values[theme.id]?.of) || []))
+  const colors = skin.colors.filter(({ name, values, isConst }) => theme && values[theme.id] && !(isConst && led.has(name)) && (!values[theme.id].isMade || now === theme.id))
+  /** The colour that is open. What was asked for may go by another name here. */
+  const opened = !isApp || !open || colors.some(({ name }) => name === open) ? open : (colors.find(({ values }) => values[theme.id].of === open)?.name ?? (colors[0]?.name === "seed" ? "seed" : null))
   const box = useRef<HTMLDivElement>(null)
   useEffect(() => void (asked && setOpen(asked.name)), [asked])
   useEffect(() => {
-    if (!asked || open !== asked.name) return
-    const row = box.current?.querySelector<HTMLElement>(`[data-token="${CSS.escape(asked.name)}"]`)
+    if (!asked || !opened || open !== asked.name) return
+    const row = box.current?.querySelector<HTMLElement>(`[data-token="${CSS.escape(opened)}"]`)
     row?.scrollIntoView({ block: "nearest" })
-  }, [asked, open])
+  }, [asked, open, opened])
   // After a press with the mouse no part of the panel has the keyboard, and Esc still closes what is open here first.
   useEffect(() => {
     if (!open) return
@@ -87,48 +126,71 @@ export function SkinPanel({ model, page, asked, onTry, onChange, onDrop, onLeave
     window.addEventListener("keydown", onKey, true)
     return () => window.removeEventListener("keydown", onKey, true)
   }, [open])
-  const [all, setAll] = useState(false)
-  const colors = skin.colors.filter(({ values }) => theme && values[theme.id])
-  const named = useMemo(() => (page ? namedOn(page.doc, skin.colors.map(({ name }) => name)) : new Set<string>()), [page, skin])
-  const [here, others] = [true, false].map((is) => colors.filter(({ name }) => (named.has(name) || !named.size) === is))
+  const css = (color: SkinColor, id = theme.id) => cssOf(isApp ? onPage(doc, color.values[id].color) : color.values[id].color, color.within)
+  /** Those that have been on the page of an app stay in their place while it gets another colour. */
+  const been = useRef({ on: "", names: new Set<string>() })
+  const named = useMemo(() => {
+    if (!page) return new Set<string>()
+    if (!isApp) return namedOn(page.doc, skin.colors.map(({ name }) => name))
+    const on = `${theme?.id} ${page.doc.location.pathname}`
+    const names = new Map(colors.flatMap((color) => [color.name, color.values[theme.id].of ?? color.name].map((name) => [name, css(color)] as const)))
+    been.current = { on, names: new Set([...(been.current.on === on ? been.current.names : ["seed", "scaffoldBackgroundColor"]), ...shownOn(page, model, names)]) }
+    return been.current.names
+  }, [page, skin, told, theme?.id])
+  const isHere = ({ name, values }: SkinColor) => !named.size || named.has(name) || (isApp && named.has(values[theme.id].of ?? ""))
+  const [here, others] = [colors.filter(isHere), colors.filter((color) => !isHere(color))]
 
-  if (!theme || !skin.colors.length) return <PanelNote className="p-4">Цвета этого сайта записаны не в одном месте, поэтому сразу все их не поменять. Попросите об этом Claude в чате.</PanelNote>
+  if (!theme || !skin.colors.length) return <PanelNote className="p-4">Цвета {isApp ? "этого приложения" : "этого сайта"} записаны не в одном месте, поэтому сразу все их не поменять. Попросите об этом Claude в чате.</PanelNote>
 
-  const css = (color: SkinColor, id = theme.id) => cssOf(color.values[id].color, color.within)
   const isOne = skin.themes.length < 2
+  /** The theme of an app and the project itself may both have a colour for the same thing, and then the second one goes by its class too: "Поверхность (AppColors)". */
+  const wordsOf = ({ name }: SkinColor) => {
+    const [words, home] = [colorWords(name), name.match(/^([A-Z]\w*)\./)?.[1]]
+    return home && colors.some((one) => one.name !== name && colorWords(one.name) === words) ? `${words} (${home})` : words
+  }
   const save = async (edit: Token) => {
     await onChange(edit)
     onTry(null)
   }
-  const edited = (places: SkinPlace[]) => model.edits.filter((e) => places.some((place) => isAt(place, e))).map((e) => e.uid)
+  const edited = (places: Spot[]) => model.edits.filter((e) => places.some((place) => isAt(place, e))).map((e) => e.uid)
 
   const token = (color: SkinColor) => {
     const value = color.values[theme.id]
     const [place, ...also] = value.at
-    const isOpen = open === color.name
+    const isOpen = opened === color.name
     const mine = edited(value.at)
     const inPalette = isStyles(place) ? [] : paletteOf(skin, value.of)
-    const words = colorWords(color.name)
-    const put = (text: string) => save({ type: "token", file: place.file, way: place.way, value: text, name: color.name, ...(!isOne && { theme: theme.name }), ...(also.length && { also: also.map(({ file, way }) => ({ file, way })) }) })
+    const words = wordsOf(color)
+    const about = { name: color.name, ...(!isOne && !(isApp && isShared(color)) && { theme: theme.name }) }
+    const put = (text: string) => save({ type: "token", file: place.file, way: place.way, value: text, ...about, ...(also.length && { also: also.map(({ file, way }) => ({ file, way })) }) })
     const textOf = (rgb: Rgb) => (isStyles(place) ? writtenLike(rgb, value.color, color.within) : hexOf(rgb))
     const trial = (rgb: Rgb): Trial => ({ color: hexOf(rgb), text: textOf(rgb), on: [{ prop: color.prop, theme: theme.id }] })
     const pair = pairOf(colors, color)
     const contrast = pair?.values[theme.id] ? contrastOf(rgbOf(css(color)), rgbOf(css(pair))) : null
+    const isWords = isApp ? groundUnder(color.name) !== null : color.name.endsWith("foreground")
+    const note = isApp && noteOn(color, value)
     return (
       <div key={color.name} data-token={color.name} className={cn("rounded-lg", isOpen && "bg-accent")}>
         <RowButton aria-expanded={isOpen} title={inCode(words, color.name)} onClick={() => (onTry(null), setOpen(isOpen ? null : color.name))}>
           <Swatch color={css(color)} />
           <span className="min-w-0 flex-1 truncate text-foreground">{words}</span>
           {mine.length > 0 && <i className="size-1.5 shrink-0 rounded-full bg-component" title="Изменён" />}
-          <span className="max-w-24 truncate text-xs text-muted-foreground">{value.of ? rawName(value.of) : hexOf(rgbOf(css(color)))}</span>
+          <span className="max-w-24 truncate text-xs text-muted-foreground">{value.of && !isApp ? rawName(value.of) : hexOf(rgbOf(css(color)))}</span>
           <ChevronDown className={cn("text-muted-foreground transition-transform", isOpen && "rotate-180")} />
         </RowButton>
         {isOpen && (
           <div className="flex flex-col gap-2.5 p-2 pt-1">
             <ColorPicker color={rgbOf(css(color))} onTry={(rgb) => onTry(trial(rgb))} onChange={(rgb) => void put(textOf(rgb))} />
             {inPalette.length > 0 && <Swatches list={inPalette} on={value.of} onTry={(raw) => onTry(raw && trial(rgbOf(raw.value)))} onPick={(raw) => void put(raw.name)} />}
-            {contrast !== null && contrast < READ && <PanelNote className="text-destructive">{color.name.endsWith("foreground") ? "Этот текст" : "Текст"} на {color.name.endsWith("foreground") ? "своём фоне" : "этом цвете"} читается плохо: контраст {contrast.toFixed(1)}, а нужно {READ}</PanelNote>}
+            {contrast !== null && contrast < READ && <PanelNote className="text-destructive">{isWords ? "Этот текст" : "Текст"} на {isWords ? "своём фоне" : "этом цвете"} читается плохо: контраст {contrast.toFixed(1)}, а нужно {READ}</PanelNote>}
+            {note && <PanelNote>{note}</PanelNote>}
             {mine.length > 0 && <Back onPress={() => onDrop(mine)} />}
+            {value.free && !mine.length && (
+              <Button variant="secondary" size="sm" className="self-start" onClick={() => void save({ type: "token", ...value.free!, value: "", ...about })}>
+                <WandSparkles />
+                Пусть Flutter выберет сам
+              </Button>
+            )}
           </div>
         )}
       </div>
@@ -154,7 +216,7 @@ export function SkinPanel({ model, page, asked, onTry, onChange, onDrop, onLeave
               </SegmentedItem>
             ))}
           </Segmented>
-          {now !== null && now !== theme.id && <PanelNote className="px-2">На сайте сейчас другая тема. Включите эту на самом сайте, и правка будет видна сразу.</PanelNote>}
+          {now !== null && now !== theme.id && (!isApp || isLate) && <PanelNote className="px-2">{isApp ? "Приложение само решает, какую тему показывать. Включите в нём эту, и правка будет видна сразу." : "На сайте сейчас другая тема. Включите эту на самом сайте, и правка будет видна сразу."}</PanelNote>}
         </div>
       )}
       <section>
@@ -166,7 +228,7 @@ export function SkinPanel({ model, page, asked, onTry, onChange, onDrop, onLeave
             <ChevronDown className={cn("text-muted-foreground transition-transform", all && "rotate-180")} />
           </RowButton>
         )}
-        {(all || others.some(({ name }) => name === open)) && others.map(token)}
+        {(all || others.some(({ name }) => name === opened)) && others.map(token)}
       </section>
       {raws.length > 0 && (
         <section>
@@ -179,7 +241,7 @@ export function SkinPanel({ model, page, asked, onTry, onChange, onDrop, onLeave
               <div className="flex min-w-0 items-baseline gap-2">
                 <span className="truncate">{rawName(raw.raw.name)}</span>
                 <PanelNote className="truncate" title={raw.uses.map(({ name }) => colorWords(name)).join(", ")}>
-                  {raw.uses.length ? `Стоит в ${plural(raw.uses.length, "цвете", "цветах", "цветах")} сайта` : "Пока нигде не стоит"}
+                  {raw.uses.length ? `Стоит в ${plural(raw.uses.length, "цвете", "цветах", "цветах")} ${CALLED.of}` : "Пока нигде не стоит"}
                 </PanelNote>
               </div>
               <ColorPicker key={raw.raw.name} color={rgbOf(cssOf(raw.raw.value, null))} onTry={(rgb) => onTry(trialOf(raw, rgb))} onChange={(rgb) => void save({ type: "token", file: raw.raw.file, way: raw.raw.way, value: writtenLike(rgb, raw.raw.value), name: raw.raw.name })} />

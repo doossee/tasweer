@@ -15,6 +15,7 @@ abstract final class Colors {
 }
 
 abstract final class Icons {
+  static const IconData favorite_border = IconData(0xe25c, fontFamily: 'MaterialIcons');
   static const IconData home = IconData(0xe318, fontFamily: 'MaterialIcons');
   static const IconData home_outlined = IconData(0xf107, fontFamily: 'MaterialIcons');
   static const IconData house = IconData(0xe318, fontFamily: 'MaterialIcons');
@@ -22,8 +23,17 @@ abstract final class Icons {
   static const IconData star = IconData(0xe5f9, fontFamily: 'MaterialIcons');
 }
 
+const Map<int, List<BoxShadow>> kElevationToShadow = <int, List<BoxShadow>>{0: <BoxShadow>[], 4: <BoxShadow>[BoxShadow(blurRadius: 5)]};
+
+enum ThemeMode { system, light, dark }
+
 class ColorScheme {
-  const ColorScheme({required this.primary, required this.onPrimary, required this.surface, required this.onSurface, required this.outline});
+  const ColorScheme({this.brightness = Brightness.light, required this.primary, required this.onPrimary, required this.surface, required this.onSurface, required this.outline});
+  const ColorScheme.light({this.brightness = Brightness.light, this.primary = const Color(0xff6200ee), this.onPrimary = Colors.white, this.surface = Colors.white, this.onSurface = const Color(0xff000000), this.outline = const Color(0xff000000)});
+  const ColorScheme.dark({this.brightness = Brightness.dark, this.primary = const Color(0xffbb86fc), this.onPrimary = const Color(0xff000000), this.surface = const Color(0xff121212), this.onSurface = Colors.white, this.outline = Colors.white});
+  factory ColorScheme.fromSeed({required Color seedColor, Brightness brightness = Brightness.light, Color? primary, Color? onPrimary, Color? surface, Color? onSurface, Color? outline}) => throw '';
+  ColorScheme copyWith({Brightness? brightness, Color? primary, Color? onPrimary, Color? surface, Color? onSurface, Color? outline}) => throw '';
+  final Brightness brightness;
   final Color primary;
   final Color onPrimary;
   final Color surface;
@@ -39,10 +49,27 @@ class TextTheme {
   final TextStyle? bodyMedium;
 }
 
+abstract class ThemeExtension<T extends ThemeExtension<T>> {
+  const ThemeExtension();
+}
+
+class AppBarThemeData {
+  const AppBarThemeData({this.backgroundColor, this.foregroundColor});
+  final Color? backgroundColor;
+  final Color? foregroundColor;
+}
+
 class ThemeData {
-  ThemeData({this.colorScheme, this.textTheme});
+  factory ThemeData({Iterable<ThemeExtension<dynamic>>? extensions, bool? useMaterial3, Brightness? brightness, Color? colorSchemeSeed, ColorScheme? colorScheme, Color? scaffoldBackgroundColor, TextTheme? textTheme, TextTheme? primaryTextTheme, AppBarThemeData? appBarTheme}) => throw '';
+  factory ThemeData.from({required ColorScheme colorScheme, TextTheme? textTheme, bool? useMaterial3}) => throw '';
+  factory ThemeData.light({bool? useMaterial3}) => ThemeData(brightness: Brightness.light, useMaterial3: useMaterial3);
+  factory ThemeData.dark({bool? useMaterial3}) => ThemeData(brightness: Brightness.dark, useMaterial3: useMaterial3);
+  ThemeData copyWith({Iterable<ThemeExtension<dynamic>>? extensions, Brightness? brightness, ColorScheme? colorScheme, Color? scaffoldBackgroundColor, TextTheme? textTheme, TextTheme? primaryTextTheme, AppBarThemeData? appBarTheme}) => throw '';
   final ColorScheme? colorScheme;
+  final Color scaffoldBackgroundColor;
   final TextTheme? textTheme;
+  final TextTheme? primaryTextTheme;
+  final AppBarThemeData appBarTheme;
 }
 
 class Theme extends StatelessWidget {
@@ -53,10 +80,12 @@ class Theme extends StatelessWidget {
 }
 
 class MaterialApp extends StatefulWidget {
-  const MaterialApp({super.key, this.home, this.title, this.theme});
+  const MaterialApp({super.key, this.home, this.title, this.theme, this.darkTheme, this.themeMode = ThemeMode.system});
   final Widget? home;
   final String? title;
   final ThemeData? theme;
+  final ThemeData? darkTheme;
+  final ThemeMode? themeMode;
 }
 
 class Scaffold extends StatefulWidget {
@@ -67,16 +96,143 @@ class Scaffold extends StatefulWidget {
 }
 
 class AppBar extends StatefulWidget implements PreferredSizeWidget {
-  AppBar({super.key, this.title, this.actions, this.backgroundColor, this.foregroundColor, this.elevation});
+  AppBar({super.key, this.title, this.actions, this.centerTitle, this.backgroundColor, this.foregroundColor, this.elevation});
   final Widget? title;
   final List<Widget>? actions;
+  final bool? centerTitle;
   final Color? backgroundColor;
   final Color? foregroundColor;
   final double? elevation;
 }
 
+class Tab extends StatelessWidget implements PreferredSizeWidget {
+  const Tab({super.key, this.text, this.icon, this.child})
+      : assert(text != null || child != null || icon != null),
+        assert(text == null || child == null);
+  final String? text;
+  final Widget? icon;
+  final Widget? child;
+}
+
+/// It asks the bar around it which of them it is.
+class NavigationDestination extends StatelessWidget {
+  const NavigationDestination({super.key, required this.icon, required this.label});
+  final Widget icon;
+  final String label;
+}
+
+class NavigationBar extends StatelessWidget {
+  const NavigationBar({super.key, this.selectedIndex = 0, required this.destinations, this.onDestinationSelected});
+  final int selectedIndex;
+  final List<Widget> destinations;
+  final ValueChanged<int>? onDestinationSelected;
+}
+
+class DropdownMenuItem<T> extends StatelessWidget {
+  const DropdownMenuItem({super.key, this.value, required this.child});
+  final T? value;
+  final Widget child;
+}
+
+class DropdownButton<T> extends StatefulWidget {
+  const DropdownButton({super.key, required this.items, this.value, required this.onChanged});
+  final List<DropdownMenuItem<T>>? items;
+  final T? value;
+  final ValueChanged<T?>? onChanged;
+}
+
+class RadioListTile<T> extends StatelessWidget {
+  const RadioListTile({super.key, required this.value, this.groupValue, this.onChanged, this.title});
+  final T value;
+  final T? groupValue;
+  final ValueChanged<T?>? onChanged;
+  final Widget? title;
+}
+
+class ToggleButtons extends StatelessWidget {
+  const ToggleButtons({super.key, required this.children, required this.isSelected, this.onPressed});
+  final List<Widget> children;
+  final List<bool> isSelected;
+  final void Function(int index)? onPressed;
+}
+
+class ReorderableListView extends StatefulWidget {
+  const ReorderableListView({super.key, required this.children, required this.onReorder});
+  final List<Widget> children;
+  final void Function(int from, int to) onReorder;
+}
+
+class TabController {
+  TabController({int initialIndex = 0, required this.length, required Object vsync});
+  final int length;
+}
+
+class DefaultTabController extends StatefulWidget {
+  const DefaultTabController({super.key, required this.length, required this.child});
+  final int length;
+  final Widget child;
+}
+
+class TabBar extends StatefulWidget implements PreferredSizeWidget {
+  const TabBar({super.key, required this.tabs, this.controller});
+  final List<Widget> tabs;
+  final TabController? controller;
+}
+
+class TabBarView extends StatefulWidget {
+  const TabBarView({super.key, required this.children, this.controller});
+  final List<Widget> children;
+  final TabController? controller;
+}
+
+/// It counts what it holds, and nothing is counted before the app runs.
+class Section extends StatelessWidget {
+  const Section({super.key, this.header, this.children}) : assert((children != null && children.length > 0) || header != null);
+  final Widget? header;
+  final List<Widget>? children;
+}
+
+abstract class PopupMenuEntry<T> extends StatefulWidget {
+  const PopupMenuEntry({super.key});
+}
+
+class PopupMenuDivider extends PopupMenuEntry<Never> {
+  const PopupMenuDivider({super.key});
+}
+
+class PopupMenuItem<T> extends PopupMenuEntry<T> {
+  const PopupMenuItem({super.key, this.value, required this.child});
+  final T? value;
+  final Widget? child;
+}
+
+typedef PopupMenuItemBuilder<T> = List<PopupMenuEntry<T>> Function(BuildContext context);
+
+class PopupMenuButton<T> extends StatefulWidget {
+  const PopupMenuButton({super.key, required this.itemBuilder, this.child});
+  final PopupMenuItemBuilder<T> itemBuilder;
+  final Widget? child;
+}
+
+class SnackBar extends StatefulWidget {
+  const SnackBar({super.key, required this.content});
+  final Widget content;
+}
+
+class ScaffoldMessenger extends StatefulWidget {
+  const ScaffoldMessenger({super.key, required this.child});
+  final Widget child;
+  static ScaffoldMessengerState of(BuildContext context) => throw '';
+}
+
+class ScaffoldMessengerState extends State<ScaffoldMessenger> {
+  void showSnackBar(SnackBar snackBar) {}
+}
+
 class Card extends StatelessWidget {
   const Card({super.key, this.color, this.elevation, this.margin, this.child});
+  const Card.filled({super.key, this.color, this.elevation, this.margin, this.child});
+  const Card.outlined({super.key, this.color, this.elevation, this.margin, this.child});
   final Color? color;
   final double? elevation;
   final EdgeInsets? margin;
@@ -106,6 +262,12 @@ class ListTile extends StatelessWidget {
   final Widget? subtitle;
   final Widget? trailing;
   final VoidCallback? onTap;
+}
+
+class ExpansionTile extends StatefulWidget {
+  const ExpansionTile({super.key, required this.title, this.children = const <Widget>[]});
+  final Widget title;
+  final List<Widget> children;
 }
 
 enum WidgetState { hovered, pressed, disabled }
@@ -145,6 +307,12 @@ class ElevatedButton extends StatefulWidget {
   static ButtonStyle styleFrom({Color? foregroundColor, Color? backgroundColor, double? elevation, TextStyle? textStyle, EdgeInsets? padding, BorderSide? side, ShapeBorder? shape}) => throw '';
 }
 
+class Tooltip extends StatelessWidget {
+  const Tooltip({super.key, this.message, this.child});
+  final String? message;
+  final Widget? child;
+}
+
 class InkWell extends StatelessWidget {
   const InkWell({super.key, this.onTap, this.child});
   final VoidCallback? onTap;
@@ -153,8 +321,35 @@ class InkWell extends StatelessWidget {
 
 class FilledButton extends StatefulWidget {
   const FilledButton({super.key, required this.onPressed, required this.child});
+  const FilledButton.tonal({super.key, required this.onPressed, required this.child});
+  factory FilledButton.icon({Key? key, required VoidCallback? onPressed, Widget? icon, required Widget label}) => throw '';
   final VoidCallback? onPressed;
   final Widget child;
+}
+
+class OutlinedButton extends StatefulWidget {
+  const OutlinedButton({super.key, required this.onPressed, this.style, required this.child});
+  factory OutlinedButton.icon({Key? key, required VoidCallback? onPressed, ButtonStyle? style, Widget? icon, required Widget label}) => throw '';
+  final VoidCallback? onPressed;
+  final ButtonStyle? style;
+  final Widget child;
+  static ButtonStyle styleFrom({Color? foregroundColor, Color? backgroundColor, double? elevation, TextStyle? textStyle, EdgeInsets? padding, BorderSide? side, ShapeBorder? shape}) => throw '';
+}
+
+class IconButton extends StatelessWidget {
+  const IconButton({super.key, this.iconSize, this.color, required this.onPressed, this.tooltip, required this.icon});
+  const IconButton.filled({super.key, this.iconSize, this.color, required this.onPressed, this.tooltip, required this.icon});
+  final double? iconSize;
+  final Color? color;
+  final VoidCallback? onPressed;
+  final String? tooltip;
+  final Widget icon;
+}
+
+class Checkbox extends StatefulWidget {
+  const Checkbox({super.key, required this.value, required this.onChanged});
+  final bool? value;
+  final void Function(bool?)? onChanged;
 }
 
 abstract class InputBorder {
@@ -179,15 +374,18 @@ class OutlineInputBorder extends InputBorder {
 }
 
 class InputDecoration {
-  const InputDecoration({this.labelText, this.labelStyle, this.hintText, this.hintStyle, this.isDense, this.contentPadding, this.prefixIcon, this.filled, this.fillColor, this.border, this.enabledBorder, this.focusedBorder, this.errorBorder});
+  const InputDecoration({this.label, this.labelText, this.labelStyle, this.helperText, this.hintText, this.hintStyle, this.isDense, this.contentPadding, this.prefixIcon, this.suffixIcon, this.filled, this.fillColor, this.border, this.enabledBorder, this.focusedBorder, this.errorBorder});
   const InputDecoration.collapsed({required this.hintText, this.filled = false, this.fillColor}) : labelText = null, border = InputBorder.none;
+  final Widget? label;
   final String? labelText;
   final TextStyle? labelStyle;
+  final String? helperText;
   final String? hintText;
   final TextStyle? hintStyle;
   final bool? isDense;
   final EdgeInsetsGeometry? contentPadding;
   final Widget? prefixIcon;
+  final Widget? suffixIcon;
   final bool? filled;
   final Color? fillColor;
   final InputBorder? border;
@@ -206,12 +404,14 @@ class InputDecorationTheme {
 }
 
 class TextField extends StatefulWidget {
-  const TextField({super.key, this.controller, this.decoration = const InputDecoration(), this.style, this.textAlign = TextAlign.start, this.obscureText = false});
+  const TextField({super.key, this.controller, this.decoration = const InputDecoration(), this.style, this.textAlign = TextAlign.start, this.obscureText = false, this.maxLines = 1, this.enabled});
   final TextEditingController? controller;
   final InputDecoration? decoration;
   final TextStyle? style;
   final TextAlign textAlign;
   final bool obscureText;
+  final int? maxLines;
+  final bool? enabled;
 }
 
 class TextFormField extends StatefulWidget {

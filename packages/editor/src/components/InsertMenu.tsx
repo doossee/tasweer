@@ -1,5 +1,7 @@
 import { useState, type Ref } from "react"
-import { Columns2, Component, Heading, ImagePlus, Plus, Rows2, Smile, Type, type LucideIcon } from "lucide-react"
+import {
+  CircleDot, CircleUserRound, Columns2, Component, GitCommitHorizontal, Heading, ImagePlus, LayoutList, ListCollapse, LoaderCircle, Minus, PanelTop, Plus, RectangleEllipsis, Rows2, Smile, SquareCheck, Tag, TextCursorInput, ToggleRight, Type, type LucideIcon,
+} from "lucide-react"
 
 import { IconPicker } from "@/components/IconPicker"
 import { Button } from "@/components/ui/button"
@@ -7,23 +9,31 @@ import { Input } from "@/components/ui/input"
 import { PanelNote } from "@/components/ui/panel"
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { RowButton } from "@/components/ui/row-button"
-import type { EditInput, Model } from "@/lib/api"
+import type { Block, EditInput, Model } from "@/lib/api"
 import { CALLED } from "@/lib/called"
+import { readyName } from "@/lib/flutter"
 import { usualLook } from "@/lib/icons"
 import { takesPasted } from "@/lib/pasted"
 import { fits } from "@/lib/search"
+import { cn } from "@/lib/utils"
 import { calledOf } from "@/lib/words"
 
 type Insert = Extract<EditInput, { type: "insert" }>
-export type Piece = { block: NonNullable<Insert["block"]> } | { componentKey: string } | Pick<Extract<Insert, { icon: unknown }>, "icon">
+export type Piece = { block: Block } | { componentKey: string } | Pick<Extract<Insert, { icon: unknown }>, "icon">
 
 /** What it is, its name, and other words that it is looked for by. */
-const BLOCKS: [NonNullable<Insert["block"]>, string, string, LucideIcon][] = [
+const BLOCKS: [Block, string, string, LucideIcon][] = [
   ["heading", "Заголовок", "текст название title heading", Heading],
   ["text", "Абзац", "текст подпись описание text paragraph", Type],
   ["row", "Ряд", "рядом строка row", Columns2],
   ["column", "Колонка", "столбец стопка column stack", Rows2],
 ]
+/** What Flutter has ready: other words that it is looked for by. That it is for an iPhone makes no difference. */
+const READY: Record<string, [string, LucideIcon]> = {
+  Button: ["button", RectangleEllipsis], IconButton: ["button", CircleDot], TextField: ["ввод инпут input", TextCursorInput], Card: ["", PanelTop], ListTile: ["пункт", LayoutList], ExpansionTile: ["раскрывающийся accordion", ListCollapse],
+  Checkbox: ["флажок чекбокс", SquareCheck], Switch: ["тумблер toggle", ToggleRight], Slider: ["слайдер бегунок", GitCommitHorizontal], Chip: ["чип тег бейдж tag badge", Tag], CircleAvatar: ["фото круг", CircleUserRound], Divider: ["разделитель separator", Minus],
+  LinearProgressIndicator: ["прогресс", LoaderCircle],
+}
 
 type Props = {
   model: Model
@@ -33,6 +43,8 @@ type Props = {
   owner: string | null
   /** Where the piece will go, in words. Null when nothing is selected: then the place is asked for afterwards. */
   where: string | null
+  /** Where an icon and other small things will go instead. */
+  small?: string
   open: boolean
   onOpenChange(open: boolean): void
   onInsert(piece: Piece): void
@@ -47,8 +59,8 @@ type Props = {
 /** A list that is longer than this is looked through by typing. */
 const LONG = 6
 
-/** New blocks for the page: the plain ones, which any page is made of, and then the components of the project, those of its system first. */
-export function InsertMenu({ model, doc, owner, where, open, onOpenChange, onInsert, onPicture, onPaste, ref }: Props) {
+/** New blocks for the page: the plain ones, which any page is made of, then the components of the project, those of its system first, and what the platform has ready. */
+export function InsertMenu({ model, doc, owner, where, small, open, onOpenChange, onInsert, onPicture, onPaste, ref }: Props) {
   const [typed, setTyped] = useState("")
   /** An icon is being chosen. */
   const [icons, setIcons] = useState(false)
@@ -60,6 +72,11 @@ export function InsertMenu({ model, doc, owner, where, open, onOpenChange, onIns
     ...(onPicture ? [{ name: "Картинка…", words: "фото изображение логотип файл с компьютера", icon: ImagePlus, run: onPicture }] : []),
     ...(doc && model.icons.length ? [{ name: "Иконка…", words: "значок знак символ пиктограмма icon", icon: Smile, on: true, run: () => setIcons(true) }] : []),
   ].filter(({ name, words }) => fits(name, words, typed))
+  const ready = (model.ready ?? []).flatMap((block) => {
+    const [words, icon] = READY[block.replace(/^(Cupertino|Filled)/, "")]
+    const name = readyName(block)
+    return fits(name, `${block} ${calledOf(block)} ${words}`, typed) ? [{ name, icon, run: () => onInsert({ block }) }] : []
+  })
   const change = (open: boolean) => {
     setTyped("")
     setIcons(false)
@@ -85,23 +102,25 @@ export function InsertMenu({ model, doc, owner, where, open, onOpenChange, onIns
           />
         </PopoverContent>
       ) : (
-        <PopoverContent className="max-h-112 w-64 overflow-y-auto" onPaste={pasted}>
-          {all.length > LONG && (
+        <PopoverContent className={cn("max-h-112 overflow-y-auto", model.ready ? "w-84" : "w-64")} onPaste={pasted}>
+          {all.length + (model.ready?.length ?? 0) > LONG && (
             <form
               className="sticky -top-1.5 -m-1.5 mb-0 bg-popover p-1.5"
               onSubmit={(e) => {
                 e.preventDefault()
-                const [component] = components
-                const [block] = blocks
-                if (!typed.trim() || !(component || block)) return
-                if (!block?.on) change(false)
-                block ? block.run() : onInsert({ componentKey: component.key })
+                const [first] = [...blocks, ...components.map(({ key }) => ({ on: false, run: () => onInsert({ componentKey: key }) })), ...ready]
+                if (!typed.trim() || !first) return
+                if (!("on" in first && first.on)) change(false)
+                first.run()
               }}
             >
               <Input autoFocus aria-label="Что вставить" placeholder="Кнопка, таблица, Card" value={typed} onChange={(e) => setTyped(e.target.value)} />
             </form>
           )}
-          <PanelNote className="px-2 py-1.5">{where ?? `Выберите, что вставить, потом покажите место ${CALLED.at}.`}</PanelNote>
+          <PanelNote className="px-2 py-1.5">
+            {where ?? `Выберите, что вставить, потом покажите место ${CALLED.at}.`}
+            {small && <span className="mt-1 block">{small}</span>}
+          </PanelNote>
           <div className="grid grid-cols-2">
             {blocks.map(({ name, icon: Icon, on, run }) => {
               const cell = (
@@ -114,7 +133,7 @@ export function InsertMenu({ model, doc, owner, where, open, onOpenChange, onIns
             })}
           </div>
           {components.length > 0 && blocks.length > 0 && <div className="my-1.5 h-px bg-border" />}
-          {!components.length && !blocks.length && <PanelNote className="px-2 py-1.5">Такого компонента в проекте нет.</PanelNote>}
+          {!components.length && !blocks.length && !ready.length && <PanelNote className="px-2 py-1.5">Такого компонента в проекте нет.</PanelNote>}
           {components.map((c) => (
             <PopoverClose asChild key={c.key}>
               <RowButton variant="component" onClick={() => onInsert({ componentKey: c.key })}>
@@ -123,6 +142,17 @@ export function InsertMenu({ model, doc, owner, where, open, onOpenChange, onIns
               </RowButton>
             </PopoverClose>
           ))}
+          {ready.length > 0 && components.length + blocks.length > 0 && <div className="my-1.5 h-px bg-border" />}
+          <div className="grid grid-cols-2">
+            {ready.map(({ name, icon: Icon, run }) => (
+              <PopoverClose asChild key={name}>
+                <RowButton onClick={run}>
+                  <Icon />
+                  <span className="truncate">{name}</span>
+                </RowButton>
+              </PopoverClose>
+            ))}
+          </div>
         </PopoverContent>
       )}
     </Popover>
@@ -131,4 +161,4 @@ export function InsertMenu({ model, doc, owner, where, open, onOpenChange, onIns
 
 /** What it is called while a place is looked for. */
 export const nameOfPiece = (model: Model, piece: Piece) =>
-  "icon" in piece ? "Иконка" : "componentKey" in piece ? model.components[piece.componentKey]?.name : BLOCKS.find(([block]) => block === piece.block)![1]
+  "icon" in piece ? "Иконка" : "componentKey" in piece ? model.components[piece.componentKey]?.name : (BLOCKS.find(([block]) => block === piece.block)?.[1] ?? readyName(piece.block))

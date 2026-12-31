@@ -73,8 +73,9 @@ function typeOf(node, at) {
 /** A style of the theme may be missing, and then there is nothing to change in it. */
 function isMaybe(node, at) {
   const path = pathOf(node, at)
-  if (path?.[0] !== 'Theme' || isSure(node, at)) return false
-  return path[1] === 'textTheme' || Boolean(addedAs(path.slice(1).join('.'), at)?.maybe)
+  if (path?.[0] !== 'Theme' || path.length < 3 || isSure(node, at)) return false
+  // Only what an app has added itself may be there for sure.
+  return /^[a-z]/.test(path[1]) || Boolean(addedAs(path.slice(1).join('.'), at)?.maybe)
 }
 /** One that a widget may be told or not, `final TextStyle? style;`, and what is changed in it has to be seen without it too. */
 function isOpen(node, at) {
@@ -89,6 +90,12 @@ function typeIn(value, at) {
   if (/^[a-z]/.test(value)) return { text: themed(['textTheme', value], at), isConst: false, isMaybe: true }
   const kind = addedAs(value, at)
   return kind ? { text: themed(value.split('.'), at), isConst: false, isMaybe: kind.maybe } : { text: value, isConst: true, isMaybe: false }
+}
+
+/** The same for a place where there has to be a style: `DefaultTextStyle(style: titleLarge!, …)`. */
+function typeFor(value, at, isNeeded) {
+  const next = typeIn(value, at)
+  return isNeeded && next.isMaybe ? { ...next, text: `${next.text}!`, isMaybe: false } : next
 }
 
 /** @returns {Layer | null} */
@@ -270,12 +277,13 @@ function say(pen, d, whole, style, property, written) {
 /**
  * Puts a style with a name where the layers begin. What they say stays, but for what they have taken from the one before.
  * @param {string | undefined} util
+ * @param {boolean} isNeeded whether there has to be a style
  */
-function retype(pen, d, whole, style, util) {
+function retype(pen, d, whole, style, util, isNeeded) {
   const { at } = d
   const { layers, root, type } = style
   if (!util) return void pen.swap(whole, { ...made(null, saidBy(style, layers, d)), isWhole: true })
-  const next = typeIn(util.slice(10), at)
+  const next = typeFor(util.slice(10), at, isNeeded)
   /** What stands behind a style that may be missing has to know that. */
   const put = (node, above) => {
     const sign = above?.node.callee?.type === 'Member' ? above.node.callee : above?.node.type === 'Member' ? above.node : null
@@ -347,9 +355,10 @@ export const letters = (path) => ({
     return { classes, can, busy }
   },
   write(pen, d, look, changed) {
-    const { arg, isStuck } = follow(d.call, path)
+    const { call: holder, arg, isStuck, missing } = follow(d.call, path)
     if (isStuck) throw elsewhere()
     const { at } = d
+    const isNeeded = !missing?.[1] && !pen.mayMiss(holder, path.at(-1))
     const style = arg ? styleOf(arg.value, at) : { layers: [], root: null, type: null }
     const { layers, root } = style
     const writtenAs = (property) => {
@@ -362,7 +371,7 @@ export const letters = (path) => ({
     const isFetched = Boolean(heavier && fetchedBy(style, at))
     if (isFetched || layers.length > 1 || layers.some((layer) => !layer.isOwn) || (arg && isTold(arg.value))) {
       const next = isTyped ? 'typo' : isFetched ? heavier : changed[0]
-      const isDone = next === 'typo' ? (retype(pen, d, arg.value, style, look.get('typo')), true) : say(pen, d, arg.value, style, next, writtenAs(next))
+      const isDone = next === 'typo' ? (retype(pen, d, arg.value, style, look.get('typo'), isNeeded), true) : say(pen, d, arg.value, style, next, writtenAs(next))
       const left = changed.filter((property) => property !== next || !isDone)
       if (left.length) pen.again(() => {}, left)
       return
@@ -379,7 +388,7 @@ export const letters = (path) => ({
       if (!own) return
     }
     const type = look.get('typo')
-    const next = isTyped ? (type ? typeIn(type.slice(10), at) : null) : root && (call || !isOpen(root, at) ? { text: textOf(at, root), isConst: false, isMaybe: isMaybe(root, at) } : { text: `(${textOf(at, root)} ?? const TextStyle())`, isConst: false })
+    const next = isTyped ? (type ? typeFor(type.slice(10), at, isNeeded) : null) : root && (call || !isOpen(root, at) ? { text: textOf(at, root), isConst: false, isMaybe: isMaybe(root, at) } : { text: `(${textOf(at, root)} ?? const TextStyle())`, isConst: false })
     // What is changed in the style, as it is written now and with the news.
     const kept = (call?.args.list ?? []).filter((a) => !said.some((one) => one.name === a.name)).map((a) => [a.name, { text: textOf(at, a.value), isConst: canBeConst(a.value, at) }])
     const all = new Map([...kept, ...said.flatMap(({ name, written }) => (written ? [[name, written]] : []))])

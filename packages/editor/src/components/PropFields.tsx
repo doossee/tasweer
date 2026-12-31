@@ -10,9 +10,9 @@ import { inCode, propName, propWords, valueOf } from "@/lib/names"
 /** More switches than this, and those that nobody has touched wait in the list. */
 const MANY = 6
 
-const labelOf = (p: Prop) => p.label ?? propName(p.name)
-const isKnown = (p: Prop) => Boolean(p.label ?? propWords(p.name))
-const wordOf = (p: Prop, value: string | number) => p.words?.[value] ?? valueOf(value, p.name)
+const labelOf = (p: Prop) => p.label ?? propName(p.as ?? p.name)
+const isKnown = (p: Prop) => Boolean(p.label ?? propWords(p.as ?? p.name))
+const wordOf = (p: Prop, value: string) => p.words?.[value] ?? valueOf(value, p.name)
 
 /** Stands for no value of its own in a list. */
 const USUAL = "(как обычно)"
@@ -57,8 +57,8 @@ export function PropFields({ el, props, onChange }: Props) {
                 <SelectTrigger aria-label={label}>Выберите</SelectTrigger>
                 <SelectContent>
                   {isLeft && <SelectItem value={USUAL}>Как обычно</SelectItem>}
-                  {p.values!.map((v) => (
-                    <SelectItem key={v} value={String(v)} title={inCode(wordOf(p, v), v)}>
+                  {p.values!.map(String).map((v) => (
+                    <SelectItem key={v} value={v} title={inCode(wordOf(p, v), v)}>
                       {wordOf(p, v)}
                     </SelectItem>
                   ))}
@@ -77,7 +77,9 @@ export function PropFields({ el, props, onChange }: Props) {
             placeholder={p === WANTED ? "Что на ней видно" : p.label && "Как обычно"}
             focus={p.name === adding}
             onLeave={() => setAdding(null)}
-            onCommit={(v) => {
+            onCommit={(typed) => {
+              // Many write a fraction with a comma.
+              const v = number ? typed.replace(",", ".") : typed
               if (number && v.trim() && Number.isNaN(Number(v))) return
               set(p, !v.trim() && p.optional ? null : number || (p.numbers && v.trim() && !Number.isNaN(Number(v))) ? Number(v) : v)
             }}
