@@ -6,10 +6,10 @@ import { getSheets, type Changes, type EditInput, type ElementInfo, type Model, 
 import { slotFor, slotsFor, variantsOn, wearers, type Variants } from "@/lib/dress"
 import { isFlutter } from "@/lib/flutter"
 import { hasClasses, isWorded, ownLook, PLACING, propsIn } from "@/lib/kinds"
-import { around, fewFor, fullName, groundOf, hasFrame, inside, kindsIn, nameOf, pathTo, pieceBy, readPiece, speaks, type Piece, type PieceLook } from "@/lib/pieces"
+import { around, fewFor, fullName, groundOf, hasFrame, inside, kindsIn, nameOf, pathTo, pieceBy, readPiece, type Piece, type PieceLook } from "@/lib/pieces"
 import { without } from "@/lib/preview"
 import { describeChange } from "@/lib/properties"
-import { chainOf, lookOf, reachable, samplesAround, toldAt, type Tree, type TreeNode } from "@/lib/tree"
+import { chainOf, lookOf, reachable, samplesAround, speaks, toldAt, type Tree, type TreeNode } from "@/lib/tree"
 import { nameOf as calledOf, nodeOn, pressedOn } from "@/lib/words"
 import { writtenOn, type Written } from "@/lib/written"
 
@@ -99,6 +99,26 @@ export function ownAt(model: Model, hit: TreeNode | null, { key, block }: Open):
   const copy = key === null ? undefined : chain.find((n) => model.elements[n.id]?.component === key)
   const part = copy && reachable(model, hit, key)
   return copy ? (part && chain.indexOf(part) < chain.indexOf(copy) ? part : copy) : null
+}
+
+const typeOf = (dom: Element) => {
+  const { fontSize, fontWeight, color } = lookOf(dom)
+  return [fontSize, fontWeight, color].join()
+}
+/**
+ * What is meant by words that a component only puts into a line, `<p className="text-sm"><Money value={sum} /></p>`: that line. It says how they look, and in
+ * the component, which is the same wherever it stands, nothing is said of that.
+ */
+export function lineOf(model: Model, node: TreeNode | null, hit: TreeNode | null): TreeNode | null {
+  const line = node?.parent
+  if (!node || !line || isFlutter(model) || line.children.length > 1) return node
+  const [el, around] = [node, line].map(({ id }) => model.elements[id])
+  const [dom, box, words] = [node, line, hit].map((one) => one?.doms[0])
+  if (!el.component || around.component || around.owner !== el.owner || !dom || !box?.parentElement || !words || !speaks(words) || speaks(box)) return node
+  const [look, outer] = [lookOf(dom), lookOf(box)]
+  // What can be pressed, or has an edge, is a thing of its own.
+  if (hasFrame(look) || look.cursor !== outer.cursor) return node
+  return typeOf(words) === typeOf(box) && typeOf(box) !== typeOf(box.parentElement) ? line : node
 }
 
 /** Where on the page the component stands that a block is a part of. */

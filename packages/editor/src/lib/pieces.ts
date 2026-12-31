@@ -5,7 +5,7 @@ import type { Changes, EditInput, Slot, Theme, Way, Wish } from "@/lib/api"
 import type { Look } from "@/lib/preview"
 import { chainTo, given, PROPERTIES, splitKey, stepBy, stepFor, stepsOf } from "@/lib/properties"
 import { codesOf } from "@/lib/sides"
-import { lookOf, type Tree, type TreeNode } from "@/lib/tree"
+import { lookOf, speaks, type Tree, type TreeNode } from "@/lib/tree"
 import type { Want, Written } from "@/lib/written"
 
 /** Elements that lie one in the other and are one thing for whoever looks at them, from the outside in. */
@@ -17,7 +17,6 @@ const hasLine = (style: CSSStyleDeclaration) => SIDES.some((side) => Number.pars
 export const hasFrame = (style: CSSStyleDeclaration) => !isClear(style.backgroundColor) || style.backgroundImage !== "none" || style.boxShadow !== "none" || hasLine(style)
 const roomIn = (style: CSSStyleDeclaration) => SIDES.reduce((sum, side) => sum + (Number.parseFloat(style[`padding${side}`]) || 0), 0)
 const isHtml = (dom: Element | null): dom is HTMLElement => dom !== null && "style" in dom
-export const speaks = (dom: Element) => [...dom.childNodes].some((node) => node.nodeType === 3 && node.nodeValue!.trim())
 const isSeen = (dom: Element) => {
   const { width, height } = dom.getBoundingClientRect()
   const { visibility, opacity } = lookOf(dom)
@@ -394,7 +393,7 @@ function fewOf({ hasWords, isDrawing, isCell, isFramed, hasRoom }: Record<"hasWo
 /** The same for one element of the page. */
 export function fewFor(dom: Element): string[] {
   const style = lookOf(dom)
-  const hasWords = Boolean(speaks(dom)) || dom.matches("input, textarea")
+  const hasWords = speaks(dom) || dom.matches("input, textarea")
   return fewOf({ hasWords, isDrawing: !hasWords && Boolean(dom.closest("svg") ?? dom.querySelector(":scope > svg")), isCell: /^(td|th|tr)$/.test(dom.localName), isFramed: hasFrame(style), hasRoom: roomIn(style) > 0 })
 }
 

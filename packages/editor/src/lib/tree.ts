@@ -170,6 +170,8 @@ export function blockOf(tree: Tree | undefined, dom: Node | null): TreeNode | nu
 
 /** How an element looks. A page that is being loaded anew has left its window, and in this one nothing of it has any look. */
 export const lookOf = (dom: Element) => placedLook(dom, (dom.ownerDocument.defaultView ?? window).getComputedStyle(dom))
+/** Words straight in the element, not in the blocks that it holds. */
+export const speaks = (dom: Element) => [...dom.childNodes].some((node) => node.nodeType === 3 && Boolean(node.nodeValue!.trim()))
 
 /** A veil over the whole window, or a box as large as it that only holds another one. */
 const isVeil = (dom: Element, r: DOMRect) => {

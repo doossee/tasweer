@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import './alias.js'
 
-const { dresserOf, isForeign, isMade, isTaken, ownAt } = await import('../src/lib/design.ts')
+const { dresserOf, isForeign, isMade, isTaken, lineOf, ownAt } = await import('../src/lib/design.ts')
 const { slotFor, slotsFor, variantsOn, wearers } = await import('../src/lib/dress.ts')
 const { hasClasses } = await import('../src/lib/kinds.ts')
 const { homeOfPiece, linesOf } = await import('../src/lib/words.ts')
@@ -50,6 +50,38 @@ test('in an open component its own parts are changed one by one, and copies of o
   assert.deepEqual([taken('EditForm'), taken('Button'), taken(null)], [['form', 'field', 'given'], ['send'], []])
   // The look of a chart is what its code says, and classes that only a copy is given are no look of a component.
   assert.deepEqual(['bars', 'send'].map((id) => isMade(model, tree, tree.all.find((node) => node.id === id), written)), [false, true])
+})
+
+test('words that a component only puts into a line are changed by that line', () => {
+  const plain = { backgroundColor: 'rgba(0, 0, 0, 0)', backgroundImage: 'none', boxShadow: 'none', cursor: 'auto', fontSize: '16px', fontWeight: '400', color: 'black' }
+  const seen = (parentElement, { says, ...look }) => ({ localName: 'span', parentElement, childNodes: says ? [{ nodeType: 3, nodeValue: says }] : [], ownerDocument: { defaultView: { getComputedStyle: () => ({ ...plain, ...look }) } } })
+  const model = modelOf([
+    element('line', { tag: 'p', owner: 'Page' }),
+    element('sum', { tag: 'Money', component: 'Money', owner: 'Page' }),
+    element('given', { tag: 'Money', component: 'Money', owner: 'Card' }),
+    element('own', { owner: 'Page' }),
+    element('text', { tag: 'span', owner: 'Money' }),
+  ])
+  const small = { fontSize: '12px', color: 'grey' }
+  /** Which of `line`, the block in it and the words in that a press on the words is about. */
+  const meant = ({ id = 'sum', line = small, block = small, words = small, beside = [] } = {}) => {
+    const page = seen(null, {})
+    const box = { id: 'line', parent: null, doms: [seen(page, line)], children: [] }
+    const node = { id, parent: box, doms: [seen(box.doms[0], block)], children: [] }
+    const hit = { id: 'text', parent: node, doms: [seen(node.doms[0], { says: '12', ...words })], children: [] }
+    node.children.push(hit)
+    box.children.push(node, ...beside)
+    return lineOf(model, node, hit).id
+  }
+  assert.equal(meant(), 'line')
+  // The component says itself how they look, or the line says nothing of that.
+  assert.deepEqual([meant({ words: { ...small, color: 'red' } }), meant({ line: {}, block: {}, words: {} })], ['sum', 'sum'])
+  // It can be pressed, or has an edge.
+  assert.deepEqual([meant({ block: { ...small, cursor: 'pointer' } }), meant({ block: { ...small, backgroundColor: 'rgb(1, 2, 3)' } })], ['sum', 'sum'])
+  // Something else stands there too, the line has words of its own, or it is the line of another component.
+  assert.deepEqual([meant({ beside: [{ id: 'own', doms: [], children: [] }] }), meant({ line: { ...small, says: 'Sum:' } }), meant({ id: 'given' })], ['sum', 'sum', 'given'])
+  assert.equal(meant({ id: 'own' }), 'own', 'a block of the page itself has classes of its own')
+  assert.equal(lineOf(model, null, null), null)
 })
 
 test('a component that only puts another one into its place has its look from that one', () => {
