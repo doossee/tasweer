@@ -175,6 +175,20 @@ const ALSO: Record<string, string[]> = {
   "flex-grow": ["flex"], "flex-shrink": ["flex"], "flex-basis": ["flex"], "flex-direction": ["flex-flow"], "flex-wrap": ["flex-flow"],
   "text-decoration-line": ["text-decoration"], "overflow-x": ["overflow"], "overflow-y": ["overflow"],
 }
+const BOX = ["top", "right", "bottom", "left"]
+/** What one line says of several things at once, for the one that was asked about. */
+function partOf(name: string, by: string, value: string): string {
+  if (by === name || !/\s/.test(value) || !value.includes("var(")) return value
+  const parts = split(value, " ")
+  if (/^(padding|margin|inset|border-(width|style|color))$/.test(by)) {
+    const side = BOX.findIndex((one) => name.split("-").includes(one))
+    return parts.length > 4 ? value : (parts[side] ?? parts[side - 2] ?? parts[0])
+  }
+  // One of them alone, or the first and the last by the way that a text goes.
+  if (/^(padding|margin|inset)-(inline|block)$/.test(by)) return parts[/right|bottom/.test(name) ? 1 : 0] ?? parts[0]
+  if (/^border(-\w+)*$/.test(by) && parts.length === 3) return parts[["width", "style", "color"].findIndex((what) => name.endsWith(what))] ?? value
+  return value
+}
 /** What an element takes from the one around it when nobody says it about the element itself. */
 const INHERITED = new Set(["color", "font-size", "font-weight", "font-style", "font-family", "line-height", "letter-spacing", "text-align", "text-transform", "white-space", "word-spacing", "visibility", "cursor"])
 
@@ -214,21 +228,24 @@ export function cascadeOn(doc: Document) {
       return false // Parts of an element that only another browser has.
     }
   }
+  /** Those that a state has any say in. */
+  const lively = new Set(rules.filter(({ selector }) => /:(hover|active|focus|disabled)/.test(selector)))
   /** The rules that are about an element, each with the heaviest of its selectors that is. */
   const about = (dom: Element, state = ""): [PageRule, Selector][] => {
     if (!known.has(state)) known.set(state, new Map())
     const kept = known.get(state)!
-    if (!kept.has(dom))
-      kept.set(dom, rules.flatMap((rule) => {
+    const meet = (some: Iterable<PageRule>) =>
+      [...some].flatMap((rule) => {
         const [by] = rule.each.filter((one) => isMet(dom, one, state)).sort((a, b) => b.weight - a.weight)
         return by ? [[rule, by] as [PageRule, Selector]] : []
-      }))
+      })
+    if (!kept.has(dom)) kept.set(dom, state ? [...about(dom).filter(([rule]) => !lively.has(rule)), ...meet(lively)] : meet(rules))
     return kept.get(dom)!
   }
   const saidIn = (style: CSSStyleDeclaration, name: string) => {
     for (const one of [name, ...(ALSO[name] ?? [])]) {
       const value = style.getPropertyValue(one).trim()
-      if (value) return { name: one, value, important: style.getPropertyPriority(one) === "important" }
+      if (value) return { name: one, value: partOf(name, one, value), important: style.getPropertyPriority(one) === "important" }
     }
     return null
   }

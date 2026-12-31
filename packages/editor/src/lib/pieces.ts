@@ -5,7 +5,7 @@ import type { Changes, EditInput, Slot, Theme, Way, Wish } from "@/lib/api"
 import type { Look } from "@/lib/preview"
 import { chainTo, given, PROPERTIES, splitKey, stepBy, stepFor, stepsOf } from "@/lib/properties"
 import { codesOf } from "@/lib/sides"
-import { lookOf } from "@/lib/tree"
+import { lookOf, type Tree, type TreeNode } from "@/lib/tree"
 import type { Want, Written } from "@/lib/written"
 
 /** Elements that lie one in the other and are one thing for whoever looks at them, from the outside in. */
@@ -31,45 +31,53 @@ const CONTROL = "button, a, label, td, th, li, option, summary, [role=button], [
 /** A field or a line of a list is hardly higher. */
 const LOW = 64
 
+/** Where the things are looked for: what one block of the code has made. `tops` are the outermost elements of it, and what other blocks have put in there is not a part of it. */
+export type Ground = { tops: Element[]; isIn(dom: Element): boolean }
+export const groundOf = ({ byDom }: Pick<Tree, "byDom">, node: TreeNode): Ground => ({ tops: node.doms, isIn: (dom) => byDom.get(dom) === node })
+const isWithin = (dom: Element | null, { tops }: Ground): dom is Element => dom !== null && tops.some((top) => top.contains(dom))
+
 /** The only thing that an element shows. Null when there are several, or words of its own. */
-function onlyIn(dom: Element): HTMLElement | null {
+function onlyIn(dom: Element, { isIn }: Ground): HTMLElement | null {
   if (HOLDS.test(dom.localName) || speaks(dom)) return null
   const all = [...dom.children].filter((one) => isSeen(one) && !/^(absolute|fixed)$/.test(lookOf(one).position))
   const [only] = all
-  if (all.length !== 1 || !isHtml(only)) return null
+  if (all.length !== 1 || !isHtml(only) || !isIn(only)) return null
   // A box in a box that has a look of its own is another thing.
   const [outer, inner] = [lookOf(dom), lookOf(only)]
   return hasFrame(outer) && hasFrame(inner) && !(isClear(outer.backgroundColor) && !hasLine(outer)) ? null : only
 }
 
-/** The whole thing that an element is a part of. `tops` are the outermost elements that it can have. */
-export function pieceOf(dom: Element, tops: Element[]): Piece {
+/** The whole thing that an element is a part of. */
+export function pieceOf(dom: Element, ground: Ground): Piece {
   let first = dom
-  while (!tops.includes(first) && first.parentElement && tops.some((top) => top.contains(first.parentElement)) && onlyIn(first.parentElement) === first) first = first.parentElement
+  while (!ground.tops.includes(first) && isWithin(first.parentElement, ground) && onlyIn(first.parentElement, ground) === first) first = first.parentElement
   const all = isHtml(first) ? [first] : []
-  for (let next = all.length ? onlyIn(first) : null; next; next = onlyIn(next)) all.push(next)
+  for (let next = all.length ? onlyIn(first, ground) : null; next; next = onlyIn(next, ground)) all.push(next)
   return all
 }
 /** The things around one, the nearest first. */
-export function around(piece: Piece, tops: Element[]): Piece[] {
+export function around(piece: Piece, ground: Ground): Piece[] {
   const found: Piece[] = []
-  for (let at = piece[0]; at && !tops.includes(at) && isHtml(at.parentElement) && tops.some((top) => top.contains(at.parentElement)); at = found.at(-1)![0]) found.push(pieceOf(at.parentElement, tops))
+  for (let at = piece[0]; at && !ground.tops.includes(at) && isWithin(at.parentElement, ground); at = found.at(-1)![0]) found.push(pieceOf(at.parentElement!, ground))
   return found
 }
 
 /** What a press there means: with `deep` the smallest thing, otherwise the button, the field or the cell that it is in. */
-export function pieceAt(dom: Element, tops: Element[], deep = false): Piece {
-  const at = pieceOf(dom, tops)
+export function pieceAt(dom: Element, ground: Ground, deep = false): Piece {
+  let from: Element | null = dom
+  while (from && isWithin(from, ground) && !ground.isIn(from)) from = from.parentElement
+  if (!isWithin(from, ground)) return []
+  const at = pieceOf(from, ground)
   if (deep || !at.length) return at
   const control = at[0].closest<HTMLElement>(CONTROL)
-  if (control && tops.some((top) => top.contains(control))) return pieceOf(control, tops)
+  if (isWithin(control, ground)) return pieceOf(control, ground)
   if (at.some((one) => hasFrame(lookOf(one)))) return at
-  const [near] = around(at, tops)
+  const [near] = around(at, ground)
   return near && near[0].getBoundingClientRect().height <= LOW && near.some((one) => hasFrame(lookOf(one))) ? near : at
 }
 
 /** Which of the children to go to, from the outermost element on: the page may be drawn anew, and the thing is found again. */
-export function pathTo(piece: Piece, tops: Element[]): number[] | null {
+export function pathTo(piece: Piece, { tops }: Ground): number[] | null {
   const path: number[] = []
   for (let at: Element = piece[0]; at; at = at.parentElement!) {
     const top = tops.indexOf(at)
@@ -79,10 +87,10 @@ export function pathTo(piece: Piece, tops: Element[]): number[] | null {
   }
   return null
 }
-export function pieceBy(path: number[], tops: Element[]): Piece | null {
+export function pieceBy(path: number[], ground: Ground): Piece | null {
   const [top, ...rest] = path
-  const dom = rest.reduce<Element | undefined>((at, i) => at?.children[i], tops[top])
-  return dom?.isConnected ? pieceOf(dom, tops) : null
+  const dom = rest.reduce<Element | undefined>((at, i) => at?.children[i], ground.tops[top])
+  return dom?.isConnected && ground.isIn(dom) ? pieceOf(dom, ground) : null
 }
 
 /** What the parts of components are called, by their classes: "item" of a row of tabs is `segmented-item`. */
@@ -130,18 +138,20 @@ export function nameOf(piece: Piece, written: Pick<Written, "prefix" | "nameOf">
 }
 export const fullName = ({ name, state }: { name: string; state: string }) => (state ? `${name}, ${state}` : name)
 
-/** Every kind of thing that a component is made of, one of each, in the order that they stand in. `isOther` tells what comes from another block of the code. */
-export function kindsIn(tops: Element[], written: Written, isOther: (dom: Element) => boolean, most = 14): Piece[] {
+/** So many elements are looked through at most: a table may have thousands of the same. */
+const MANY = 600
+/** Every kind of thing that a component is made of, one of each, in the order that they stand in. */
+export function kindsIn(ground: Ground, written: Written, most = 14): Piece[] {
   const found = new Map<string, Piece>()
+  let left = MANY
   const visit = (dom: Element) => {
-    if (found.size >= most || !isHtml(dom) || !isSeen(dom)) return
-    const piece = pieceOf(dom, tops)
-    const { name, state } = nameOf(piece, written)
-    const key = `${name} ${state} ${written.nameOf(piece[0]) ?? ""}`
-    if (!found.has(key) && name !== "Часть") found.set(key, piece)
-    for (const child of (piece.at(-1) ?? dom).children) if (!isOther(child)) visit(child)
+    if (found.size >= most || left-- < 0 || !isHtml(dom) || !ground.isIn(dom) || !isSeen(dom)) return
+    const piece = pieceOf(dom, ground)
+    const called = nameOf(piece, written)
+    if (!found.has(fullName(called)) && called.name !== "Часть") found.set(fullName(called), piece)
+    for (const child of (piece.at(-1) ?? dom).children) visit(child)
   }
-  tops.forEach(visit)
+  ground.tops.forEach(visit)
   return [...found.values()]
 }
 
@@ -198,6 +208,7 @@ const hexOf = (color: string) => {
 /** The name that the site has for a colour of its code, `primary/50` with some of it see-through. */
 function colorIn(value: string, values: Record<string, string>): string | null {
   const said = plainColor(value)
+  if (said === "transparent") return said
   const [, prop] = said.match(/^var\(--color-([\w-]+)\)$/) ?? []
   if (prop && prop in values) return prop
   const names = Object.keys(values)
@@ -232,7 +243,10 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
   /** Which of the elements a property is about. */
   const whose = (property: string): HTMLElement =>
     TEXT.includes(property) ? inner : FRAME.includes(property) ? box : INSIDE.includes(property) ? (row ?? inner) : /^p[xytrbl]?$/.test(property) ? roomy : property === "h" ? tall : outer
-  const lines = (property: string) => (property === "h" && isAtLeast ? ([["h", "min-height"]] as Line[]) : linesOf(property))
+  /** The colour of a line is asked about where there is one. */
+  const drawn = Object.values(EDGE).filter((side) => Number.parseFloat(styleOf(box).getPropertyValue(`border-${side}-width`)) > 0)
+  const lines = (property: string): Line[] =>
+    property === "h" && isAtLeast ? [["h", "min-height"]] : /^border(Color|Style)$/.test(property) && drawn.length ? linesOf(property).filter(([, name]) => drawn.some((side) => name.includes(side))) : linesOf(property)
 
   /** The class that says the same as the project does. Nothing where the project says nothing itself. */
   const utilOf = (property: string, state: string): string | null => {
@@ -263,8 +277,9 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
     for (const whole of ["p", "m", "borderWidth", ...(row ? ["gap"] : [])]) {
       const parts = whole === "borderWidth" ? ["borderT", "borderR", "borderB", "borderL"] : whole === "gap" ? ["gapY", "gapX"] : ["t", "r", "b", "l"].map((side) => whole + side)
       const utils = parts.map((part) => utilOf(part, state))
-      const values = utils.map((util) => util && util.replace(/^(-?)(?:[pm][trbl]|gap-[xy]|border-[trbl])(?=-|$)/, "$1"))
-      const said = (name: string, value: string | null) => value !== null && put(value.startsWith("-") && !value.slice(1).startsWith("-") ? `-${name}${value.slice(1)}` : `${name}${value}`, state)
+      /** What stands behind the name of a side: "-4" of `pl-4`, and with the sign before it for `-ml-4`. */
+      const values = utils.map((util) => util && util.replace(/^(-?)(?:[pm][trbl]|gap-[xy]|border-[trbl])(?=-|$)/, "$1|"))
+      const said = (name: string, value: string | null) => value !== null && put(value.replace("|", name), state)
       const word = whole === "borderWidth" ? "border" : whole
       if (values.every((value) => value !== null && value === values[0])) said(word, values[0])
       else if (parts.length < 4 || whole === "borderWidth") utils.forEach((util) => put(util, state))
