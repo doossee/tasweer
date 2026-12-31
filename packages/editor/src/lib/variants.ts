@@ -1,5 +1,6 @@
 // Variants of a component: `variant`, `size`. The editor knows them by their names, and the code may mean something else by such a name.
 import type { ComponentInfo, Cva, EditInput, ElementInfo } from "@/lib/api"
+import { SOME } from "@/lib/madeup"
 import { propName } from "@/lib/names"
 
 /** `wide={true}` and `columns={2}` are no words. */
@@ -14,8 +15,6 @@ export const written = (cva: Cva | null, look: Record<string, string>) =>
 
 /** Words that most of a component is there for. */
 const MAIN = /^(label|title|heading|text)$/
-/** One page of one, or a list of one thing, may be nothing to show. */
-const SOME = 3
 /** What a sample is told in the place of what a page would give it: words, numbers, and lists with nothing in them. */
 export const fillOf = ({ stubs, props }: ComponentInfo): Record<string, unknown> => ({
   ...stubs,

@@ -322,14 +322,19 @@ export function parseModule(file, code, draft = false) {
       mod.names.add(node.id.name)
       if (/^[A-Z]/.test(node.id.name)) next = enter(node.id.name, node, next)
     }
-    if (node.type === 'CallExpression' && ['map', 'flatMap', 'from'].includes(node.callee.property?.name)) next = { ...next, loop: true }
+    if (node.type === 'CallExpression') {
+      const called = node.callee.property?.name ?? node.callee.name ?? node.callee.type
+      if (['map', 'flatMap', 'from'].includes(node.callee.property?.name)) next = { ...next, loop: true }
+      // Code that is read later may do anything.
+      if (next.owner && /^(use[A-Z]|Import$)/.test(called)) mod.components.get(next.owner).hooks.add(called)
+    }
     if (mod.sfc && node.type === 'CallExpression' && node.callee.type === 'Identifier') mod.calls.set(node.callee.name, [...(mod.calls.get(node.callee.name) ?? []), node.arguments[0]])
     for (const child of children(node)) visit(child, next)
   }
 
   const enter = (name, node, ctx) => {
     if (ctx.owner) return ctx
-    mod.components.set(name, { name, fn: node, root: null, shown: [], line: node.loc.start.line, start: node.start, end: node.end })
+    mod.components.set(name, { name, fn: node, root: null, shown: [], hooks: new Set(), line: node.loc.start.line, start: node.start, end: node.end })
     return { ...ctx, owner: name, ...ALONE, loop: false }
   }
 
@@ -338,8 +343,7 @@ export function parseModule(file, code, draft = false) {
   const types = typeTable(ast)
   for (const component of mod.components.values()) {
     const body = code.slice(component.start, component.end)
-    component.options = readOptions(component, types)
-    component.props = readProps(component, types)
+    Object.assign(component, toldTo(component, types))
     // Text and children only: safe to put on a page without knowing what else it needs.
     component.plain = !component.fn.params?.length
     component.children = /\bchildren\b/.test(body)
@@ -347,8 +351,6 @@ export function parseModule(file, code, draft = false) {
     component.takesClass = takesClass(component.fn.params?.[0], body)
     component.takesChildren = takesChildren(component, mod)
     Object.assign(component, handsOn(component, mod))
-    component.needs = requiredIn(component, types).map((m) => m.key.name)
-    component.stubs = stubsOf(component, types)
     if (mod.sfc) OWN[langOf(mod)].about(component, mod)
     component.cva = [...mod.cvas.keys()].find((name) => new RegExp(`\\b${name}\\b`).test(body)) ?? null
     component.face = faceOf(component, mod)
@@ -502,30 +504,44 @@ function takesChildren(component, mod) {
 }
 
 /** Local type aliases and interfaces by name. */
-function typeTable(ast) {
+export function typeTable(ast) {
   const table = new Map()
   for (const node of ast.program.body) {
     const d = node.type === 'ExportNamedDeclaration' ? node.declaration : node
     if (d?.type === 'TSTypeAliasDeclaration') table.set(d.id.name, d.typeAnnotation)
-    if (d?.type === 'TSInterfaceDeclaration') table.set(d.id.name, { type: 'TSTypeLiteral', members: d.body.body })
+    if (d?.type === 'TSInterfaceDeclaration') table.set(d.id.name, { type: 'TSTypeLiteral', members: d.body.body, above: d.extends ?? [] })
   }
   return table
 }
+/** `extends Base<T>` names a type like any other place does. */
+export const typeAbove = (x) => ({ type: 'TSTypeReference', typeName: x.expression, typeParameters: x.typeParameters ?? x.typeArguments })
+/** Props with something done to them are the same props. */
+export const SAME_PROPS = /^(Readonly|Partial|Required|PropsWithChildren|Omit|Pick)$/
+/** Names in a list of them: `Omit<Props, 'size' | 'tone'>`. */
+const namedIn = (type) => (type?.type === 'TSUnionType' ? type.types : [type]).flatMap((t) => t?.literal?.value ?? [])
 
-const membersOf = (type, types) => {
-  if (type?.type === 'TSTypeLiteral') return type.members
-  if (type?.type === 'TSIntersectionType') return type.types.flatMap((t) => membersOf(t, types))
+const membersOf = (type, types, depth = 0) => {
+  if (depth > 12) return []
+  const deeper = (t) => membersOf(t, types, depth + 1)
+  if (type?.type === 'TSTypeLiteral') {
+    const own = new Set(type.members.map((m) => m.key?.name))
+    return [...type.members, ...(type.above ?? []).flatMap((x) => deeper(typeAbove(x))).filter((m) => !own.has(m.key?.name))]
+  }
+  if (type?.type === 'TSIntersectionType') return type.types.flatMap(deeper)
   if (type?.type !== 'TSTypeReference') return []
   const name = typeName(type)
-  // Props<T> with something done to them are the same props.
-  return membersOf(/^(Readonly|Partial|Required|PropsWithChildren)$/.test(name) ? (type.typeParameters ?? type.typeArguments)?.params[0] : types.get(name), types)
+  if (!SAME_PROPS.test(name)) return deeper(types.get(name))
+  const [of, names] = (type.typeParameters ?? type.typeArguments)?.params ?? []
+  const all = deeper(of)
+  if (name === 'Partial') return all.map((m) => ({ ...m, optional: true }))
+  return names ? all.filter((m) => namedIn(names).includes(m.key?.name) === (name === 'Pick')) : all
 }
 const typeName = ({ typeName: name }) => name.name ?? name.right?.name
 const patternOf = (component) => {
   const first = component.fn.params?.[0]
   return first?.type === 'AssignmentPattern' ? first.left : first
 }
-const propsType = (component, types) => patternOf(component)?.typeAnnotation?.typeAnnotation ?? types.get(`${component.name}Props`)
+export const propsType = (component, types) => patternOf(component)?.typeAnnotation?.typeAnnotation ?? types.get(`${component.name}Props`)
 /** The value a prop has when nobody gives one, if it is written right in the function's parameters. */
 const fallbackOf = (component, name) => {
   const pattern = patternOf(component)
@@ -546,6 +562,7 @@ const DRAWN = /(Node|Element|Component|ComponentType|Icon)$/
 function kindOf(type, types, name, depth = 0) {
   if (!type || depth > 6) return null
   const deeper = (t) => kindOf(t, types, name, depth + 1)
+  if (types.has(type)) return deeper(types.get(type))
   const literal = type.type === 'TSLiteralType' ? type.literal.value : undefined
   if (type.type === 'TSBooleanKeyword' || typeof literal === 'boolean') return { kind: 'flag' }
   if (type.type === 'TSStringKeyword') return { kind: 'text' }
@@ -605,12 +622,21 @@ function stubsOf(component, types) {
   }))
 }
 
+/** What a component can be told, and what it must be, as far as `types` tell that by name: those of its own file, or of others too. */
+export function toldTo(component, types) {
+  const options = readOptions(component, types)
+  const known = { ...component, options }
+  return { options, props: readProps(component, types), needs: requiredIn(known, types).map((m) => m.key.name), stubs: stubsOf(known, types) }
+}
+
 /**
  * Variants of a component that does not use cva, read from its props type: every prop that is a
  * union of plain strings. The values have no classes of their own, so `typed` closes style editing.
  */
+const MANY = 24
 function readOptions(component, types) {
   const literals = (type) => {
+    if (types.has(type)) return literals(types.get(type))
     if (type?.type === 'TSTypeReference') return literals(types.get(type.typeName.name))
     if (type?.type !== 'TSUnionType') return null
     const values = type.types.map((t) => (t.type === 'TSLiteralType' && t.literal.type === 'StringLiteral' ? t.literal.value : null))
@@ -622,8 +648,8 @@ function readOptions(component, types) {
   for (const m of membersOf(propsType(component, types), types)) {
     const name = m.key?.name
     const values = name && literals(m.typeAnnotation?.typeAnnotation)
-    // The HTML type of a button is behaviour, not a look.
-    if (!values || name === 'type') continue
+    // The HTML type of a button is behaviour, not a look, and so is one of all countries.
+    if (!values || values.length > MANY || name === 'type') continue
     groups[name] = Object.fromEntries(values.map((v) => [v, null]))
     const fallback = fallbackOf(component, name)
     defaults[name] = fallback ?? values[0]

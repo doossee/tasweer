@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import './alias.js'
 
-const { copyOn, toldLike } = await import('../src/lib/samples.ts')
-const { hasLooks, sectionsOf } = await import('../src/lib/stage.ts')
+const { copyOn, seenOf, toldLike } = await import('../src/lib/samples.ts')
+const { hasLooks, loneCell, openingOf, sectionsOf } = await import('../src/lib/stage.ts')
 const { fillOf } = await import('../src/lib/variants.ts')
 
 const group = (...names) => Object.fromEntries(names.map((name) => [name, null]))
@@ -42,7 +42,9 @@ test('a sample is told the same as its copy, but does nothing on the page', () =
 /** What React has made, from the outside in: `[kind, given, ...inside]`. A string is a tag, `null` something that lies over the page. */
 const made = (outer, [kind, given = {}, ...inside]) => {
   const isTag = typeof kind === 'string'
-  const dom = isTag ? { name: kind, isConnected: true, getClientRects: () => (given.hidden ? [] : [{}]), contains: (other) => { for (let at = other; at; at = at.outer) if (at === dom) return true; return false } } : null
+  const box = given.hidden || given.flat ? { width: 0, height: 0 } : { width: 300, height: 200 }
+  const ownerDocument = { defaultView: { getComputedStyle: () => ({ position: given.position ?? 'static' }) } }
+  const dom = isTag ? { name: kind, isConnected: true, ownerDocument, getBoundingClientRect: () => box, getClientRects: () => (given.hidden ? [] : [{}]), contains: (other) => { for (let at = other; at; at = at.outer) if (at === dom) return true; return false } } : null
   const fiber = { tag: isTag ? 5 : kind === null ? 4 : kind.isProvider ? 10 : 0, type: kind, elementType: kind, memoizedProps: given, stateNode: dom, return: outer, child: null, sibling: null }
   if (dom) for (let at = outer; at && !dom.outer; at = at.return) dom.outer = at.stateNode
   const all = inside.map((one) => made(fiber, one))
@@ -50,6 +52,7 @@ const made = (outer, [kind, given = {}, ...inside]) => {
   fiber.child = all[0] ?? null
   return fiber
 }
+const fiberOf = (...all) => made(null, ['main', {}, ...all]).child
 const pageOf = (page) => {
   const root = { __reactContainer$1: { stateNode: { current: { child: made(null, page) } } } }
   return { querySelectorAll: () => [root] }
@@ -72,4 +75,22 @@ test('samples are made after the copy that is worked with, with all that is give
   assert.deepEqual(copy(null, 'second'), ['second', 'b', 'ol', ['dark']], 'the one from before')
   assert.deepEqual(copy('dialog'), ['first', 'a', 'ul', []], 'one that lies over the page has no place of its own')
   assert.equal(copyOn(doc, (id) => id === 'window', null), null)
+})
+
+test('a window is seen over the page, and what stands in its place is seen there', () => {
+  const [Card, Modal] = [() => {}, () => {}]
+  const seen = (...made) => { const { here, over } = seenOf(fiberOf(...made)); return [here.map(({ name }) => name), over.map(({ name }) => name)] }
+  assert.deepEqual(seen([Card, {}, ['section', {}, ['h2']]]), [['section'], []])
+  // What a library puts a window into has no size, and neither has what is left in the place of it.
+  assert.deepEqual(seen([Modal, {}, ['span', { flat: true }], [null, {}, ['div', { flat: true }, ['i', { position: 'fixed' }], ['b', { position: 'fixed' }]]]]), [[], ['div']])
+  assert.deepEqual(seen([Modal, {}, ['div', { flat: true }, ['article', { position: 'fixed' }, ['h2']]]]), [[], ['article']], 'one that is made without any library')
+  assert.deepEqual(seen([Modal, {}, ['button'], [null, {}, ['ul', { hidden: true }, ['li', { hidden: true }]]]]), [['button'], []], 'a list that is closed')
+})
+
+test('a window is told to be open by the settings that it has for that', () => {
+  const flags = (...names) => component({ props: names.map(flag) })
+  assert.deepEqual([flags('open', 'loading'), flags('isVisible'), flags('showIcon', 'reopened'), component()].map(openingOf), [{ open: true }, { isVisible: true }, { open: true }, { open: true }])
+  const cva = { id: 'a', base: null, groups: { size: group('sm', 'lg') }, defaults: { size: 'sm' } }
+  const { label, look, props } = loneCell(component({ cva }), { size: 'lg' })
+  assert.deepEqual([label, look, props], ['', { size: 'lg' }, { size: 'lg' }], 'it stands alone, without a caption')
 })

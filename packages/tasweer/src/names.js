@@ -40,13 +40,29 @@ export function madeBy(node) {
   return names
 }
 
-/** What the functions and blocks around a piece of the code make for it: each name with what it is there, or null when only the page that runs knows that. */
-export function madeAround(ast, { start, end }) {
+const pieces = new WeakMap()
+/** What a constant gives names to. In `const { tone } = look` it is a part of something: `look.tone`. */
+export function* valuesOf({ id, init }) {
+  if (id.type === 'Identifier') yield [id.name, init]
+  const of = id.type === 'ObjectPattern' ? id.properties.map((p) => [p, p.value, p.key, p.computed]) : id.type === 'ArrayPattern' ? id.elements.map((e, i) => [e, e, { type: 'NumericLiteral', value: i }, true]) : []
+  for (const [part, name, property, computed] of init ? of : []) {
+    if (name?.type !== 'Identifier' || (computed && id.type === 'ObjectPattern')) continue
+    // It is the same piece of code each time that it is asked for.
+    if (!pieces.has(part)) pieces.set(part, { type: 'MemberExpression', object: init, property, computed, start: init.start, end: init.end })
+    yield [name.name, pieces.get(part)]
+  }
+}
+
+/**
+ * What the functions and blocks around a piece of the code make for it: each name with what it is there, or null when only the page that runs knows that.
+ * @param {boolean} [inParts] names of parts of something are told too
+ */
+export function madeAround(ast, { start, end }, inParts = false) {
   const found = new Map()
   const visit = (node) => {
     for (const name of madeBy(node)) found.set(name, null)
     const lines = node.type === 'BlockStatement' ? node.body.filter((line) => line.kind === 'const') : []
-    for (const { id, init } of lines.flatMap((line) => line.declarations)) if (id.type === 'Identifier') found.set(id.name, init)
+    for (const made of lines.flatMap((line) => line.declarations)) for (const [name, value] of made.id.type === 'Identifier' || inParts ? valuesOf(made) : []) found.set(name, value)
     for (const child of children(node)) if (child.start <= start && child.end >= end) return visit(child)
   }
   visit(ast.program)

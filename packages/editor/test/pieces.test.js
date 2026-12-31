@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import './alias.js'
 import { dom, pageOf } from './page.js'
 
-const { cornersOf, readPiece } = await import('../src/lib/pieces.ts')
+const { cornersOf, fullName, groundOf, kindsIn, nameOf, pieceAt, readPiece } = await import('../src/lib/pieces.ts')
 const { writtenOn } = await import('../src/lib/written.ts')
 
 const theme = { platform: 'web', spacing: '0.25rem', colors: {}, radius: {}, text: {}, weight: {}, tracking: {}, shadow: {}, screens: {} }
@@ -62,4 +62,45 @@ test('a frame is as round as what is seen, where a box without a look holds it',
   // What a window is opened in takes no room itself, and a veil lies over the whole page.
   const veil = Object.assign(sized('div.veil', [], 0, 0, { position: 'fixed' }), { getBoundingClientRect: () => ({ left: 0, top: 0, right: 1200, bottom: 800, width: 1200, height: 800 }) })
   assert.equal(corners(sized('div.root', [veil, sized('div.window', [sized('div.body', [], 390, 206, round)], 390, 206)], 1200, 0)), '12px')
+})
+
+test('a press on the empty field that lies over what is chosen means the field with the list', () => {
+  const box = { width: 300, height: 44 }
+  const field = (says) => Object.assign(dom('input.ui-select-input'), { type: 'search', value: '', placeholder: '', ...says })
+  const selectWith = (input) => {
+    const words = Object.assign(dom('div.ui-select-content', [input]), { childNodes: [{ nodeType: 3, nodeValue: 'Moscow' }, input] })
+    const select = Object.assign(dom('div.ui-select', [words, dom('div.ui-select-suffix')]), { look: { backgroundColor: 'rgb(255, 255, 255)' } })
+    const page = pageOf(dom('body', [select]), { '/app/src/ui.css': '.ui-select {} .ui-select-content {} .ui-select-input {} .ui-select-suffix {}' })
+    page.defaultView.getComputedStyle = (one) => ({ ...PLAIN, visibility: 'visible', opacity: '1', ...one.look })
+    for (const one of [select, ...select.querySelectorAll('*')]) one.getBoundingClientRect = () => box
+    const node = { doms: [select] }
+    const written = writtenOn(page, { rules: [], library: 'ui' })
+    const ground = groundOf({ byDom: new Map([select, ...select.querySelectorAll('*')].map((one) => [one, node])) }, node)
+    return { select, at: (one, deep) => pieceAt(one, ground, deep)[0], kinds: kindsIn(ground, written).map((piece) => fullName(nameOf(piece, written))) }
+  }
+  const [empty, typed, date] = [field(), field({ value: 'Mos' }), field({ type: 'date' })]
+  const [closed, open, day] = [empty, typed, date].map(selectWith)
+  assert.ok(closed.at(empty) === closed.select)
+  assert.ok(closed.at(empty, true) === empty.parentElement, 'the words under it are the smallest thing')
+  assert.ok(!closed.kinds.includes('Поле'), closed.kinds.join())
+  assert.ok(open.at(typed, true) === typed && open.kinds.includes('Поле'), open.kinds.join())
+  assert.ok(day.at(date, true) === date, 'an empty date shows how one is written')
+})
+
+test('the parts of a window are told, though what holds it has no size, and it is called by what is seen of it', () => {
+  const white = { backgroundColor: 'rgb(255, 255, 255)' }
+  const part = (name, children = [], look = {}, height = 200) => Object.assign(dom(`div.ui-modal-${name}`, children), { look, getBoundingClientRect: () => ({ width: 600, height }) })
+  const words = (name) => Object.assign(part(name), { childNodes: [{ nodeType: 3, nodeValue: 'Delete?' }] })
+  const wrap = part('wrap', [part('dialog', [part('container', [part('header', [words('title'), words('close')]), words('body')], white)])], { position: 'fixed' })
+  const root = part('root', [part('mask', [], { position: 'fixed', backgroundColor: 'rgba(0, 0, 0, 0.45)' }), wrap], { overflow: 'visible' }, 0)
+  const all = [root, ...root.querySelectorAll('*')]
+  const page = pageOf(dom('body', [root]), { '/app/src/ui.css': ':root { --ui-color-primary: gold }' })
+  page.defaultView.getComputedStyle = (one) => ({ ...PLAIN, visibility: 'visible', opacity: '1', ...one.look })
+  const node = { doms: [root] }
+  const ground = groundOf({ byDom: new Map(all.map((one) => [one, node])) }, node)
+  const written = writtenOn(page, { rules: [], library: 'ui' })
+  const kinds = () => kindsIn(ground, written).map((piece) => fullName(nameOf(piece, written)))
+  assert.deepEqual(kinds(), ['Затемнение', 'Окно', 'Шапка окна', 'Заголовок окна', 'Крестик', 'Содержимое окна'])
+  root.look = { overflow: 'hidden' }
+  assert.deepEqual(kinds(), [], 'one that is folded up shows none of them')
 })

@@ -29,7 +29,7 @@ type Props = {
   onTalk(task: Task): void
   onSaid(said: Said): void
   /** Words that are not seen now, and the pages where they should be. */
-  onSeek(pages: string[], text: string): void
+  onSeek(pages: string[], text: string, ids: string[]): void
   onAsk(text: string): void
   onClose(): void
 }
@@ -84,7 +84,7 @@ export function SiteSearch({ model, start, middle, frame, path, words, actions, 
     const items = found.flatMap((hit, i): Item[] => {
       if (here.some(likeness(hit.text)) || !hit.pages.length) return []
       const to = pageOf(hit.pages, page)
-      return [{ id: `far ${i} ${hit.text}`, label: excerpt(asShown(hit.text), typed), note: isAmong(hit.pages, page) ? "эта страница, сейчас не видно" : (pageName(to) ?? to), icon: Type, run: () => onSeek(hit.pages, hit.text) }]
+      return [{ id: `far ${i} ${hit.text}`, label: excerpt(asShown(hit.text), typed), note: isAmong(hit.pages, page) ? "эта страница, сейчас не видно" : (pageName(to) ?? to), icon: Type, run: () => onSeek(hit.pages, hit.text, hit.ids) }]
     })
     return items.length ? [{ name: `Ещё ${CALLED.at}`, items: items.slice(0, FEW), best: FAR }] : []
   }
