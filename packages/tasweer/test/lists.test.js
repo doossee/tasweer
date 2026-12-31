@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
-import { changeText, fillGaps, listsIn, thingOf } from '../src/lists.js'
+import { changeText, fillGaps, kinOf, listsIn, placeIn, thingOf } from '../src/lists.js'
 import { Project } from '../src/project.js'
 import { temp } from './site.js'
 
@@ -42,6 +42,61 @@ test('a thing goes to another place with the comments around it', () => {
   )
   assert.equal(change("const a = [{ id: 'one' }, { id: 'two' }, { id: 'three' }]\n", 'a', 'move', 2, { to: 0 }), "const a = [{ id: 'three' }, { id: 'one' }, { id: 'two' }]\n")
   assert.equal(change("const a = [\n  { id: 'one' },\n  { id: 'two' }\n]\n", 'a', 'move', 0, { to: 1 }), "const a = [\n  { id: 'two' },\n  { id: 'one' }\n]\n")
+})
+
+/** What a file becomes when a thing of one list goes into another one. */
+const carried = (code, name, index, into, to) => change(code, name, 'move', index, { to, into: placeIn('a.ts', code, into, to) })
+
+const NAV = `const nav = [
+  {
+    title: 'Park',
+    items: [
+      // The first one
+      { label: 'Cars', to: '/cars' }, // often
+      {
+        label: 'Gates',
+        to: '/gates',
+      },
+    ],
+  },
+  { title: 'Money', items: [{ label: 'Bills', to: '/bills' }] },
+  {
+    title: 'Other',
+    items: [
+      { label: 'Help', to: '/help' },
+      { label: 'About', to: '/about' }
+    ],
+  },
+]
+`
+
+test('a thing goes into another list, and stands there the way its new neighbours do', () => {
+  const gone = NAV.replace(/ {6}\{\n[^]*? {6}\},\n/, '')
+  assert.equal(carried(NAV, 'nav/0/items', 1, 'nav/2/items', 1), gone.replace("'/help' },\n", "'/help' },\n      {\n        label: 'Gates',\n        to: '/gates',\n      },\n"))
+  assert.equal(carried(NAV, 'nav/0/items', 1, 'nav/2/items', 0), gone.replace("      { label: 'Help'", "      {\n        label: 'Gates',\n        to: '/gates',\n      },\n      { label: 'Help'"))
+  // The last one there has no comma, and none has the new one.
+  assert.equal(carried(NAV, 'nav/0/items', 1, 'nav/2/items', 2), gone.replace("'/about' }\n", "'/about' },\n      {\n        label: 'Gates',\n        to: '/gates',\n      }\n"))
+  assert.equal(carried(NAV, 'nav/2/items', 1, 'nav/1/items', 1), NAV.replace("'/help' },\n      { label: 'About', to: '/about' }\n", "'/help' }\n").replace("'/bills' }]", "'/bills' }, { label: 'About', to: '/about' }]"))
+  assert.equal(carried(NAV, 'nav/2/items', 0, 'nav/1/items', 0), NAV.replace("      { label: 'Help', to: '/help' },\n", '').replace("[{ label: 'Bills'", "[{ label: 'Help', to: '/help' }, { label: 'Bills'"))
+})
+
+test('the comments of a thing go along into another list, and the only one leaves nothing behind', () => {
+  const moved = carried(NAV, 'nav/0/items', 0, 'nav/2/items', 1)
+  assert.equal(moved, NAV.replace("      // The first one\n      { label: 'Cars', to: '/cars' }, // often\n", '').replace("'/help' },\n", "'/help' },\n      // The first one\n      { label: 'Cars', to: '/cars' }, // often\n"))
+  assert.equal(carried(NAV, 'nav/1/items', 0, 'nav/2/items', 1), NAV.replace("[{ label: 'Bills', to: '/bills' }]", '[]').replace("'/help' },\n", "'/help' },\n      { label: 'Bills', to: '/bills' },\n"))
+  // In one line they have to end before it does.
+  assert.ok(carried(NAV, 'nav/0/items', 0, 'nav/1/items', 1).includes("[{ label: 'Bills', to: '/bills' }, /* The first one */ { label: 'Cars', to: '/cars' } /* often */]"))
+})
+
+test('lists of the same kind stand at the same place of another thing', () => {
+  const kin = (code, path) => kinOf(listsIn('a.ts', code).lists, path).map((l) => l.path)
+  assert.deepEqual(kin(NAV, 'nav/0/items'), ['nav/1/items', 'nav/2/items'])
+  assert.deepEqual(kin(NAV, 'nav'), [])
+  const apart = "const PARK = [{ to: '/cars' }]\nconst MONEY = [{ to: '/bills' }, { to: '/debts' }]\nconst OTHER = [{ to: '/help' }]\nconst nav = [{ title: 'Park', items: PARK }, { title: 'Money', items: MONEY }]\n"
+  assert.deepEqual(kin(apart, 'PARK'), ['MONEY'])
+  assert.deepEqual(kin(apart, 'OTHER'), [])
+  // Something of the function may be used in the one that is made there.
+  assert.deepEqual(kin("const PARK = [{ to: '/cars' }]\nfunction Nav({ t }) {\n  const money = [{ to: t('bills') }]\n  const nav = [{ items: PARK }, { items: money }]\n}\n", 'Nav/money'), [])
 })
 
 test('what is removed takes its line, its comments and its imports', () => {
@@ -95,7 +150,7 @@ function project(t, files) {
     return ['.tsx', '.ts', ''].map((end) => at + end).find((file) => fs.existsSync(file)) ?? null
   }
   const made = new Project({ root, resolve })
-  const find = async (groups, files = ['src/Page.tsx']) => (await made.findLists({ groups, files, page: ['Имя', 'Почта', 'Статус', 'Парк'] })).lists
+  const find = async (groups, files = ['src/Page.tsx'], beside) => (await made.findLists({ groups, files, page: ['Имя', 'Почта', 'Статус', 'Парк'], beside })).lists
   return { find, stage: (input) => made.stage(input), edits: () => made.edits, code: (file) => made.drafted().find((d) => d.file === file)?.code }
 }
 const row = (at, ...names) => ({ at, items: names.map((name) => [name].flat()) })
@@ -145,6 +200,45 @@ test('moving again goes on with the same edit, and back is no edit at all', asyn
   assert.deepEqual(edits().map((e) => [e.index, e.to]), [[0, 2]])
   assert.deepEqual(code(file).match(/key: '\w+'/g), ["key: 'mail'", "key: 'status'", "key: 'name'", "key: 'more'"])
   await move(2, 0)
+  assert.deepEqual(edits(), [])
+})
+
+const MENU = `const LINKS = { '/cars': { label: 'menu.cars' }, '/gates': { label: 'menu.gates' }, '/bills': { label: 'menu.bills' } }
+const NAV = {
+  owner: [
+    ['menu.park', ['/cars', '/gates']],
+    ['menu.money', ['/bills']],
+  ],
+  guest: [
+    ['menu.park', ['/cars', '/gates']],
+    ['menu.money', ['/bills']],
+  ],
+}
+export const Menu = ({ t, who }) => NAV[who].map(([title, links]) => <section key={title}><h3>{t(title)}</h3>{links.map((to) => <a key={to} href={to}>{t(LINKS[to].label)}</a>)}</section>)
+`
+
+test('a line of a menu goes to another group, also to one that has a single line, and back', async (t) => {
+  const { find, stage, edits, code } = project(t, { 'src/Page.tsx': MENU })
+  const file = 'src/Page.tsx'
+  const [own] = await find([row(0, 'Машины', 'Въезды')])
+  assert.equal(own.path, 'NAV/owner/0/1')
+  // Whoever has another menu is not on the page, and a group stands there only once.
+  const beside = await find([row(null, 'Счета'), row(null, 'Помощь', 'О нас')], [file], own)
+  assert.deepEqual(beside.map(({ path, group, items }) => [path, group, items]), [['NAV/owner/1/1', 0, [0]]])
+  // All groups may stand in one row with their titles.
+  const [mixed] = await find([row(null, 'Парк', 'Машины', 'Въезды', 'Деньги', 'Счета')], [file], own)
+  assert.deepEqual(mixed.items, [-1, -1, -1, -1, 0])
+
+  const move = (path, index, to, into) => stage({ type: 'list', file, path, index, was: own.things[0].was, act: 'move', to, into, said: 'Машины', name: 'Пункт «Машины»' })
+  await move('NAV/owner/0/1', 0, 1, 'NAV/owner/1/1')
+  assert.match(code(file), /owner: \[\n {4}\['menu\.park', \['\/gates'\]\],\n {4}\['menu\.money', \['\/bills', '\/cars'\]\],/)
+  const [{ uid }] = edits()
+  await move('NAV/owner/1/1', 1, 0)
+  assert.match(code(file), /owner: \[\n {4}\['menu\.park', \['\/gates'\]\],\n {4}\['menu\.money', \['\/cars', '\/bills'\]\],/)
+  assert.deepEqual(edits().map((e) => e.uid), [uid])
+  await move('NAV/owner/1/1', 0, 1, 'NAV/owner/0/1')
+  assert.match(code(file), /owner: \[\n {4}\['menu\.park', \['\/gates', '\/cars'\]\],\n {4}\['menu\.money', \['\/bills'\]\],/)
+  await move('NAV/owner/0/1', 1, 0)
   assert.deepEqual(edits(), [])
 })
 

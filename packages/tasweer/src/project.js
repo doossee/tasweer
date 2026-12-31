@@ -21,7 +21,7 @@ import { cut, startOf } from './layout.js'
 import { findLiterals, literalsBy, plainText, rarest, stringsIn, writeLiteral } from './literals.js'
 import { findSaid, isProse, mayTell, proseAt, writeProse } from './prose.js'
 import { everyClass } from './looks.js'
-import { changeText, fillGaps, isChoice, listsIn, pairUp, thingAt, thingOf } from './lists.js'
+import { changeText, fillGaps, isChoice, kinOf, listsIn, pairUp, placeIn, thingAt, thingOf } from './lists.js'
 import { findPhrases, fits, formsOf, isAsked, isJoined, languageOf, likeOf, mayHold, plainKey, readLocales, sayer } from './locales.js'
 import { dialectOf, langOf } from './dialect.js'
 import { isOfReact } from './astrofile.js'
@@ -1448,12 +1448,13 @@ export class Project {
 
   /**
    * Lists of the code behind things that stand side by side on the page: columns of a table, tabs, lines of a menu. They are known by their words.
-   * @param {{ groups: { items: string[][], at: number }[], files?: string[], page?: string[] }} asked the things around a place, the closest ones first:
-   *   `items` holds the words of each, and `at` tells which one the place is in. One that stands alone may be the chosen one of a closed list
+   * @param {{ groups: { items: string[][], at: number }[], files?: string[], page?: string[], beside?: { file: string, path: string } }} asked the things around a place, the closest ones first:
+   *   `items` holds the words of each, and `at` tells which one the place is in. One that stands alone may be the chosen one of a closed list.
+   *   `beside`: only those are looked for that the things of this list may go to as well
    * @returns {Promise<{ lists: { group: number, file: string, path: string, index: number, ordered: boolean, items: number[], things: { name: string, was: string, line: number, named?: true, words?: object }[] }[] }>}
-   *   at most one list for a group. `items` tells which of its things each one on the page is, or -1, and `words` is the edit that gives a thing another name
+   *   at most one list for a group, or with `beside` one group for a list. `items` tells which of its things each one on the page is, or -1, and `words` is the edit that gives a thing another name
    */
-  async findLists({ groups = [], files = [], page = [] }) {
+  async findLists({ groups = [], files = [], page = [], beside }) {
     const shown = groups.map(({ items, at }) => ({ items: items.map((words) => words.map(plainText)), at }))
     const words = [...new Set(shown.flatMap(({ items }) => items.flat()))]
     const all = this.phrases()
@@ -1471,18 +1472,18 @@ export class Project {
     const read = []
     let best = []
     // First the files around the place with those that they take things from. A list that is not there may come to them from somewhere else.
-    for (let next = files, far = 0; next.length && far < 3 && !best.some((found) => found?.whole); far++) {
+    for (let next = files, far = 0; next.length && far < 3 && !(beside ? best.length >= groups.length : best.some((found) => found?.whole)); far++) {
       const fresh = next.map((file) => ({ far, ...listsOf(file) }))
       read.push(...fresh)
       const sources = await Promise.all(fresh.flatMap(({ file, sources }) => sources.map((source) => this.resolveFile(source, file))))
       next = [...new Set(sources)].filter((file) => file && /\.([jt]sx?|vue|svelte|astro)$/.test(file) && !all.files.has(file) && !read.some((r) => r.file === file))
-      if (far || !next.length) best = this.matchLists(shown, read, says, locale)
+      if (far || !next.length) best = this.matchLists(shown, read, says, locale, beside)
     }
     return { lists: best.flatMap((found) => (found ? [found.list] : [])) }
   }
 
-  /** The list that fits each group best. `whole` is set when nothing in the group is left without a thing of the list. */
-  matchLists(groups, read, says, locale) {
+  /** The list that fits each group best, or the best group for each one `beside` a list. `whole` is set when nothing in the group is left without a thing of the list. */
+  matchLists(groups, read, says, locale, beside) {
     const shown = new Set(groups.flatMap(({ items }) => items.flat()))
     const keys = [...new Set(read.flatMap((r) => r.keys))]
     const named = grouped(read.flatMap(({ file, named }) => [...named].map(([id, said]) => ({ id, file, said }))), (told) => told.id)
@@ -1510,7 +1511,8 @@ export class Project {
       const own = literals.get(file).get(start)
       return own && { type: 'literal', file, index: own.index, was: words }
     }
-    const lists = read.flatMap(({ file, far, code, lists }) => lists.map(({ path, things }) => ({ file, far, code, path, things, names: things.map((thing) => namesOf(thing, file)) })))
+    const asked = ({ file, lists }) => (!beside ? lists : file === beside.file ? kinOf(lists, beside.path) : [])
+    const lists = read.flatMap(({ file, far, code, lists }) => asked({ file, lists }).map(({ path, things }) => ({ file, far, code, path, things, names: things.map((thing) => namesOf(thing, file)) })))
     const matches = groups.map(({ items, at }, group) =>
       lists.flatMap(({ names, ...list }) => {
         // The first of its words that is a name is what a thing is called: a table has those of all its columns. Farther on come its contents.
@@ -1526,16 +1528,12 @@ export class Project {
         // Several lists may be put together into one, and then each has a part of what stands there.
         const isPart = ordered && same.findLastIndex((t) => t >= 0) - same.findIndex((t) => t >= 0) < found
         const isLike = items.length === 1 ? found === 1 && isChoice(list) : found >= (ordered ? 2 : 3) && (isPart || found >= items.length * 0.75)
-        if (index < 0 || !isLike || known < Math.max(2, names.length / 2)) return []
+        if (beside ? !found || !ordered : index < 0 || !isLike || known < Math.max(2, names.length / 2)) return []
         return [{ ...list, names, group, of, ordered, index, found, left: of.filter((t) => t < 0).length, spare: names.length - found }]
       }),
     )
-    return matches.map((found, group) => {
-      // The lines of a menu may be the same for two kinds of people, and what stands around them tells whose they are.
-      const around = (list) => Math.max(0, ...matches.slice(group + 1).flat().filter((o) => o.file === list.file && list.path.startsWith(`${o.path}/`)).map((o) => o.found / (o.found + o.left + o.spare)))
-      const [list] = found.toSorted((a, b) => b.found - a.found || a.left - b.left || around(b) - around(a) || a.spare - b.spare || a.far - b.far)
-      if (!list) return
-      const { items } = groups[group]
+    const tell = (list) => {
+      const { items } = groups[list.group]
       const things = list.things.map((thing, i) => {
         const own = list.names[i]
         const name = own.find(({ words }) => items[list.of.indexOf(i)]?.some((text) => fits(words, text))) ?? own[0]
@@ -1543,7 +1541,25 @@ export class Project {
         const parts = thing.parts?.flatMap((part) => namesOf(part, list.file)[0]?.words ?? []).join(', ')
         return { name: name?.words ?? (parts || thing.ids[0]) ?? thingOf(list.code, thing.node).match(/[\p{L}_$][\w$]*/u)?.[0] ?? '', was: thingOf(list.code, thing.node), line: thing.node.loc.start.line, ...(isNamed(thing) && { named: true }), ...(words && { words }) }
       })
-      return { whole: !list.left && items.length > 1, list: { group, file: list.file, path: list.path, index: list.index, ordered: list.ordered, items: list.of, things } }
+      return { whole: !list.left && items.length > 1, list: { group: list.group, file: list.file, path: list.path, index: list.index, ordered: list.ordered, items: list.of, things } }
+    }
+    const byFit = (a, b) => b.found - a.found || a.left - b.left
+    if (beside) {
+      const taken = new Set()
+      const best = [...grouped(matches.flat(), ({ path }) => path).values()].map((found) => found.toSorted(byFit)[0])
+      return best.toSorted((a, b) => byFit(a, b) || a.spare - b.spare).flatMap((list) => {
+        // One that is not on the page may have a line that is called like one of those that are.
+        const places = list.of.flatMap((t, i) => (t < 0 ? [] : [`${list.group} ${i}`]))
+        if (places.some((place) => taken.has(place))) return []
+        for (const place of places) taken.add(place)
+        return [tell(list)]
+      })
+    }
+    return matches.map((found, group) => {
+      // The lines of a menu may be the same for two kinds of people, and what stands around them tells whose they are.
+      const around = (list) => Math.max(0, ...matches.slice(group + 1).flat().filter((o) => o.file === list.file && list.path.startsWith(`${o.path}/`)).map((o) => o.found / (o.found + o.left + o.spare)))
+      const [list] = found.toSorted((a, b) => byFit(a, b) || around(b) - around(a) || a.spare - b.spare || a.far - b.far)
+      return list && tell(list)
     })
   }
 
@@ -1914,28 +1930,31 @@ export class Project {
 
   /**
    * A thing of a list goes to another place in it, gets a copy, or goes away. Moving the same one again only changes where it lands.
-   * @param {{ file: string, path: string, index: number, was: string, act: 'move' | 'copy' | 'remove', to?: number, said?: string, name: string, id?: string }} input
-   *   `was` is what the code says of it, `said` the words it is called by on the page, and `id` the element that shows the list
+   * @param {{ file: string, path: string, index: number, was: string, act: 'move' | 'copy' | 'remove', to?: number, into?: string, said?: string, name: string, id?: string }} input
+   *   `was` is what the code says of it, `into` the way to another list that it goes to, `said` the words it is called by on the page, and `id` the element that shows the list
    */
-  stageList({ file, path: way, index, was, act, to, said, name, id }) {
+  stageList({ file, path: way, index, was, act, to, into = way, said, name, id }) {
     this.writable(file)
     const mod = this.isModule(file) ? this.read(file) : null
     const before = this.edits
     const mine = before.filter((e) => e.file === file && (!mod || e.rev === mod.rev))
     const last = mine.at(-1)
-    const again = act === 'move' && last?.type === 'list' && last.act === 'move' && last.path === way && last.to === index && last.was === was ? last : null
+    const again = act === 'move' && last?.type === 'list' && last.act === 'move' && (last.into?.path ?? last.path) === way && last.to === index && last.was === was ? last : null
     const rest = mine.filter((e) => e !== again)
     const draft = mod ? fold(mod, rest).draft : { code: foldText(file, this.disk(file), rest).code }
     const pair = newId()
+    const from = again ? { path: again.path, index: again.index } : { path: way, index }
+    const isHome = into === from.path
     try {
       const copied = act === 'copy' ? this.copyWords(thingAt(file, draft.code, { path: way, index, was }), said, pair) : null
-      const edit = { type: 'list', uid: newId(), file, rev: mod?.rev ?? '', path: way, index, was, act, ...(act === 'move' && { to }), ...(copied?.files.length && { keys: copied.keys, pair }), name, ...(id && { id }), ...(again && { uid: again.uid, v: (again.v ?? 0) + 1, index: again.index }) }
+      const goal = act === 'move' && { to, ...(!isHome && { into: placeIn(file, draft.code, into, to) }) }
+      const edit = { type: 'list', uid: newId(), file, rev: mod?.rev ?? '', ...from, was, act, ...goal, ...(copied?.files.length && { keys: copied.keys, pair }), name, ...(id && { id }), ...(again && { uid: again.uid, v: (again.v ?? 0) + 1 }) }
       if (mod) {
         this.sources[mod.rev] = mod.code
         play(draft, edit)
       } else changeText(file, draft.code, edit)
       // Moved back to where it was, it has not moved.
-      this.edits = [...this.edits.filter((e) => e !== again), ...(again && again.index === to ? [] : [edit])]
+      this.edits = [...this.edits.filter((e) => e !== again), ...(again && isHome && again.index === to ? [] : [edit])]
       return { files: [file, ...(copied?.files ?? [])], select: null }
     } catch (error) {
       this.edits = before

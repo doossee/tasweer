@@ -51,15 +51,24 @@ function placesFor(place, old, ids) {
 
 /** An edit of a list for other code. The thing may stand elsewhere there and say something else, and where it goes to there may be more of them. */
 function* listed(edit, file, old, now) {
-  const { start } = thingAt(file, old, edit).node
-  const met = [...pairs(outline(file, old), outline(file, now)).to].find(([x]) => x.kind === 'item' && x.start === start)?.[1]
-  for (const { path, things } of listsIn(file, now).lists) {
-    const index = things.findIndex(({ node }) => node.start === met?.start)
-    if (index < 0) continue
-    const next = { ...edit, path, index, was: thingOf(now, things[index].node) }
-    yield next
-    if (edit.act === 'move') for (const to of things.keys()) yield { ...next, to }
+  const { to: met } = pairs(outline(file, old), outline(file, now))
+  const { lists } = listsIn(file, now)
+  /** Where a thing of the old code stands in the new one. */
+  const placeOf = (at) => {
+    const { start } = thingAt(file, old, at).node
+    const same = [...met].find(([x]) => x.kind === 'item' && x.start === start)?.[1]
+    for (const { path, things } of lists) {
+      const index = things.findIndex(({ node }) => node.start === same?.start)
+      if (index >= 0) return { path, index, was: thingOf(now, things[index].node), things }
+    }
   }
+  const own = placeOf(edit)
+  const into = edit.into && placeOf(edit.into)
+  if (!own || (edit.into && !into)) return
+  const at = ({ things: _, ...place }) => place
+  const next = { ...edit, ...at(own), ...(into && { into: at(into) }) }
+  yield next
+  if (edit.act === 'move') for (const to of (into ?? own).things.keys()) yield { ...next, to }
 }
 
 /** The same edit where another icon stands by now, maybe one of another set. */

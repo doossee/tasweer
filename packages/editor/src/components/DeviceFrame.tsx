@@ -37,7 +37,7 @@ import { seamAt, textAround } from "@/lib/seams"
 import { seenAt } from "@/lib/seen"
 import { ASK, besides, blockOf, chainOf, findDrops, FROM_DATA, homeOf, isAsleep, isOpen, isProse, line, linesOf, lookOf, meant, partAt, readTree, rectOf, sameTree, sentFrom, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
 import { carry, judge, pullOf } from "@/lib/drag"
-import { gapAt, isAtOthers, itemOf, nameOfThing, placeAt, rectOfThing, type Thing, type ThingDoing } from "@/lib/things"
+import { gapAmong, isAt, isAtOthers, itemOf, nameOfThing, placeAt, rectOfThing, type Among, type Thing, type ThingDoing } from "@/lib/things"
 import { isOn, partsOf, rangeOf, saidBy, typeOver, wordsAt, type Part, type Words } from "@/lib/typing"
 import { cn } from "@/lib/utils"
 import { isComponent, labelOf, nameOf } from "@/lib/words"
@@ -158,6 +158,8 @@ type Held = {
   /** A thing of a list goes to another place in it, and the block stays. A part of it takes it along only `over` others. */
   thing: Thing | null
   over: Thing | null
+  /** Other lists that it may go to. */
+  beside: Among[]
   /** What the code has once for all of them is in every line already: its own one, and the others. */
   lines: Element[]
   /** The thing that goes if it is let go now, and whether that is only for data to say. */
@@ -168,7 +170,7 @@ type Held = {
   fits: ReturnType<typeof judge>
   /** Where it goes if it is let go now. */
   to: Drop | null
-  gap: number | null
+  gap: { to: Among; gap: number } | null
   waiting: boolean
   free?(): void
 }
@@ -685,7 +687,7 @@ export function DeviceFrame(props: Props) {
       overlay.current!.setPointerCapture(e.pointerId)
     }
   }
-  const hold = (node: TreeNode | null): Held => ({ node, whole: node, kept: false, x: 0, y: 0, on: null, again: false, active: !node, thing: null, over: null, lines: [], goes: null, stuck: false, at: null, fits: judge((place) => latest.current.onTry(node?.id ?? null, place)), to: null, gap: null, waiting: false })
+  const hold = (node: TreeNode | null): Held => ({ node, whole: node, kept: false, x: 0, y: 0, on: null, again: false, active: !node, thing: null, over: null, beside: [], lines: [], goes: null, stuck: false, at: null, fits: judge((place) => latest.current.onTry(node?.id ?? null, place)), to: null, gap: null, waiting: false })
   // What has no place yet goes with the pointer, and no button is held down.
   useEffect(() => {
     if (!props.carried) return
@@ -726,6 +728,7 @@ export function DeviceFrame(props: Props) {
       }
       d.thing = why || goes?.own ? goes : null
       d.over = goes
+      if (goes) void props.onThing.beside().then((beside) => void (d.beside = beside))
       d.lines = d.kept ? [] : linesOf(d.node!).flatMap((n) => n.doms[0] ?? [])
       d.whole = chainOf(d.node).find((n) => n.id === whole)!
       d.active = true
@@ -743,11 +746,12 @@ export function DeviceFrame(props: Props) {
   const aim = () => {
     const d = drag.current!
     const at = point(d.at!)
-    d.goes = d.thing ?? (d.over && isAtOthers([itemOf(d.over)!, ...d.over.items], at) ? d.over : null)
+    const isOver = d.over && (isAtOthers([itemOf(d.over)!, ...d.over.items], at) || d.beside.some(({ items }) => isAt(items, at)))
+    d.goes = d.thing ?? (isOver ? d.over : null)
     d.stuck = !d.goes && d.lines.length > 0 && isAtOthers(d.lines, at)
     if (d.goes || d.stuck) {
-      const found = d.goes && gapAt(d.goes.items, at)
-      d.gap = found?.gap ?? null
+      const found = d.goes && gapAmong([d.goes, ...d.beside], at)
+      d.gap = found
       d.to = null
       return setDrop(found && { line: found.line, place: null, into: false })
     }
@@ -780,10 +784,12 @@ export function DeviceFrame(props: Props) {
     if (!d?.node) return
     if (d.active && d.to?.place) props.onStage({ type: 'move', id: d.node.id, place: d.to.place, name: labelOf(model, d.node.id) })
     if (d.active && d.stuck) props.onLocked(FROM_DATA, ASK.move)
-    if (d.active && d.goes && d.gap !== null) {
-      const { list, index } = d.goes
-      const to = placeAt(list, index, d.gap)
-      if (to !== index) props.onThing.move(index, to)
+    if (d.active && d.goes) {
+      const { index } = d.goes
+      const isOwn = d.gap?.to === d.goes
+      const to = d.gap && placeAt(d.gap.to.list, isOwn ? index : null, d.gap.gap)
+      if (to === null) props.onLocked(`${nameOfThing(d.goes, index)} встаёт только рядом с такими же. В другое место его перенесёт Claude`, ASK.move)
+      else if (!isOwn || to !== index) props.onThing.move(index, to, isOwn ? undefined : d.gap!.to)
     }
     if (d.kept && !d.active) pick(d.node)
     letGo()
