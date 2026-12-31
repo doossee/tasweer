@@ -28,7 +28,9 @@ export function onceIn(code, sortOf, isShown = isAddress) {
     if (!(error instanceof SyntaxError)) throw error
     return null
   }
-  const words = stringsInDart(code).filter(({ value }) => !isShown(value))
+  // What an item of a list is known by is no word: `DropdownMenuItem(value: 'price', …)` is asked for by `_sort = 'price'`.
+  const values = new Set([...code.matchAll(/\bvalue:\s*(['"])((?:(?!\1)[^\\\n])*)\1/g)].map(([, , said]) => said))
+  const words = stringsInDart(code).filter(({ value }) => !isShown(value) && !values.has(value))
   const said = (node) => {
     let [out, at] = ['', node.start]
     for (const { start, end } of words) {

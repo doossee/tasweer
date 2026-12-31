@@ -53,6 +53,9 @@ test('часть прокручиваемой страницы остаётся 
   const bar = `Column(children: [Text('а'), NavigationBar(destinations: [${item('один')}, ${item('два')}])])`
   await assert.rejects(edited(bar, move('NavigationDestination', 0, (at) => ({ after: at('Text') }))), { message: 'NavigationDestination может стоять только в NavigationBar.' })
   assert.match(await shownBy(bar, move('NavigationDestination', 1, (at) => ({ before: at('NavigationDestination') }))), /два.*один/)
+  // The bar stands alone here, and beside it comes something that holds both.
+  const shell = `Scaffold(bottomNavigationBar: NavigationBar(destinations: [${item('один')}, ${item('два')}]))`
+  await assert.rejects(edited(shell, move('NavigationDestination', 0, (at) => ({ after: at('NavigationBar') }))), { message: 'NavigationDestination может стоять только в NavigationBar.' })
 })
 
 test('то же видно и там, где блок стоит отдельно от места, для которого он сделан', async () => {

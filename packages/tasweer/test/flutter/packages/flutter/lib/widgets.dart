@@ -4,6 +4,10 @@ abstract class Key {
   const Key();
 }
 
+class UniqueKey extends Key {
+  UniqueKey();
+}
+
 class ValueKey<T> extends Key {
   const ValueKey(this.value);
   final T value;
@@ -291,6 +295,7 @@ class LayoutBuilder extends Widget {
 
 class SizedBox extends Widget {
   const SizedBox({super.key, this.width, this.height, this.child});
+  const SizedBox.shrink({super.key, this.child}) : width = 0.0, height = 0.0;
   final double? width;
   final double? height;
   final Widget? child;
@@ -330,6 +335,22 @@ class Stack extends Widget {
 class TableRow {
   const TableRow({this.children = const <Widget>[]});
   final List<Widget> children;
+}
+
+class IndexedStack extends StatelessWidget {
+  const IndexedStack({super.key, this.index = 0, this.children = const <Widget>[]});
+  final int? index;
+  final List<Widget> children;
+}
+
+class Dismissible extends StatefulWidget {
+  const Dismissible({required Key super.key, required this.child});
+  final Widget child;
+}
+
+class KeyedSubtree extends StatelessWidget {
+  const KeyedSubtree({super.key, required this.child});
+  final Widget child;
 }
 
 class Table extends Widget {

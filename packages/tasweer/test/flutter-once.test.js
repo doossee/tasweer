@@ -30,6 +30,9 @@ test('слова и раскладка кода перезапуска не пр
   assert.ok(!isOther(`final names = ['Ржаной', 'Багет'];`, `final names = [\n  'Ржаной',\n  'Багет',\n];`))
   assert.ok(isOther(`final names = ['Ржаной', 'Багет'];`, `final names = ['Ржаной'];`))
   assert.equal(once(`final names = [`), null)
+  // By this word an item of a list is known, and what was chosen in it is kept by the app.
+  const chosen = (value) => `class HomeState { String _sort = '${value}'; Widget build(c) => DropdownMenuItem(value: '${value}', child: Text('Цена')); }`
+  assert.ok(isOther(chosen('price'), chosen('name')))
 })
 
 test('слова, которых в коде больше нет, помнятся с теми, что стоят вместо них', () => {

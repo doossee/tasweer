@@ -1,0 +1,56 @@
+// Lists of the code where each thing has a place of its own: the code asks for it by its number, or something else has as many. What comes to one of them, or goes, leaves the others where they are.
+import { children } from '../nodes.js'
+import { listIn } from './lists.js'
+import { wayTo } from './names.js'
+import { plain, siteOf } from './room.js'
+import { argOf, bare, madeIn, placesOf } from './values.js'
+
+/**
+ * A value as the code writes it out: right there, or behind a name of the same file, `children: _pages`.
+ * @param {object[]} way from the file down to what is told that value
+ */
+export function writtenOut(mod, value, way) {
+  if (!value) return null
+  const said = listIn(value) ?? plain({ node: value, site: siteOf(way, { unit: mod.unit }) })
+  return said && typeof said === 'object' && wayTo(mod.ast, said).at(-1) === said ? said : null
+}
+/** The same for a list. */
+export function listAt(mod, value, way) {
+  const said = writtenOut(mod, value, way)
+  return said?.type === 'List' ? said : null
+}
+/** The list that a widget is told by a name. */
+export const listOf = (mod, { node, way }, name) => listAt(mod, argOf(node, name)?.value, way)
+
+/** What shows one of the things that it holds, and the code tells it which. */
+export const isPicking = ({ tag }) => /^(TabBarView|IndexedStack)$/.test(tag)
+
+/** What a list belongs to: the call that is told it, or what has a name for it. */
+const homeOf = (way, listNode) => way.slice(0, way.indexOf(listNode)).findLast(({ type }) => /^(Call|Made|Getter|Method|NamedFunction|Function)$/.test(type))
+/**
+ * What the code takes one thing out of by its number: `_pages[_index]`, or `IndexedStack(index: _index, children: […])`.
+ * @returns {{ list: object, at: object } | null}
+ */
+export function pickedIn(node) {
+  if (node.type === 'Index') return { list: node.value, at: node.at }
+  if (node.type !== 'Call') return null
+  if (node.callee.type === 'Member' && node.callee.name === 'elementAt' && placesOf(node).length === 1) return { list: node.callee.value, at: placesOf(node)[0].value }
+  const [list, at] = madeIn(node)?.name === 'IndexedStack' ? ['children', 'index'].map((name) => argOf(node, name)?.value) : []
+  return list && at ? { list, at } : null
+}
+/** Whether the code takes things by their number out of what has this name. */
+function isAsked(node, name) {
+  const e = bare(pickedIn(node)?.list)
+  if (e && (e.type === 'Call' ? e.callee.name : e.name) === name) return true
+  for (const child of children(node)) if (isAsked(child, name)) return true
+  return false
+}
+
+/** Whether a block has a place that is for it alone, as what is told as a `child` does: a page under its tab, or a cell of a table. */
+export function isLone(mod, { listNode, way }) {
+  if (!listNode) return true
+  const home = homeOf(way, listNode)
+  if (home?.type === 'Call' && madeIn(home)) return madeIn(home).name === 'TableRow' || isPicking({ tag: madeIn(home).name ?? '' })
+  if (!home?.name) return false
+  return isAsked(mod.ast, home.name) || [...mod.elements.values()].some((one) => isPicking(one) && listOf(mod, one, 'children') === listNode)
+}

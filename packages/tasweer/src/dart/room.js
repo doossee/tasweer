@@ -137,7 +137,7 @@ function partOf({ node, site }, name) {
 }
 
 /** Something that is written out: null, or a choice by its name. All else that is known not to be null is a thing of its own. */
-function plain({ node, site }) {
+export function plain({ node, site }) {
   const e = bare(node)
   if (!e || e.type === 'Null') return null
   const chosen = e.type === 'Name' ? null : chosenIn(e)
@@ -368,13 +368,15 @@ function shareOf({ node, site }) {
   // `class NavItem … => Expanded(child: …)` is one as well.
   return OF_FLUTTER.test(found.thing.unit.path) ? null : follow(() => all(shownBy(found, e, site) ?? []), null)
 }
+/** Whether the widget may not take all the room that there is. What does so with an end is no better there than what needs one. */
+let shy = false
 const isMin = (d) => d.chosen('mainAxisSize') === 'min'
 /** Rows and columns. `main` is the axis that they go along. */
 const lined = (main) => (d, axis) => {
   const things = d.things()
   if (axis !== main(d)) return d.chosen('crossAxisAlignment') === 'stretch' ? STOPS : worst(things.map((one) => (one ? without(one, axis) : UNKNOWN)))
   const shares = things.map((one) => one && shareOf(one))
-  if (shares.includes('tight') || (shares.includes('loose') && !isMin(d))) return STOPS
+  if (shares.includes('tight') || (!isMin(d) && (shy || shares.includes('loose')))) return STOPS
   const isApart = !isMin(d) && ![null, 'start'].includes(d.chosen('mainAxisAlignment'))
   return worst([...(isApart || shares.includes('loose') ? [WORSE] : []), ...(things.includes(null) ? [UNKNOWN] : [])])
 }
@@ -388,12 +390,15 @@ const boxed = (d, axis) => {
     const { least, most } = d.bounds(axis)
     if (least.includes(Infinity)) return STOPS
     if (most.every((n) => n !== null && n !== Infinity)) return FINE
+    if (shy && d.value('alignment')) return STOPS
     return d.value('child') ? inside(d, axis) : ['color', 'decoration', 'foregroundDecoration'].some(d.value) ? GONE : FINE
   }
   return worst(d.sizes(sideBy(axis)).map((n) => (n === null ? held() : n === Infinity ? STOPS : FINE)))
 }
 /** What is as large as the picture in it is made smaller where there is an end. */
 const pictured = (d, axis) => worst(d.sizes(sideBy(axis)).map((n) => (n === Infinity ? STOPS : n === null && d.sizes(sideBy(other[axis])).some((m) => m === null || m === Infinity) ? WORSE : FINE)))
+/** A drawing makes its other side after the one that it is told, the height before the width, so one side without an end makes two of them. */
+const drawn = (d, axis) => (d.sizes('height').flatMap((n) => (n === null ? d.sizes('width') : [n])).includes(Infinity) ? STOPS : pictured(d, axis))
 /** A text of so many letters goes into one line of a phone with something beside it. */
 const SHORT = 24
 const spoken = ({ call, site }, axis) => {
@@ -437,13 +442,15 @@ const pressed = (d, axis) => {
 const RULES = rules(
   ['MaterialApp CupertinoApp WidgetsApp', always(WHOLE, WHOLE)],
   ['Scaffold CupertinoPageScaffold CupertinoTabScaffold CupertinoTabView NestedScrollView PageView TabBarView CarouselView ListWheelScrollView DraggableScrollableSheet YearPicker CupertinoDatePicker CupertinoTimerPicker', always(STOPS, STOPS)],
+  // They are for a finger: with nothing in them they are as large as they can be.
+  ['GestureDetector RawGestureDetector InkWell InkResponse MouseRegion Listener', (d, axis) => (d.value('child') ? inside(d, axis) : STOPS)],
   ['OverflowBox Overlay Flow CustomSingleChildLayout CustomMultiChildLayout AndroidView UiKitView AppKitView PlatformViewLink HtmlElementView', always(STOPS, STOPS)],
   ['ListTile CheckboxListTile SwitchListTile RadioListTile AboutListTile ExpansionTile ExpansionPanelList GridTileBar CupertinoListTile CupertinoListSection CupertinoFormRow', always(STOPS, FINE)],
   ['NavigationDestination', always(STOPS, STOPS)],
   ['NavigationBar BottomNavigationBar CupertinoNavigationBar CupertinoTabBar MaterialBanner UserAccountsDrawerHeader LinearProgressIndicator CalendarDatePicker CupertinoPicker SubmenuButton', always(STOPS, FINE)],
   ['Drawer NavigationDrawer NavigationRail', always(FINE, STOPS)],
   ['Divider', always(GONE, FINE)], ['VerticalDivider', always(FINE, GONE)],
-  ['SearchBar Slider RangeSlider CupertinoSlider CupertinoActionSheet Placeholder', always(WORSE, FINE)],
+  ['SearchBar Slider RangeSlider CupertinoSlider CupertinoActionSheet Placeholder', (d, axis) => (axis === 'y' ? FINE : shy ? STOPS : WORSE)],
   ['Dialog AlertDialog SimpleDialog CupertinoAlertDialog', always(FINE, FINE)],
   ['TextField TextFormField DropdownButtonFormField CupertinoTextField CupertinoSearchTextField CupertinoTextFormFieldRow EditableText InputDecorator Autocomplete RawAutocomplete InputDatePickerFormField', written],
   ['DropdownButton', (d, axis) => (axis === 'x' && d.isOn('isExpanded') ? STOPS : FINE)],
@@ -468,7 +475,7 @@ const RULES = rules(
   ['Ink', (d, axis) => (d.value('child') || d.value('width') || d.value('height') ? boxed(d, axis) : STOPS)],
   ['LimitedBox', (d, axis) => worst(d.sizes(axis === 'x' ? 'maxWidth' : 'maxHeight').map((n) => (n === null || n === Infinity ? inside(d, axis) : FINE)))],
   ['UnconstrainedBox SizedOverflowBox', always(FINE, FINE)],
-  ['FittedBox', always(WORSE, WORSE)],
+  ['FittedBox', always(WORSE, WORSE)], ['Align Center', (d, axis) => (shy && !d.value(`${sideBy(axis)}Factor`) ? STOPS : inside(d, axis))],
   ['AspectRatio', always(STOPS, WORSE)],
   ['FractionallySizedBox AnimatedFractionallySizedBox', (d, axis) => (d.value(`${sideBy(axis)}Factor`) ? STOPS : inside(d, axis))],
   ['IntrinsicWidth', (d, axis) => (axis === 'x' ? FINE : inside(d, axis))], ['IntrinsicHeight', (d, axis) => (axis === 'y' ? FINE : inside(d, axis))],
@@ -476,7 +483,7 @@ const RULES = rules(
   ['RotatedBox', (d, axis) => inside(d, d.sizes('quarterTurns').every((n) => n % 2 === 0) ? axis : other[axis])],
   ['LayoutBuilder', (d, axis) => worst([WORSE, inside(d, axis)])],
   ['Text SelectableText AutoSizeText RichText', spoken],
-  ['Image FadeInImage RawImage SvgPicture CachedNetworkImage ExtendedImage', pictured],
+  ['Image FadeInImage RawImage CachedNetworkImage ExtendedImage', pictured], ['SvgPicture VectorGraphic', drawn],
   ['FilledButton ElevatedButton OutlinedButton TextButton', pressed],
 )
 /** Whether something is kept over the others in a stack. */
@@ -551,9 +558,9 @@ function without({ node, site }, axis) {
   }
 }
 
-/** The same from outside. @param {Value} value @param {Axis} axis */
-export function fateOf(value, axis) {
-  many = 0
+/** The same from outside. @param {Value} value @param {Axis} axis @param {boolean} [isShy] whether there is an end, which the widget may not reach */
+export function fateOf(value, axis, isShy = false) {
+  ;[many, shy] = [0, isShy]
   return without(value, axis)
 }
 
@@ -603,8 +610,9 @@ const across = (_d, axis) => axis === 'x'
 const has = () => true
 
 /**
- * What the widgets of Flutter give to those in them, by the name that they are told them by: an end or none, or what they have themselves along an axis.
- * @type {Map<string, (d: ReturnType<typeof asking>, axis: Axis, slot: string, share: object | null) => boolean | undefined | Axis>}
+ * What the widgets of Flutter give to those in them, by the name that they are told them by: an end or none, or what they have themselves along an axis. With null there is
+ * an end that nothing may reach.
+ * @type {Map<string, (d: ReturnType<typeof asking>, axis: Axis, slot: string, share: object | null) => boolean | undefined | null | Axis>}
  */
 const HOLDS = rules(
   ['MaterialApp CupertinoApp WidgetsApp Scaffold CupertinoPageScaffold CupertinoTabScaffold CupertinoTabView PageView TabBarView CarouselView ListWheelScrollView GridView AspectRatio', has],
@@ -615,7 +623,8 @@ const HOLDS = rules(
   ['AlertDialog', (_d, axis, slot) => axis === 'x' || slot === 'content'],
   ['SimpleDialog Table Stepper CupertinoListSection CupertinoFormSection ExpansionPanelList PopupMenuItem', across],
   ['DropdownMenuItem', () => false], ['Chip ActionChip ChoiceChip FilterChip InputChip', has],
-  ['ListTile CheckboxListTile SwitchListTile RadioListTile', (_d, axis, slot) => axis === 'x' || /^(leading|trailing|secondary)$/.test(slot) || axis],
+  // What stands at the ends of a tile may not take all of its width.
+  ['ListTile CheckboxListTile SwitchListTile RadioListTile', (_d, axis, slot) => (/^(leading|trailing|secondary)$/.test(slot) ? axis === 'y' || null : axis === 'x' || axis)],
   ['CupertinoListTile', (_d, axis, slot) => (/^(trailing|additionalInfo)$/.test(slot) ? axis === 'y' && axis : axis === 'x' || slot === 'leading')],
   ['ExpansionTile', (_d, axis, slot) => axis === 'x' || (slot === 'children' ? false : axis)],
   ['SnackBar MaterialBanner', (_d, axis) => axis === 'x' || undefined],
@@ -677,7 +686,7 @@ function asksFor(unit, scan, key) {
  * @param {object | boolean | null} [at.until] the function whose own place nobody asks for here, or true for that of the widget
  * @param {Map<string, Value> | null} [at.told] what the class or the function there is told, where that is known
  * @param {{ way: object[], unit: import('./libraries.js').Unit } | null} [at.copy] the copy of the widget that the way is looked at for
- * @returns {(boolean | undefined | Axis)[]} undefined where nobody can tell, the axis to go on with where it has come out of that function, and nothing where it has come back to itself
+ * @returns {(boolean | undefined | null | Axis)[]} undefined where nobody can tell, the axis to go on with where it has come out of that function, and nothing where it has come back to itself
  */
 function endsIn(way, axis, { unit, share = null, until = null, told = null, copy = null }) {
   if (++many > MANY) return [undefined]
@@ -790,7 +799,7 @@ function through(call, arg, axis, share, site) {
 }
 
 /**
- * Whether the room has an end in a place: true, false, or undefined when nobody can tell.
+ * Whether the room has an end in a place: true, false, null where nothing may take all of it, or undefined when nobody can tell.
  * @param {object[]} way all that stands around the place, from the file down
  * @param {Axis} axis
  * @param {{ unit: import('./libraries.js').Unit, isShare?: boolean }} at `isShare` asks for what a widget has that takes a share of its row
@@ -798,5 +807,5 @@ function through(call, arg, axis, share, site) {
 export function isEnded(way, axis, { unit, isShare = false }) {
   many = 0
   const ends = endsIn(way, axis, { unit, share: isShare ? { type: 'Share' } : null })
-  return ends.includes(false) ? false : ends.length > 0 && ends.every((one) => one === true) ? true : undefined
+  return ends.includes(false) ? false : ends.includes(null) ? null : ends.length > 0 && ends.every((one) => one === true) ? true : undefined
 }

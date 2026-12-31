@@ -19,7 +19,7 @@ async function seen(code, files = {}) {
     const way = element.way.slice(0, -1)
     return {
       fates: ['x', 'y'].map((axis) => NAMES[fateOf(value, axis)]).join(' '), main: () => mainOf(value), isMeasured: () => isMeasured(value),
-      ends: ['x', 'y'].map((axis) => ({ true: axis, false: '', undefined: `${axis}?` })[isEnded(way, axis, { unit: mod.unit })]).join(''),
+      ends: ['x', 'y'].map((axis) => ({ true: axis, false: '', null: `${axis}!`, undefined: `${axis}?` })[isEnded(way, axis, { unit: mod.unit })]).join(''),
     }
   }
   return [...mod.elements.values()].map((element) => ({ element, ...about(element) }))
@@ -204,7 +204,7 @@ test('он знает, где у места есть граница, а где �
         SizedBox(height: 60, child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: Here('y'))),
         SizedBox(height: 60, child: CustomScrollView(slivers: [SliverToBoxAdapter(child: Here('x'))])),
         SizedBox(height: 60, child: Stack(children: [Here('xy'), Positioned(top: 0, child: Here('')), Positioned(left: 0, right: 0, child: Here('x')), Positioned(width: 10, top: 0, bottom: 0, child: Here('xy'))])),
-        ListTile(leading: Here('xy'), title: Here('x'), subtitle: Here('x'), trailing: Here('xy')),
+        ListTile(leading: Here('x!y'), title: Here('x'), subtitle: Here('x'), trailing: Column(children: [Here('x!')])),
         Table(children: [TableRow(children: [Here('x')])]),
         ElevatedButton(onPressed: null, child: Here('x')),
         Card(child: InkWell(child: Padding(padding: EdgeInsets.zero, child: Center(child: Here('x'))))),

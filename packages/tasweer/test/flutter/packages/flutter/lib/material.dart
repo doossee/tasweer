@@ -95,14 +95,67 @@ class NavigationDestination extends StatelessWidget {
 }
 
 class NavigationBar extends StatelessWidget {
-  const NavigationBar({super.key, this.selectedIndex = 0, required this.destinations});
+  const NavigationBar({super.key, this.selectedIndex = 0, required this.destinations, this.onDestinationSelected});
   final int selectedIndex;
   final List<Widget> destinations;
+  final ValueChanged<int>? onDestinationSelected;
+}
+
+class DropdownMenuItem<T> extends StatelessWidget {
+  const DropdownMenuItem({super.key, this.value, required this.child});
+  final T? value;
+  final Widget child;
+}
+
+class DropdownButton<T> extends StatefulWidget {
+  const DropdownButton({super.key, required this.items, this.value, required this.onChanged});
+  final List<DropdownMenuItem<T>>? items;
+  final T? value;
+  final ValueChanged<T?>? onChanged;
+}
+
+class RadioListTile<T> extends StatelessWidget {
+  const RadioListTile({super.key, required this.value, this.groupValue, this.onChanged, this.title});
+  final T value;
+  final T? groupValue;
+  final ValueChanged<T?>? onChanged;
+  final Widget? title;
+}
+
+class ToggleButtons extends StatelessWidget {
+  const ToggleButtons({super.key, required this.children, required this.isSelected, this.onPressed});
+  final List<Widget> children;
+  final List<bool> isSelected;
+  final void Function(int index)? onPressed;
+}
+
+class ReorderableListView extends StatefulWidget {
+  const ReorderableListView({super.key, required this.children, required this.onReorder});
+  final List<Widget> children;
+  final void Function(int from, int to) onReorder;
+}
+
+class TabController {
+  TabController({int initialIndex = 0, required this.length, required Object vsync});
+  final int length;
+}
+
+class DefaultTabController extends StatefulWidget {
+  const DefaultTabController({super.key, required this.length, required this.child});
+  final int length;
+  final Widget child;
 }
 
 class TabBar extends StatefulWidget implements PreferredSizeWidget {
-  const TabBar({super.key, required this.tabs});
+  const TabBar({super.key, required this.tabs, this.controller});
   final List<Widget> tabs;
+  final TabController? controller;
+}
+
+class TabBarView extends StatefulWidget {
+  const TabBarView({super.key, required this.children, this.controller});
+  final List<Widget> children;
+  final TabController? controller;
 }
 
 /// It counts what it holds, and nothing is counted before the app runs.
@@ -217,6 +270,12 @@ class ElevatedButton extends StatefulWidget {
   final ButtonStyle? style;
   final Widget? child;
   static ButtonStyle styleFrom({Color? foregroundColor, Color? backgroundColor, double? elevation, TextStyle? textStyle, EdgeInsets? padding, BorderSide? side, ShapeBorder? shape}) => throw '';
+}
+
+class Tooltip extends StatelessWidget {
+  const Tooltip({super.key, this.message, this.child});
+  final String? message;
+  final Widget? child;
 }
 
 class InkWell extends StatelessWidget {

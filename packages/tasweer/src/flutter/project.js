@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { knowSizes, tokens } from '../classes.js'
-import { blockOf, parentAt, unitsIn } from '../dart/change.js'
+import { blockOf, unitsIn } from '../dart/change.js'
 import { fieldsIn } from '../dart/fields.js'
 import { wayOf } from '../dart/imports.js'
 import { iconNamed, isIconWidget, isSetOfIcons, placesIn, setBy, shownIn, stylesOf, takesFrom, widgetFor } from '../dart/icons.js'
@@ -11,6 +11,7 @@ import { Libraries, OF_FLUTTER } from '../dart/libraries.js'
 import { spokenIn } from '../dart/locales.js'
 import { isDart, keysIn, knowProject } from '../dart/module.js'
 import { askedOf, freeNames } from '../dart/names.js'
+import { itemFor } from '../dart/pairs.js'
 import { isAddress, packageOf, placesIn as picturesIn } from '../dart/pictures.js'
 import { reach } from '../dart/reach.js'
 import { wideIn } from '../dart/room.js'
@@ -574,7 +575,7 @@ export class FlutterProject extends Project {
     if (edit.type !== 'insert' || edit.needs) return
     if (edit.icon) return void Object.assign(edit, this.iconCode(edit.icon))
     edit.needs = []
-    if (edit.block) edit.code = this.block(edit.block, live, live.elements.get(addressOf(edit.place)))
+    if (edit.block) edit.code = (/^(text|heading)$/.test(edit.block) && itemFor(live, edit.place)) || this.block(edit.block, live, live.elements.get(addressOf(edit.place)))
     else if (edit.componentKey) {
       const [file, name] = edit.componentKey.split('#')
       const component = mods.get(file)?.components.get(name)
@@ -620,7 +621,7 @@ export class FlutterProject extends Project {
     const whole = (!bare && element.whole) || element.top
     const { uses, names, open } = reach(live, whole, there, place)
     const needs = [...[...uses.keys()].flatMap((name) => this.needed(name, live, there, goal)), ...this.extended(live, whole, there)]
-    const block = blockOf(live, whole === element.whole ? element : { ...element, whole, listNode: null }, parentAt(there, place), names, open)
+    const block = blockOf(live, whole === element.whole ? element : { ...element, whole, listNode: null }, { mod: there, place }, names, open)
     return { code: unmarked(block.code(false)), needs }
   }
 

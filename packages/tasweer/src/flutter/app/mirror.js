@@ -32,6 +32,8 @@
   const known = new Map()
   const oneOf = (dom) => [...known.values()].find((one) => one.dom === dom)
   let last = ['[]', 0]
+  /** When the page has got that code. */
+  let since = 0
   let app = null
   /** The app has started again, and what it tells next is about another one. */
   let isOther = false
@@ -314,6 +316,7 @@
   const gapIn = ({ isAcross, css }, gap) => `${css.includes('display:') ? css : `${css};display:flex;flex-direction:column`};${isAcross ? 'column' : 'row'}-gap:${n(gap)}`
   let moves = 0
   function show(json, version, isNew = version !== last[1]) {
+    if (version !== last[1]) since = Date.now()
     last = [json, version]
     const boxes = JSON.parse(json).map(([key, parent, kind, [x, y, width, height], made, css, text, scroll, margin, fixed, over, glyph, picture]) => ({ key, parent, kind, x, y, width, height, made, css: freshIn(css), text, scroll, margin, fixed, over, glyph, picture: picture && fresh(picture) }))
     for (const key of [...windows.keys()]) if (!boxes.some(({ over }) => over === key)) windows.delete(key)
@@ -456,7 +459,24 @@
     again(last[1])
   }
   /** Asks for the app to begin anew with that code. Without an answer it stays as it is, and the code has what was wanted. */
-  const again = (version) => void fetch(`/__tasweer/flutter/again?version=${version}`, { method: 'POST' }).catch(() => {})
+  const again = (version) => fetch(`/__tasweer/flutter/again?version=${version}`, { method: 'POST' }).catch(() => {})
+  /** How many times it has begun anew, and the code that it was asked to because of a fault. */
+  let starts = 0
+  let retried = 0
+  let faulty = null
+  /**
+   * Something of the page fails while it is drawn. What the app has kept from its older code may not fit the new one: the third page is open, and by now there are only two. So an app that breaks
+   * with an edit begins anew first, and what fails then as well is the fault of the edit.
+   * @param {string | null} text
+   */
+  function fault(text) {
+    const [version, had] = [last[1], starts]
+    faulty = text
+    if (!text || wrong.app || retried === version || Date.now() - since > LATE) return flag('app', text)
+    retried = version
+    // Without a new beginning since that code there is none, for it has begun with it.
+    again(version).then(() => starts === had && last[1] === version && faulty === text && flag('app', text))
+  }
   /** What was there before lies over the page while the app starts again. */
   let cover = null
   let covered = 0
@@ -760,7 +780,10 @@
     app?.forget()
     show(...last)
   })
-  news.addEventListener('starts', hide)
+  news.addEventListener('starts', () => {
+    starts++
+    hide()
+  })
   /** The newest code that is known to run. A page that has lost the tool, after a long sleep of the computer for instance, hears nothing of it and has to begin anew. */
   let newest = 0
   let late = 0
@@ -795,7 +818,7 @@
     theme(json) {
       for (const [name, value] of Object.entries(JSON.parse(json))) document.documentElement.style.setProperty(name, value)
     },
-    fault: (text) => flag('app', text),
+    fault,
     /** An app calls its pages what it likes, and not all of that is an address of this one: `//cart` would be the page of another server. */
     address(path) {
       const own = path.replace(/^\/+/, '/')
