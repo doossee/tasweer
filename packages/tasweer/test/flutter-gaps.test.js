@@ -273,6 +273,19 @@ test('промежуток, у которого есть имя, меняетс�
   await all('а Gaps.of(8) б gapH8 в', [[gap('20'), 'а Gaps.of(20) б gapH20 в']])
 })
 
+test('у промежутка с именем бывает размер с именем рядом, и он тоже может расти с экраном', async () => {
+  // Sizes and boxes lie in one class, and only a box may stand among blocks.
+  const sizes = (unit) => `import 'package:flutter/material.dart';\nimport 'package:flutter_screenutil/flutter_screenutil.dart';\n\nclass Dimens {\n  static double eight = 8${unit};\n  static double twenty = 20${unit};\n  static const forty = 40.0;\n  static SizedBox box8 = SizedBox(height: eight);\n  static SizedBox box20 = SizedBox(height: Dimens.twenty);\n  static final space16 = 16.verticalSpace;\n}\n`
+  const put = (list, unit, size) => edited(`Column(children: [${list}])`, size ? (at) => ({ type: 'class', target: at('Column'), changes: { '/gap': `gap-${size}` } }) : [], { files: { 'lib/dimens.dart': sizes(unit) }, imports: "import 'dimens.dart';" })
+  const gapIn = async (list, unit) => {
+    const { project, at } = await put(list, unit)
+    return (await project.model()).elements[at(PAGE, 'Column')].className.classes.match(/ gap-(\S+)/)?.[1]
+  }
+  const two = (box) => `Text('а'), ${box}, Text('б')`
+  for (const [list, unit, said] of [[two('Dimens.box8'), '', '8'], [two('Dimens.box20'), '', '20'], [two('Dimens.box8'), '.h', '8.h'], [two('Dimens.box20'), '.h', '20.h'], [two('Dimens.space16'), '', '16.h'], [`${two('Dimens.box8')}, Dimens.box20, Text('в')`, '.h', '[8.h,20.h]']]) assert.equal(await gapIn(list, unit), said, list)
+  for (const [unit, size, box] of [['', '20', 'Dimens.box20'], ['', '40', 'const SizedBox(height: 40)'], ['.h', '20.h', 'Dimens.box20'], ['.h', '40.h', 'SizedBox(height: 40.h)']]) assert.ok((await put(two('Dimens.box8'), unit, size)).code(PAGE).includes(`[${two(box)}]`), `${size} → ${box}`)
+})
+
 test('промежуток возле блока, которого может не быть, остаётся верным и с ним, и без него', async () => {
   const set = (size) => (at) => ({ type: 'class', target: at('Column'), changes: { '/gap': size && `gap-${size}` } })
   const [А, Б, В] = ['а', 'б', 'в'].map((word) => `const Text('${word}')`)

@@ -4,8 +4,8 @@ import { askedAs, comesTo, membersOf } from './names.js'
 import { read } from './syntax.js'
 
 /**
- * @typedef {{ name: string, prefix: string | null, args: Kind[], maybe: boolean, makes?: boolean, gives?: boolean, takes?: (string | null)[] }} Kind the type of a value. `makes` is set for a function, and then the name is that of what it gives,
- *   `gives` tells whether that may be nothing, and `takes` holds the names of what the function is told, with null for what is told by its place
+ * @typedef {{ name: string, prefix: string | null, args: Kind[], maybe: boolean, makes?: boolean, gives?: boolean, takes?: { name: string | null, kind: Kind | null }[] }} Kind the type of a value. `makes` is set for a function, and then the name is that of what it gives,
+ *   `gives` tells whether that may be nothing, and `takes` is what the function is told, with null for the name of what is told by its place
  * @typedef {{ name: string, inside?: string, named: boolean, required: boolean, kind: Kind | null, value: string | null, note?: string }} Told what a constructor is told. `inside` is what its class calls that, where it is not the same
  * @typedef {{ name: string, isConst: boolean, told: Told[], hands?: string, asks?: string[] }} Way one way to make a thing. The usual one has the name '', `hands` is what it tells the class before: `super(code, fontFamily: 'Lucide')`,
  *   and `asks` is what has to be so with what it is told: `assert(text != null || icon != null)`
@@ -27,7 +27,7 @@ import { read } from './syntax.js'
  */
 export function kindOf(type) {
   if (!type) return null
-  if (type.type === 'Shape') return { ...(kindOf(type.returns) ?? { name: 'dynamic', prefix: null, args: [] }), maybe: type.maybe, makes: true, gives: type.returns?.maybe ?? false, takes: (type.params?.list ?? []).map((p) => (p.named ? p.name : null)) }
+  if (type.type === 'Shape') return { ...(kindOf(type.returns) ?? { name: 'dynamic', prefix: null, args: [] }), maybe: type.maybe, makes: true, gives: type.returns?.maybe ?? false, takes: (type.params?.list ?? []).map((p) => ({ name: p.named ? p.name : null, kind: kindOf(p.of) })) }
   if (type.type !== 'Type') return null
   return { name: type.name, prefix: type.prefix, args: type.args?.list.map(kindOf).filter(Boolean) ?? [], maybe: type.maybe }
 }

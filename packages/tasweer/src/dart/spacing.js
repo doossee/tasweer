@@ -14,7 +14,7 @@ import { elsewhere, isPlain } from './pen.js'
 import { mainOf, sideBy, siteOf, widgetOf } from './room.js'
 import { cut, indented, insert, isTall, remove, rowOf } from './rows.js'
 import { isTold, real } from './told.js'
-import { argOf, bare, constAt, countsInUnits, fixedBy, isTaken, madeIn, madeOnce, placesOf, textOf, unfix, valueOf } from './values.js'
+import { argOf, bare, constAt, countsInUnits, fixedBy, isTaken, madeIn, madeOnce, placesOf, ROOMS, textOf, unfix, valueOf } from './values.js'
 import { ways } from './ways.js'
 
 /**
@@ -79,11 +79,6 @@ function rootOf(node) {
   const e = bare(node)
   return e?.type === 'Number' ? e : e?.type === 'Member' ? rootOf(e.value) : e?.type === 'Call' && e.callee.type === 'Member' ? rootOf(e.callee.value) : null
 }
-/** What the package flutter_screenutil makes of a number, and what that is counted in there. */
-const ROOMS = {
-  verticalSpace: 'h', verticalSpaceFromWidth: 'w', horizontalSpace: 'w', horizontalSpaceRadius: 'r', verticalSpacingRadius: 'r',
-  horizontalSpaceDiameter: 'dm', verticalSpacingDiameter: 'dm', horizontalSpaceDiagonal: 'dg', verticalSpacingDiagonal: 'dg',
-}
 const roomOf = (core, sized, at) => (core.type === 'Member' && bare(core.value) === sized && countsInUnits(at) ? ROOMS[core.name] : undefined)
 /** A size the way it is written there, or null where it cannot be said so: `24.h` is the 24 of `24.verticalSpace`, and `24.w` is nothing there. */
 const writtenIn = ({ unit }, value) => (!unit || value === '0' ? value : value.endsWith(`.${unit}`) ? value.slice(0, -unit.length - 1) : null)
@@ -133,7 +128,7 @@ function unitsIn(d, node, axis, site) {
     const sized = sizedIn(core, axis, site, d.known)
     const here = { ...d, at: { ...d.at, way: [...way, ...wayTo(one, core)] } }
     const unit = sized ? roomOf(core, sized, here.at) : undefined
-    const said = sized ? size.read(sized, here) : gap.isPicked || Number.isNaN(gap.size) ? null : round(gap.size)
+    const said = sized ? size.read(sized, here) : gap.isPicked || Number.isNaN(gap.size) ? null : round(gap.size) + (gap.unit ? `.${gap.unit}` : '')
     const value = unit && Number(said) ? `${said}.${unit}` : said
     const shared = core.type === 'Name' ? sharedAs(core.name, here.at, (e) => sizedIn(e, axis, site, d.known)) : null
     // `if (isOpen) SizedBox(height: 4) else Card()` is a box only at times.
@@ -397,24 +392,27 @@ function planOf(d, wanted) {
 
 // --- Doing it ---------------------------------------------------------------------------------------------------------------------
 
-/** What stands beside a name and is as large as is wanted: `gapH8` for `gapH16`, `Gaps.h8` for `Gaps.h16`. @param {number} wanted @returns {string | null} */
-function besideOf(node, wanted, d) {
+/** What stands beside a name and is as large as is wanted: `gapH8` for `gapH16`, `Gaps.h8` for `Gaps.h16`. @returns {string | null} */
+function besideOf(node, value, d) {
   const { libraries, scope, way } = d.at
+  const [, count, unit = ''] = String(pixelsOf(value, d)).match(COUNT) ?? []
   const { axis, site } = rowIn(d)
   const isCall = node.type === 'Call'
-  if (isCall && node.args.list.length) return null
+  if (!count || (isCall && node.args.list.length)) return null
   const called = isCall ? node.callee : node
   const [home, name] = called.type === 'Member' && called.value.type === 'Name' ? [called.value.name, called.name] : [null, called.name]
   const thing = name ? libraries.find(scope, home ?? name) : null
   if (!thing || (home && !thing.fixed?.has(name))) return null
-  const names = home ? [...thing.fixed.keys()] : [...thing.unit.things].flatMap(([key, one]) => (one.sort === thing.sort && libraries.find(scope, key) === one && !isTaken(key, way) ? [key] : []))
+  // The sizes themselves may stand there as well, `static double four = 4.r;`.
+  const isSize = ({ kind }) => /^(double|int|num)$/.test(kind?.name)
+  const names = home ? [...thing.fixed].flatMap(([key, one]) => (isSize(one) ? [] : [key])) : [...thing.unit.things].flatMap(([key, one]) => (one.sort === thing.sort && !isSize(one) && libraries.find(scope, key) === one && !isTaken(key, way) ? [key] : []))
   /** How much of its name another one has. */
   const alike = (key) => [...key].findIndex((letter, i) => letter !== name[i]) >>> 0
   const texts = names.toSorted((a, b) => alike(b) - alike(a) || a.length - b.length).map((key) => `${home ? `${home}.` : ''}${key}${isCall ? '()' : ''}`)
   return (
     texts.find((text) => {
       const gap = gapOf({ node: valueOf(text).node, site }, axis)
-      return gap && !gap.isLine && !gap.isPicked && Math.abs(gap.size - wanted) < 0.01
+      return gap && !gap.isLine && !gap.isPicked && Math.abs(gap.size - count) < 0.01 && (gap.unit ? `.${gap.unit}` : '') === unit
     }) ?? null
   )
 }
@@ -442,9 +440,8 @@ function codeOf(value, like, { mod }, d) {
     const { node, sized } = like
     return unmarked(mod.code.slice(node.start + constAt(mod.code, node).length, sized.start) + size.write(writtenIn(like, value)).text + mod.code.slice(sized.end, node.end))
   }
-  const n = pixelsOf(value, d)
   if (like && !like.sized && like.value === value) return unmarked(textOf(mod, like.node))
-  return (like && !like.sized && typeof n === 'number' && besideOf(like.node, n, d)) || `SizedBox(${sideBy(rowIn(d).axis)}: ${size.write(value).text})`
+  return (like && !like.sized && besideOf(like.node, value, d)) || `SizedBox(${sideBy(rowIn(d).axis)}: ${size.write(value).text})`
 }
 
 /** A new box has an address of its own, or the page would take it for what somebody has chosen there. */

@@ -3,6 +3,7 @@
 import { unmarked } from '../ids.js'
 import { children } from '../nodes.js'
 import { madeBy } from './names.js'
+import { isSureAt } from './narrow.js'
 import { bare } from './values.js'
 
 /** What a condition asks about: of `user != null` it is `user`, and of `items.isNotEmpty` it is `items`. */
@@ -37,11 +38,13 @@ const SHORT = new Set(['&&', '||', '??'])
 const isBranch = (node, child) => BRANCHES[node.type]?.some((key) => node[key] === child) || (node.type === 'Binary' && SHORT.has(node.sign) && node.right === child) || node.type === 'CaseLines'
 
 /**
- * @typedef {{ home: object, isDoubted: boolean, loose: object[][] }} Local a name that a function has for itself, and what makes it. `isDoubted` tells whether the code says somewhere that it is there, `name!`, and `loose` are the ways to where it asks something of it without having said so before
+ * @typedef {{ home: object, isDoubted: boolean, loose: object[][] }} Local a name that a function has for itself, and what makes it. `isDoubted` tells whether the code says somewhere that it is there, `name!`, and `loose` are the ways to where it needs that without having said so before: it asks something of it, or hands it to what takes nothing less
+ * @typedef {(mod: object, way: object[]) => import('./values.js').Place} PlaceIn
  */
 const known = new WeakMap()
-/** @returns {Map<string, Local[]>} the names that functions have for themselves, by the function and the name */
-function localsIn(ast) {
+/** @param {PlaceIn} placeIn @returns {Map<string, Local[]>} the names that functions have for themselves, by the function and the name */
+function localsIn(mod, placeIn) {
+  const { ast } = mod
   if (known.has(ast)) return known.get(ast)
   const found = new Map()
   const add = (path, name, home) => {
@@ -61,10 +64,14 @@ function localsIn(ast) {
     const owner = /^(Class|Method|NamedFunction|Getter)$/.test(node.type) && node.name ? `${path}.${node.name}` : path
     const way = [...up, node]
     const one = node.value?.type === 'Name' ? names.get(node.value.name) : null
+    const isNeeded = () => {
+      const to = [...way, node.value]
+      return (node.type === 'Member' && node.sign === '.') || (node.type === 'Index' && !node.maybe) || (node.type === 'Arg' && isSureAt(to, placeIn(mod, to)))
+    }
     if (one && node.type === 'Sure') {
       one.isDoubted = true
       one.saidIn.add(branches.at(-1))
-    } else if (one && ((node.type === 'Member' && node.sign === '.') || (node.type === 'Index' && !node.maybe)) && !branches.some((branch) => one.saidIn.has(branch))) {
+    } else if (one && !branches.some((branch) => one.saidIn.has(branch)) && isNeeded()) {
       one.loose.push([...way, node.value])
       one.saidIn.add(branches.at(-1))
     }
@@ -80,20 +87,20 @@ const plain = ({ code }, { start, end }) => unmarked(code.slice(start, end)).rep
 
 /**
  * Where a name has to say that it is there, because what has said it before an edit does not stand before it any more.
+ * @param {PlaceIn} placeIn
  * @returns {number[]} places in the code as it is now
  */
-export function unsure(before, now) {
+export function unsure(before, now, placeIn) {
   if (![before, now].some(({ code }) => /[a-z]\w*!/i.test(code))) return []
-  const was = localsIn(before.ast)
-  return [...localsIn(now.ast)].flatMap(([key, ours]) => {
+  const was = localsIn(before, placeIn)
+  return [...localsIn(now, placeIn)].flatMap(([key, ours]) => {
     const theirs = was.get(key) ?? []
-    if (!ours.some((one) => one.loose.length) || !theirs.some((one) => one.isDoubted && !one.loose.length)) return []
+    if (!ours.some((one) => one.loose.length) || !theirs.some((one) => one.isDoubted)) return []
     // Several functions of a page may have a name each, `value`, and they go with their blocks to other places. An edit has changed only those that are written in another way now.
-    const [old, fresh] = [[before, theirs], [now, ours]].map(([mod, list]) => list.map((one) => ({ ...one, text: plain(mod, one.home) })))
+    const [old, fresh] = [[before, theirs], [now, ours]].map(([mod, list]) => list.map((one) => ({ ...one, loose: one.loose.filter((way) => !heldBy(mod, way).has(way.at(-1).name)), text: plain(mod, one.home) })))
     const left = old.filter((one) => !fresh.some(({ text }) => text === one.text))
     return fresh.filter((one) => !old.some(({ text }) => text === one.text)).flatMap(({ loose }, i) => {
-      if (!left[i]?.isDoubted || left[i].loose.length) return []
-      return loose.filter((way) => !heldBy(now, way).has(way.at(-1).name)).map((way) => way.at(-1).end)
+      return left[i]?.isDoubted && !left[i].loose.length ? loose.map((way) => way.at(-1).end) : []
     })
   })
 }

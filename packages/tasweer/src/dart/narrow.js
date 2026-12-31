@@ -62,11 +62,12 @@ function toldTo(way, i, at) {
   }
   if (callee.type !== 'Member' || arg.name) return null
   if (Object.hasOwn(ASKED, callee.name)) return { kind: { name: ASKED[callee.name], prefix: null, args: [], maybe: false }, unit: at.scope }
-  if (!/^(add|insert)$/.test(callee.name) || callee.value.type !== 'Name') return null
-  // `tabs.add(Tab(…))`, where the list was made as `<Tab>[]`.
-  const near = { ...at, way: way.slice(0, i) }
-  const list = bare(madeOnce(callee.value.name, near)?.node)
-  return list?.type === 'List' && list.types ? typed(list.types.list[0], at.scope) : inside(plain(typed(typeAround(callee.value.name, near), at.scope), at))
+  return /^(add|insert)$/.test(callee.name) && callee.value.type === 'Name' ? listedIn(callee.value.name, { ...at, way: way.slice(0, i) }) : null
+}
+/** What a list of the code around holds: `tabs.add(Tab(…))` and `tabs[1] = Tab(…)`, where it was made as `<Tab>[]`. */
+function listedIn(name, at) {
+  const list = bare(madeOnce(name, at)?.node)
+  return list?.type === 'List' && list.types ? typed(list.types.list[0], at.scope) : inside(plain(typed(typeAround(name, at), at.scope), at))
 }
 
 /** What a function has to give, which is on the way. */
@@ -137,9 +138,34 @@ function kindAt(way, i, at) {
       return from < 0 ? null : givenBy(way, from, at)
     }
     case 'Made': return way[i - 2]?.of ? typed(way[i - 2].of, at.scope) : askedOf(way, i, at)
-    case 'Assign': return up.right === node && ['Name', 'Member'].includes(up.left.type) && (up.left.type === 'Name' || up.left.value.type === 'This') ? typed(typeAround(up.left.name, { ...at, way: way.slice(0, i) }), at.scope) : null
+    case 'Assign': {
+      const { left } = up
+      const to = left.type === 'Index' ? left.value : left
+      if (up.right !== node || !(to.type === 'Name' || (to.type === 'Member' && to.value.type === 'This'))) return null
+      const near = { ...at, way: way.slice(0, i) }
+      return to === left ? typed(typeAround(to.name, near), at.scope) : listedIn(to.name, near)
+    }
   }
   return null
+}
+
+/** What a function that tells no types is told by whatever calls it: the `child` of `(context, child) => …` is a `Widget?` where a `TransitionBuilder` is asked for. @param {At} at @returns {Kind | null} */
+export function handedAs(name, at) {
+  const { way } = at
+  const i = way.findLastIndex((node) => node.type !== 'File' && madeBy(node).has(name))
+  const params = way[i]?.type === 'Function' ? (way[i].params?.list ?? []) : []
+  const param = params.find((p) => p.name === name)
+  const asked = param && !param.of ? plain(kindAt(way, i, at), at)?.kind : null
+  if (!asked?.makes) return null
+  const nth = params.filter((p) => !p.named).indexOf(param)
+  return (nth < 0 ? asked.takes.find((one) => one.name === name) : asked.takes.filter((one) => one.name === null)[nth])?.kind ?? null
+}
+
+/** Whether what stands in a place has to be there for sure: `required this.user` takes no `null`. */
+export function isSureAt(way, at) {
+  const { name, maybe } = kindAt(way, way.length - 1, at)?.kind ?? {}
+  // A letter stands for any type, also for one that may be missing.
+  return name?.length > 1 && !maybe && !/^(dynamic|void)$/.test(name)
 }
 
 /**

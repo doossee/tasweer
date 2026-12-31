@@ -318,6 +318,8 @@ export function parseDart(file, code, draft = false) {
       meet(node, { tree, unit, libraries })
       if (LOOPS.test(node.callee.name) || /Builder(Delegate)?$/.test(madeIn(node)?.name)) next.loop = true
     }
+    // One that is only asked how large it is, `AppBar().preferredSize`, is never seen.
+    if (node.type === 'Member' && node.name === 'preferredSize' && node.value.type === 'Call' && widgetOf(node.value)) return
     if (node.type === 'List') return visitRow(node, next)
     if (node.type === 'For' || node.type === 'ForElement') next.loop = true
     if (node.type === 'Class') return enter(node, next)

@@ -293,6 +293,15 @@ class LayoutBuilder extends Widget {
   final Widget Function(BuildContext context, BoxConstraints constraints) builder;
 }
 
+typedef TransitionBuilder = Widget Function(BuildContext context, Widget? child);
+
+class AnimatedBuilder extends Widget {
+  const AnimatedBuilder({super.key, required this.animation, required this.builder, this.child});
+  final Object animation;
+  final TransitionBuilder builder;
+  final Widget? child;
+}
+
 class SizedBox extends Widget {
   const SizedBox({super.key, this.width, this.height, this.child});
   const SizedBox.shrink({super.key, this.child}) : width = 0.0, height = 0.0;

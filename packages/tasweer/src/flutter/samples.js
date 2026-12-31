@@ -16,7 +16,7 @@ const VALUES = {
 /** A function that does nothing, of the kind that is wanted. */
 function idle(kind, scope, say) {
   // What is told by its name has a name of its own here too, and nobody can make up a good one.
-  if (kind.takes.some((name) => name !== null)) return null
+  if (kind.takes.some(({ name }) => name !== null)) return null
   const params = `(${kind.takes.map((_, i) => '_'.repeat(i + 1)).join(', ')})`
   if (kind.name === 'void') return `${params} {}`
   if (/^Future(Or)?$/.test(kind.name)) return kind.args[0]?.name === 'void' ? `${params} async {}` : null

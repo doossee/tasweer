@@ -261,7 +261,7 @@ const placeOf = (property) => (FIRST.includes(property) ? FIRST.indexOf(property
 
 /**
  * What a widget can be told of its look, by the ways to that: `color`, or `options`, `FFButtonOptions`, `color` where it is told all of that in one.
- * @returns {{ path: (string | number)[], kind: string, isNeeded: boolean }[]}
+ * @returns {{ path: (string | number)[], kind: string, isNeeded: boolean, isBound?: boolean }[]} `isBound` where that cannot be made of a look alone, and has to be there already
  */
 function toldTo(thing, how, libraries) {
   const list = (of, way, before) => {
@@ -274,8 +274,9 @@ function toldTo(thing, how, libraries) {
     if (!kind || kind.makes || !/^[A-Z]/.test(kind.name) || typeof path[0] !== 'string') return []
     const inner = libraries.find(thing.unit, kind.name, kind.prefix)
     if (inner?.sort !== 'class' || inner.isAbstract || OF_FLUTTER.test(inner.unit.path) || !inner.ways.has('') || libraries.sortOf(inner)) return []
-    return list(inner, '', [name, kind.name]).flatMap((t) => (isLook(t.kind) ? [{ name: t.name, path: t.path, kind: t.kind.name, isNeeded: t.required }] : []))
-  })
+    const isBound = libraries.toldBy(inner, '').some((t) => t.required && !isLook(t.kind))
+    return list(inner, '', [name, kind.name]).flatMap((t) => (isLook(t.kind) ? [{ name: t.name, path: t.path, kind: t.kind.name, isNeeded: t.required, isBound }] : []))
+  }).toSorted((a, b) => Boolean(a.isBound) - Boolean(b.isBound))
 }
 
 /** What the words of a widget are, in its code. */
@@ -328,9 +329,10 @@ function look(thing, how, at) {
   const uses = code ? usesIn(thing, how, code, at) : null
   const parts = []
   const taken = new Set()
-  for (const { name, path, kind } of told) {
+  for (const { name, path, kind, isBound } of told) {
     const said = uses?.(path) ?? []
-    const part = said.length ? chosen(said, path, kind) : usual(kind, name, path)
+    const whole = said.length ? chosen(said, path, kind) : usual(kind, name, path)
+    const part = whole && isBound ? { ...whole, read: (d) => (argOf(d.call, path[0]) ? whole.read(d) : { classes: [], can: [] }) } : whole
     if (!part || part.props.every((property) => taken.has(property))) continue
     parts.push(part.props.some((property) => taken.has(property)) ? without(part, taken) : part)
     for (const property of part.props) taken.add(property)

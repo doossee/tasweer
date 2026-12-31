@@ -12,8 +12,8 @@ import { ways } from './ways.js'
 
 /**
  * @typedef {'x' | 'y'} Axis
- * The code around a value. `told` is what the class or the function there is told, by the names that its code has for that, and `abroad` finds what the file does not know yet.
- * @typedef {{ unit: import('./libraries.js').Unit, scan: import('./uses.js').Scan | null, told: Map<string, Value>, abroad?: (name: string) => import('./libraries.js').Thing | null }} Site
+ * The code around a value. `told` is what the class or the function there is told, by the names that its code has for that, `home` the class of which the value is a constant, and `abroad` finds what the file does not know yet.
+ * @typedef {{ unit: import('./libraries.js').Unit, scan: import('./uses.js').Scan | null, told: Map<string, Value>, home?: import('./libraries.js').Thing | null, abroad?: (name: string) => import('./libraries.js').Thing | null }} Site
  * @typedef {{ node: object | null, site: Site }} Value something in the code, and where that is
  * @typedef {{ thing: import('./libraries.js').Thing, how: string, name: string }} Widget what a call makes, by a name that is known here if there is one
  */
@@ -124,10 +124,12 @@ function behind(e, site) {
   const isFar = of.type === 'Member' && of.value.type === 'Name' && /^_?[A-Z]/.test(of.value.name)
   // `widget.options.width` is what these options were told.
   if (e.type === 'Member' && !isFar && name?.includes('.')) return follow(() => behind(bare(e.value), site)?.flatMap((value) => partOf(value, e.name) ?? []), null)
-  const thing = of.type === 'Name' || isFar ? librariesNow().libraries.find(site.unit, isFar ? of.value.name : of.name) : null
+  // A constant may stand on another one of its class: `static const wide = SizedBox(width: size);`.
+  const isNear = of.type === 'Name' && Boolean(site.home?.fixed?.has(of.name))
+  const thing = isNear ? site.home : of.type === 'Name' || isFar ? librariesNow().libraries.find(site.unit, isFar ? of.value.name : of.name) : null
   if (e.type !== 'Call') {
-    const value = isFar ? thing?.fixed?.get(of.name)?.value : thing?.sort === 'value' ? thing.value : null
-    return value ? [{ node: valueOf(value).node, site: { unit: thing.unit, scan: null, told: NONE } }] : null
+    const value = isFar || isNear ? thing?.fixed?.get(of.name)?.value : thing?.sort === 'value' ? thing.value : null
+    return value ? [{ node: valueOf(value).node, site: { unit: thing.unit, scan: null, told: NONE, home: isFar || isNear ? thing : null } }] : null
   }
   // `Gaps.of(48)` is a function that a class of the app keeps.
   const home = isFar && thing && !OF_FLUTTER.test(thing.unit.path) ? codeOf(thing)?.own : null
@@ -277,7 +279,7 @@ export function sizesOf({ node, site }) {
       if (e.type === 'Member' && /^(infinity|maxFinite)$/.test(e.name)) return [Infinity]
       const values = follow(() => behind(e, site), null)
       if (values) return follow(() => values.flatMap(sizesOf), [NaN])
-      return [numberOf(e, { code: site.unit.code, scope: site.unit, libraries: librariesNow().libraries, way: [] }) ?? NaN]
+      return [numberOf(e, { code: site.unit.code, scope: site.unit, libraries: librariesNow().libraries, way: [], home: site.home }) ?? NaN]
     }
   }
   return [NaN]

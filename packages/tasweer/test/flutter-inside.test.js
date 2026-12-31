@@ -1,7 +1,7 @@
 // The look inside of a component: what its code gets when a copy tells it nothing, and where a change of that goes.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { shop } from './flutter.js'
+import { dress, shop, shownBy } from './flutter.js'
 
 process.env.TASWEER_OFFLINE = '1'
 const FILE = 'lib/own.dart'
@@ -114,6 +114,14 @@ test('убрать можно только обычное значение, а �
   assert.equal(await change(wide, { '/w': null }), line(wide, 'width ?? 300', 'width'))
   const usual = component('this.width = 300', { width: 'double?' }, 'Container(width: width)')
   assert.equal(await change(usual, { '/w': null }), line(usual, 'this.width = 300', 'this.width'))
+})
+
+test('настройка, которую из одного вида не собрать, меняется только там, где она уже есть', async () => {
+  const panel = (needs) => `import 'package:flutter/material.dart';\n\nclass Panel {\n  const Panel({${needs}this.color});\n  final Object? id = null;\n  final Color? color;\n}\n\nclass Board extends StatelessWidget {\n  const Board({super.key, this.panel});\n  final Panel? panel;\n\n  @override\n  Widget build(BuildContext context) => Container(color: panel?.color);\n}\n`
+  const paint = async (code, needs) => shownBy(code, dress('Board', { '/bg': 'bg-Colors.red' }), { files: { 'lib/board.dart': panel(needs) }, imports: `import 'board.dart';\n` })
+  assert.equal(await paint('Board()', ''), 'Board(panel: const Panel(color: Colors.red))')
+  assert.equal(await paint('Board(panel: Panel(id: 1))', 'required Object id, '), 'Board(panel: Panel(id: 1, color: Colors.red))')
+  await assert.rejects(paint('Board()', 'required Object id, '), { message: 'Во Flutter у этого виджета такого вида нет.' })
 })
 
 test('цвет темы не бывает значением по умолчанию, поэтому настройка становится необязательной', async () => {

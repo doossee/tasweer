@@ -51,12 +51,28 @@ test('в меню, таблицу и на место сообщения вход
 })
 
 test('обёртка берёт с собой то, что вызвано у блока, если у неё самой есть поле с таким именем', async () => {
-  const files = { 'lib/wraps.dart': `import 'package:flutter/material.dart';\n\nextension Wraps on Widget {\n  Widget padding({double all = 0}) => Padding(padding: EdgeInsets.all(all), child: this);\n  Widget center() => Center(child: this);\n}\n` }
+  const files = { 'lib/wraps.dart': `import 'package:flutter/material.dart';\n\nextension Wraps on Widget {\n  Widget padding({double all = 0}) => Padding(padding: EdgeInsets.all(all), child: this);\n  Widget center() => Center(child: this);\n}\n\nextension Loud on Text {\n  Widget loud() => this;\n}\n` }
   const wrapped = async (widget, kind) => (await edited(widget, wrap('Text', 0, kind), { files, imports: "import 'wraps.dart';" })).code(PAGE).match(/return ([\s\S]*?);\n/)[1].replace(/\s*\n\s*/g, ' ')
   // A `Container` has a `padding` of its own, which nobody can call.
   assert.equal(await wrapped(`Text('а').padding(all: 8)`, 'box'), `Container( padding: const EdgeInsets.all(AppSpacing.md), child: Text('а').padding(all: 8), )`)
   assert.equal(await wrapped(`Text('а').center().padding(all: 8)`, 'box'), `Container(padding: const EdgeInsets.all(AppSpacing.md), child: Text('а')).center().padding(all: 8)`)
   assert.equal(await wrapped(`Text('а').padding(all: 8)`, 'row'), `Row(mainAxisSize: MainAxisSize.min, spacing: AppSpacing.md, children: [Text('а')]).padding(all: 8)`)
+  // What only texts can do, a row cannot.
+  assert.equal(await wrapped(`Text('а').loud().center()`, 'row'), `Row( mainAxisSize: MainAxisSize.min, spacing: AppSpacing.md, children: [ Text('а').loud(), ], ).center()`)
+})
+
+test('у вещи, которую код берёт из списка по номеру, рядом не встанет ничего другого', async () => {
+  const tabs = classOf(`  final List<Tab> tabs = <Tab>[Tab(text: 'а'), Tab(text: 'б')];\n\n${BUILD(`    if (count > 0) tabs[1] = Tab(text: 'в');\n    return Column(children: [tabs[1], Text('г')]);`)}\n  int count = 0;`)
+  await assert.rejects(edited(tabs, copy('Tab')), { message: 'Здесь в коде может стоять только Tab, поэтому рядом с ним ничего не поставить.' })
+  for (const nth of [0, 2]) await assert.rejects(edited(tabs, wrap('Tab', nth, 'column')), { message: 'Здесь в коде может стоять только Tab, поэтому обернуть его нельзя.' })
+  // Where the list only says so itself, it can say another thing.
+  const pages = classOf(`  int count = 0;\n\n${BUILD(`    return IndexedStack(index: count, children: <Text>[Text('а'), Text('б')]);`)}`)
+  assert.equal(await shownBy(pages, copy('Text')), `IndexedStack(index: count, children: <Widget>[Column(mainAxisSize: MainAxisSize.min, children: [Text('а'), Text('а')]), Text('б')])`)
+})
+
+test('виджет, у которого только спрашивают размер, не блок страницы', async () => {
+  const lab = await shop({ [PAGE]: pageWith(`Container(height: AppBar(title: Text('а')).preferredSize.height, child: Text('б'))`) })
+  assert.deepEqual(Object.values((await lab.project.model()).elements).filter((e) => e.file === PAGE).map((e) => e.tag), ['Container', 'Text'])
 })
 
 test('список, из которого ушёл последний блок, сам говорит, для чего он, если этого не говорит код вокруг', async () => {
@@ -142,6 +158,12 @@ test('чего может не быть, то в списке стоит под 
     ['item.title', 'item.title'],
     ["item.more['а']", "item.more['а'] ?? const SizedBox.shrink()"],
   ]) assert.equal(await shownBy(page(value), move('Text', 0, (at) => ({ into: at('Center') })), { files }), `Column(children: [Center(child: Column(mainAxisSize: MainAxisSize.min, children: [${inside}, Text('а')]))])`, value)
+  // A builder tells no types, and may be handed no child.
+  const built = (code) => page(`AnimatedBuilder(animation: null, builder: (context, child) => Center(child: ${code}), child: Icon(Icons.home))`)
+  assert.match((await edited(built('child'), (at) => ({ type: 'insert', block: 'text', place: { into: at('Center', 1) } }), { files })).code(PAGE), /children: \[\s*if \(child != null\) child,\s*const Text\('Текст'\),/)
+  // So does a copy of it, which is one of two then.
+  const either = '(item.badge != null ? item.badge : Icon(Icons.home)) ?? const SizedBox.shrink()'
+  assert.equal(await shownBy(page('item.badge != null ? item.badge : Icon(Icons.home)'), copy('Icon'), { files }), `Column(children: [Center(child: Column(mainAxisSize: MainAxisSize.min, children: [${either}, ${either}])), Text('а')])`)
 })
 
 const classOf = (members, { before = '', name = 'Page' } = {}) => `import 'package:flutter/material.dart';\n${before}\nclass ${name} extends StatefulWidget {\n  const ${name}({super.key});\n\n  @override\n  State<${name}> createState() => _${name}State();\n}\n\nclass _${name}State extends State<${name}> {\n${members}\n}\n`
@@ -180,6 +202,9 @@ test('если уходит блок, который говорил, что зн
   assert.equal(await shownBy(two, remove('Text'), { before, files, imports }), 'Column(children: [Text(l10n!.text), Text(l10n.title)])')
   assert.equal(await shownBy(two, move('Text', 1, (at) => ({ before: at('Text') })), { before, files, imports }), 'Column(children: [Text(l10n!.text), Text(l10n!.title), Text(l10n.title)])')
   assert.equal(await shownBy(two, remove('Text', 2), { before, files, imports }), 'Column(children: [Text(l10n!.title), Text(l10n.text)])')
+  // What takes nothing that may be missing needs it too, and what does not mind stays as it is.
+  const cards = { before: `    final word = Words.word(context);\n`, files: { 'lib/words.dart': `class Words {\n  static String? word(Object context) => null;\n}\n`, 'lib/note.dart': `import 'package:flutter/material.dart';\n\nclass Note extends StatelessWidget {\n  const Note({super.key, this.word});\n  final String? word;\n\n  @override\n  Widget build(BuildContext context) => Text(word ?? '');\n}\n` }, imports: `import 'note.dart';\n${imports}` }
+  assert.equal(await shownBy(`Column(children: [Text(word!), Note(word: word), Center(child: Text(word))])`, remove('Text'), cards), 'Column(children: [Note(word: word), Center(child: Text(word!))])')
   // Behind a condition it is known already, and functions of a page may have the same name for other things.
   const fields = `Column(children: [Field(check: (String? value) => name = value!), Row(children: [Field(check: (String? value) => value == null || value.isEmpty ? '' : null)])])`
   const more = { before: `    var name = '';\n`, files: { 'lib/field.dart': `import 'package:flutter/material.dart';\n\nclass Field extends StatelessWidget {\n  const Field({super.key, required this.check});\n  final Object? Function(String? value) check;\n}\n` }, imports: `import 'field.dart';\n` }
@@ -243,9 +268,24 @@ test('там, где стиль нужен обязательно, код гов
   const styled = `DefaultTextStyle(style: TextStyle(fontSize: 14), child: Text('а'))`
   const lab = async (widget, changes) => shownBy(widget, dress('DefaultTextStyle', changes))
   assert.equal(await lab(styled, { '/typo': 'textstyle-bodyLarge' }), `DefaultTextStyle(style: Theme.of(context).textTheme.bodyLarge!.copyWith(fontSize: 14), child: Text('а'))`)
+  // One with a name was there for sure, and the code may count on that: `title.fontSize!`.
+  const letters = 'Theme.of(context).textTheme'
+  for (const [type, style, after] of [
+    ['final', `${letters}.bodyMedium!.copyWith(fontSize: size)`, `${letters}.bodyLarge!.copyWith(fontSize: size)`],
+    ['final', 'TextStyle(fontSize: size)', `${letters}.bodyLarge!.copyWith(fontSize: size)`],
+    ['final', 'boldText.copyWith(fontSize: size)', `${letters}.bodyLarge!.copyWith(fontSize: size)`],
+    ['final TextStyle?', 'boldText.copyWith(fontSize: size)', `${letters}.bodyLarge?.copyWith(fontSize: size)`],
+    ['final', `${letters}.bodyMedium?.copyWith(fontSize: size)`, `${letters}.bodyLarge?.copyWith(fontSize: size)`],
+  ]) {
+    const own = await edited(`Column(children: [Text('а', style: title), SizedBox(height: title.fontSize)])`, dress('Text', { '/typo': 'textstyle-bodyLarge' }), { before: `    final size = MediaQuery.of(context).size.width / 20;\n    ${type} title = ${style};\n`, files: { 'lib/bold.dart': `import 'package:flutter/material.dart';\n\nfinal boldText = make();\nTextStyle make() => TextStyle(fontSize: 14);\n` }, imports: `import 'bold.dart';\n` })
+    assert.equal(own.code(PAGE).match(/ title = (.*);/)[1], after, `${type} ${style}`)
+  }
   // In a text it may be missing, and then the one from around it stays.
   assert.equal(await shownBy(`Text('а')`, dress('Text', { '/typo': 'textstyle-bodyLarge' })), `Text('а', style: Theme.of(context).textTheme.bodyLarge)`)
   assert.equal(await shownBy(`Text('а', style: Theme.of(context).primaryTextTheme.bodyLarge)`, dress('Text', { '/weight': 'font-bold' })), `Text('а', style: Theme.of(context).primaryTextTheme.bodyLarge?.copyWith(fontWeight: FontWeight.bold))`)
+  // So it is with one that the app sets as it starts.
+  const files = { 'lib/letters.dart': `import 'package:flutter/material.dart';\n\nTextStyle? quiet;\n\nclass Letters {\n  static TextStyle? title;\n  static TextStyle body = const TextStyle(fontSize: 14);\n  static init() => title = const TextStyle(fontSize: 24);\n}\n` }
+  for (const [style, sign] of [['Letters.title', '?'], ['quiet', '?'], ['Letters.body', '']]) assert.equal(await shownBy(`Text('а', style: ${style})`, dress('Text', { '/weight': 'font-bold' }), { files, imports: `import 'letters.dart';\n` }), `Text('а', style: ${style}${sign}.copyWith(fontWeight: FontWeight.bold))`)
 })
 
 test('отступ, который обязан быть, без размеров остаётся отступом того же вида', async () => {

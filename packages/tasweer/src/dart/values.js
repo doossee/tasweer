@@ -211,6 +211,11 @@ export function calledIn(path, at) {
   const head = libraries.host.headOf(thing.unit.path)
   return head ? [head, ...names] : path
 }
+/** The type that the code tells of a thing which all of the app shares, `static TextStyle? title;`. */
+export function sharedAs(path, at) {
+  const [home, name, ...more] = isTaken(path[0], at.way) ? [] : calledIn(path, at)
+  return (name && !more.length && at.libraries?.find(at.scope, home)?.fixed?.get(name)?.kind) || null
+}
 /** The same place for the value that a constant has. */
 const inside = ({ libraries }, { unit, home, code }) => ({ code, libraries, scope: unit, way: [], home })
 
@@ -224,6 +229,11 @@ function behind(path, at, say, deep) {
 
 /** What the package flutter_screenutil adds to numbers: `16.w` is as much of the screen as 16 pixels were of the one that the app was drawn for. */
 export const UNITS = new Set(['w', 'h', 'r', 'sp', 'spMin', 'spMax', 'sm', 'dm', 'dg'])
+/** What it makes of a number for a row, and what that is counted in there: `16.verticalSpace` is as high as `16.h`. */
+export const ROOMS = {
+  verticalSpace: 'h', verticalSpaceFromWidth: 'w', horizontalSpace: 'w', horizontalSpaceRadius: 'r', verticalSpacingRadius: 'r',
+  horizontalSpaceDiameter: 'dm', verticalSpacingDiameter: 'dm', horizontalSpaceDiagonal: 'dg', verticalSpacingDiagonal: 'dg',
+}
 /** Whether a file has them. */
 export const countsInUnits = ({ libraries, scope }) => /\bflutter_screenutil\b/.test(libraries?.find(scope, 'ScreenUtil')?.unit.path ?? '')
 /** Whether some code asks for them, whether it has them or not. */

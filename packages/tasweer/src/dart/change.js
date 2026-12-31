@@ -305,6 +305,11 @@ function beside(s, mod, edit, goal, side, block, n = 0) {
   const [holds, told] = attr.name === 'sliver' ? ['SliverMainAxisGroup', []]
     : edit.icon || isSideways(goal) ? ['Row', ['mainAxisSize: MainAxisSize.min,', `spacing: ${sizedAs('8', 'across', unitsIn(mod))},`]]
     : ['Column', ['mainAxisSize: MainAxisSize.min,']]
+  const narrow = narrowAt([...up, unitNode], placeIn(mod, up))
+  if (narrow && narrow.name !== holds) {
+    if (!narrow.word) throw new EditError(`Здесь в коде может стоять только ${narrow.name}, поэтому рядом с ним ничего не поставить.`)
+    widen(s, narrow)
+  }
   // Where each of the two is made once for the whole app, both are together.
   const isOnce = !isFixed && saysConst(unitNode) && piece.isConst && !isCounted(told.join(' '))
   const old = new MagicString(mod.code)
@@ -455,15 +460,18 @@ function boxedIn(mod, element) {
 }
 
 /**
- * What of a block goes into a new widget around it: the block itself, or that with what is called on it. `Text('a').padding(all: 8)` asks an extension, and in a box it would ask the box, which has a padding of its own.
+ * What of a block goes into a new widget around it: the block itself, or that with what is called on it. `Text('a').center()` asks an extension for all widgets, and the new one can be asked as well.
+ * Not so with `Animate().toggle()`, which is only for that one, and with `Text('a').padding(all: 8)` in a box, which has a padding of its own.
  * @param {string} kind the class of the new widget
  */
 function calledOn(mod, { node, way }, kind) {
   const { libraries } = librariesNow()
   const thing = libraries.find(mod.unit, kind)
   const own = new Set(thing ? libraries.toldBy(thing).map(({ name }) => name) : [])
+  const added = [...mod.unit.things.values(), ...libraries.extensionsIn(mod.unit).map((one) => one.thing)].filter(({ sort, on }) => sort === 'extension' && on?.name === 'Widget')
+  const isForAll = (name) => !own.has(name) && added.some(({ members }) => members.includes(name))
   let piece = node
-  for (let i = way.indexOf(node); way[i - 1]?.type === 'Member' && way[i - 1].value === piece && way[i - 2]?.callee === way[i - 1] && own.has(way[i - 1].name); i -= 2) piece = way[i - 2]
+  for (let i = way.indexOf(node); way[i - 1]?.type === 'Member' && way[i - 1].value === piece && way[i - 2]?.callee === way[i - 1] && !isForAll(way[i - 1].name); i -= 2) piece = way[i - 2]
   return piece
 }
 
@@ -679,7 +687,12 @@ const change = {
           const element = item === last.whole ? last : [...mod.elements.values()].find((el) => el.whole === item)
           // Where there may be nothing, there is nothing still when the condition says so.
           const shown = shownIn(placedIn(element))
-          beside(s, mod, edit, { ...element, unitNode: shown }, 'after', { isConst: true, isSliver: isSliver(element), code: () => unmarked(pieceOf(copyOf(mod, shown), mod, shown.start, shown.end)) }, n)
+          const code = (isFixed, form) => {
+            const copy = copyOf(mod, shown)
+            if (form) inForm(copy, shown, form, { ...placeIn(mod, above(element.way, shown)), isFixed })
+            return unmarked(pieceOf(copy, mod, shown.start, shown.end))
+          }
+          beside(s, mod, edit, { ...element, unitNode: shown }, 'after', { isConst: true, isSliver: isSliver(element), code }, n)
         })
       }
       const row = rowOf(listNode)
@@ -790,7 +803,7 @@ function withImports(before, now) {
 }
 
 /** What the code has known of its names, it knows after an edit as well. */
-const withSureNames = (before, now) => inSteps(now, (s) => { for (const at of unsure(before, now)) s.appendLeft(at, '!') })
+const withSureNames = (before, now) => inSteps(now, (s) => { for (const at of unsure(before, now, placeIn)) s.appendLeft(at, '!') })
 
 /** Widgets that say no to what they are told, with the words that they say it by. */
 const brokenIn = (mod) => [...mod.elements.values()].flatMap(({ tag, node, thing, how, way }) => brokenBy(node, thing.ways?.get(how), placeIn(mod, way)).map((text) => ({ tag, text })))
