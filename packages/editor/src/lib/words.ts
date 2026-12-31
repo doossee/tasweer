@@ -249,10 +249,12 @@ function describe(model: Model, e: Edit): string {
     case "list":
       if (e.act === "set") return `${e.name}, ${lowered(propName(e.key!))}: ${toldOf(e.value!, e.key)}`
       return `${{ move: "Перенос", copy: "Копия", remove: "Удаление" }[e.act]}: ${e.name}`
+    case "share":
+      return `Общее для всех файлов: ${e.name}`
     case "wrap":
       return `${e.name}: в ${{ row: "ряд", column: "колонку", box: "блок" }[e.direction]}`
     case "insert":
-      if (e.from) return `${e.pair ? "Перенос" : "Копия"}${far("из", e.from)}: ${e.name}`
+      if (e.from) return `${e.of ? "Копия" : "Перенос"}${far("из", e.from)}: ${e.name}`
       if (shown) return added
       if ("icon" in e) return `Новая иконка: ${e.icon.name}`
       return `Вставка: ${e.componentKey?.split("#")[1] ?? BLOCKS[e.block!] ?? readyName(e.block!).toLowerCase()}`

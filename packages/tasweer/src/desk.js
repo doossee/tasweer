@@ -961,11 +961,11 @@ export async function openDesk(host, settings = {}) {
     /** Several edits sent together count as one step for undo, and those that go on with the last step are a part of that. */
     edit: ({ edit, title, page, goesOn }) => together(() => project.stageAll([edit].flat()), title, page, goesOn),
     unstage: ({ uid, changes }) => change(() => [uid].flat().flatMap((one) => project.unstage(one, changes))),
-    copy({ ids, clip }) {
-      project.copy(ids, clip)
+    copy({ ids, clip, seen }) {
+      project.copy(ids, clip, seen)
       return {}
     },
-    paste: ({ place, clip, name, title, page }) => together(() => project.paste(place, clip, name), title, page),
+    paste: ({ place, clip, name, title, page, seen }) => together(() => project.paste(place, clip, name, seen), title, page),
     /** A picture for the site. It waits until an edit puts it somewhere. */
     'picture-keep': ({ data }) => project.images().keep(data),
     /** One that is dragged out of a browser: it comes with its address only. */
@@ -991,7 +991,7 @@ export async function openDesk(host, settings = {}) {
     /** Pictures of other sites become files of the project. */
     'picture-take': ({ pictures, title, page }) => together(() => project.images().take(pictures), title, page),
     /** Whether something that is being carried can go to a place. */
-    fits: async ({ edit, place, clip }) => ({ why: await project.refusal(() => (clip ? project.paste(place, clip) : project.stageAll(edit))) }),
+    fits: async ({ edit, place, clip, seen }) => ({ why: await project.refusal(() => (clip ? project.paste(place, clip, undefined, seen) : project.stageAll(edit))) }),
     clear: () =>
       change(() => {
         const files = [...new Set(project.edits.map((e) => e.file))]

@@ -2,6 +2,7 @@ import { knowSizes, type SizeKind } from 'tasweer/classes'
 
 import type { Away } from './dragged'
 import { RETURNED } from './frame'
+import type { Seen } from './asis'
 
 /**
  * Where classes are written. `parts` are there when the code picks from several looks: words that stand always, and lists of those that
@@ -380,10 +381,13 @@ export type Sheets = { rules: SheetRule[]; library: Library | null }
 
 /** Edits the server makes itself: a block that was copied, or came from another file as one of a pair, and code written by Claude. */
 type ServerEdit =
-  | { type: 'insert'; place: Place; from: string; name: string; block?: undefined; componentKey?: undefined }
+  /** `of` is the block that it is a copy of. Without it the block itself has come from there. */
+  | { type: 'insert'; place: Place; from: string; of?: string; name: string; block?: undefined; componentKey?: undefined }
   /** `like` is the edit that it stands for since the code around it has become another one, and `joint` what the changes of others have needed to fit in. */
   | { type: 'patch'; name: string; created?: boolean; literal?: { was: string; value: string }; like?: Edit; joint?: boolean }
   | { type: 'asset'; kept: string; name?: string }
+  /** Names of a file that a block in another one needs from now on. */
+  | { type: 'share'; names: string[]; name: string }
   | { type: 'phrase'; id: string; was: string; value: string }
   /** `value` is the address of the picture on the site. */
   | { type: 'head'; name: 'icon' | 'image'; value: string; site?: string }
@@ -549,6 +553,8 @@ export type Model = {
   select?: string | null
   /** The condition that a pasted block was shown on, when nobody knows in its new place what it asks about. */
   left?: string | null
+  /** A pasted block shows what the page showed of it when it was copied: its data are not known in its new place. */
+  isStill?: boolean
   /** The last edit has changed several places at once. `was` is what a phrase said, or null when one place cannot be told from the others. */
   shared?: { uses: number; was: string | null } | null
   edits: Edit[]
@@ -623,10 +629,10 @@ async function call<T>(name: string, body?: object): Promise<T> {
 }
 
 /** Keeps blocks on the server as they are now, to be pasted under this name. */
-export const copyBlocks = (ids: string[], clip: string) => call<object>('copy', { ids, clip })
+export const copyBlocks = (ids: string[], clip: string, seen: (Seen | null)[]) => call<object>('copy', { ids, clip, seen })
 /** Why the drafts would not take this, or null when they would. */
-/** `clip` is what was copied before, or the blocks as they are now. */
-export const findRefusal = (query: { edit: EditInput[] } | { place: Place; clip: string | string[] }) => call<{ why: string | null }>('fits', query).then(({ why }) => why)
+/** `clip` is what was copied before, or the blocks as they are now, with what the page shows of them. */
+export const findRefusal = (query: { edit: EditInput[] } | { place: Place; clip: string } | { place: Place; clip: string[]; seen: (Seen | null)[] }) => call<{ why: string | null }>('fits', query).then(({ why }) => why)
 export const lookAtGit = () => call<{ branches: Branch[] }>('git-look', {})
 /** What an update would bring, the newest first: from the branch itself, or from another one. */
 export const getNews = (from?: string) => call<{ changes: Change[] }>('git-news', { from })

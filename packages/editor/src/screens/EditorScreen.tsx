@@ -73,6 +73,7 @@ import { attend, CLOSED, hide, inSight, show as put, toggle, type Dock, type Tab
 import { CLOSED as SHUT, isForeign, isMade, isTaken, lineOf, useDesign, type At, type Open } from "@/lib/design"
 import { giveLook, takeLook, type Taken } from "@/lib/look"
 import { bestMatch, samples, type Match } from "@/lib/match"
+import { seenOf } from "@/lib/asis"
 import { ASK, aroundAll, bearerOf, blockOf, buttonAround, chainOf, HOLDS_PAGES, holdsPages, homeIn, homeOf, homesOf, isBox, isOpen, linesOf, neighbours, reachable, rectOf, shownBy, step, whyFixed, wholeOf, wordsOn, type Tree, type TreeNode } from "@/lib/tree"
 import { fileName, holderOf, pictureIn, sourceOf, spotOf, usePhotos, type Goal, type Spot } from "@/lib/photos"
 import { askClipboard, canAsk, isOpen as isClipboardOpen, SVG } from "@/lib/pasted"
@@ -786,14 +787,17 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     const beside = model.elements[asWhole(wholeChart(model, el).id)]
     return beside.list ? { after: beside.id } : null
   }
+  /** What the page shows of these blocks: the copies that are selected, or else the first ones. */
+  const seenNow = (ids: string[]) => ids.map((id) => seenOf((chosen && chainOf(chosen).find((n) => n.id === id)) ?? frame?.tree.byId.get(id)?.find((n) => n.doms[0]?.isConnected)))
   /** Without a `key` it is a copy of blocks as they are now, and what the clipboard has stays there. */
   const putInto = async (place: Place, piece: Piece | Clip | (Pick<Clip, "ids" | "nth" | "name"> & { key: null })) => {
     if (!("key" in piece)) return actions.stage({ type: "insert", place, ...piece } as EditInput)
     const from = model.elements[piece.ids[0]]
     const turn = turns.current
-    const next = await send("paste", { place, clip: piece.key ?? piece.ids, name: piece.name, title: here(piece.name), page: where().page }, from && entrust(addressOf(place), `Поставь ${placeInWords(place)} такой же блок, как ${labelOf(model, from.id)} (${from.file}, строка ${from.line}), вместе с данными, которые ему нужны.`))
+    const next = await send("paste", { place, clip: piece.key ?? piece.ids, ...(!piece.key && { seen: seenNow(piece.ids) }), name: piece.name, title: here(piece.name), page: where().page }, from && entrust(addressOf(place), `Поставь ${placeInWords(place)} такой же блок, как ${labelOf(model, from.id)} (${from.file}, строка ${from.line}), вместе с данными, которые ему нужны.`))
     if (next?.select) follow(turn, nthOf(next, next.select, piece.nth))
     if (next?.left) say("Блок вставлен без условия, при котором он показывался: здесь его не проверить, поэтому блок виден всегда")
+    if (next?.isStill) say("Вставлено с теми данными, что сейчас на экране. Сами они обновляться не будут", false, { label: "Связать с данными", run: () => askClaude(`Свяжи этот блок с настоящими данными, так же как ${labelOf(model, from.id)} (${from.file}, строка ${from.line}).`) })
     return next
   }
   const putDown = async (place: Place | null) => {
@@ -1490,7 +1494,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
 
   const pick = (node: TreeNode) => setSelected(node.id, frame.tree.byId.get(node.id)!.indexOf(node))
   const selectAll = ([id, ...more]: string[]) => setPicked({ id, copy: id === selected ? copy : 0, more })
-  const { clip, ...clipboard } = useClip({ model, tree: frame?.tree, blocks, open: free && !thing?.inner && !thing?.outer, say, onCut: doing.remove, onPaste: paste })
+  const { clip, ...clipboard } = useClip({ model, tree: frame?.tree, blocks, open: free && !thing?.inner && !thing?.outer, say, seen: (all) => seenNow(all.map((el) => el.id)), onCut: doing.remove, onPaste: paste })
   const outside = useMemo(() => (chosen ? aroundAll(model, chosen, entered).slice(0, 8) : []), [chosen, model, entered])
   const twins = useMemo(() => (current && frame ? alike(model, frame.tree, current, home) : []), [current, frame?.tree, model, home])
   const shown = chosen ? shownBy(model, frame.tree, chosen, home) : []
@@ -1537,7 +1541,10 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     const all = copiesOf(id)
     void putInto(place, { key: null, ids: all.map((el) => el.id), nth: nthIn(model, all.at(-1)!), name: nameAll(model, all) })
   }
-  const tryMove = (id: string, place: Place, copies?: boolean) => findRefusal(copies ? { place, clip: copiesOf(id).map((el) => el.id) } : { edit: movesOf(id, place) })
+  const tryMove = (id: string, place: Place, copies?: boolean) => {
+    const ids = copies ? copiesOf(id).map((el) => el.id) : []
+    return findRefusal(copies ? { place, clip: ids, seen: seenNow(ids) } : { edit: movesOf(id, place) })
+  }
   const locked = (message: string, ask: string) => say(message, false, { label: "Поручить Claude", run: () => askClaude(ask) })
   const tellHidden = (id: string) => frame!.tree.byId.has(id) && !isShown(frame!.tree, id) && seek([onSite(path)], { id })
   const isAmongSamples = () => Boolean(frame?.tree.samples)

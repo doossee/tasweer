@@ -1,0 +1,69 @@
+// What a block shows right now, as data: what each of its elements is told and what stands between their tags. Written into the code, it can stand where nobody knows its data.
+import { toldFrom, type TreeNode } from '@/lib/tree'
+
+/** A value of the page. A function is an `act`, and of `other` nothing can be said. */
+export type Told = string | number | boolean | null | Told[] | { is: 'thing'; of: Record<string, Told> } | { is: 'date'; of: string } | { is: 'act' | 'other' } | Seen
+/** An element as it is drawn. `id` is null for one that the page has no name for, such as a fragment. */
+export type Seen = { is: 'block'; id: string | null; told: Record<string, Told>; kids?: Told }
+
+/** Of one thing that a block is told, and of all together: a list of data is not written into the code by anybody. */
+const MOST = 300
+const ALL = 6000
+const DEEP = 6
+
+type Element = { $$typeof: symbol; type: unknown; props: Record<string, unknown> }
+const isElement = (value: object): value is Element => '$$typeof' in value && 'props' in value
+const kindOf = (value: object) => Object.prototype.toString.call(value).slice(8, -1)
+/** The page has its own `Object`. */
+const isPlain = (value: object) => {
+  const by = Object.getPrototypeOf(value)
+  return by === null || Object.getPrototypeOf(by) === null
+}
+
+const known = new WeakMap<TreeNode, Seen | null>()
+/** A block of React as it is drawn. Null for one that shows nothing. While it is dragged it is asked about again and again. */
+export function seenOf(node: TreeNode | undefined): Seen | null {
+  if (!node || !/\.[jt]sx?:/.test(node.id)) return null
+  if (!known.has(node)) known.set(node, readSeen(node))
+  return known.get(node)!
+}
+
+function readSeen(node: TreeNode): Seen | null {
+  const [dom] = node.doms
+  if (!dom) return null
+  let props: Record<string, unknown> | null = null
+  for (const told of toldFrom(dom)) {
+    // A component may hand its id on to what it starts with: it is told by the outermost of them.
+    if (told['data-tsv'] === node.id) props = told
+    else if (props && told['data-tsv'] === node.parent?.id) break
+  }
+  let all = ALL
+  const valueOf = (value: unknown, room: { left: number }, deep: number): Told | undefined => {
+    if (value === undefined) return undefined
+    if (value === null || typeof value === 'string' || typeof value === 'boolean') return value
+    if (typeof value === 'number') return Number.isFinite(value) ? value : { is: 'other' }
+    if (typeof value === 'function') return { is: 'act' }
+    if (typeof value !== 'object' || deep > DEEP || room.left-- <= 0 || all-- <= 0) return { is: 'other' }
+    if (Array.isArray(value)) return value.map((one) => valueOf(one, room, deep + 1) ?? null)
+    if (isElement(value)) return blockOf(value.props)
+    if (kindOf(value) === 'Date') return Number.isNaN(Number(value)) ? { is: 'other' } : { is: 'date', of: (value as Date).toISOString() }
+    if (!isPlain(value)) return { is: 'other' }
+    const of: Record<string, Told> = {}
+    for (const [name, one] of Object.entries(value)) {
+      const told = valueOf(one, room, deep + 1)
+      if (told !== undefined) of[name] = told
+    }
+    return { is: 'thing', of }
+  }
+  const blockOf = ({ children, 'data-tsv': id, ...props }: Record<string, unknown>): Seen => {
+    const told: Record<string, Told> = {}
+    for (const [name, value] of Object.entries(props)) {
+      const one = valueOf(value, { left: MOST }, 0)
+      if (one !== undefined) told[name] = one
+    }
+    // Between the tags blocks stand in one another as deep as they like.
+    const kids = valueOf(children, { left: ALL }, 0)
+    return { is: 'block', id: typeof id === 'string' ? id : null, told, ...(kids !== undefined && { kids }) }
+  }
+  return props && blockOf(props)
+}

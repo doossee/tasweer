@@ -16,6 +16,8 @@ function wayTo(ast, node) {
   }
   return way
 }
+/** What a name belongs to where this piece of the code stands. Null when the whole file knows it. */
+export const homeIn = (mod, piece, name) => homeOf(wayTo(mod.ast, piece), name)
 const elementAt = (mod, place) => mod.elements.get(place.into ?? place.before ?? place.after)
 const wayToPlace = (mod, place) => {
   const element = elementAt(mod, place)
@@ -144,9 +146,14 @@ function guardsOf(mod, way) {
  * @param {object} node the block
  * @param {object} to the module of the other place
  * @param {{ into?: string, before?: string, after?: string }} place
+ * @param {Set<string>} [lost] takes the names that are not to be had there. Without it they are a reason to refuse
  * @returns {{ uses: Map<string, boolean>, hooks: { name: string, line: string }[] }} what the block takes from its file, with true where only a type is meant, and the hooks that it needs in another component
  */
-export function reach(from, node, to, place) {
+export function reach(from, node, to, place, lost) {
+  const lack = (names, why) => {
+    if (!lost) throw new EditError(why)
+    for (const name of names) lost.add(name)
+  }
   if (from.dart) return reachOfDart(from, node, to, place)
   const top = topNames(from.ast)
   const here = wayTo(from.ast, node)
@@ -166,7 +173,10 @@ export function reach(from, node, to, place) {
     if (!home) {
       // An import finds a name of its own in another file.
       const hidden = top.has(name) ? theirs && from.file === to.file : theirs || (topNames(to.ast).has(name) && !isLent(to, name))
-      if (hidden) throw new EditError(`Здесь именем ${name} названо другое, и блок показал бы не то.`)
+      if (hidden) {
+        lack([name], `Здесь именем ${name} названо другое, и блок показал бы не то.`)
+        continue
+      }
       if (name === owner && from.file === to.file && !here.includes(from.components.get(owner)?.fn)) throw new EditError(`${name} нельзя положить внутрь него самого.`)
       take(used.filter((x) => x.name === name))
       continue
@@ -188,13 +198,13 @@ export function reach(from, node, to, place) {
   const code = from.code.slice(node.start, node.end)
   // What a component of Astro is given, and the place for what is put into it, are there without a name of their own.
   if (langOf(from) === 'astro' && from.file !== to.file) missing.push(...(code.match(/\bAstro\.(props|slots|params)\b|<slot\b/g) ?? []).map((said) => said.replace('<slot', '<slot />')))
-  if (missing.length) throw new EditError('Этот блок показывает данные, которых здесь нет.')
+  if (missing.length) lack(missing, 'Этот блок показывает данные, которых здесь нет.')
 
   const held = guardsOf(to, there)
   for (const [guard, names] of guardsOf(from, here)) {
     // Outside of the condition there may be no user to read from.
     const name = !held.has(guard) && names.find((x) => !held.has(`true ${x}`) && new RegExp(`(^|[^.\\w$])${x.replace(/\$/g, '\\$')}!?\\s*[.[]`).test(code))
-    if (name) throw new EditError(`Этот блок виден, только когда есть ${name}, а здесь этого никто не проверяет.`)
+    if (name) lack([name], 'Этот блок виден не всегда, а здесь никто не проверит, когда его показывать.')
   }
   return { uses, hooks }
 }

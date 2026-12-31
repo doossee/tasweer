@@ -13,7 +13,7 @@ import { EditError } from './errors.js'
 import { libraryPuts } from './library.js'
 import { changeList } from './lists.js'
 import { classesNow, redress } from './looks.js'
-import { renamed } from './names.js'
+import { namesOf, renamed } from './names.js'
 import { readMarkup } from './nodes.js'
 import { children, MARK, ownKeys, tagName, VOID, ways } from './parse.js'
 import { changePaint } from './paints.js'
@@ -285,6 +285,13 @@ const change = {
     const locals = addImports(s, mod, edit.needs, edit.place)
     addHooks(s, mod, edit.place, edit.hooks?.map((hook) => ({ ...hook, line: renamed(hook.line, locals) })))
     put(s, mod, edit.place, renamed(edit.code, locals, langOf(mod)))
+  },
+  /** What a block of another file needs from here is made known to all files. */
+  share(s, mod, edit) {
+    const isAsked = (line) => [line.id, ...(line.declarations ?? []).map((one) => one.id)].some((id) => id && [...namesOf(id)].some((name) => edit.names.includes(name)))
+    const lines = mod.ast.program.body.filter(isAsked)
+    if (!lines.length) throw missing(mod.file)
+    for (const line of lines) s.appendRight(line.start, 'export ')
   },
   replace(s, mod, edit) {
     const element = need(mod.elements, edit.id)

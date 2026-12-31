@@ -6,6 +6,7 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { aboutOf, stageAbout } from './about.js'
+import { asSeen } from './asis.js'
 import { Assets, digest, isSame } from './assets.js'
 import { carry, rewritten } from './carry.js'
 import { changeClasses, classKey, isToken, knowSizes, propertyOf, splitClass, tokens } from './classes.js'
@@ -96,6 +97,11 @@ const textAt = (file) => {
 const MANY = 1 << 20
 
 const addressOf = (place) => place.into ?? place.before ?? place.after
+/** An edit that cannot be made, with the reason in the place of what it would have given. */
+const noted = (error) => {
+  if (error instanceof EditError) return { error }
+  throw error
+}
 const isVoid = new Set(['input', 'textarea', 'img', 'hr'])
 /** Undo steps kept with a session. */
 const HISTORY = 50
@@ -668,7 +674,7 @@ export class Project {
   async checkHooks(hooks, file, mods) {
     const own = []
     for (const { name, line } of hooks) if (await this.isOwn(line.match(/ = ([\w$]+)/)[1], file, mods)) own.push(name)
-    if (own.length) throw new EditError(`Блок связан с тем, что рядом (${own.join(', ')}). В другом месте он потерял бы эту связь.`)
+    if (own.length) throw new EditError('Блок связан с тем, что стоит рядом, и в другом месте он потерял бы эту связь.')
   }
 
   /** @param {boolean} [any] also names that are not functions, such as `const Dialog = Primitive.Root` */
@@ -1312,14 +1318,20 @@ export class Project {
   /** Move a block to another file: gone from one, born in the other, together with what it imports. */
   async carry(input, mod, mods) {
     const live = this.live(mod)
-    const ready = await this.packed(live, input.id, input.place, mods)
+    const { shares, ...ready } = await this.packed(live, input.id, input.place, mods)
     checkGuards(live, live.elements.get(input.id), this.live(mods.get(fileOf(addressOf(input.place)))), input.place)
     const pair = newId()
+    const shared = await this.share(mod.file, shares, pair)
     // What is changed in it here later has not gone there, so it has to stay then.
     const was = sourceOf(live, live.elements.get(input.id).whole)
     const gone = await this.stage({ type: 'remove', id: input.id, name: input.name, pair, was, to: fileOf(addressOf(input.place)) })
     const born = await this.stage({ type: 'insert', place: input.place, ...ready, name: input.name, pair, from: mod.file })
-    return { files: [...gone.files, ...born.files], select: born.select }
+    return { files: [...new Set([...shared, ...gone.files, ...born.files])], select: born.select }
+  }
+
+  /** Makes names of a file known to all others, for a block that goes to one of them. */
+  async share(file, names, pair) {
+    return names.length ? (await this.stage({ type: 'share', file, names, name: names.join(', '), pair, quiet: true })).files : []
   }
 
   /**
@@ -1341,6 +1353,8 @@ export class Project {
     await this.checkHooks(hooks, live.file, mods)
     if (doesAnswer(node) && this.known.still?.(target)) throw new EditError('Этот блок отвечает на действия человека, а на новом месте страницу собирает только сервер, и там он работать не будет. Перенести его сможет Claude: он сделает для него отдельный файл.')
     const needs = []
+    /** What only its own file knows so far. */
+    const shares = []
     for (const [name, typeOnly] of uses) {
       const i = live.imports.find((x) => x.local === name)
       const key = i ? await this.keyOf(i, live.file, mods) : `${live.file}#${name}`
@@ -1352,62 +1366,85 @@ export class Project {
         for (const x of there.imports) if (key && x.imported === i.imported && (await this.keyOf(x, target, mods)) === key) resolved.push(x.source)
         needs.push({ component: name, imported: i.imported, importPath, resolved, typeOnly })
       } else {
-        const exported = [...live.exports].find(([, local]) => local === name)
-        if (!exported) throw new EditError('Часть этого блока есть только на прежнем месте, поэтому сам он не переносится.')
-        needs.push({ component: name, imported: exported[0], importPath: relativeImport(target, live.file), typeOnly })
+        const [exported] = [...live.exports].find(([, local]) => local === name) ?? []
+        if (!exported && (live.sfc || live.dart)) throw new EditError('Часть этого блока есть только на прежнем месте, поэтому сам он не переносится.')
+        if (!exported) shares.push(name)
+        needs.push({ component: name, imported: exported ?? name, importPath: relativeImport(target, live.file), typeOnly })
       }
     }
     const text = unmarked(cut(live, node, startOf(live, element.listNode, node)))
     // Without its condition: in Vue that stands in the tag itself.
     const { by } = element.node.branch ?? {}
     const code = bare && by ? text.replace(new RegExp(`\\s+${live.code.slice(by.start, by.end).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`), '') : text
-    return { code, ...(live.sfc && { lang: live.sfc.lang }), needs, ...(hooks.length && { hooks }) }
+    return { code, ...(live.sfc && { lang: live.sfc.lang }), needs, shares, ...(hooks.length && { hooks }) }
   }
 
-  /** Blocks as they are now. */
-  asNow(ids) {
+  /** The same block with what the page shows of it in the place of all that is not known at the other place. */
+  async still(live, id, seen, place, mods) {
+    const { node } = live.elements.get(id)
+    const lost = new Set()
+    const { hooks } = reach(live, node, this.live(mods.get(fileOf(addressOf(place)))), place, lost)
+    for (const { name, line } of hooks) if (await this.isOwn(line.match(/ = ([\w$]+)/)[1], live.file, mods)) lost.add(name)
+    return asSeen(live, id, seen, lost, new Set(freeNames(node).filter((name) => !lost.has(name))))
+  }
+
+  /** Blocks as they are now, each with what the page `seen` shows of it. */
+  asNow(ids, seen = []) {
     const { mods } = this.scan()
-    return ids.map((id) => {
+    return ids.map((id, i) => {
       const mod = mods.get(fileOf(id))
       const live = mod && this.live(mod)
       if (!live?.elements.has(id)) throw missing(id)
-      return { id, live }
+      return { id, live, seen: live.sfc || live.dart ? null : seen[i] }
     })
   }
 
   /** Remember blocks. They can be put elsewhere even when they are gone from here by then. */
-  copy(ids, clip) {
-    this.clip = { id: clip, blocks: this.asNow(ids) }
+  copy(ids, clip, seen) {
+    this.clip = { id: clip, blocks: this.asNow(ids, seen) }
   }
 
   /**
    * Put copied blocks into a place, in the order they had. `left` is a condition that could not be taken along: nobody knows there what it asks about.
+   * With `isStill` they show there for good what the page showed of them, since their data are not known there.
    * @param {string | string[]} clip those that were copied before under this name, or the ids of some that are there now
+   * @param {import('./asis.js').Seen[]} [seen] what the page shows of those
    */
-  async paste(place, clip, name) {
-    const blocks = Array.isArray(clip) ? this.asNow(clip) : this.clip?.id === clip ? this.clip.blocks : null
+  async paste(place, clip, name, seen) {
+    const blocks = Array.isArray(clip) ? this.asNow(clip, seen) : this.clip?.id === clip ? this.clip.blocks : null
     if (!blocks) throw new EditError('Скопированного блока уже нет. Скопируйте его ещё раз.')
     const files = []
     let select = null
     let left
+    let isStill
     /** Each next one stands after the one before it, which nobody knew when they were copied: what is known in this place is asked of the first. */
     let goal = place
-    for (const { id, live } of blocks) {
+    for (const { id, live, seen } of blocks) {
       const { mods } = this.scan()
       const { whole } = live.elements.get(id) ?? {}
       const asks = whole?.expression ?? (whole?.test ? whole : undefined)
-      const ready = await this.packed(live, id, place, mods).catch((error) => {
+      const ready = await this.packed(live, id, place, mods).catch(async (error) => {
+        if (!(error instanceof EditError)) throw error
         const { start, end } = asks?.test ?? asks?.left ?? {}
-        if (!asks || !(error instanceof EditError)) throw error
-        left = live.code.slice(start, end)
-        return this.packed(live, id, place, mods, true)
+        const bare = asks && (await this.packed(live, id, place, mods, true).catch(noted))
+        if (bare?.code) {
+          left = live.code.slice(start, end)
+          return bare
+        }
+        const still = seen && (await this.still(live, id, seen, place, mods).then((one) => this.packed(one.live, one.id, place, mods, true)).catch(noted))
+        if (!still?.code) throw bare?.error ?? error
+        isStill = true
+        return still
       })
-      const born = await this.stage({ type: 'insert', place: goal, ...ready, name, from: live.file, of: id })
+      const { shares, ...block } = ready
+      const pair = shares.length ? newId() : undefined
+      files.push(...(await this.share(live.file, shares, pair)))
+      const born = await this.stage({ type: 'insert', place: goal, ...block, name, from: live.file, of: id, ...(pair && { pair }) })
       files.push(...born.files)
       select = born.select ?? select
       if (born.select && !place.into) goal = { after: born.select }
     }
-    return { files: [...new Set(files)], select, left }
+    return { files: [...new Set(files)], select, left, isStill }
   }
 
   /** Whether a component can stand in the markup of a file. Astro puts those of any framework on its pages, and each framework knows only its own. */
@@ -1867,7 +1904,7 @@ export class Project {
   }
 
   isCopied({ live, element }) {
-    const copies = this.edits.filter((e) => e.type === 'duplicate' || (e.type === 'insert' && e.from && !e.pair))
+    const copies = this.edits.filter((e) => e.type === 'duplicate' || (e.type === 'insert' && e.from && (e.of || !e.pair)))
     const covers = (e, el) => {
       if (el.id === e.id || el.id === e.of || el.id.startsWith(bornId(e.file, e.uid, ''))) return true
       const [first, last] = [e.id, e.last].map((id) => live.elements.get(id))

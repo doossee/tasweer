@@ -4,6 +4,7 @@ import type { Say } from "@/App"
 import { copyBlocks, type ElementInfo, type Model } from "@/lib/api"
 import { nameAll, nthIn, type Block } from "@/lib/blocks"
 import { codeOf, isDrawing } from "@/lib/drawings"
+import type { Seen } from "@/lib/asis"
 import { firstWords, type Tree } from "@/lib/tree"
 
 /** Blocks that were copied. Their code is kept by the server, and the clipboard only says which they are: whatever is copied after them takes their place. */
@@ -23,12 +24,14 @@ type Options = {
   /** Blocks can be put on the page now. */
   open: boolean
   say: Say
+  /** What the page shows of these blocks. */
+  seen(blocks: Block[]): (Seen | null)[]
   onCut(): void
   onPaste(clip: Clip): void
 }
 
 /** ⌘C, ⌘X and ⌘V for blocks. Text that is selected or being typed keeps its own. */
-export function useClip({ model, tree, blocks, open, say, onCut, onPaste }: Options) {
+export function useClip({ model, tree, blocks, open, say, seen, onCut, onPaste }: Options) {
   const [clip, setClip] = useState<Clip | null>(null)
   const onEvent = (e: ClipboardEvent) => {
     const { clipboardData: data } = e
@@ -52,7 +55,7 @@ export function useClip({ model, tree, blocks, open, say, onCut, onPaste }: Opti
     const drawing = dom && isDrawing(dom) ? codeOf(dom) : null
     data.setData("text/plain", drawing ?? nodes.map((node) => (node.doms[0] as HTMLElement | undefined)?.innerText?.trim() || firstWords(node)).join("\n"))
     const cut = e.type === "cut"
-    copyBlocks(ids, next.key).then(
+    copyBlocks(ids, next.key, seen(blocks)).then(
       () => {
         setClip(next)
         if (cut) onCut()
