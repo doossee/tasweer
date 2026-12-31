@@ -128,6 +128,21 @@ class Tree extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Column(children: [Text('а'), Tree(depth: depth + 1)]);
 }
+
+abstract class Handing extends StatelessWidget {
+  const Handing({super.key, Widget? child}) : _child = child;
+  final Widget? _child;
+  Widget buildWith(BuildContext context, Widget? child);
+  @override
+  Widget build(BuildContext context) => buildWith(context, _child);
+}
+
+class Giver extends Handing {
+  const Giver({super.key, this.child}) : super(child: child);
+  final Widget? child;
+  @override
+  Widget buildWith(BuildContext context, Widget? child) => Card(child: child);
+}
 `
   const table = [
     ['field', 'stops fine'],
@@ -139,6 +154,8 @@ class Tree extends StatelessWidget {
     ['Wide()', 'stops fine'], ['Wide(width: 20)', 'fine fine'], ['Wide(width: given, child: Text("а"))', 'fine fine'], ['Wide(width: 20, isOpen: true)', 'fine stops'], ['Wide(width: null, child: field)', 'stops fine'],
     ['Folding(builder: (context) => TextField())', 'stops fine'], ['Folding(builder: (context) => Text("а"))', 'fine fine'],
     ['Tree()', 'fine fine'],
+    // What is left to another class is not followed, but what the widget holds is seen.
+    ['Giver(child: field)', 'stops unknown'], ['Giver(child: Text("а"))', 'unknown unknown'],
     ['titles.map((title) => Text(title)).first', 'unknown unknown'],
     ['someWidget', 'unknown unknown'],
   ]

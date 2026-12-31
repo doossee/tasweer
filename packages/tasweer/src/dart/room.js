@@ -104,6 +104,8 @@ function behind(e, site) {
   const name = key?.replace(/^widget\./, '')
   if (site.told.has(name)) return [site.told.get(name)]
   const made = (name && site.scan?.made.get(name)) ?? []
+  // A class may leave it to those that are made of it, `Widget buildWithChild(BuildContext context, Widget? child);`.
+  if (made.some(({ node }) => node.body?.type === 'NoBody')) return null
   if (made.length) {
     return made.flatMap(({ node }) => {
       if (node.type === 'Made' || node.type === 'Assign') return [{ node: node.value ?? node.right, site }]
@@ -552,7 +554,9 @@ function without({ node, site }, axis) {
   open.add(key)
   try {
     const shown = shownBy(widget, e, site)
-    return shown ? follow(() => all(shown), UNKNOWN) : d.value('child') ? inside(d, axis) : UNKNOWN
+    const fate = shown ? follow(() => all(shown), UNKNOWN) : UNKNOWN
+    // One of a package that hands on what it holds is most often no box at all.
+    return fate !== UNKNOWN || !d.value('child') ? fate : isOurs(thing) ? worst([fate, inside(d, axis)]) : inside(d, axis)
   } finally {
     open.delete(key)
   }
