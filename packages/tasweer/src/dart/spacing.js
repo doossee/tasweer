@@ -109,7 +109,7 @@ const round = (n) => String(Math.round(n * 1000) / 1000)
 
 const isNested = (node) => node?.type === 'Spread' || (node?.type === 'IfElement' && ways(node).some(isNested))
 /** Room that is there for as long as there is some: `Spacer()`, `Expanded(child: SizedBox())`. */
-function isLoose(node, site, axis) {
+export function isLoose(node, site, axis = null) {
   const e = bare(node.type === 'IfElement' ? node.yes : node)
   const name = e.type === 'Call' ? widgetOf(e, site)?.name : null
   if (name !== 'Expanded' && name !== 'Flexible') return name === 'Spacer'

@@ -26,6 +26,7 @@ import { reach } from './reach.js'
 import { KIND, kindsOf, tellWithin, turn, withinOf } from './ready.js'
 import { mainOf, sideBy, siteOf } from './room.js'
 import { insert, isTall, indented, noteOf, remove, rowOf, startOf } from './rows.js'
+import { isLoose } from './spacing.js'
 import { spotFor } from './spots.js'
 import { withRoom } from './stand.js'
 import { copyOf, inSteps, pieceOf } from './steps.js'
@@ -73,8 +74,12 @@ const mainBy = (tag) => (tag === 'Row' ? 'x' : 'y')
 const isSliver = ({ tag, thing }) => tag.startsWith('Sliver') || Boolean(thing.parent && librariesNow().isSliver?.(thing))
 
 const holderOf = (mod, { parent }) => (parent ? mod.elements.get(parent) : null)
-/** What a thing in a file does when it only keeps others apart. */
-const gapAt = (mod, node, way, abroad) => gapOf({ node, site: siteOf(way, { unit: mod.unit, abroad }) })
+/** What a thing in a file does when it only keeps others apart. Who moves a `Spacer` means that alone too, and not the room beside it. */
+function gapAt(mod, node, way, abroad) {
+  const site = siteOf(way, { unit: mod.unit, abroad })
+  return gapOf({ node, site }) ?? (isLoose(node, site) ? SPRING : null)
+}
+const SPRING = { size: NaN, unit: null, isLine: false, isPicked: false, from: [] }
 
 /** What says how a block stands among others has a meaning only for some of them: `Expanded` in a row, `Positioned` in a stack. */
 function fitsThere(call, from, to) {

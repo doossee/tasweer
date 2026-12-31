@@ -128,6 +128,9 @@ test('линия есть у каждой строки списка, а одна
   await all('а б — в', [[move('в', 'before', '—'), 'а б в —'], [move('б', 'after', '—'), 'а — б в'], [move('в', 'before', 'б'), 'а в — б'], [fresh('before', 'в'), 'а б — Текст в'], [fresh('after', 'б'), 'а б Текст — в']])
   await all('имя 8 — 8 К1', [[fresh('before', 'К1'), 'имя 8 — 8 Текст 8 К1'], [fresh('after', 'имя'), 'имя 8 Текст 8 — 8 К1'], [move('К1', 'before', '—'), 'имя 8 К1 8 —'], [without('—'), 'имя 8 К1'], [move('—', 'before', 'имя'), '— 8 имя 8 К1']])
   await all('20 а 8 б 8 — 40', [[fresh('after', '—'), '20 а 8 б 8 — 8 Текст 40'], [move('б', 'after', '—'), '20 а 8 — 8 б 40']])
+  // A spring is room itself, so nothing that a person sees goes along with it.
+  await all('а — Spacer()', [[move('Spacer()', 'before', 'а'), 'Spacer() а —'], [without('Spacer()'), 'а —']])
+  await all('а — б 8 Spacer() 8 в', [[move('Spacer()', 'before', 'б'), 'а — Spacer() б 8 8 в'], [without('Spacer()'), 'а — б 8 8 в']])
 })
 
 test('сам промежуток переносится, копируется и убирается как есть', async () => {
