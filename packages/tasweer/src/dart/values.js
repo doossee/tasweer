@@ -96,7 +96,7 @@ export function isLiving(node, at) {
   const home = name && at.way.findLast((one) => one.type !== 'File' && madeBy(one).has(name))
   if (!home) return false
   const param = home.params?.list.find((p) => p.name === name)
-  if (param) return param.of?.name !== 'BuildContext' && name !== contextAt(at.way)
+  if (param) return param.of?.name !== 'BuildContext' && name !== contextAt(at.way, false)
   return !/^(Class|Block|CaseLines)$/.test(home.type) || (e.type === 'Member' && e.name === 'value') || turnedIn(home).has(name)
 }
 
@@ -116,7 +116,7 @@ export function typeAround(name, at) {
 function behindContext(node, at) {
   const e = bare(node)
   const of = e?.type === 'Member' ? bare(e.value) : null
-  const isAsked = at.ofContext ? e?.type === 'Name' || of?.type === 'This' : of?.type === 'Name' && of.name === contextAt(at.way)
+  const isAsked = at.ofContext ? e?.type === 'Name' || of?.type === 'This' : of?.type === 'Name' && of.name === contextAt(at.way, false)
   const said = isAsked ? at.libraries?.ofContext(at.scope).get(e.name) : null
   if (!said) return null
   const { code, node: value } = valueOf(said.value)
@@ -491,14 +491,18 @@ const solidOf = (value) => (value?.startsWith('[#') ? value.slice(1, -1) : null)
 /** Colours of the theme of the app, which a constant cannot hold. */
 export const isRole = (value) => /^[a-z]\w*$/.test(value.replace(/\/.*$/, '')) && value !== 'transparent'
 
-/** What the code there calls the thing that tells a widget where it stands, or null where there is none. */
-export function contextAt(way) {
+/**
+ * What the code there calls the thing that tells a widget where it stands, or null where there is none.
+ * @param {object[]} way
+ * @param {boolean} [isSure] false to name also one that may be missing, `BuildContext? context`: nothing new can count on that
+ */
+export function contextAt(way, isSure = true) {
   for (const [i, node] of [...way.entries()].reverse()) {
     const params = node.params?.list ?? []
     const own = params.find((p) => p.of?.name === 'BuildContext') ?? params.find((p) => p.name === 'context')
-    if (own && own.name !== '_') return own.name
+    if (own && own.name !== '_') return isSure && own.of?.maybe ? null : own.name
     // A state that is only being made has a context, but may ask nothing of it yet.
-    if (node.type === 'Class') return madeBy(node).has('context') && knowsItself(way) && (way[i + 1]?.name !== 'initState' || way.slice(i + 2).some((one) => one.type === 'Function')) ? 'context' : null
+    if (node.type === 'Class') return madeBy(node).has('context') && !(isSure && typeAround('context', { way: way.slice(0, i + 1) })?.maybe) && knowsItself(way) && (way[i + 1]?.name !== 'initState' || way.slice(i + 2).some((one) => one.type === 'Function')) ? 'context' : null
   }
   return null
 }
