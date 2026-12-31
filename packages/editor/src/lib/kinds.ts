@@ -4,7 +4,7 @@ import { propertyOf, splitClass, tokens } from "tasweer/classes"
 import type { ComponentInfo, ElementInfo, Model, Slot } from "@/lib/api"
 import { copyAround, saidBy } from "@/lib/copies"
 import { isFlutter } from "@/lib/flutter"
-import { lookOf } from "@/lib/tree"
+import { lookOf, speaks } from "@/lib/tree"
 import { wornBy } from "@/lib/ways"
 
 /** What a place decides for a component that stands in it. */
@@ -69,19 +69,28 @@ export function fixedLook(model: Model, component: ComponentInfo): { why: string
   return { why: usages.length ? `Вид ${name} меняется прямо на странице, где он стоит.` : `${name} пока нигде не стоит. Поставьте его на страницу, и там меняется любая его часть.`, ask: `Измени вид ${name}: ` }
 }
 
-/** Words straight in the element, not in the blocks that it holds. */
-const speaks = (dom: Element) => [...dom.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.nodeValue!.trim())
+/** What says how words look. */
+const TYPE = ["typo", "font", "fontSize", "weight", "color", "align", "leading", "tracking", "letters", "italic", "line", "long"]
+
+/** A field shows words too: those that are typed there, or are to be. */
+const isField = (el: ElementInfo, dom: Element | undefined) => {
+  const name = dom?.localName ?? el.tag
+  return /^(textarea|select)$/.test(name) || (name === "input" && !/^(checkbox|radio|range|file|color|image)$/.test(String((dom as HTMLInputElement | undefined)?.type ?? el.props.type ?? "text")))
+}
 
 export function kindOf(el: ElementInfo, dom: Element | undefined) {
   const classes: string[] = tokens(el.className?.classes ?? "")
   const has = (...properties: string[]) => classes.some((cls) => properties.includes(propertyOf(cls) ?? ""))
   const grid = classes.some((cls) => cls === "grid" || cls === "inline-grid")
   const flex = classes.some((cls) => cls === "flex" || cls === "inline-flex")
+  const said = classes.flatMap((cls) => propertyOf(cls) ?? [])
+  /** All that its code says of it is how words look: `<p className="text-sm"><Money value={sum} /></p>`. */
+  const isWords = said.some((property) => TYPE.includes(property)) && said.every((property) => TYPE.includes(property) || PLACING.includes(property.replace(/^m\w$/, "m")))
   return {
     grid,
     flex,
     // What comes from code may be words as well as blocks, and only the page knows.
-    text: el.texts.length > 0 || el.phrases.length > 0 || (el.dynamicText && !!dom && speaks(dom)),
+    text: isField(el, dom) || el.texts.length > 0 || el.phrases.length > 0 || Boolean(dom && (speaks(dom) || (isWords && !grid && !flex && dom.textContent!.trim()))),
     // The component of a framework that shows a picture: `Image` of Next.
     picture: ["img", "video", "canvas"].includes(el.tag) || (!el.component && dom?.localName === "img"),
     box: ["button", "a", "input"].includes(el.tag) || has("bg", "borderWidth", "shadow", "radius"),
@@ -115,6 +124,7 @@ export function quickOf(el: ElementInfo, dom: Element | undefined): string[] {
   if (isLine(dom)) return []
   if (isDrawing(el, dom)) return ["size", "color"]
   const { grid, flex, text, picture, box, has } = kindOf(el, dom)
+  if (isField(el, dom)) return BUTTON
   if (text) return ["fontSize", "weight", "color", "align", ...(box ? ["radius"] : [])]
   if (grid) return ["cols", "gap", ...(has("px", "py") ? ["px", "py"] : ["p"]), "radius"]
   if (flex) return ["direction", "gap", "items", "radius"]
