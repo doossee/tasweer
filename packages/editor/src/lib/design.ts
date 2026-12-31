@@ -3,8 +3,10 @@ import { useEffect, useMemo, useReducer, useRef, useState } from "react"
 import { changeClasses, tokens } from "tasweer/classes"
 
 import { getSheets, type Changes, type EditInput, type ElementInfo, type Model, type Sheets } from "@/lib/api"
+import { slotFor, slotsFor, variantsOn, wearers, type Variants } from "@/lib/dress"
 import { isFlutter } from "@/lib/flutter"
-import { around, fullName, groundOf, inside, kindsIn, nameOf, pathTo, pieceBy, readPiece, type Piece, type PieceLook } from "@/lib/pieces"
+import { hasClasses } from "@/lib/kinds"
+import { around, fewFor, fullName, groundOf, inside, kindsIn, nameOf, pathTo, pieceBy, readPiece, type Piece, type PieceLook } from "@/lib/pieces"
 import { without } from "@/lib/preview"
 import { describeChange } from "@/lib/properties"
 import { chainOf, reachable, type Tree, type TreeNode } from "@/lib/tree"
@@ -23,14 +25,17 @@ export type PartOf = { id: string; copy: number; path?: number[]; name: string; 
 export const isForeign = ({ component, icon, tag }: Pick<ElementInfo, "component" | "icon" | "tag">) => !component && !icon && /^[A-Z]|-/.test(tag.replace(/^[a-z]\w*\./, ""))
 
 /** Whether a library has made what is in a block, so that its parts can be taken one by one: a component gives its only tag all that it is told, and then the page knows that one only as the copy itself. */
-export function isMade(model: Model, tree: Tree, node: TreeNode, written: Pick<Written, "nameOf"> | null): boolean {
+export function isMade(model: Model, tree: Tree, node: TreeNode, written: Pick<Written, "nameOf" | "theirName"> | null): boolean {
   const el = model.elements[node.id]
   const [root] = node.doms
   if (!el || !root || root.localName === "svg" || isFlutter(model)) return false
-  return (el.component ? tree.byDom.get(root) === node : isForeign(el)) && (!written || written.nameOf(root) !== null)
+  if (el.component ? tree.byDom.get(root) !== node : !isForeign(el)) return false
+  // One with classes of its own is changed by those, as long as no library has dressed it before.
+  if (el.component && hasClasses(model.components[el.component])) return Boolean(written?.theirName(root))
+  return !written || written.nameOf(root) !== null
 }
 /** The same for what is open. */
-export function isTaken(model: Model, tree: Tree, node: TreeNode, { key, block }: Open, written: Pick<Written, "nameOf"> | null): boolean {
+export function isTaken(model: Model, tree: Tree, node: TreeNode, { key, block }: Open, written: Parameters<typeof isMade>[3]): boolean {
   const el = model.elements[node.id]
   const isInside = block !== null ? node.id === block : key !== null && (el?.component === key || el?.owner === key)
   return isInside && isMade(model, tree, node, written)
@@ -179,7 +184,26 @@ export function useDesign({ model, frame, open, at, chosen, soon }: Asked) {
   const isAnchored = Boolean(look && written && scope && written.anchorFor(look.box, scope.doms, isOwn))
   /** All that a change goes to: the copies of the component, where the project tells them from others, or the same parts wherever they are. */
   const within = useMemo(() => (isAnchored && tree ? tree.all.filter((n) => (block !== null ? n.id === block : model.elements[n.id]?.component === key)).flatMap((n) => n.doms) : null), [isAnchored, tree, open, model])
-  const alike = useMemo(() => (look && piece ? without(() => look.alikeBy(look.quick[0] ?? "bg", within)).filter((dom) => !piece.includes(dom)) : []), [look, within])
+  /** It dresses itself by classes: which of them this copy has, and the few things that are changed in it most often. */
+  const dress = useMemo(() => {
+    const [dom] = node?.doms ?? []
+    const el = node && model.elements[node.id]
+    if (!dom || !component || el?.component !== key || !written || piece) return null
+    const variants: Variants = variantsOn(component, el, dom)
+    const slots = slotsFor(component, variants)
+    return { dom, variants, slots, quick: slots.length ? without(() => fewFor(dom)) : [] }
+  }, [node, component, Boolean(piece), Boolean(written), model])
+  const width = doc?.defaultView?.innerWidth ?? 0
+  const decider = (property: string) => (dress ? slotFor(dress.slots, property, width, model.theme) : undefined)
+  /** Where on the page a thing of its look comes from the same place. */
+  const worn = (property: string) => {
+    const slot = decider(property)
+    return slot && tree && component ? wearers(model, tree, component, slot, property, width) : []
+  }
+  const alike = useMemo(() => {
+    if (look && piece) return without(() => look.alikeBy(look.quick[0] ?? "bg", within)).filter((dom) => !piece.includes(dom))
+    return dress?.quick.length ? worn(dress.quick[0]).filter((dom) => dom !== dress.dom) : []
+  }, [look, within, dress])
 
   /** All that the component is made of, one of each kind, for those who do not see what there is to press. */
   const parts: PartOf[] = useMemo(() => {
@@ -203,7 +227,7 @@ export function useDesign({ model, frame, open, at, chosen, soon }: Asked) {
 
   const label = called ? fullName(called) : ""
   return {
-    isOpen, open, component, title, label, node, piece, look, parts, outer, inner, alike, written, scope, holds,
+    isOpen, open, component, title, label, node, piece, look, parts, outer, inner, alike, written, scope, holds, dress, decider, worn, width,
     /** It is known what is meant, but not yet how that looks. */
     isReading: Boolean(node && at?.path && !written),
     /** The look of the part, with what has just been chosen. */

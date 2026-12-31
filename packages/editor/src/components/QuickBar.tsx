@@ -154,7 +154,7 @@ export function QuickFields({ properties, slot, style, width, model, resolveColo
         note={conditionLabel(condition, model.theme) ?? ""}
         util={at ? (sides ? restated(property, at.util) : at.util) : ""}
         shown={shownNow(property, style, theme)}
-        now={at && PROPERTIES[property].color ? style?.[PROPERTIES[property].css![0] as "color"] : undefined}
+        now={PROPERTIES[property].color ? style?.[PROPERTIES[property].css![0] as "color"] : undefined}
         kept={Boolean(at && at.condition !== condition)}
         theme={theme}
         colors={model.colors}

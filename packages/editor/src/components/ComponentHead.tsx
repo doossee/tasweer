@@ -12,17 +12,19 @@ type Props = {
   /** It is looked at apart from the page. Null where there is no such view of it. */
   stage: boolean | null
   onStage(on: boolean): void
+  /** The component that this one was opened in. */
+  back: string | null
   onBack(): void
   children?: ReactNode
 }
 
 /** Stands in the middle of the top line while a component is open: what it is, where to see it, and the way back. */
-export function ComponentHead({ name, reach, stage, onStage, onBack, children }: Props) {
+export function ComponentHead({ name, reach, stage, back, onStage, onBack, children }: Props) {
   return (
     <div data-head="" className="app-no-drag flex min-w-0 items-center gap-2">
       <Button variant="component" size="sm" onClick={onBack}>
         <ArrowLeft />
-        {capital(CALLED.to)}
+        <span className="max-w-40 truncate">{back ?? capital(CALLED.to)}</span>
       </Button>
       <span className="min-w-0 truncate" title={`${name} · ${reach}`}>
         {name}

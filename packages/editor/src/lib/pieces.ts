@@ -306,9 +306,7 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
   const usual = [...(hasWords ? ["fontSize", "weight", "color"] : isDrawing ? ["color"] : []), "bg", "radius", ...(hasLine(styleOf(box)) ? ["borderWidth", "borderColor"] : []), ...(row && row.children.length > 1 ? ["gap"] : [])]
   const cell = /^(td|th|tr)$/.test(outer.localName)
   const only = CAN.filter((property) => (row || !INSIDE.includes(property)) && !(cell && (/^m/.test(property) || property === "radius")))
-  /** The few for the bar beside it. */
-  const sides = roomIn(styleOf(roomy)) > 0 ? ["px", "py"] : []
-  const quick = hasWords ? [...(hasFrame(styleOf(box)) ? ["bg"] : []), "color", "fontSize", ...(hasFrame(styleOf(box)) && !cell ? ["radius"] : ["weight"]), ...(cell ? sides : [])] : isDrawing ? ["color"] : ["bg", ...(cell ? [] : ["radius"]), ...sides]
+  const quick = fewOf({ hasWords, isDrawing, isCell: cell, isFramed: hasFrame(styleOf(box)), hasRoom: roomIn(styleOf(roomy)) > 0 })
 
   /** What each line is to be after a change, by the property that decides it then. */
   const wanted = (changes: Changes) => {
@@ -358,6 +356,21 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
   }
 
   return { piece, box, slot, style, usual, only, quick, editOf, tryOn, whose, alikeBy, isEmpty: !tokens(slot.classes).length }
+}
+
+/** What is changed most often in a thing of this kind: the few that stand in the bar beside it. */
+function fewOf({ hasWords, isDrawing, isCell, isFramed, hasRoom }: Record<"hasWords" | "isDrawing" | "isCell" | "isFramed" | "hasRoom", boolean>): string[] {
+  const ground = isFramed ? ["bg"] : []
+  const corners = isCell ? [] : ["radius"]
+  const sides = hasRoom ? ["px", "py"] : []
+  if (hasWords) return [...ground, "color", "fontSize", ...(isFramed && !isCell ? corners : ["weight"]), ...(isCell ? sides : [])]
+  return isDrawing ? [...ground, "color", ...(isFramed ? corners : [])] : ["bg", ...corners, ...sides]
+}
+/** The same for one element of the page. */
+export function fewFor(dom: Element): string[] {
+  const style = lookOf(dom)
+  const hasWords = Boolean(speaks(dom)) || dom.matches("input, textarea")
+  return fewOf({ hasWords, isDrawing: !hasWords && Boolean(dom.closest("svg") ?? dom.querySelector(":scope > svg")), isCell: /^(td|th|tr)$/.test(dom.localName), isFramed: hasFrame(style), hasRoom: roomIn(style) > 0 })
 }
 
 /** Whether a colour of the look is one of the site. */

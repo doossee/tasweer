@@ -48,10 +48,13 @@ export const propsIn = (el: ElementInfo) => Object.fromEntries(Object.entries(el
 /** The block that a component starts with. */
 export const rootOf = (model: Model, component: ComponentInfo) => Object.values(model.elements).find((el) => el.owner === component.key && !el.parent)
 
+/** The file of the component has classes that say how it looks. */
+export const hasClasses = ({ slot, cva }: ComponentInfo) => Boolean(slot || cva?.base || Object.values(cva?.groups ?? {}).some((values) => Object.values(values).some(Boolean)))
+
 /** The file of the component has no classes to change its look by. `why` says so to the person, and `ask` is the beginning of a request to Claude. */
 export function fixedLook(model: Model, component: ComponentInfo): { why: string; ask: string } | null {
-  const { name, system, slot, cva } = component
-  if (isFlutter(model) || !system || slot || cva?.base || Object.values(cva?.groups ?? {}).some((values) => Object.values(values).some(Boolean))) return null
+  const { name, system, cva } = component
+  if (isFlutter(model) || !system || hasClasses(component)) return null
   const root = rootOf(model, component)
   // Variants without classes go on to a component from outside of the project. `Comp` of shadcn is a tag in a variable, and parts of Radix have no look.
   return cva?.typed && root && !root.component && /^(?!Comp|Slot)[A-Z]\w*$/.test(root.tag)

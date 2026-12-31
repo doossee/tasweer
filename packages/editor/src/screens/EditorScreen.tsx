@@ -23,7 +23,7 @@ import { PictureAim } from "@/components/PictureAim"
 import { PictureCheck } from "@/components/PictureCheck"
 import { PictureFraming } from "@/components/PictureFraming"
 import { PicturePicker } from "@/components/PicturePicker"
-import { PieceBar } from "@/components/PieceBar"
+import { DressBar, PieceBar } from "@/components/PieceBar"
 import { PartList, PieceInspector, type DesignDoing } from "@/components/PieceInspector"
 import { QuickBar } from "@/components/QuickBar"
 import { SelectionBar, SelectionInspector } from "@/components/Selection"
@@ -469,13 +469,20 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     setEntered(null)
     setSelected(null)
   }
-  /** Where a component was opened from, and what was selected in it at first. */
-  const origin = useRef<{ key: string; id: string | null; copy: number; part?: string } | null>(null)
-  /** Back from a component, to the block it was opened from. */
+  const isOn = open.key !== null || open.block !== null
+  /** What was before each of the components that are open one in the other. `first` is the block that it was opened on. */
+  const trail = useRef<{ to: string; open: Open; title: string; id: string | null; copy: number; part: At | null; first?: string }[]>([])
+  const cameFrom = trail.current.at(-1)?.to === (entered ?? open.block) ? trail.current.at(-1) : undefined
+  const stepInto = (to: string, first?: string) => {
+    if (to === (entered ?? open.block)) return
+    trail.current = [...(isOn && cameFrom ? trail.current : []), { to, open, title: design.title, id: current, copy, part: at, first }]
+  }
+  /** One step back: to the component that this one was opened in, or to the page. */
   const goBack = () => {
-    const from = origin.current?.key === (entered ?? open.block) ? origin.current : null
-    setEntered(null)
-    setSelected(from?.id && model.elements[from.id] ? from.id : null, from?.copy)
+    if (cameFrom) trail.current = trail.current.slice(0, -1)
+    setOpen(cameFrom?.open ?? SHUT)
+    if (cameFrom?.part && model.elements[cameFrom.part.id]) setPart(cameFrom.part)
+    else setSelected(cameFrom?.id && model.elements[cameFrom.id] ? cameFrom.id : null, cameFrom?.copy)
   }
   const goTo = (next: string) => {
     setPath(next)
@@ -562,14 +569,14 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       const within = (n: TreeNode) => (place ? chainOf(n).includes(place) : !chosen || chainOf(n).includes(chosen))
       const isIn = (n: TreeNode) => Boolean(dom && n.doms.some((one) => one.contains(dom)))
       const isPart = (n: TreeNode) => isMade(model, frame!.tree, n, design.written)
-      let first = isApart ? undefined : (own.find((n) => n === part) ?? own.findLast((n) => within(n) && isIn(n) && isPart(n)) ?? own.find((n) => within(n) && isPart(n)) ?? own.find(within) ?? own[0])
+      let first = isApart ? undefined : (own.find((n) => n === part) ?? own.findLast((n) => within(n) && isIn(n)) ?? own.find((n) => within(n) && isPart(n)) ?? own.find(within) ?? own[0])
       // A box that only holds a button is as large as that, and it is the button that is meant.
       while (first && first !== part && isHolder(first.doms[0], first.id)) {
         const inside = first.children.filter((n) => own.includes(n))
         if (inside.length !== 1) break
         first = inside[0]
       }
-      origin.current = { ...(entered && origin.current ? origin.current : { id: current, copy }), key, part: first?.id }
+      stepInto(key, first?.id)
       setEntered(key, isApart)
       setCell({ ...model.components[key].cva?.defaults, ...(place && propsIn(model.elements[place.id])), ...look })
       if (tool === "view") setTool("select")
@@ -581,7 +588,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     openBlock(id, dom = touched) {
       const node = frame?.tree.byId.get(id)?.[id === current ? copy : 0] ?? frame?.tree.byId.get(id)?.[0]
       if (!node) return
-      origin.current = { id, copy: frame!.tree.byId.get(id)!.indexOf(node), key: id }
+      stepInto(id)
       setOpen({ key: null, block: id, stage: false })
       if (tool === "view") setTool("select")
       pickIn(node, dom)
@@ -858,6 +865,11 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       if (await send("edit", { edit, title: here(design.label), page: onSite(path) })) return
       design.hold(null)
       preview([], null)
+    },
+    previewWorn: (property, look) => preview(look ? design.worn(property) : [], look),
+    wear(property, changes) {
+      const slot = design.decider(property)
+      if (slot) void actions.stage({ type: "class", target: slot.target, changes })
     },
     ask: (text) => askClaude(text),
     resolveColor: actions.resolveColor,
@@ -1170,7 +1182,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     if (press !== "Escape") return
     if (model.showOriginal) compare(false)
     else if (thing?.inner) onThing.leave()
-    else if (selected && !(entered && selected === origin.current?.part)) setSelected(null)
+    else if (selected && !(entered && selected === cameFrom?.first)) setSelected(null)
     else if (entered || open.block) goBack()
     else setOpened(null)
   }
@@ -1362,7 +1374,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     ...(thing && { thing: { name: nameOfThing(thing, thing.index), file: thing.list.file, line: thing.list.things[thing.index].line, code: thing.list.things[thing.index].was } }),
   })
   const core = component && isStaged(model, entered) ? rootOf(model, component) : null
-  const partOfDesign = at && design.label ? { id: core && model.elements[at.id]?.component ? core.id : at.id, name: [component?.name, design.label].filter(Boolean).join(": "), reach: component && component.usages.length > 1 ? `в ${places(component.usages.length)}` : null, where: { ...where(), piece: { name: design.label, code: design.selector } } } : null
+  const isOpened = Boolean(at && (design.label || component))
+  const partOfDesign = at && isOpened ? { id: core && model.elements[at.id]?.component ? core.id : at.id, name: [component?.name, design.label].filter(Boolean).join(": "), reach: component && component.usages.length > 1 ? `в ${places(component.usages.length)}` : null, where: { ...where(), ...(design.label && { piece: { name: design.label, code: design.selector } }) } } : null
   const subject = partOfDesign ? partOfDesign : staged && core ? { id: core.id, name: staged.name, reach: staged.usages.length > 1 ? `в ${places(staged.usages.length)}` : null, where: where() } : current ? { id: current, name: thing?.inner ? nameOfThing(thing, thing.index) : labelAll(model, picks), reach: (picks.length === 1 && !thing?.inner && part?.reach) || null, where: where() } : page ? { id: page, name: "Вся страница", reach: null, where: where() } : null
   const reachOf = (c: ComponentInfo) => (c.usages.length ? `изменится в ${places(c.usages.length)}` : "пока нигде не стоит")
   const askClaude = (text?: string) => {
@@ -1616,7 +1629,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
               ) : design.look ? (
                 <PieceInspector design={design} model={model} doing={onDesign} />
               ) : design.isReading ? null : component && !current && design.isOpen ? (
-                <ComponentInspector model={model} component={component} look={at ? { ...cell, ...propsIn(model.elements[at.id]) } : cell} actions={actions} onSite parts={<PartList design={design} onPick={onDesign.pick} />} />
+                <ComponentInspector model={model} component={component} look={design.dress?.variants ?? cell} actions={actions} onSite parts={<PartList design={design} onPick={onDesign.pick} />} />
               ) : picks.length > 1 ? (
                 <SelectionInspector model={model} picks={picks} blocks={blocks} count={picks.length} dom={chosen?.doms[0]} width={devices.find((d) => d.id === barOn)!.width} actions={actions} doing={doing} onSelect={setSelected} />
               ) : current ? (
@@ -1831,6 +1844,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                   reach={component ? reachOf(component) : "вид меняется на всём сайте"}
                   stage={isStaged(model, entered) && component?.exported ? open.stage : null}
                   onStage={(on) => (on ? (setOpen((now) => ({ ...now, stage: true })), setSelected(null)) : frame?.tree.all.some((n) => model.elements[n.id]?.component === entered) ? actions.open(entered!, { look: cell }) : actions.find(entered!))}
+                  back={cameFrom?.title || null}
                   onBack={goBack}
                 >
                   {!low && !staged && screenTools}
@@ -1933,9 +1947,9 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                     caption={devices.length > 1}
                     scale={scale}
                     bar={
-                      at && design.look && !staged && !model.showOriginal && device.id === barOn && !choosingNow ? (
+                      at && (design.look || design.dress?.quick.length) && !staged && !model.showOriginal && device.id === barOn && !choosingNow ? (
                         <SkinContext value={openSkin}>
-                          <PieceBar key={design.label} design={design} model={model} full={seen("props")} doing={onDesign} onFull={() => toggleTab("props")} />
+                          {design.look ? <PieceBar key={design.label} design={design} model={model} full={seen("props")} doing={onDesign} onFull={() => toggleTab("props")} /> : <DressBar design={design} model={model} full={seen("props")} doing={onDesign} onFull={() => toggleTab("props")} />}
                         </SkinContext>
                       ) : current && !staged && !model.showOriginal && device.id === barOn && !choosingNow &&
                       (picks.length > 1 ? (

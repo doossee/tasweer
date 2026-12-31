@@ -225,7 +225,8 @@ function Veil({ holes, paper }: { holes: Hole[]; paper: string }) {
       <mask id={id}>
         <rect width="100%" height="100%" fill="white" />
         {holes.map(({ left, top, width, height, radius }, i) => (
-          <rect key={i} x={left} y={top} width={Math.max(0, width)} height={Math.max(0, height)} rx={Number.parseFloat(radius ?? "") || 0} fill="black" />
+          // A radius of 9999 px would round the longer sides more than the shorter ones here.
+          <rect key={i} x={left} y={top} width={Math.max(0, width)} height={Math.max(0, height)} rx={Math.max(0, Math.min(Number.parseFloat(radius ?? "") || 0, width / 2, height / 2))} fill="black" />
         ))}
       </mask>
       <rect width="100%" height="100%" fill={paper} mask={`url(#${id})`} />

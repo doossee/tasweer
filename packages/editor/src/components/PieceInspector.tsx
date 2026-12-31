@@ -18,6 +18,9 @@ export type DesignDoing = {
   /** Shows a look on the page while it is being chosen. */
   preview(look: Look | null): void
   give(changes: Changes): void
+  /** The same for one thing of a component that dresses itself by classes. */
+  previewWorn(property: string, look: Look | null): void
+  wear(property: string, changes: Changes): void
   ask(text: string): void
   resolveColor(token: string): string
 }

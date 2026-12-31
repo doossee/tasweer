@@ -201,8 +201,10 @@ export function writtenOn(doc: Document, { rules, library }: Sheets) {
     })
   }
 
+  /** The class by which a library of components calls an element. */
+  const theirName = (dom: Element): string | null => libraryClass(dom) ?? [...dom.classList].find((name) => !MADE.test(name) && !propertyOf(splitClass(name).util) && (LIBRARIES.test(name) || (libraryClasses().has(name) && !own.has(name)))) ?? null
   /** The class that says what an element is, of those that a library or the project goes by. */
-  const nameOf = (dom: Element): string | null => libraryClass(dom) ?? [...dom.classList].find((name) => own.has(name)) ?? [...dom.classList].find((name) => !MADE.test(name) && !propertyOf(splitClass(name).util) && (LIBRARIES.test(name) || libraryClasses().has(name))) ?? null
+  const nameOf = (dom: Element): string | null => libraryClass(dom) ?? [...dom.classList].find((name) => own.has(name)) ?? theirName(dom)
   let theirs: Set<string> | null = null
   const sheetOf = ({ style }: PageRule) => style.parentRule?.parentStyleSheet
   /** Classes such as `gap-2`, which a tool has made from what the code asks for, stand in a sheet of their own kind. They tell nothing of what an element is. */
@@ -297,5 +299,5 @@ export function writtenOn(doc: Document, { rules, library }: Sheets) {
     return ways.filter((way, i) => ways.findIndex((other) => JSON.stringify(other) === JSON.stringify(way)) === i)
   }
 
-  return { cascade, sourceOf, componentAt, componentOf, nameOf, wordsFor, saidBy, waysTo, anchorFor, prefix, own }
+  return { cascade, sourceOf, componentAt, componentOf, nameOf, theirName, wordsFor, saidBy, waysTo, anchorFor, prefix, own }
 }
