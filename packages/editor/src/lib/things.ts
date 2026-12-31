@@ -41,7 +41,8 @@ export type ThingDoing = {
   move(index: number, to: number, into?: Among): void
   /** Other lists on the page that its things may go to as well, like the other sections of a menu. */
   beside(): Promise<Among[]>
-  copy(index: number): void
+  /** Right after it, or in another place, also `into` another list. */
+  copy(index: number, to?: number, into?: Among): void
   remove(index: number): void
   /** It is told something else, like how wide it is. */
   set(index: number, key: string, value: Setting): void
@@ -230,8 +231,8 @@ export function placeAt({ items }: Pick<ThingList, "items">, index: number | nul
 }
 
 /** Between which of these things a point is, the line that shows it, and how far away they are. They may go on in the next line. */
-export function gapAt(items: Element[], { x, y }: Point, across = isAcross({ items })): { gap: number; line: Rect; far: number } | null {
-  const rects = items.map(rectOfThing)
+export function gapAt(items: (Element | null)[], { x, y }: Point, across = isAcross({ items: items.filter((item) => item !== null) })): { gap: number; line: Rect; far: number } | null {
+  const rects = items.map((item) => item && rectOfThing(item))
   const away = (r: Rect) => Math.hypot(Math.max(r.left - x, 0, x - r.right), Math.max(r.top - y, 0, y - r.bottom))
   const near = rects.reduce<number | null>((best, r, i) => (r && (best === null || away(r) < away(rects[best]!)) ? i : best), null)
   if (near === null || away(rects[near]!) > FAR) return null
@@ -249,11 +250,13 @@ export function gapAt(items: Element[], { x, y }: Point, across = isAcross({ ite
   const top = isAfter ? edge(at.bottom, beside?.top) : edge(at.top, beside?.bottom)
   return { gap, line: { left: at.left, right: at.right, top: top - 1, bottom: top + 1 }, far }
 }
-/** The same for a thing that may go to several lists, its own first. */
+/** The same for a thing that may go to several lists, its own first. What stands between their things and is not of the list, like a column of another one, has no place beside it. */
 export function gapAmong(all: Among[], at: Point) {
   const across = isAcross(all[0])
-  const found = all.flatMap((to) => {
-    const gap = gapAt(to.items, at, across)
+  const found = all.flatMap(({ items, list }, i) => {
+    const own = items.map((item, i) => (list.items[i] < 0 ? null : item))
+    const to = all[i]
+    const gap = gapAt(own.some(Boolean) ? own : items, at, across)
     return gap ? { ...gap, to } : []
   })
   return found.sort((a, b) => a.far - b.far)[0] ?? null
@@ -431,7 +434,7 @@ export function useThings({ model, frame, chosen, touched, open, onTouch, onGone
       if (act === "copy" && named) return onStuck()
       const isGone = act === "remove" && index === things!.index
       if (into) aim({ file, path: into.list.path, index: to!, count: into.list.things.length + 1, unseen: false, away: true })
-      else if (act !== "remove") aim({ file, path, index: act === "copy" ? index + 1 : to!, count: all.length, unseen: !shownAt(index) })
+      else if (act !== "remove") aim({ file, path, index: to ?? index + 1, count: all.length, unseen: !shownAt(index) })
       const done = await onStage(listEdit(things!, chosen!.id, act, index, { to, into: into?.list.path }))
       if (!done) goal.current = null
       else if (isGone) things!.at === null ? leave() : onGone(things!)
@@ -455,7 +458,7 @@ export function useThings({ model, frame, chosen, touched, open, onTouch, onGone
       },
       move: (index, to, into) => void change("move", index, to, into),
       beside: async () => (things?.list.ordered ? besideOf(things) : []),
-      copy: (index) => void change("copy", index),
+      copy: (index, to, into) => void change("copy", index, to, into),
       remove: (index) => void change("remove", index),
       set: (index, key, value) => void onStage(listEdit(things!, chosen!.id, "set", index, { key, value })),
       async rename(index, value) {

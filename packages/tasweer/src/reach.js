@@ -216,7 +216,7 @@ export function reach(from, node, to, place, along = new Set()) {
   const code = from.code.slice(node.start, node.end)
   // What a component of Astro is given, and the place for what is put into it, are there without a name of their own.
   if (langOf(from) === 'astro' && from.file !== to.file) missing.push(...(code.match(/\bAstro\.(props|slots|params)\b|<slot\b/g) ?? []).map((said) => said.replace('<slot', '<slot />')))
-  if (missing.length) throw new EditError(`Этот блок показывает данные (${[...new Set(missing)].join(', ')}), а здесь их нет.`)
+  if (missing.length) throw new EditError('Этот блок показывает данные, которых здесь нет.')
 
   const held = guardsOf(to, way)
   for (const [guard, names] of guardsOf(from, here)) {
@@ -225,6 +225,18 @@ export function reach(from, node, to, place, along = new Set()) {
     if (name) throw new EditError(`Этот блок виден, только когда есть ${name}, а здесь этого никто не проверяет.`)
   }
   return { uses, hooks }
+}
+
+/**
+ * A block that has its place for itself, `if (canEdit) actions = <Button />`, leaves behind what the code around it asks before it is shown.
+ * Nothing on the page would tell that, and what only some may see would be there for everyone.
+ */
+export function checkGuards(from, { slot, unitNode }, to, place) {
+  if (!slot?.seat) return
+  const [here, there] = [wayFrom(from.ast.program, unitNode), wayToPlace(to, place)]
+  const held = guardsOf(to, there)
+  if (here.some((n) => n.type === 'SwitchCase' && !there.includes(n)) || [...guardsOf(from, here).keys()].some((guard) => !held.has(guard)))
+    throw new EditError('Этот блок виден не всегда: условие стоит в коде отдельно от него и на новое место с ним не перейдёт.')
 }
 
 /** Gives a component the hooks that a block has come with and that it does not have yet, before all that it does itself. */

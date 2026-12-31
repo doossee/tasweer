@@ -70,12 +70,12 @@ test('хук, без которого блоку не обойтись, появ
 })
 
 test('данные самого компонента остаются в нём', () => {
-  assert.throws(() => move('today', { into: id('bare') }), /данные \(today\)/)
-  assert.throws(() => move('title', { into: id('bare') }), /данные \(title\)/)
-  assert.throws(() => move('cell', { after: id('phrase') }), /данные \(row\)/)
+  assert.throws(() => move('today', { into: id('bare') }), /данные, которых здесь нет/)
+  assert.throws(() => move('title', { into: id('bare') }), /данные, которых здесь нет/)
+  assert.throws(() => move('cell', { after: id('phrase') }), /данные, которых здесь нет/)
   // There "t" is something else, and here a hook has nowhere to stand.
-  assert.throws(() => move('phrase', { into: id('other') }), /данные \(t\)/)
-  assert.throws(() => move('phrase', { into: id('arrow') }), /данные \(t\)/)
+  assert.throws(() => move('phrase', { into: id('other') }), /данные, которых здесь нет/)
+  assert.throws(() => move('phrase', { into: id('arrow') }), /данные, которых здесь нет/)
 })
 
 test('внутри своего компонента блок ходит свободно', () => {
@@ -128,14 +128,14 @@ const idIn = (name) => [...scopes.elements.values()].find((el) => el.props.id ==
 const carry = (what, place) => apply(scopes, { type: 'move', id: idIn(what), place })
 
 test('имя живёт там, где его завели, и не путается с именем браузера', () => {
-  assert.throws(() => carry('label', { after: idIn('end') }), /данные \(label\)/)
-  assert.throws(() => carry('doc', { after: idIn('end') }), /данные \(document\)/)
+  assert.throws(() => carry('label', { after: idIn('end') }), /данные, которых здесь нет/)
+  assert.throws(() => carry('doc', { after: idIn('end') }), /данные, которых здесь нет/)
   assert.throws(() => carry('date', { after: idIn('card') }), /именем format названо другое/)
 })
 
 test('блок не встаёт раньше, чем появляются его данные', () => {
-  assert.throws(() => carry('total', { after: idIn('out') }), /данные \(total\)/)
-  assert.throws(() => carry('total', { after: idIn('early') }), /данные \(total\)/)
+  assert.throws(() => carry('total', { after: idIn('out') }), /данные, которых здесь нет/)
+  assert.throws(() => carry('total', { after: idIn('early') }), /данные, которых здесь нет/)
   // By the time a cell is drawn, everything below it is there.
   assert.match(carry('total', { after: idIn('cellar') }), /<u id="cellar">0<\/u><b id="total">/)
 })
@@ -159,7 +159,7 @@ function later(file, code) {
   return reach(was, whole ?? node, now, { after: find(now, 'new').id })
 }
 /** The same with another list, or whatever else gives the name, at the new place. */
-const elsewhere = (file, code) => assert.throws(() => later(file, code), /показывает данные .* а здесь их нет|названо другое/, `${file}: ${code}`)
+const elsewhere = (file, code) => assert.throws(() => later(file, code), /показывает данные, которых здесь нет|названо другое/, `${file}: ${code}`)
 
 test('скопированный блок узнаёт свои данные и рядом с тем, что появилось позже', () => {
   const page = (inner, before = '') => `export function Page({ user, rows, cols }) {\n${before}  return <main>${inner}</main>\n}\n`
@@ -228,9 +228,9 @@ test('одинаковые с виду списки, поля и таблицы 
     const find = (name) => [...mod.elements.values()].find((el) => el.props.id === name).id
     return apply(mod, { type: 'move', id: find('block'), place: { after: find('new') } })
   }
-  const stays = (file, code, names) => assert.throws(() => moved(file, code), { message: `Этот блок показывает данные (${names}), а здесь их нет.` }, `${file}: ${code}`)
+  const stays = (file, code) => assert.throws(() => moved(file, code), { message: 'Этот блок показывает данные, которых здесь нет.' }, `${file}: ${code}`)
   const jsx = (inner, before = '') => `export function Page({ rows, cols, ok }) {\n${before}  return <main>${inner}</main>\n}\n`
-  for (const [inner, before, names = 'row'] of [
+  for (const [inner, before] of [
     ['<List items={rows}>{(row) => <li><b id="block">{row.name}</b></li>}</List><List items={cols}>{(row) => <li>·</li>}</List>'],
     // The two look the same, and what stands around them does not.
     ['<Rows of={rows}><List>{(row) => <p><b id="block">{row.name}</b></p>}</List></Rows><Rows of={cols}><List>{(row) => <p>·</p>}</List></Rows>'],
@@ -238,16 +238,16 @@ test('одинаковые с виду списки, поля и таблицы 
     ['{rows.map(one)}{cols.map(two)}', '  const one = useCallback((row) => <p><b id="block">{row.name}</b></p>, [])\n  const two = useCallback((row) => <p>·</p>, [])\n'],
     ['{rows.map(one)}{cols.map(two)}', '  function one(row) { return <p><b id="block">{row.name}</b></p> }\n  function two(row) { return <p>·</p> }\n'],
     ['<Table columns={[{ cell(row) { return <p><b id="block">{row.name}</b></p> } }, { cell(row) { return <p>·</p> } }]} />'],
-    ['{rows.map((row) => { function open() { show(row) }; return <p><b id="block" onClick={open}>1</b></p> })}{rows.map((row) => { function open() { hide(row) }; return <p>·</p> })}', '', 'open'],
-    ['{rows.map((row) => { let sum = 0; sum += row.a; return <p><b id="block">{sum}</b></p> })}{rows.map((row) => { let sum = 0; sum += row.b; return <p>·</p> })}', '', 'sum'],
-  ]) stays('src/Page.tsx', jsx(inner, before), names)
+    ['{rows.map((row) => { function open() { show(row) }; return <p><b id="block" onClick={open}>1</b></p> })}{rows.map((row) => { function open() { hide(row) }; return <p>·</p> })}'],
+    ['{rows.map((row) => { let sum = 0; sum += row.a; return <p><b id="block">{sum}</b></p> })}{rows.map((row) => { let sum = 0; sum += row.b; return <p>·</p> })}'],
+  ]) stays('src/Page.tsx', jsx(inner, before))
   // The same function of the same words is the same thing.
   moved('src/Page.tsx', jsx('{rows.map((row) => { const open = () => show(row); return <p><b id="block" onClick={open}>1</b></p> })}{rows.map((row) => { const open = () => show(row); return <p>·</p> })}'))
-  stays('src/pages/index.astro', '---\nconst rows = [], cols = []\n---\n\n<main><List items={rows}>{(row) => <li><b id="block">{row.name}</b></li>}</List><List items={cols}>{(row) => <li>·</li>}</List></main>\n', 'row')
+  stays('src/pages/index.astro', '---\nconst rows = [], cols = []\n---\n\n<main><List items={rows}>{(row) => <li><b id="block">{row.name}</b></li>}</List><List items={cols}>{(row) => <li>·</li>}</List></main>\n')
   const vue = '<template #body="{ data }"><p>'
-  stays('src/Page.vue', `<template>\n  <main><Table :value="rows"><Column header="A">${vue}<b id="block">{{ data.name }}</b></p></template></Column></Table><Table :value="cols"><Column header="A">${vue}·</p></template></Column></Table></main>\n</template>\n`, 'data')
+  stays('src/Page.vue', `<template>\n  <main><Table :value="rows"><Column header="A">${vue}<b id="block">{{ data.name }}</b></p></template></Column></Table><Table :value="cols"><Column header="A">${vue}·</p></template></Column></Table></main>\n</template>\n`)
   // Columns of one table are given the same row.
-  stays('src/app/page.html', '<table [dataSource]="rows"><td *matCellDef="let row"><b id="block">{{ row.name }}</b></td></table><table [dataSource]="rows"><td *matCellDef="let row">·</td></table>\n', 'row')
+  stays('src/app/page.html', '<table [dataSource]="rows"><td *matCellDef="let row"><b id="block">{{ row.name }}</b></td></table><table [dataSource]="rows"><td *matCellDef="let row">·</td></table>\n')
   moved('src/app/page.html', '<table [dataSource]="rows"><ng-container matColumnDef="a"><td *matCellDef="let row"><b id="block">{{ row.name }}</b></td></ng-container><ng-container matColumnDef="b"><td *matCellDef="let row">·</td></ng-container></table>\n')
 })
 
@@ -278,10 +278,10 @@ export const Plain = () => <main id="plain" />
     const find = (name) => [...mod.elements.values()].find((el) => el.props.id === name).id
     return apply(mod, { type: 'move', id: find('block'), place: { into: find(into) } })
   }
-  const missing = (names) => ({ message: `Этот блок показывает данные (${names}), а здесь их нет.` })
-  assert.throws(() => move('{rows.length}', 'cols'), missing('rows'))
-  assert.throws(() => move('{this.props.rows.length} <this.Row />', 'cols'), missing('this.props.rows.length, this.Row'))
-  assert.throws(() => move('<i onClick={() => this.open()}>1</i>', 'plain'), missing('this.open'))
+  const missing = { message: 'Этот блок показывает данные, которых здесь нет.' }
+  assert.throws(() => move('{rows.length}', 'cols'), missing)
+  assert.throws(() => move('{this.props.rows.length} <this.Row />', 'cols'), missing)
+  assert.throws(() => move('<i onClick={() => this.open()}>1</i>', 'plain'), missing)
   assert.match(move('{this.props.rows.length}', 'row'), /<li id="row">\{one\}<p id="block">\{this\.props\.rows\.length\}<\/p><\/li>/)
   assert.match(move('<i onClick={function () { this.focus() }}>1</i>', 'plain'), /<main id="plain">\s*<p id="block">/)
 })

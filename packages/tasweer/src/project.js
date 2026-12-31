@@ -32,7 +32,7 @@ import { asked } from './packages.js'
 import { pascal } from './sfc.js'
 import { isSfc, looksIn, looksOf, namedIn, oneMore, ownKeys, parseModule, parseSource, propsType, readExports, toldTo, typesAsked, typeTable } from './parse.js'
 import { hasMarkup, isMarkup } from './react.js'
-import { alongWith, doesAnswer, functionOf, handsOwn, hooksIn, lostNames, reach } from './reach.js'
+import { alongWith, checkGuards, doesAnswer, functionOf, handsOwn, hooksIn, lostNames, reach } from './reach.js'
 import { freeNames, madeBy, topNames } from './names.js'
 import { openersOf } from './openers.js'
 import { outcomesOf } from './outcomes.js'
@@ -1603,6 +1603,7 @@ export class Project {
   async carry(input, mod, mods, along) {
     const live = this.live(mod)
     const ready = await this.packed(live, input.id, input.place, mods, { along })
+    checkGuards(live, live.elements.get(input.id), this.live(mods.get(fileOf(addressOf(input.place)))), input.place)
     const { whole } = movable(live, input.id)
     const pair = newId()
     // What is changed in it here later has not gone there, so it has to stay then.
@@ -1656,7 +1657,7 @@ export class Project {
     const extra = bare ? (branch?.by ?? star) : node === element.node ? (loop ?? star) : null
     // `@if (user(); as one)` gives a name to what it asks about.
     const given = bare && isAngular ? freeNames({ ...element.node }).filter((name) => params.some((p) => p.name === name)) : []
-    if (given.length) throw new EditError(`Этот блок показывает данные (${given.join(', ')}), а здесь их нет.`)
+    if (given.length) throw new EditError('Этот блок показывает данные, которых здесь нет.')
     const said = extra && live.code.slice(extra.start, extra.end).split(/\s+/).map((piece) => piece.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+')
     const whole = unmarked(cut(live, node, startOf(live, element.listNode, node)))
     const text = said ? whole.replace(new RegExp(`\\s+${said}`), '') : whole
@@ -1690,29 +1691,39 @@ export class Project {
     }
   }
 
-  /** Remember blocks as they are now. They can be put elsewhere even when they are gone from here by then. */
-  copy(ids, clip) {
+  /** Blocks as they are now. */
+  asNow(ids) {
     const { mods } = this.scan()
-    const blocks = ids.map((id) => {
+    return ids.map((id) => {
       const mod = mods.get(fileOf(id))
       const live = mod && this.live(mod)
       if (!live?.elements.has(id)) throw missing(id)
       return { id, live, ...(langOf(live) === 'angular' && { helps: helpsIn(live, live.elements.get(id)) }) }
     })
-    this.clip = { id: clip, blocks }
   }
 
-  /** Put the copied blocks into a place, in the order they had. `left` is a condition that could not be taken along: nobody knows there what it asks about. */
+  /** Remember blocks. They can be put elsewhere even when they are gone from here by then. */
+  copy(ids, clip) {
+    this.clip = { id: clip, blocks: this.asNow(ids) }
+  }
+
+  /**
+   * Put copied blocks into a place, in the order they had. `left` is a condition that could not be taken along: nobody knows there what it asks about.
+   * @param {string | string[]} clip those that were copied before under this name, or the ids of some that are there now
+   */
   async paste(place, clip, name) {
-    if (!this.clip || this.clip.id !== clip) throw new EditError('Скопированного блока уже нет. Скопируйте его ещё раз.')
+    const blocks = Array.isArray(clip) ? this.asNow(clip) : this.clip?.id === clip ? this.clip.blocks : null
+    if (!blocks) throw new EditError('Скопированного блока уже нет. Скопируйте его ещё раз.')
     const files = []
     let select = null
     let left
-    const [first, ...others] = this.clip.blocks
+    const [first, ...others] = blocks
     const isOne = others.length > 0 && others.every(({ live }) => live === first.live) && langOf(first.live) === 'angular'
-    const along = isOne ? alongWith(first.live, this.clip.blocks.map(({ id }) => id)) : new Set()
+    const along = isOne ? alongWith(first.live, blocks.map(({ id }) => id)) : new Set()
     let names = null
-    for (const { id, live, helps } of this.clip.blocks) {
+    /** Each next one stands after the one before it, which nobody knew when they were copied: what is known in this place is asked of the first. */
+    let goal = place
+    for (const { id, live, helps } of blocks) {
       const { mods } = this.scan()
       const { whole, node: { star } = {} } = live.elements.get(id) ?? {}
       // `*matCellDef="let row"` and the like are no conditions: without them the block is something else.
@@ -1727,10 +1738,10 @@ export class Project {
         names ??= namesTogether(this.live(mods.get(fileOf(addressOf(place)))), place, along)
         ready.code = calledAs(ready.code, names)
       }
-      const born = await this.stage({ type: 'insert', place, ...ready, name, from: live.file, of: id }, new Set([...along].map((one) => names.get(one) ?? one)))
+      const born = await this.stage({ type: 'insert', place: goal, ...ready, name, from: live.file, of: id }, new Set([...along].map((one) => names.get(one) ?? one)))
       files.push(...born.files)
       select = born.select ?? select
-      if (born.select && !place.into) place = { after: born.select }
+      if (born.select && !place.into) goal = { after: born.select }
     }
     return { files: [...new Set(files)], select, left }
   }
@@ -2447,7 +2458,7 @@ export class Project {
   /**
    * A thing of a list goes to another place in it, gets a copy, goes away, or is told something else, like how wide it is. Doing the same again goes on with the same edit.
    * @param {{ file: string, path: string, index: number, was: string, act: 'move' | 'copy' | 'remove' | 'set', to?: number, into?: string, key?: string, value?: string | number | boolean | null, said?: string, name: string, id?: string }} input
-   *   `was` is what the code says of it, `into` the way to another list that it goes to, `key` and `value` what it is told, null when nothing any more, `said` the words it is called by on the page, and `id` the element that shows the list
+   *   `to` is its place, and a copy without one comes right after it. `was` is what the code says of it, `into` the way to another list that it goes to, `key` and `value` what it is told, null when nothing any more, `said` the words it is called by on the page, and `id` the element that shows the list
    */
   stageList({ file, path: way, index, was, act, to, into = way, key, value, said, name, id }) {
     this.writable(file)
@@ -2464,7 +2475,7 @@ export class Project {
     const isHome = into === from.path
     try {
       const copied = act === 'copy' ? this.copyWords(thingAt(file, draft.code, { path: way, index, was }), said, pair) : null
-      const goal = act === 'move' ? { to, ...(!isHome && { into: placeIn(file, draft.code, into, to) }) } : act === 'set' && { key, value }
+      const goal = act === 'set' ? { key, value } : to !== undefined && { to, ...(!isHome && { into: placeIn(file, draft.code, into, to) }) }
       const edit = { type: 'list', uid: newId(), file, rev: mod?.rev ?? '', ...from, was: again?.was ?? was, act, ...goal, ...(copied?.files.length && { keys: copied.keys, pair }), name, ...(id && { id }), ...(again && { uid: again.uid, v: (again.v ?? 0) + 1 }) }
       if (mod) {
         this.sources[mod.rev] = mod.code

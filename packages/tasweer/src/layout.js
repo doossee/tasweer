@@ -35,9 +35,15 @@ export function cut(mod, node, start = node.start, to = '') {
   const indent = indentAt(mod.code, start)
   const fixed = fixedLines(node)
   const first = node.loc.start.line - (mod.code.slice(start, node.start).split('\n').length - 1)
-  return mod.code.slice(start, node.end).split('\n')
+  const text = mod.code.slice(start, node.end).split('\n')
     .map((line, i) => (i && !fixed.has(first + i) && line.startsWith(indent) && !(to && !line.trim()) ? to + line.slice(indent.length) : line))
     .join('\n')
+  return node.isBare ? `{${text}}` : text
+}
+
+/** Where a node begins and ends together with the brackets around it: `return (<p />)`. */
+export function brackets(code, { start, end, extra }) {
+  return extra?.parenthesized ? [extra.parenStart, code.indexOf(')', end) + 1] : [start, end]
 }
 
 /** @param {import('./dialect.js').Lang} lang how the markup is written */
@@ -126,15 +132,17 @@ export function beside(s, mod, list, node, side, text) {
   else s.appendRight(lineEnd(code, node.end), gap + block)
 }
 
-/** Put `text` next to all that an attribute shows: `actions={<Button />}`. The two need something to hold them together. */
-export function pair(s, mod, { whole, slot: { attr } }, side, text) {
+/** Put `text` next to a block that has its place for itself: `actions={<Button />}`, `render: () => <Badge />`. The two need something to hold them together. */
+export function pair(s, mod, { whole, slot: { attr, seat } }, side, text) {
   const { code } = mod
-  const indent = indentAt(code, attr.start)
+  const [start, end] = attr ? [attr.value.start, attr.value.end] : brackets(code, seat)
+  const indent = indentAt(code, attr?.start ?? start)
   const inner = indent + step(code)
   const block = inner + step(code)
   const both = [cut(mod, whole), text]
   if (side === 'before') both.reverse()
-  s.overwrite(attr.value.start, attr.value.end, `{\n${inner}<>\n${both.map((part) => `${block}${indented(part, block, langOf(mod))}\n`).join('')}${inner}</>\n${indent}}`)
+  const [open, close] = attr ? '{}' : '()'
+  s.overwrite(start, end, `${open}\n${inner}<>\n${both.map((part) => `${block}${indented(part, block, langOf(mod))}\n`).join('')}${inner}</>\n${indent}${close}`)
 }
 
 /** Put `text` inside an element, as its first or last block. */
