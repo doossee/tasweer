@@ -71,6 +71,14 @@ test('a thing is let go between two others, also those of another list', () => {
   assert.equal(gapAmong([all[0], { items: [only], list: listOf([0]) }], { x: 10, y: 218 }).gap, 1)
 })
 
+test('columns of two lists in one table: one goes between those of its own list, or into the other one', () => {
+  const heads = row(4)
+  const [own, other] = [listOf([-1, -1, 0, 1]), listOf([0, 1, -1, -1])].map((list) => ({ items: heads, list }))
+  const at = (all, x) => { const found = gapAmong(all, { x, y: 10 }); return found && [found.to === own, found.gap, placeAt(found.to.list, found.to === own ? 0 : null, found.gap)] }
+  assert.deepEqual([[own], [own, other]].map((all) => at(all, 20)), [null, [false, 0, 0]])
+  assert.deepEqual([[own], [own, other]].map((all) => at(all, 420)), [[true, 4, 1], [true, 4, 1]])
+})
+
 test('a point is at a line of things also where it is between them', () => {
   const lines = column(3)
   assert.deepEqual([{ x: 50, y: 25 }, { x: 50, y: 70 }, { x: 50, y: 90 }, { x: 140, y: 25 }].map((at) => isAt(lines, at)), [true, true, false, false])

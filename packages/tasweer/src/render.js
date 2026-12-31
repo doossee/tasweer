@@ -8,7 +8,7 @@ import { changeDrawing } from './drawings.js'
 import { changeIcon } from './icons.js'
 import { missing, placeOf, sourceOf, unmarked } from './ids.js'
 import { addImports } from './imports.js'
-import { around, beside, cut, inside, pair, remove, startOf } from './layout.js'
+import { around, beside, brackets, cut, inside, pair, remove, startOf } from './layout.js'
 import { EditError } from './errors.js'
 import { libraryPuts } from './library.js'
 import { changeList } from './lists.js'
@@ -17,7 +17,7 @@ import { renamed } from './names.js'
 import { readMarkup } from './nodes.js'
 import { children, MARK, ownKeys, tagName, VOID, ways } from './parse.js'
 import { changePaint } from './paints.js'
-import { addHooks, reach } from './reach.js'
+import { addHooks, checkGuards, reach } from './reach.js'
 import { putsFor } from './sheets.js'
 import { changeOf } from './skin.js'
 import { placesOf } from './sources.js'
@@ -142,10 +142,11 @@ function put(s, mod, place, text) {
   putBeside(s, mod, goal, place.before ? 'before' : 'after', text)
 }
 
-/** Leaves its place in the code. An attribute that showed nothing else goes with it. */
+/** Leaves its place in the code. An attribute that showed nothing else goes with it, and what the code makes for some other place is nothing then. */
 function takeOut(s, mod, { whole, listNode, slot }) {
   if (listNode) remove(s, mod, listNode, whole)
-  else setAttr(s, mod, slot.holder, tagName(slot.attr.name), null)
+  else if (slot.attr) setAttr(s, mod, slot.holder, tagName(slot.attr.name), null)
+  else s.overwrite(...brackets(mod.code, slot.seat), 'null')
 }
 
 /** One way of `v-if` and `v-else` goes. When it is the first one, the next takes over. */
@@ -249,6 +250,7 @@ const change = {
       if (target === whole && !edit.place.into) return
       throw new EditError('Блок нельзя положить внутрь него самого.')
     }
+    checkGuards(mod, element, mod, edit.place)
     addHooks(s, mod, edit.place, reach(mod, whole, mod, edit.place).hooks)
     const text = cut(mod, whole, startOf(mod, listNode, whole))
     takeOut(s, mod, element)
@@ -261,8 +263,7 @@ const change = {
     // One that goes to another file takes all of the condition along.
     if (edit.to || whole === node || !shows(whole.expression, node)) return takeOut(s, mod, element)
     if (!isInCode(mod)) return takeBranch(s, mod, element)
-    const { parenthesized, parenStart } = node.extra ?? {}
-    s.overwrite(parenthesized ? parenStart : node.start, parenthesized ? mod.code.indexOf(')', node.end) + 1 : node.end, 'null')
+    s.overwrite(...brackets(mod.code, node), 'null')
   },
   duplicate(s, mod, edit) {
     const first = standing(mod, edit.id)
