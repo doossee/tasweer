@@ -32,6 +32,7 @@ import { isSfc, looksOf, ownKeys, parseModule, parseSource, readExports } from '
 import { hasMarkup, isMarkup } from './react.js'
 import { doesAnswer, functionOf, handsOwn, hooksIn, reach } from './reach.js'
 import { freeNames, topNames } from './names.js'
+import { stagePiece } from './pieces.js'
 import { codeAt, editsAt, fileOf, isCalledSo, moves, otherwise, relativeImport, takenBy } from './renames.js'
 import { classesOf, EditError, missing, sourceOf, unmarked } from './render.js'
 import { fileKey, keyIn, settle } from './settle.js'
@@ -1093,6 +1094,7 @@ export class Project {
     if (input.type === 'icon' && !input.id && !this.isModule(input.file)) return this.stageIcon(input)
     if (input.type === 'token') return this.stageToken(input)
     if (input.type === 'head') return stageAbout(this, input)
+    if (input.type === 'piece') return stagePiece(this, input)
     if (input.type === 'picture' && !input.code) return this.images().replace(input)
     if (isAdding(input)) return this.images().add(input)
     const { mods } = this.scan()

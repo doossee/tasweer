@@ -1,0 +1,362 @@
+// What the stylesheets of a project say of its looks: every rule with its place, and how another look is written into one.
+import { changeClasses, classKey, kinOf, tokens } from './classes.js'
+import { EditError } from './errors.js'
+import { isSfc } from './nodes.js'
+
+/**
+ * @typedef {{ start: number, end: number, text: string }} Put what takes the place of a piece of the code
+ * @typedef {{ name: string, value: string, important: boolean, start: number, end: number, from: number, to: number }} Said a line of a rule: `start` and `end` are those of its value
+ * @typedef {{ classes: string, start: number, end: number, from: number, to: number }} Applied classes that Tailwind puts there
+ * @typedef {{ selectors: string[], at: string[], start: number, open: number, close: number, line: number, says: Said[], applies: Applied[], inner: number | null, top: { end: number } }} Rule
+ *   `at` are the conditions around it, `inner` is where the first rule in it begins, and `top` all that it stands in
+ */
+
+const REMARK = /("(?:[^"\\]|\\[^])*"|'(?:[^'\\]|\\[^])*')|\/\*[^]*?\*\/|(?<=^|[\s;{}])\/\/[^\n]*/g
+/** The same text without its comments, so that everything in it stays where it was. In plain CSS two slashes begin none. */
+const silent = (css, isPlain) => css.replace(REMARK, (all, words) => (words !== undefined || (isPlain && all.startsWith('//')) ? all : all.replace(/[^\n]/g, ' ')))
+
+const CLOSES = { '(': ')', '[': ']' }
+/** Where the thing that begins here ends: words, brackets or an escaped sign. Nothing in there opens a rule or ends one. */
+function past(text, i) {
+  const sign = text[i]
+  if (sign === '\\') return i + 1
+  if (sign === '"' || sign === "'") {
+    while (++i < text.length && text[i] !== sign) if (text[i] === '\\') i++
+    return i
+  }
+  const isCode = text.startsWith('#{', i)
+  const close = isCode ? '}' : CLOSES[sign]
+  if (!close) return i
+  if (isCode) i++
+  while (++i < text.length && text[i] !== close) i = past(text, i)
+  return i
+}
+
+/** Parts of a text between such signs, but not between those that stand in brackets. */
+function split(text, isGap) {
+  const parts = []
+  let from = 0
+  for (let i = 0; i < text.length; i++) {
+    const end = past(text, i)
+    if (end > i) i = end
+    else if (isGap.test(text[i])) {
+      parts.push(text.slice(from, i))
+      from = i + 1
+    }
+  }
+  return [...parts, text.slice(from)].map((part) => part.trim()).filter(Boolean)
+}
+/** Words of a value: `1px solid rgb(0 0 0)` are three. */
+export const wordsOf = (value) => split(value, /\s/)
+
+/** One way to write a selector, however it is written in the code. */
+function plain(selector) {
+  let out = ''
+  for (let i = 0; i < selector.length; i++) {
+    const end = Math.min(past(selector, i), selector.length - 1)
+    if (end > i) {
+      out += selector.slice(i, end + 1)
+      i = end
+    } else out += /[>+~]/.test(selector[i]) ? ` ${selector[i]} ` : selector[i]
+  }
+  return out.replace(/\s+/g, ' ').trim()
+}
+const selectorsOf = (head) => split(head, /,/).map(plain)
+/** What a rule in another one is about. */
+const within = (outer, own) => (outer.length ? own.flatMap((one) => outer.map((around) => (one.includes('&') ? one.replaceAll('&', around) : `${around} ${one}`))) : own)
+
+const CONDITION = /^@(media|supports|container)\b/
+const SAYS = /^(\s*)((?:--)?[a-z_-][\w-]*)(\s*:\s*)([^]+?)\s*$/i
+const APPLY = /^(\s*)@apply(\s+)([^]+?)\s*$/
+
+function read(css, isPlain, offset, lineAt) {
+  const text = silent(css, isPlain)
+  /** @type {Rule[]} */
+  const rules = []
+  const stack = []
+  let at = { selectors: [], conditions: [], rule: null, top: null, isOdd: false }
+  let from = 0
+  const say = (i) => {
+    const statement = text.slice(from, i)
+    const to = offset + (text[i] === ';' ? i + 1 : from + statement.trimEnd().length)
+    const [, gap, , classes] = (at.rule && statement.match(APPLY)) || []
+    if (classes) {
+      const start = offset + from + statement.indexOf(classes, gap.length + 6)
+      at.rule.applies.push({ classes, start, end: start + classes.length, from: offset + from + gap.length, to })
+    }
+    const [, before, name, sign, whole] = (at.rule && !classes && statement.match(SAYS)) || []
+    if (name) {
+      const value = whole.replace(/\s*!\s*important$/i, '')
+      const start = offset + from + before.length + name.length + sign.length
+      at.rule.says.push({ name: name.startsWith('--') ? name : name.toLowerCase(), value, important: value !== whole, start, end: start + value.length, from: offset + from + before.length, to })
+    }
+    from = i + 1
+  }
+  for (let i = 0; i < text.length; i++) {
+    const end = past(text, i)
+    if (end > i) i = end
+    else if (text[i] === ';') say(i)
+    else if (text[i] === '{') {
+      const raw = text.slice(from, i)
+      const head = raw.trim().replace(/\s+/g, ' ')
+      const start = offset + from + raw.length - raw.trimStart().length
+      if (at.rule) at.rule.inner ??= start
+      stack.push(at)
+      const top = at.top ?? { end: 0 }
+      const utility = head.match(/^@utility ([\w-]+)$/)?.[1]
+      const isCondition = CONDITION.test(head)
+      const isPlainRule = !head.startsWith('@') && !head.endsWith(':')
+      const selectors = utility ? [`.${utility}`] : isPlainRule ? within(at.selectors, selectorsOf(head)) : at.selectors
+      const isOdd = at.isOdd || !(utility || isCondition || isPlainRule || /^@layer\b/.test(head))
+      const conditions = isCondition ? [...at.conditions, head] : at.conditions
+      const rule = !isOdd && selectors.length ? { selectors, at: conditions, start, open: offset + i, close: 0, line: lineAt(start), says: [], applies: [], inner: null, top } : null
+      if (rule) rules.push(rule)
+      at = { selectors, conditions, rule, top, isOdd }
+      from = i + 1
+    } else if (text[i] === '}' && stack.length) {
+      say(i)
+      if (at.rule) at.rule.close = offset + i
+      at.top.end = offset + i + 1
+      at = stack.pop()
+    }
+  }
+  return rules.filter((rule) => rule.close)
+}
+
+const SHEET = /<style\b([^>]*)>([^]*?)<\/style>/gi
+/** The last versions of each file: the one on the disk, and the ones with drafts. */
+const known = new Map()
+const KEPT = 4
+/**
+ * Every rule of a stylesheet, or of those that a component has in its own file.
+ * @returns {Rule[]}
+ */
+export function rulesIn(file, code) {
+  const versions = known.get(file) ?? []
+  const found = versions.find((one) => one.code === code)
+  if (found) return found.rules
+  const ends = [...code.matchAll(/\n/g)].map(({ index }) => index)
+  const lineAt = (place) => {
+    let [low, high] = [0, ends.length]
+    while (low < high) {
+      const middle = (low + high) >> 1
+      if (ends[middle] < place) low = middle + 1
+      else high = middle
+    }
+    return low + 1
+  }
+  const sheets = isSfc(file) ? [...code.matchAll(SHEET)].map(({ 0: all, 1: said, 2: css, index }) => [css, !/\blang=/.test(said), index + all.indexOf('>', 6 + said.length) + 1]) : [[code, /\.css$/.test(file), 0]]
+  const rules = sheets.flatMap(([css, isPlain, offset]) => read(css, isPlain, offset, lineAt))
+  known.set(file, [{ code, rules }, ...versions].slice(0, KEPT))
+  return rules
+}
+
+export const selectorOf = (rule) => rule.selectors.join(', ')
+const isSameRule = (rule, { selector, at = [] }) => selectorOf(rule) === selector && String(rule.at) === String(at)
+/** One of the rules by what it is about. There may be several with the same words, and `nth` tells which. */
+export const ruleAt = (rules, wanted) => rules.filter((rule) => isSameRule(rule, wanted))[wanted.nth ?? 0]
+
+const SIDES = ['top', 'right', 'bottom', 'left']
+const CORNERS = ['top-left', 'top-right', 'bottom-right', 'bottom-left']
+/** What one line may say of several things at once, in the order that it says them. */
+const BOXES = {
+  padding: SIDES.map((side) => `padding-${side}`),
+  margin: SIDES.map((side) => `margin-${side}`),
+  inset: SIDES,
+  gap: ['row-gap', 'column-gap'],
+  'border-radius': CORNERS.map((corner) => `border-${corner}-radius`),
+  ...Object.fromEntries(['width', 'style', 'color'].map((what) => [`border-${what}`, SIDES.map((side) => `border-${side}-${what}`)])),
+}
+/** The same sides by the way that a text goes. */
+const LOGICAL = Object.fromEntries(['padding', 'margin'].flatMap((box) => [
+  [`${box}-inline`, [`${box}-left`, `${box}-right`]], [`${box}-block`, [`${box}-top`, `${box}-bottom`]],
+  [`${box}-inline-start`, [`${box}-left`]], [`${box}-inline-end`, [`${box}-right`]], [`${box}-block-start`, [`${box}-top`]], [`${box}-block-end`, [`${box}-bottom`]],
+]))
+const boxOf = (name) => Object.keys(BOXES).find((box) => box === name || BOXES[box].includes(name)) ?? null
+
+/** The value for each of the sides. Null when nobody can tell without the page. */
+function spread(name, value) {
+  const names = BOXES[name] ?? LOGICAL[name] ?? [name]
+  const words = wordsOf(value)
+  if (names.length > 1 && (words.length > names.length || words.includes('/') || (words.length === 1 && /var\(|[$@#]/.test(value)))) return null
+  const [first, second = first, third = first, fourth = second] = words
+  return Object.fromEntries(names.map((one, i) => [one, [first, second, third, fourth][i]]))
+}
+const gather = ([top, right, bottom, left]) => (left !== right ? [top, right, bottom, left] : bottom !== top ? [top, right, bottom] : right !== top ? [top, right] : [top]).join(' ')
+
+const STYLE = /^(none|hidden|dotted|dashed|solid|double|groove|ridge|inset|outset)$/
+const WIDTH = /^(-?[\d.]+[a-z]*|thin|medium|thick)$/
+/** A line around says how wide it is, of what kind and in what colour: the same with one of them changed. */
+function lineWith(value, what, next) {
+  const words = value === 'none' ? [] : wordsOf(value)
+  const is = { width: (word) => WIDTH.test(word), style: (word) => STYLE.test(word), color: (word) => !WIDTH.test(word) && !STYLE.test(word) }
+  const at = words.findIndex(is[what])
+  if (at >= 0) return words.with(at, next).join(' ')
+  const have = { width: words.find(is.width), style: words.find(is.style), color: words.find(is.color), [what]: next }
+  return [have.width, have.style ?? 'solid', have.color].filter(Boolean).join(' ')
+}
+/** A background that is a colour and nothing else. */
+const isPaint = (value) => wordsOf(value).length === 1 && !/^(url|image|image-set|(repeating-)?(linear|radial|conic)-gradient)\(/.test(value)
+
+/**
+ * Other values for lines of a rule. What it says in one line for several things at once is told apart only where it has to be.
+ * @param {Map<string, string | null>} wanted by the names of CSS, null for what is not said any more
+ * @returns {{ puts: Map<Said, string>, gone: Set<Said>, more: [string, string][] }}
+ */
+function tell({ says }, wanted) {
+  const [puts, gone, more] = [new Map(), new Set(), []]
+  const last = (names) => says.findLast((one) => names.includes(one.name) && !gone.has(one))
+  const boxes = new Map()
+  for (const [name, value] of wanted) {
+    const box = boxOf(name)
+    if (box) for (const one of box === name ? BOXES[box] : [name]) boxes.set(box, (boxes.get(box) ?? new Map()).set(one, value))
+    else {
+      const own = last([name])
+      const whole = name === 'background-color' ? last(['background']) : null
+      if (value === null) {
+        for (const one of says) if (one.name === name || (one === whole && isPaint(one.value))) gone.add(one)
+      } else if (whole && isPaint(whole.value) && !(own && says.indexOf(own) > says.indexOf(whole))) puts.set(whole, value)
+      else if (own && !(whole && says.indexOf(whole) > says.indexOf(own))) puts.set(own, value)
+      else more.push([name, value])
+    }
+  }
+  for (const [box, next] of boxes) {
+    const names = BOXES[box]
+    const about = says.filter(({ name }) => name === box || names.includes(name) || LOGICAL[name]?.some((one) => names.includes(one)))
+    const line = box.match(/^border-(width|style|color)$/)?.[1]
+    const whole = line && last(['border'])
+    // `border: 1px solid red` says it for all the sides.
+    if (whole && !about.length && next.size === 4 && new Set(next.values()).size === 1) {
+      const [value] = next.values()
+      if (value === null) gone.add(whole)
+      else puts.set(whole, lineWith(puts.get(whole) ?? whole.value, line, value))
+      continue
+    }
+    const sides = [...next].filter(([, value]) => value !== null)
+    const own = line && sides.length === next.size && next.size === 1 && last([`border-${SIDES.find((side) => [...next.keys()][0] === `border-${side}-${line}`)}`])
+    if (own && !about.length) {
+      puts.set(own, lineWith(puts.get(own) ?? own.value, line, sides[0][1]))
+      continue
+    }
+    // Each side has a line of its own, and nothing else speaks of it.
+    const alone = new Map([...next.keys()].map((name) => [name, about.filter((one) => one.name === name)]))
+    if (about.length && [...alone].every(([name, lines]) => lines.length && !about.some((one) => one.name !== name && says.indexOf(one) > says.indexOf(lines.at(-1)) && (one.name === box || LOGICAL[one.name]?.includes(name))))) {
+      for (const [name, lines] of alone) next.get(name) === null ? lines.forEach((one) => gone.add(one)) : puts.set(lines.at(-1), next.get(name))
+      continue
+    }
+    const now = about.reduce((sum, one) => {
+      const said = spread(one.name, one.value)
+      return sum && said && { ...sum, ...said }
+    }, {})
+    if (!now) {
+      more.push(...sides)
+      continue
+    }
+    const all = { ...now, ...Object.fromEntries(next) }
+    const values = names.map((name) => all[name] ?? null)
+    const isWhole = values.every((value) => value !== null)
+    const lines = isWhole ? [[box, box === 'gap' && values[0] !== values[1] ? values.join(' ') : gather(names.length === 2 ? [...values, ...values] : values)]] : names.flatMap((name) => (all[name] == null ? [] : [[name, all[name]]]))
+    // The line that has said the most of it stays where it was.
+    const stays = isWhole ? about.findLast(({ name }) => name === box) : null
+    for (const one of about) if (one !== stays) gone.add(one)
+    if (stays) puts.set(stays, lines[0][1])
+    else more.push(...lines)
+  }
+  return { puts, gone, more }
+}
+
+/** How the code is set in: a rule in one line stays in one line. */
+function setting(code, rule) {
+  const lead = (place) => code.slice(code.lastIndexOf('\n', place - 1) + 1, place).match(/^[ \t]*$/)?.[0]
+  const inner = [...rule.says, ...rule.applies].map(({ from }) => lead(from)).find((gap) => gap !== undefined)
+  const isFlat = inner === undefined && !code.slice(rule.open, rule.close).includes('\n') && rule.says.length + rule.applies.length > 0
+  return { isFlat, lead: inner ?? `${lead(rule.start) ?? ''}${unitOf(code)}` }
+}
+/** One step to the right, as this file does it. */
+const unitOf = (code) => code.match(/\{[^\S\n]*\r?\n([ \t]+)\S/)?.[1].replace(/^(\t).*$/, '$1') ?? '  '
+
+/** A line that goes, together with the room that it took. */
+function without(code, { from, to }) {
+  const start = code.lastIndexOf('\n', from - 1) + 1
+  const end = code.indexOf('\n', to)
+  const isAlone = !code.slice(start, from).trim() && !(end < 0 ? code.slice(to) : code.slice(to, end)).trim()
+  if (isAlone) return { start, end: end < 0 ? code.length : end + 1, text: '' }
+  return { start: from, end: to + (code.slice(to).match(/^[ \t]+(?=\S)/)?.[0].length ?? 0), text: '' }
+}
+
+const isBorder = (name) => /^border-.*(width|style|color)$/.test(name)
+/** Whether a line says something of what goes by this name. */
+function speaks(line, name) {
+  const box = boxOf(name)
+  if (line === name || (box && (boxOf(line) === box || LOGICAL[line]?.some((one) => boxOf(one) === box)))) return true
+  return (line === 'background' && name === 'background-color') || (isBorder(name) && /^border(-(top|right|bottom|left))?$/.test(line))
+}
+
+/** @returns {Put[]} */
+function changesIn(code, rule, changes) {
+  const [asClasses, asLines] = [{}, new Map()]
+  const isKin = (key) => (cls) => kinOf(classKey(cls)) === kinOf(key)
+  for (const [key, { css, util = null }] of Object.entries(changes)) {
+    const names = Object.keys(css)
+    const isAlways = key.startsWith('/')
+    const applied = rule.applies.findLast(({ classes }) => tokens(classes).some(isKin(key)))
+    const said = isAlways ? rule.says.findLast((one) => names.some((name) => speaks(one.name, name))) : undefined
+    // A rule that is made of classes stays one, and so does what each of them is about.
+    if ((applied && !(said && said.from > applied.from)) || (util && !said && rule.applies.length && !rule.says.length)) asClasses[key] = util
+    else if (isAlways) for (const name of names) asLines.set(name, css[name])
+    else throw new EditError('Для этого состояния здесь нет места.')
+  }
+  const puts = []
+  const { puts: values, gone, more } = tell(rule, asLines)
+  const last = rule.applies.findLast(({ classes }) => Object.keys(asClasses).some((key) => tokens(classes).some(isKin(key)))) ?? rule.applies.at(-1)
+  if (last && Object.keys(asClasses).length) {
+    const [, classes, important = ''] = last.classes.match(/^([^]*?)(\s*!important)?$/)
+    const next = changeClasses(classes, asClasses)
+    if (!next) gone.add(last)
+    else if (next !== tokens(classes).join(' ')) puts.push({ start: last.start, end: last.end, text: next + important })
+  }
+  for (const [one, value] of values) if (!gone.has(one) && value !== one.value) puts.push({ start: one.start, end: one.end, text: value })
+  const statements = [...rule.says, ...rule.applies].sort((a, b) => a.from - b.from)
+  // What takes the place of something else stands there too.
+  const place = statements.findLast((one) => gone.has(one)) ?? statements.at(-1)
+  for (const one of gone) if (one !== place || !more.length) puts.push(without(code, one))
+  if (!more.length) return puts
+  const { isFlat, lead } = setting(code, rule)
+  const gap = isFlat ? ' ' : `\n${lead}`
+  const text = more.map(([name, value]) => `${name}: ${value};`).join(gap)
+  if (gone.has(place)) puts.push({ start: place.from, end: place.to, text })
+  else if (place) puts.push({ start: place.to, end: place.to, text: `${code[place.to - 1] === ';' ? '' : ';'}${gap}${text}` })
+  else if (code.slice(rule.open + 1, rule.close).trim()) puts.push({ start: rule.open + 1, end: rule.open + 1, text: gap + text })
+  else puts.push({ start: rule.open + 1, end: rule.close, text: `${gap}${text}\n${lead.slice(unitOf(code).length)}` })
+  return puts
+}
+
+/** A rule that the sheet does not have yet. It stands after the one that it is like, so that it wins over it. */
+function newRule(code, rules, { selector, at = [], after, changes }) {
+  const { more } = tell({ says: [] }, new Map(Object.values(changes).flatMap(({ css }) => Object.entries(css).filter(([, value]) => value !== null))))
+  if (!more.length) return []
+  const place = rules.findLast((rule) => selectorOf(rule) === after)?.top.end ?? code.trimEnd().length
+  const unit = unitOf(code)
+  const heads = [...at, selector.replaceAll(', ', ',\n')]
+  const lines = [
+    ...heads.map((head, i) => `${head.replace(/^/gm, unit.repeat(i))} {`),
+    ...more.map(([name, value]) => `${unit.repeat(heads.length)}${name}: ${value};`),
+    ...heads.map((_, i) => `${unit.repeat(heads.length - 1 - i)}}`),
+  ]
+  return [{ start: place, end: place, text: `${place ? '\n\n' : ''}${lines.join('\n')}${/^\r?\n/.test(code.slice(place)) ? '' : '\n'}` }]
+}
+
+/**
+ * What to write where for another look of what a rule is about.
+ * @param {{ selector: string, at?: string[], nth?: number, made?: boolean, after?: string, changes: Record<string, { css: Record<string, string | null>, util?: string | null }> }} edit
+ *   `changes` go by the properties of the editor, `/radius`: each says what it is in CSS, and the class that Tailwind has for it. With `made` the rule may have to be written first
+ * @returns {Put[]}
+ */
+export function putsFor(file, code, edit) {
+  const rules = rulesIn(file, code)
+  const rule = ruleAt(rules, edit)
+  if (!rule && !edit.made) throw new EditError('Этого места в файле стилей больше нет.')
+  return (rule ? changesIn(code, rule, edit.changes) : newRule(code, rules, edit)).sort((a, b) => a.start - b.start)
+}
+export const putAll = (code, puts) => puts.toSorted((a, b) => b.start - a.start || b.end - a.end).reduce((text, { start, end, text: next }) => text.slice(0, start) + next + text.slice(end), code)
+export const setRule = (file, code, edit) => putAll(code, putsFor(file, code, edit))
