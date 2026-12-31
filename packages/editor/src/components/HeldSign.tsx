@@ -2,6 +2,7 @@ import { useEffect, type DragEvent } from "react"
 import { ImagePlus, MessageSquare, type LucideIcon } from "lucide-react"
 
 import { Panel } from "@/components/ui/panel"
+import { CALLED } from "@/lib/called"
 import type { Pictures, Use } from "@/lib/pictures"
 import { cn } from "@/lib/utils"
 
@@ -41,9 +42,9 @@ export function HeldSign({ pictures, viewing, onSite, onStay }: Props) {
   )
   return (
     <>
-      {viewing && held === "claude" && <div className="pointer-events-none absolute inset-0 z-30 rounded-xl bg-background/70 ring-2 ring-ring ring-inset" />}
+      {viewing && held === "claude" && <div className="pointer-events-none absolute inset-0 z-30 bg-background/70 ring-2 ring-ring ring-inset" />}
       <Panel data-dropping="" className="absolute bottom-[calc(1rem+var(--lift,0px))] left-1/2 z-30 w-max -translate-x-1/2 flex-row gap-1 p-1 whitespace-nowrap shadow-lg">
-        {onSite && half("site", ImagePlus, "Поставить на сайт", onSite)}
+        {onSite && half("site", ImagePlus, `Поставить ${CALLED.to}`, onSite)}
         {!moved && half("claude", MessageSquare, "Показать Claude", add)}
       </Panel>
     </>

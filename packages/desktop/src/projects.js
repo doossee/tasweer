@@ -4,19 +4,36 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { findApps } from 'tasweer/apps'
 import { adoptProject } from 'tasweer/legacy'
-import { forget, isRunning, known, register, start } from 'tasweer/registry'
+import { platformOf } from 'tasweer/platforms'
+import { call, forget, isRunning, known, register, start } from 'tasweer/registry'
 import { Sessions } from 'tasweer/sessions'
 import { find, nodeFor } from './environment.js'
 
 const LOCKS = { 'pnpm-lock.yaml': 'pnpm', 'yarn.lock': 'yarn', 'bun.lock': 'bun', 'bun.lockb': 'bun', 'package-lock.json': 'npm' }
 const plainText = (text) => text.replace(/\x1b\[[\d;?]*[a-zA-Z]/g, '')
 
-/** The package manager of a project and the folder it is run from: in a monorepo that is above the app. */
-function managerOf(root) {
+/** What cannot be found and where to get it, for tools that a person installs themselves. */
+const MISSING = {
+  npm: ['node', 'На компьютере не найден Node.js. Без него зависимости не установить.'],
+  flutter: ['flutter', 'На компьютере не найден Flutter. Без него проект не открыть.'],
+  dart: ['flutter', 'На компьютере не найден Flutter. Без него проект не открыть.'],
+}
+
+/** What can be done for a project that does not start: while it is being done, and when nothing has come of it. */
+const HELP = {
+  install: ['Ставятся зависимости', 'Зависимости не установились.'],
+  generate: ['Делается код, которого не хватает', 'Код сделать не получилось.'],
+}
+
+/** The command that brings what a project needs, and the folder it is run from. For a package manager that is above the app in a monorepo. */
+function installerOf(root) {
+  const own = platformOf(root)?.install?.(root)
+  if (own) return own
+  const args = ['install']
   for (let dir = root; ; dir = path.dirname(dir)) {
     const lock = Object.keys(LOCKS).find((f) => fs.existsSync(path.join(dir, f)))
-    if (lock) return { name: LOCKS[lock], dir }
-    if (fs.existsSync(path.join(dir, '.git')) || dir === path.dirname(dir)) return { name: 'npm', dir: root }
+    if (lock) return { name: LOCKS[lock], args, dir }
+    if (fs.existsSync(path.join(dir, '.git')) || dir === path.dirname(dir)) return { name: 'npm', args, dir: root }
   }
 }
 
@@ -34,7 +51,7 @@ export class Projects {
   }
 
   create(root, name = path.basename(root), url = null) {
-    const project = { root, name, url, status: 'stopped', error: '', needs: null, log: '', child: null, seen: 0, sessions: [], session: null }
+    const project = { root, name, url, status: 'stopped', error: '', needs: null, step: '', log: '', child: null, seen: 0, sessions: [], session: null }
     adoptProject(root)
     this.readSessions(project)
     return project
@@ -74,13 +91,13 @@ export class Projects {
     const project = this.map.get(root)
     if (!project || ['starting', 'installing', 'running'].includes(project.status)) return
     const attempt = (project.attempt = Symbol())
-    this.set(project, { status: 'starting', error: '', needs: null, log: '' })
+    this.set(project, { status: 'starting', error: '', needs: null, step: '', log: '' })
     // Already started from a terminal: two servers would fight over the same drafts.
     const url = known().find((p) => p.root === root)?.url
     if (url && (await isRunning({ root, url }))) return this.set(project, { url, status: 'running' })
     const { execPath, env } = await nodeFor(await this.host.env, root)
     if (project.attempt !== attempt || project.status !== 'starting') return
-    const { child, ready } = start(root, { execPath, env, onLog: (log) => (project.log = log) })
+    const { child, ready } = start(root, { execPath, env, onLog: (log) => (project.log = log), onStep: (step) => project.child === child && this.set(project, { step }) })
     project.child = child
     try {
       const url = await ready
@@ -93,15 +110,20 @@ export class Projects {
     }
   }
 
-  async install(root) {
+  /** @param {'install' | 'generate'} [what] what the start has asked for, see StartError */
+  async install(root, what = 'install') {
     const project = this.map.get(root)
     if (!project || project.status === 'installing') return
     const env = await this.host.env
-    const { name, dir } = managerOf(root)
-    const file = find(name, env)
-    if (!file) return this.set(project, { status: 'failed', needs: 'node', error: name === 'npm' ? 'На компьютере не найден Node.js. Без него зависимости не установить.' : `Проект ставит зависимости через ${name}, а он не найден на компьютере.` })
-    this.set(project, { status: 'installing', error: '', needs: null, log: `${name} install` })
-    const child = spawn(file, ['install'], { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'] })
+    const [step, failed] = HELP[what]
+    const { name, args, dir, near = [] } = what === 'install' ? installerOf(root) : platformOf(root)[what](root)
+    const file = find(name, { PATH: [...near, env.PATH].join(path.delimiter) })
+    if (!file) {
+      const [needs, error] = MISSING[name] ?? ['node', `Проект ставит зависимости через ${name}, а он не найден на компьютере.`]
+      return this.set(project, { status: 'failed', needs, error })
+    }
+    this.set(project, { status: 'installing', step, error: '', needs: null, log: [name, ...args].join(' ') })
+    const child = spawn(file, args, { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'] })
     project.child = child
     let shown = 0
     for (const out of [child.stdout, child.stderr]) {
@@ -118,7 +140,7 @@ export class Projects {
     })
     if (project.child !== child) return
     project.child = null
-    if (code !== 0) return this.set(project, { status: 'failed', needs: 'install', error: 'Зависимости не установились.' })
+    if (code !== 0) return this.set(project, { status: 'failed', needs: what, error: failed })
     project.status = 'stopped'
     return this.start(root)
   }
@@ -126,11 +148,7 @@ export class Projects {
   /** Renames a set of edits or removes it. A server that works with the project keeps its sets in memory, so then it is asked to. */
   async changeSet(root, act, { id, name }) {
     const url = known().find((p) => p.root === root)?.url
-    if (url && (await isRunning({ root, url }))) {
-      const headers = { 'content-type': 'application/json', origin: new URL(url).origin }
-      await fetch(new URL(`__tasweer/session-${act}`, url), { method: 'POST', headers, body: JSON.stringify({ id, name }) })
-      return
-    }
+    if (url && (await isRunning({ root, url }))) return void (await call(url, `session-${act}`, { body: { id, name } }))
     const saved = new Sessions(root)
     saved[act](id, name)
     saved.save()

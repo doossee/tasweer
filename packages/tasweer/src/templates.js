@@ -149,24 +149,33 @@ const FAMILIES = {
 </Avatar>`,
 }
 
+/** The same families in shadcn-svelte: other names for some settings, and a choice shows its words by itself. */
+const inSvelte = (code) => code
+  .replace(/ defaultValue=/g, ' value=')
+  .replace(/ collapsible\b/, '')
+  .replace(/^<Select>/, '<Select type="single">')
+  .replace(/<SelectTrigger>\s*<SelectValue placeholder="([^"]*)" \/>\s*<\/SelectTrigger>/, '<SelectTrigger>$1</SelectTrigger>')
+
 const isVoid = new Set(['input', 'textarea', 'img', 'hr'])
 const tagsOf = (code) => [...new Set([...code.matchAll(/<([A-Z]\w*)/g)].map((m) => m[1]))]
 
 /**
  * @param {string} name an exported name of the module
- * @param {{ name: string, asChild: boolean } | null} button the system's button, for triggers
+ * @param {{ name: string, looks?: string } | null} button the system's button, for triggers. `looks` is the function that gives its classes, where a trigger only takes those
+ * @param {import('./dialect.js').Lang} lang
  * @returns {{ code: string, parts: string[], button: boolean } | null} null when it makes no sense by itself
  */
-export function template(name, mod, button = null) {
+export function template(name, mod, button = null, lang = 'jsx') {
   const names = [...new Set(mod.exports.values())].filter((n) => /^[A-Z][a-z]/.test(n))
   const has = (n) => names.includes(n)
   if (Object.hasOwn(FAMILIES, name) && !mod.components.get(name)?.needs.length) {
     // Base UI takes the element to render as a prop, Radix takes it as the only child.
     const baseUi = /@base-ui/.test(mod.code)
-    const code = FAMILIES[name].split('\n')
+    const code = (lang === 'svelte' ? inSvelte(FAMILIES[name]) : FAMILIES[name]).split('\n')
       .filter((line) => line[0] !== '?' || tagsOf(line).every(has))
       .map((line) => line.replace(/^\?/, '').replace(/@(\w+)/, (_, trigger) =>
         !button ? `<${trigger}>Открыть</${trigger}>`
+        : button.looks ? `<${trigger} className={${button.looks}()}>Открыть</${trigger}>`
         : baseUi ? `<${trigger} render={<${button.name} />}>Открыть</${trigger}>`
         : `<${trigger} asChild><${button.name}>Открыть</${button.name}></${trigger}>`))
       .join('\n')
@@ -175,7 +184,7 @@ export function template(name, mod, button = null) {
     const parts = tags.filter(has)
     if (tags.every((t) => has(t) || t === button?.name)) {
       parseSource(`(${code})`)
-      return { code, parts, button: Boolean(button) && tags.includes(button.name) && !has(button.name) }
+      return { code, parts, button: Boolean(button) && (button.looks ? code.includes(`${button.looks}()`) : tags.includes(button.name)) && !has(button.name) }
     }
   }
   const component = mod.components.get(name)
@@ -190,7 +199,7 @@ export function template(name, mod, button = null) {
   const linked = root && mod.imports.find((i) => i.local === root.tag && /^(Nav)?Link$/.test(i.imported))
   const target = linked ? (linked.source.startsWith('next') ? ' href="/"' : ' to="/"') : ''
   const attrs = target + (component.options?.required ?? []).map((g) => ` ${g}="${component.options.defaults[g]}"`).join('')
-  const closed = widget || isVoid.has(root?.tag) || (root?.units > 0 && !component.children) || /(Separator|Skeleton|Slider|Progress|Switch|Spinner|Checkbox)$/.test(name) || (component.plain && !component.children)
+  const closed = widget || (mod.sfc && !component.takesChildren) || isVoid.has(root?.tag) || (root?.units > 0 && !component.children) || /(Separator|Skeleton|Slider|Progress|Switch|Spinner|Checkbox)$/.test(name) || (component.plain && !component.children)
   if (closed) return { code: `<${name}${attrs} />`, parts: [name], button: false }
   const parts = [name]
   const part = (suffix, inner) => {

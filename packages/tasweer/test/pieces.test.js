@@ -1,0 +1,168 @@
+// The look of what a library of components makes, and how another one gets into the code of the project.
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import test from 'node:test'
+import { cssColor, sheetsOf } from '../src/pieces.js'
+import { Project } from '../src/project.js'
+import { open, temp } from './site.js'
+
+const CSS = `@layer components {
+  .card { @apply rounded-xl p-4; }
+}
+
+.tabs .ant-segmented-item {
+  color: rgb(var(--muted));
+}
+`
+const THEME = `import type { ThemeConfig } from "antd"
+import { radii, themeColor } from "./tokens"
+
+export function build(mode): ThemeConfig {
+  const color = (name) => themeColor(mode, name)
+  return {
+    token: {
+      colorPrimary: color("primary"),
+      borderRadius: radii.control,
+    },
+    components: {
+      // The track is the card.
+      Segmented: {
+        trackBg: color("card"), // as the others
+        trackPadding: 4,
+      },
+      Tag: { borderRadiusSM: 999 },
+    },
+  }
+}
+`
+const TOKENS = `const dark = { card: "#000", primary: "#fc0", muted: "#888", "card-line": "#222" }
+export const themes = { dark, light: { ...dark, card: "#fff" } }
+export const radii = { control: 8, card: 12 }
+`
+const META = { global: { colorPrimary: {}, borderRadius: {} }, components: { Segmented: ['trackBg', 'trackPadding', 'itemColor', 'itemSelectedColor'].map((token) => ({ token })), Tag: [], Button: [{ token: 'fontWeight' }] } }
+const COLORS = { card: 'rgb(var(--card))', primary: 'rgb(var(--primary) / <alpha-value>)', muted: 'rgb(var(--muted))', 'card-line': 'rgb(var(--card-line))' }
+
+async function projectWith(files = {}) {
+  const root = temp('pieces')
+  const all = {
+    'package.json': '{ "dependencies": { "antd": "6" } }', 'node_modules/antd/package.json': '{ "name": "antd", "version": "6.0.0" }', 'node_modules/antd/es/version/token-meta.json': JSON.stringify(META),
+    'src/App.tsx': 'export default function App() { return <p>Кофе</p> }\n', 'src/styles.css': CSS, 'src/theme.ts': THEME, 'src/tokens.ts': TOKENS, ...files,
+  }
+  for (const [name, text] of Object.entries(all)) {
+    if (text === null) continue
+    fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true })
+    fs.writeFileSync(path.join(root, name), text)
+  }
+  const project = new Project({ root, resolve: async () => null })
+  await project.loadPalette()
+  project.colors = () => COLORS
+  const lines = (file) => {
+    const was = project.disk(file).split('\n')
+    return project.current(file).split('\n').filter((line) => !was.includes(line)).map((line) => line.trim())
+  }
+  return { project, lines, stage: (changes) => project.stage({ type: 'piece', name: 'Tabs', piece: 'Вкладка', changes }) }
+}
+const rule = { to: 'rule', file: 'src/styles.css', selector: '.tabs .ant-segmented-item' }
+const token = (name, component = 'Segmented') => ({ to: 'library', component, token: name })
+
+test('the editor is told what the stylesheets and the theme of the library say', async () => {
+  const { project } = await projectWith()
+  const { rules, library } = sheetsOf(project)
+  assert.deepEqual(rules.map(({ selector, says, applies }) => [selector, says, applies]), [['.card', [], 'rounded-xl p-4'], ['.tabs .ant-segmented-item', [['color', 'rgb(var(--muted))']], '']])
+  assert.equal(library.file, 'src/theme.ts')
+  assert.deepEqual(library.components.Segmented, ['trackBg', 'trackPadding', 'itemColor', 'itemSelectedColor'])
+  assert.deepEqual(library.said, [
+    { component: '', token: 'colorPrimary', text: 'color("primary")', color: 'primary' },
+    { component: '', token: 'borderRadius', text: 'radii.control' },
+    { component: 'Segmented', token: 'trackBg', text: 'color("card")', color: 'card' },
+    { component: 'Segmented', token: 'trackPadding', text: '4', px: 4 },
+    { component: 'Tag', token: 'borderRadiusSM', text: '999', px: 999 },
+  ])
+  assert.equal(sheetsOf((await projectWith({ 'node_modules/antd/package.json': null, 'package.json': '{}' })).project).library, null)
+})
+
+test('a colour is written the way the site knows it', () => {
+  assert.equal(cssColor(COLORS, 'card'), 'rgb(var(--card))')
+  assert.equal(cssColor(COLORS, 'primary'), 'rgb(var(--primary))')
+  assert.equal(cssColor(COLORS, 'primary/50'), 'rgb(var(--primary) / 0.5)')
+  assert.equal(cssColor(COLORS, 'primary/[0.04]'), 'rgb(var(--primary) / 0.04)')
+  assert.equal(cssColor({ card: 'var(--card)' }, 'card/20'), 'color-mix(in srgb, var(--card) 20%, transparent)')
+  assert.equal(cssColor(COLORS, '[#ff0000]'), '#ff0000')
+  assert.equal(cssColor(COLORS, 'none-such'), null)
+})
+
+test('another look goes into the rule that has it now, and further changes join it', async () => {
+  const { project, stage, lines } = await projectWith()
+  await stage({ '/color': { css: { color: '' }, color: 'primary', ways: [rule] } })
+  assert.deepEqual(lines('src/styles.css'), ['color: rgb(var(--primary));'])
+  await stage({ '/fontSize': { css: { 'font-size': '13px' }, ways: [rule] } })
+  assert.deepEqual(lines('src/styles.css'), ['color: rgb(var(--primary));', 'font-size: 13px;'])
+  assert.equal(project.edits.length, 1)
+  assert.deepEqual(project.edits[0].changes['/color'], { css: { color: 'rgb(var(--primary))' }, util: null })
+  await stage({ '/fontSize': { css: { 'font-size': null }, ways: [rule] }, '/color': { css: { color: '' }, color: 'muted', ways: [rule] } })
+  assert.equal(project.edits.length, 0)
+})
+
+test('the theme of the library gets a value in the words that it goes by', async () => {
+  const { project, stage, lines } = await projectWith()
+  await stage({ '/color': { css: { color: '' }, color: 'card-line', ways: [token('itemColor')] } })
+  assert.deepEqual(lines('src/theme.ts'), ['itemColor: color("card-line"),'])
+  await stage({ '/radius': { css: { 'border-radius': '12px' }, ways: [{ ...token('borderRadius'), px: 12 }] }, '/p': { css: { padding: '6px' }, ways: [{ ...token('trackPadding'), px: 6 }] } })
+  assert.deepEqual(lines('src/theme.ts'), ['trackPadding: 6,', 'itemColor: color("card-line"),', 'borderRadius: radii.card,'])
+  await stage({ '/weight': { css: { 'font-weight': '600' }, ways: [{ ...token('fontWeight', 'Button'), px: 600 }] } })
+  assert.match(project.current('src/theme.ts'), /      Tag: \{ borderRadiusSM: 999 \},\n      Button: \{\n        fontWeight: 600,\n      \},\n    \},/)
+  // The same value again is no edit.
+  const { length } = project.edits
+  await stage({ '/p': { css: { padding: '4px' }, ways: [{ ...token('trackPadding'), px: 4 }] } })
+  assert.equal(project.edits.length, length - 1)
+})
+
+test('what the theme has no words for goes to the stylesheet', async () => {
+  const { stage, lines, project } = await projectWith()
+  const made = { to: 'new', selector: '.tabs .ant-segmented-item-selected', after: '.tabs .ant-segmented-item' }
+  await stage({ '/color': { css: { color: '' }, color: 'primary/50', ways: [token('itemSelectedColor'), made] } })
+  assert.deepEqual(lines('src/styles.css'), ['.tabs .ant-segmented-item-selected {', 'color: rgb(var(--primary) / 0.5);'])
+  await stage({ '/weight': { css: { 'font-weight': '600' }, ways: [made] } })
+  assert.equal(project.edits.length, 1)
+  assert.deepEqual(lines('src/styles.css'), ['.tabs .ant-segmented-item-selected {', 'color: rgb(var(--primary) / 0.5);', 'font-weight: 600;'])
+  await assert.rejects(stage({ '/color': { css: { color: 'red' }, ways: [{ ...rule, selector: '.gone' }] } }), /Поручите это Claude/)
+  const plain = await projectWith({ 'src/theme.ts': 'export const theme = { token: { colorPrimary: "#fc0" }, components: {} } // antd\n' })
+  await plain.stage({ '/bg': { css: { 'background-color': '' }, color: '[#112233]', ways: [token('trackBg')] } })
+  assert.deepEqual(plain.lines('src/theme.ts'), ['export const theme = { token: { colorPrimary: "#fc0" }, components: { Segmented: { trackBg: "#112233" } } } // antd'])
+})
+
+test('the theme of the site is told from one that is only for a corner of it', async () => {
+  const corner = `import { ConfigProvider } from "antd"\nexport const Corner = () => <ConfigProvider theme={{ token: { colorPrimary: "red" } }}><p>Кофе</p></ConfigProvider>\n`
+  const { project } = await projectWith({ 'src/Corner.tsx': corner })
+  assert.equal(sheetsOf(project).library.file, 'src/theme.ts')
+  // With two that say as much nobody can tell which is meant, and a new look goes to the stylesheet.
+  const two = await projectWith({ 'src/other.ts': THEME })
+  assert.equal(sheetsOf(two.project).library.file, null)
+  const made = { to: 'new', selector: '.ant-segmented' }
+  await two.stage({ '/bg': { css: { 'background-color': '' }, color: 'card', ways: [token('trackBg'), made] } })
+  assert.deepEqual(two.lines('src/styles.css'), ['.ant-segmented {', 'background-color: rgb(var(--card));'])
+})
+
+test('a new look is written, taken back and kept by the editor like any other edit', async () => {
+  const site = await open('', {
+    files: { 'package.json': '{ "type": "module", "dependencies": { "antd": "6" } }', 'node_modules/antd/package.json': '{ "name": "antd", "version": "6.0.0" }', 'node_modules/antd/es/version/token-meta.json': JSON.stringify(META), 'src/styles.css': CSS, 'src/theme.ts': THEME, 'src/tokens.ts': TOKENS },
+  })
+  const disk = (file) => fs.readFileSync(path.join(site.root, file), 'utf8')
+  try {
+    const { rules, library } = await site.call('sheets', {})
+    assert.deepEqual([rules.length, library.file], [2, 'src/theme.ts'])
+    const edit = (changes) => site.call('edit', { edit: { type: 'piece', name: 'Tabs', piece: 'Вкладка', changes } })
+    await edit({ '/color': { css: { color: '' }, color: '[#ff0000]', util: 'text-[#ff0000]', ways: [rule] } })
+    const { edits } = await edit({ '/p': { css: { padding: '6px' }, util: 'p-[6px]', ways: [{ ...token('trackPadding'), px: 6 }] } })
+    assert.deepEqual(edits.map(({ type }) => type), ['rule', 'library'])
+    assert.deepEqual([disk('src/styles.css'), disk('src/theme.ts')], [CSS, THEME], 'nothing is written before it is asked for')
+    assert.equal((await site.call('undo', {})).edits.length, 1)
+    assert.equal((await site.call('redo', {})).edits.length, 2)
+    assert.equal((await site.call('apply', {})).edits.length, 0)
+    assert.equal(disk('src/styles.css'), CSS.replace('rgb(var(--muted))', '#ff0000'))
+    assert.equal(disk('src/theme.ts'), THEME.replace('trackPadding: 4', 'trackPadding: 6'))
+  } finally {
+    await site.close()
+  }
+})

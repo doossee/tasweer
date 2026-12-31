@@ -1,7 +1,7 @@
 {
   "name": "@tasweer/desktop",
   "productName": "Tasweer",
-  "version": "1.28.1",
+  "version": "1.34.0",
   "private": true,
   "type": "module",
   "main": "src/main.js",
@@ -9,7 +9,8 @@
     "start": "electron .",
     "package": "node scripts/package.js",
     "dmg": "node scripts/dmg.js",
-    "smoke": "node scripts/smoke.js && node scripts/smoke-update.js"
+    "smoke": "node scripts/smoke.js && node scripts/smoke-update.js",
+    "smoke:flutter": "node scripts/smoke-flutter.js"
   },
   "dependencies": {
     "tasweer": "*"

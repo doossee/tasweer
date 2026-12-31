@@ -5,6 +5,8 @@ import { children, parseSource, tagName } from './parse.js'
 const PARTS = new Set(['element', 'Component', 'component', 'lazy', 'children', 'loader', 'getParentRoute', 'index'])
 const DRAWS = /^(element|[Cc]omponent|lazy)$/
 const GONE = /^(Navigate|Redirect|redirect)$/
+/** What a page is called that says there is no such page. */
+const LOST = /(not[-_]?found|404|error)[^/]*$/i
 
 const nameOf = (node) => node?.name ?? node?.value
 const propOf = (node, name) => node.properties.find((p) => p.type === 'ObjectProperty' && !p.computed && nameOf(p.key) === name)?.value
@@ -53,6 +55,10 @@ export function constantsOf(ast) {
   return found
 }
 
+/** The parts that Vue Router tells more about: `:id(\\d+)` is ":id", and `:slug(.*)*`, which stands for all that follows, is ":slug*". */
+export const plainParts = (path) =>
+  path.replace(/(:[\w-]+)\(((?:\\.|[^()])*)\)([*+?]?)/g, (_, name, what, many) => name + (!/^\.[*+]$/.test(what) || /[*+]/.test(many) ? many : what === '.*' || many ? '*' : '+'))
+
 /** As it is written in the address line: without the parts that may be left out, and without names of layouts. */
 function joined(parent, path) {
   const parts = (path.startsWith('/') ? path : `${parent}/${path}`).split('/')
@@ -97,13 +103,15 @@ export function routesIn(file, code, named = () => null) {
     if (isRoute(node)) {
       used.add(node)
       const written = node.type === 'JSXElement' ? attributeOf(node, 'path') : propOf(node, 'path')
-      const own = writtenOut(written, value)
+      const given = writtenOut(written, value)
+      const own = typeof given === 'string' ? plainParts(given) : given
       const path = typeof own === 'string' ? joined(parent, own) : parent
       const modules = loads(node)
       const nested = node.type === 'JSXElement' ? node.children : [propOf(node, 'children')].filter(Boolean)
       const holds = nested.some((n) => isRoute(n) || (n.type === 'ArrayExpression' && n.elements.length) || n.type === 'Identifier')
       // A catch-all shows what is left when there is no such page.
-      if ((typeof own === 'string' ? !/^[*$]$/.test(own) && !holds : !written && !holds && (node.type === 'JSXElement' || propOf(node, 'index'))) && !leaves(node)) add(path || '/', modules, around)
+      const isLost = /^[*$]$/.test(own) || (/^\/?:[\w-]+[*+]$/.test(own) && [...modules].some((one) => LOST.test(one)))
+      if ((typeof own === 'string' ? !isLost && !holds : !written && !holds && (node.type === 'JSXElement' || propOf(node, 'index'))) && !leaves(node)) add(path || '/', modules, around)
       for (const child of nested) visit(at(child), path, [...modules, ...around])
       return
     }

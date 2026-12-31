@@ -1,0 +1,30 @@
+// Variants of a component: `variant`, `size`. The editor knows them by their names, and the code may mean something else by such a name.
+import type { ComponentInfo, Cva, EditInput } from "@/lib/api"
+
+/** `wide={true}` and `columns={2}` are no words. */
+const valueIn = ({ typed, numbers }: Cva, group: string, name: string) => (typed ? name : numbers?.includes(group) ? Number(name) : /^(true|false)$/.test(name) ? name === "true" : name)
+
+/** What a component is given to look like that. */
+export const given = (cva: Cva | null, look: Record<string, string>) => Object.fromEntries(Object.entries(look).map(([group, name]) => [group, cva && group in cva.groups ? valueIn(cva, group, name) : name]))
+
+/** The same for one that stands in the code. The usual variant needs no words there, unless nobody knows which it is. */
+export const written = (cva: Cva | null, look: Record<string, string>) =>
+  Object.fromEntries(Object.entries(given(cva, look)).map(([group, value]) => [group, String(value) === cva?.defaults[group] && !cva.required?.includes(group) ? null : value]))
+
+export const variantEdit = (cva: Cva, id: string, group: string, name: string): EditInput => ({ type: "prop", id, name: group, value: written(cva, { [group]: name })[group] })
+
+/** So many looks are enough to compare something with. A component with five groups has thousands. */
+const MOST = 120
+/** What it can look like, without those that only hold an icon. Where there are too many of them, some of its groups only change by themselves. */
+export function everyLook({ cva }: ComponentInfo): Record<string, string>[] {
+  let all: Record<string, string>[] = [{}]
+  const alone: Record<string, string>[] = []
+  // A colour and a size tell most.
+  const groups = Object.entries(cva?.groups ?? {}).sort(([a], [b]) => Number(/^(variant|size)$/.test(b)) - Number(/^(variant|size)$/.test(a)))
+  for (const [group, values] of groups) {
+    const names = Object.keys(values).filter((name) => !name.startsWith("icon"))
+    if (all.length * names.length <= MOST) all = all.flatMap((look) => names.map((name) => ({ ...look, [group]: name })))
+    else alone.push(...names.filter((name) => name !== cva!.defaults[group]).map((name) => ({ [group]: name })))
+  }
+  return [...all, ...alone].slice(0, 2 * MOST)
+}

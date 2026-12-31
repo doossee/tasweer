@@ -1,4 +1,5 @@
 import type { Changes, Edit, ElementInfo, Model, Session, SkinPlace } from "@/lib/api"
+import { isFlutter, mean, widgetName } from "@/lib/flutter"
 import { isLarge } from "@/lib/icons"
 import { colorWords, cornerName, propName, rawName, valueName } from "@/lib/names"
 import { changedBy, describeChange } from "@/lib/properties"
@@ -28,6 +29,7 @@ export const TAGS: Record<string, string> = {
 /** What a person would call this element, instead of its tag. */
 export function nameOf(model: Model, el: ElementInfo): string {
   if (el.component) return model.components[el.component].name
+  if (isFlutter(model)) return widgetName(el)
   if (el.icon) return TAGS.svg
   // `motion.div` is a block like any other.
   const tag = el.tag.replace(/^[a-z]\w*\./, "")
@@ -60,7 +62,10 @@ let page: Tree | undefined
 export const domOf = (id: string): Element | undefined => (meant.find((n) => n.id === id) ?? page?.byId.get(id)?.[0])?.doms[0]
 let meant: TreeNode[] = []
 /** The page that is open, and the blocks that are picked there. A block whose words come from somewhere else is told from others by what it shows there, and each of its copies shows its own. */
-export const knowPage = (tree: Tree | undefined, picked: TreeNode[]) => void ([page, meant] = [tree, picked])
+export function knowPage(tree: Tree | undefined, picked: TreeNode[]) {
+  ;[page, meant] = [tree, picked]
+  mean(picked.map((n) => n.id))
+}
 
 /** The first words of a block, as they stand in the code or on the page. */
 export function wordsOf(model: Model, id: string) {
@@ -93,8 +98,9 @@ export const REPEATS = "Повторяется на странице. В код�
 const counted = new WeakMap<Model["components"], Map<string, number>>()
 /** In how many places the inside of a component is seen: one that stands in another is seen as often as that one. */
 export function timesSeen(model: Model, key: string | null): number {
-  const usages = model.components[key ?? ""]?.usages
-  if (!usages?.length) return 1
+  const home = model.components[key ?? ""]
+  if (!home?.usages.length || home.page) return 1
+  const { usages } = home
   if (!counted.has(model.components)) counted.set(model.components, new Map())
   const known = counted.get(model.components)!
   if (!known.has(key!)) {
@@ -122,6 +128,7 @@ const toldOf = (value: string | number | boolean | null) => {
   if (typeof value !== "string") return value === true ? "да" : value === false ? "нет" : String(value)
   return valueName(value) === value ? quote(value) : valueName(value).toLowerCase()
 }
+export const lowered = (s: string) => s && s[0].toLowerCase() + s.slice(1)
 export const quote = (s: string) => `«${s.length > 48 ? `${s.slice(0, 48)}…` : s}»`
 
 /** A side that gives way to other sides of the same edit needs no words of its own: "Отступ внутри по бокам: 12" says it all. */
@@ -164,6 +171,16 @@ export function seenAt(model: Model, e: Edit): { id?: string; key?: string; look
   return { id: ids.find((id) => id && model.elements[id]) ?? undefined }
 }
 
+/** Another look for a part that no tag of the code shows: it is known by its name in the component that holds it. */
+export type PieceEdit = Extract<Edit, { type: "rule" | "library" }>
+export const isPieceEdit = (e: Edit): e is PieceEdit => e.type === "rule" || e.type === "library"
+/** The component that it is a part of. Null for a block of a library that stands on a page by itself. */
+export const homeOfPiece = (model: Model, { id, name }: PieceEdit): string | null => {
+  const el = model.elements[id ?? ""]
+  const isIt = (key: string | null | undefined) => Boolean(key && model.components[key]?.name === name)
+  return [el?.component, el?.owner].find(isIt) ?? (el ? null : (Object.keys(model.components).find(isIt) ?? null))
+}
+
 /** What an edit has done, thing by thing. `back` takes only this one back, and `mark` is the language of words. */
 export function linesOf(model: Model, e: Edit): { text: string; back?: Changes; mark?: string }[] {
   // Written anew for the code of others, it is still the edit that the person has made.
@@ -197,7 +214,7 @@ function describe(model: Model, e: Edit): string {
     case "list":
       return `${{ move: "Перенос", copy: "Копия", remove: "Удаление" }[e.act]}: ${e.name}`
     case "wrap":
-      return `${e.name}: в ${e.direction === "row" ? "ряд" : "колонку"}`
+      return `${e.name}: в ${{ row: "ряд", column: "колонку", box: "блок" }[e.direction]}`
     case "insert":
       if (e.from) return `${e.pair ? "Перенос" : "Копия"}${far("из", e.from)}: ${e.name}`
       if (shown) return added
@@ -227,6 +244,12 @@ function describe(model: Model, e: Edit): string {
     case "asset":
       if (shown) return `${e.picture!.light ? "Картинка легче" : "Другая картинка"}: ${shown}`
       return `Claude: ${quote(e.name ?? "")}`
+    case "piece":
+      return `Вид ${e.name}`
+    case "rule":
+      return changesOf(Object.fromEntries(Object.entries(e.changes).map(([key, { util = null }]) => [key, util]))).map(([key, value]) => describeChange(key, value, model.theme)).join(", ")
+    case "library":
+      return describeChange(e.key, e.util, model.theme)
     case "variant":
       return `Новый вариант ${e.name}`
     case "head":

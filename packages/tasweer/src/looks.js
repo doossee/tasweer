@@ -11,7 +11,7 @@ import { bare, children } from './nodes.js'
  * @typedef {{ ways: (Words | null)[] }} Choice the code picks one of them, and null is one that comes from elsewhere
  * @typedef {{ target: string, classes: string, parts: (Words | Choice)[], spare?: Words }} Look `target` is the address that
  *   edits use, `classes` those that are always there, and `spare` a place for some when the code has none
- * @typedef {{ code: string, way: import('@babel/types').Node[] }} Place the code, and all that makes names around a piece of it
+ * @typedef {{ code: string, way: import('@babel/types').Node[], quote?: string }} Place the code, and all that makes names around a piece of it. `quote` is there in a file that is one component: its `class` takes a list or an object too, and new words get such quotes, as others may stand around the code itself
  */
 
 /** Functions that make one string of all their classes. */
@@ -19,7 +19,7 @@ const JOINS = new Set(['cn', 'clsx', 'cx', 'classNames', 'classnames', 'twMerge'
 
 const words = (start, raw, put) => ({ start, raw, classes: raw.trim(), put })
 /** Words that are new stand in quotes like those beside them. */
-const quoteIn = ({ start, end }, { code }) => code.slice(start, end).match(/["']/)?.[0] ?? '"'
+const quoteIn = ({ start, end }, { code, quote }) => code.slice(start, end).match(/["']/)?.[0] ?? quote ?? '"'
 const isString = ({ type, expressions }) => type === 'StringLiteral' || (type === 'TemplateLiteral' && !expressions.length)
 const isNothing = ({ type, name, value }) => type === 'NullLiteral' || name === 'undefined' || (type === 'BooleanLiteral' && !value)
 
@@ -27,8 +27,10 @@ const isNothing = ({ type, name, value }) => type === 'NullLiteral' || name === 
 function called(name, at) {
   const inner = at.way.findLastIndex((node) => node.type !== 'Program' && madeBy(node).has(name))
   const home = at.way[Math.max(0, inner)]
-  if (home?.type !== 'BlockStatement' && home?.type !== 'Program') return null
-  for (const line of home.body) {
+  // A block of Svelte may have lines of its own among its markup: `{@const tone = …}`.
+  const lines = /^(BlockStatement|Program)$/.test(home?.type) ? home.body : home?.children
+  if (!lines) return null
+  for (const line of lines) {
     const node = line.type === 'FunctionDeclaration' && line.id.name === name ? line : line.kind === 'const' && line.declarations.find((d) => d.id.name === name)?.init
     if (node) return { ...at, node: bare(node), way: at.way.slice(0, at.way.indexOf(home) + 1) }
   }
@@ -132,20 +134,40 @@ function inTemplate({ start, quasis, expressions }, at) {
   return { parts, spare: words(start, '', (s, classes) => s.appendLeft(start + 1, /^\s/.test(texts[0]) ? classes : `${classes} `)) }
 }
 
+/** `{ 'font-bold': isOn }` in a list of classes: the words are there or not. */
+function switched({ type, computed, key, value, shorthand }, at) {
+  const own = computed ? null : (key?.value ?? key?.name)
+  if (type !== 'ObjectProperty' || typeof own !== 'string') return [null]
+  const quote = quoteIn(key, at)
+  const put = (s, classes) => s.overwrite(key.start, key.end, `${quote}${classes}${quote}${shorthand ? `: ${at.code.slice(value.start, value.end)}` : ''}`)
+  const without = () => { throw lost() }
+  return [words(key.start, own, put), words(key.end, '', without)]
+}
+
+/** `class:font-bold={isOn}` of Svelte: a word that is there or not, in a place of its own beside `class`. */
+function toggled({ start, end, expression, toggles: { name } }, { code }) {
+  const on = code.slice(expression.start, expression.end)
+  const put = (s, classes) => (classes ? s.overwrite(start, end, tokens(classes).map((cls) => `class:${cls}={${on}}`).join(' ')) : s.remove(start - code.slice(0, start).match(/\s*$/)[0].length, end))
+  const without = () => { throw lost() }
+  return { ways: [words(start, name, put), words(end, '', without)] }
+}
+
 /** @returns {Pick<Look, 'parts' | 'spare'>} */
 function read(node, at) {
   const e = bare(node.type === 'JSXExpressionContainer' ? node.expression : node)
   if (isString(e)) return { parts: waysOf(e, at) }
   if (e.type === 'TemplateLiteral') return inTemplate(e, at)
-  const items = e.type === 'CallExpression' && (JOINS.has(e.callee.name) ? e.arguments : itemsOf(e))
+  if (at.quote && e.type === 'ObjectExpression') return { parts: e.properties.map((p) => ({ ways: switched(p, at) })) }
+  const items = at.quote && e.type === 'ArrayExpression' ? e.elements.filter(Boolean) : e.type === 'CallExpression' && (JOINS.has(e.callee.name) ? e.arguments : itemsOf(e))
   if (!items?.length) {
     const [found, ...others] = behind(e, at)
     return found && !others.length && !isNothing(e) ? read(found.node, found) : { parts: [{ ways: waysOf(e, at) }] }
   }
   const quote = quoteIn(e, at)
   const parts = items.flatMap((item, i) => {
-    const [first, ...others] = read(item, at).parts
-    if (first.ways || others.length || items.length < 2 || !isString(bare(item))) return [first, ...others]
+    const all = read(item, at).parts
+    const [first] = all
+    if (all.length !== 1 || first.ways || items.length < 2 || !isString(bare(item))) return all
     // One that is left without words goes, together with its comma.
     const [from, to] = i ? [items[i - 1].end, item.end] : [item.start, items[1].start]
     return [{ ...first, put: (s, classes) => (classes ? first.put(s, classes) : s.remove(from, to)) }]
@@ -165,10 +187,62 @@ export function lookOf(node, at, target) {
   return { target, classes: always.map((part) => part.classes).join(' '), parts, spare }
 }
 
+/**
+ * The same for `class` and all the `class:bold={isOn}` of one tag of Svelte. There is always a place for words of its own: in `class`, before the code that it has.
+ * @param {object[]} attrs
+ */
+export function lookOfTag(attrs, at, target) {
+  const { value } = attrs.find((attr) => attr.type === 'JSXAttribute') ?? {}
+  const { parts = [], spare } = value ? read(value, at) : {}
+  const all = [...parts, ...attrs.flatMap((attr) => (attr.toggles ? toggled(attr, at) : []))]
+  const { start } = value ?? attrs[0]
+  const isQuoted = value && /["']/.test(at.code[start])
+  const made = words(start - 0.5, '', (s, classes) => {
+    if (!value) s.appendLeft(start, `class="${classes}" `)
+    else if (isQuoted) s.appendLeft(start + 1, `${classes} `)
+    else s.appendLeft(start, `"${classes} `).appendRight(value.end, '"')
+  })
+  return { target, classes: all.filter((part) => !part.ways).map((part) => part.classes).join(' '), parts: all, spare: spare ?? (value && value.type !== 'JSXExpressionContainer' ? undefined : made) }
+}
+
+/**
+ * The same for `class` and `:class` of one tag of Vue. There is always a place for words of its own: a `class` beside the code.
+ * @param {object[]} attrs
+ */
+export function lookOfBoth(attrs, at, target) {
+  const isPlain = ({ value }) => value?.type === 'StringLiteral'
+  const all = attrs.filter(({ value }) => value).sort((a, b) => isPlain(b) - isPlain(a))
+  const parts = all.flatMap(({ value }) => read(value, at).parts)
+  const { start } = attrs[0]
+  const spare = all.some(isPlain) ? undefined : words(start, '', (s, classes) => s.appendLeft(start, `class="${classes}" `))
+  // An address is known by its start, and code may begin right there.
+  if (spare) spare.start = start - 0.5
+  return { target, classes: parts.filter((part) => !part.ways).map((part) => part.classes).join(' '), parts, spare }
+}
+
+/**
+ * The same for `class` and `class:list` of one tag of Astro. Where all of it is code, that and words of its own make a list: `class:list={["mt-4", tone]}`.
+ * @param {object[]} attrs
+ */
+export function lookOfList(attrs, at, target) {
+  const all = attrs.filter(({ value }) => value)
+  const found = all.map(({ value }) => read(value, at))
+  const parts = found.flatMap((one) => one.parts)
+  const { name, value, start, end } = all.at(-1) ?? attrs[0]
+  // An address is known by its start, and code may begin right there.
+  const made = words(start - 0.5, '', (s, classes) => {
+    if (!value) return s.overwrite(start, end, `class="${classes}"`)
+    const quote = quoteIn(value, at)
+    s.overwrite(name.start, name.end, 'class:list').appendRight(value.expression.start, `[${quote}${classes}${quote}, `).appendLeft(value.expression.end, ']')
+  })
+  const spare = found.map((one) => one.spare).find(Boolean) ?? (value?.type === 'StringLiteral' ? undefined : made)
+  return { target, classes: parts.filter((part) => !part.ways).map((part) => part.classes).join(' '), parts, spare }
+}
+
 /** The classes that come with other things, `<Icon {...ICON} />`: where they are written, null when that is not known, and undefined when there are none. */
 export function classIn(spread, at) {
   const all = tablesOf(spread, at)
-  const found = all.flatMap((table) => table?.node.properties.filter((p) => nameOf(p) === 'className').map((p) => ({ ...table, node: p.value })) ?? [])
+  const found = all.flatMap((table) => table?.node.properties.filter((p) => nameOf(p) === (at.quote ? 'class' : 'className')).map((p) => ({ ...table, node: p.value })) ?? [])
   return found.length && all.length === 1 ? found.at(-1) : found.length ? null : undefined
 }
 

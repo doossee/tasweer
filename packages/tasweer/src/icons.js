@@ -1,28 +1,86 @@
 // Icons of the site: the sets that the project takes them from, the places of the code that say which one is shown,
 // and another one in such a place.
+import path from 'node:path'
 import MagicString from 'magic-string'
+import { dialectOf } from './dialect.js'
 import { EditError } from './errors.js'
+import { FILE, folderOf, isFiles, nameOfFile, plainName } from './iconnames.js'
 import { addImports, dropImports } from './imports.js'
 import { references } from './names.js'
+import { filesIn, own, partsOf } from './packages.js'
 import { children, parseModule, tagName } from './parse.js'
+import { pascal } from './sfc.js'
 
-/** A package that gives icons by their names: `lucide-react`, `react-icons/fa`, `@phosphor-icons/react`. */
-export const isSet = (source) => /^(?![./~#]|@\/).*(icon|lucide|feather|phosphor)/i.test(source)
+/** Only the project can tell its packages from folders of its own that go by another name. */
+const packages = new Set()
+export const knowPackages = (names) => names.forEach((name) => packages.add(name))
+
+/** A package that gives icons by their names: `lucide-react`, `react-icons/fa`, `@phosphor-icons/react`. In "astro-icon" there is only one component, for all icons that there are. */
+export const isSet = (source) => isFiles(source) || /^(?![./~#]|@\/|astro-icon(?:\/|$)).*(icon|lucide|feather|phosphor|heros)/i.test(source)
+
+/** Sets for Svelte and Astro have a file for each of their icons too, and many take them from there: `@lucide/svelte/icons/arrow-right`. */
+export const hasFiles = (source) => isFiles(source) || /svelte|astro/.test(source)
+const APART = /^(@[^/]+\/[^/]+|[^@/][^/]*)\/(?:[\w.-]+\/)*?([\w-]+?)(?:\.svelte|\.astro|\.js)?$/
+const ENDING = /\.(svelte|astro|js)$/
+/** What an import brings of a set: the icon, or all of them as `*`. `apart` is its file, where it comes by itself. */
+export function fromSet({ source, imported, typeOnly }) {
+  if (typeOnly) return null
+  const [, owner, folder, one] = (imported === 'default' && source.match(FILE)) || []
+  if (packages.has(owner)) return { source: `${owner}${folder}/*.svg`, name: nameOfFile(one), apart: source }
+  if (!isSet(source)) return null
+  if (imported !== 'default') return { source, name: imported }
+  const [, set, file] = (hasFiles(source) && source.match(APART)) || []
+  if (!set) return null
+  const name = pascal(file)
+  return { source: set, name: /^@tabler\//.test(set) && !/^Icon/.test(name) ? `Icon${name}` : name, apart: source }
+}
+const among = (names, name) => names.includes(name) || names.some((one) => plainName(one) === plainName(name))
 
 /** The sets that the project takes its icons from, the one that is used most first. */
 export function setsOf(mods) {
   const uses = new Map()
-  for (const { imports } of mods)
-    for (const { source, imported, typeOnly } of imports) if (!typeOnly && imported !== 'default' && isSet(source)) uses.set(source, (uses.get(source) ?? 0) + 1)
+  for (const { imports } of mods) for (const { source } of imports.map(fromSet).filter(Boolean)) uses.set(source, (uses.get(source) ?? 0) + 1)
   return [...uses].sort((a, b) => b[1] - a[1]).map(([source]) => source)
 }
 
 /** The icon behind a tag: `<Home />`, or `<Icons.Home />` where a set comes as a whole. */
 export function iconOf(mod, tag) {
   const [local, part] = tag.split('.')
-  const i = mod.imports.find((x) => x.local === local && !x.typeOnly && isSet(x.source))
-  if (!i || i.imported === 'default' || (i.imported === '*') !== Boolean(part)) return null
-  return { source: i.source, name: part ?? i.imported, whole: part ? local : null }
+  const i = mod.imports.find((x) => x.local === local && !x.typeOnly)
+  const icon = i && fromSet(i)
+  if (!icon || (icon.name === '*') !== Boolean(part)) return null
+  return { ...icon, name: part ?? icon.name, whole: part ? local : null }
+}
+
+/**
+ * The file of its own that an icon is to be taken from, where the code beside takes them so. Null for one that comes from the set as a whole.
+ * @param {string} root where the package is looked for from
+ * @param {{ apart?: string }[]} around other icons of this set, those whose ways count
+ */
+export function apartIn(root, source, name, around) {
+  if (isFiles(source)) {
+    const [owner, folder] = folderOf(source)
+    const { dir } = own(root, owner) ?? {}
+    const file = dir && [...filesIn(dir, folder, '.svg').keys()].find((one) => plainName(nameOfFile(one)) === plainName(name))
+    return file ? source.replace('*', () => file) : null
+  }
+  const like = around.filter((one) => one.apart)
+  if (!like.length || like.length * 2 < around.length) return null
+  const { dir } = own(root, source) ?? {}
+  if (!dir) return null
+  const rest = like[0].apart.slice(source.length + 1)
+  const [folder, end] = [path.posix.dirname(rest), rest.match(ENDING)?.[0] ?? '']
+  const all = [...partsOf(dir, folder).keys()].filter((part) => path.posix.dirname(part) === folder && (part.match(ENDING)?.[0] ?? '') === end)
+  const called = [name, name.replace(/Icon$/, ''), name.replace(/^(Icon|Lucide)(?=[A-Z\d])/, '')]
+  const found = called.flatMap((one) => all.find((part) => plainName(path.posix.basename(part, end)) === plainName(one)) ?? [])[0]
+  return found ? `${source}/${found}` : null
+}
+/** The file in the folder of its package that such an import leads to. Null for any other import. */
+export function fileApart(root, source) {
+  const icon = fromSet({ source, imported: 'default' })
+  const { dir } = (icon && own(root, icon.source)) ?? {}
+  const part = icon && source.slice(icon.source.length + 1)
+  return (dir && partsOf(dir, path.posix.dirname(part)).get(part)) ?? null
 }
 
 const nameOf = (node) => node?.name?.name ?? node?.name ?? node?.value ?? null
@@ -58,35 +116,44 @@ const wordsAround = (way) => way.flatMap((node, i) => {
  * @returns {{ start: number, end: number, short: boolean, was: string, way: string, words: string[], line: number }[]}
  */
 export function saidIn(mod, source, names = null) {
-  const own = new Map(mod.imports.flatMap((i) => (i.source === source && !i.typeOnly && !/^(\*|default)$/.test(i.imported) && (!names || names.includes(i.imported)) ? [[i.local, i.imported]] : [])))
-  if (!own.size) return []
+  const known = new Map(mod.imports.flatMap((i) => {
+    const icon = fromSet(i)
+    return icon?.source === source && icon.name !== '*' && (!names || among(names, icon.name)) ? [[i.local, icon.name]] : []
+  }))
+  if (!known.size) return []
   const taken = new Map()
   return references(mod.ast.program).flatMap(({ name, type, short, start, end }) => {
-    if (!own.has(name) || type) return []
+    if (!known.has(name) || type) return []
     const way = wayTo(mod.ast, { start, end })
     if (way.some((n) => /^(Import|Export)(Default|Namespace)?Specifier$/.test(n.type)) || /^JSX(Identifier|MemberExpression)$/.test(way.at(-1).type)) return []
     const around = namesAround(way).join('/')
     const n = taken.get(`${around} ${name}`) ?? 0
     taken.set(`${around} ${name}`, n + 1)
-    return [{ start, end, short, was: own.get(name), way: n ? `${around}#${n}` : around, words: wordsAround(way), line: way.at(-1).loc.start.line }]
+    return [{ start, end, short, was: known.get(name), way: n ? `${around}#${n}` : around, words: wordsAround(way), line: way.at(-1).loc.start.line }]
   })
 }
 
 /** What an icon is called in a file that has something else by its name: beside `Link` of a router, `LinkIcon`. */
-export const otherName = (name) => `${name.replace(/Icon$/, '')}Icon`
-const wanted = ({ name, source }) => [{ component: name, imported: name, importPath: source, other: otherName(name) }]
+const otherName = (name) => `${name.replace(/Icon$/, '')}Icon`
+/** What a tag of an icon needs in its file. */
+export const needOf = ({ name, source, apart }) => {
+  if (isFiles(source) && !apart) throw new EditError('Такой иконки в наборе нет.')
+  return { component: name, imported: apart ? 'default' : name, importPath: apart ?? source, other: otherName(name) }
+}
 
 /** Attributes that say how a drawing behaves where it stands, and not how it is drawn. */
 export const STAYS = /^(key|ref|className|style|id|role|title|slot|tabIndex|on[A-Z]\w*|aria-.*|data-.*)$/
 
-const attrOf = (name, value) => (value === true ? name : typeof value === 'string' && !/["\\\n]/.test(value) ? `${name}="${value}"` : `${name}={${JSON.stringify(value)}}`)
-/** The markup of an icon. */
-export const tagOf = (local, props = {}, more = []) => `<${[local, ...Object.entries(props).map(([name, value]) => attrOf(name, value)), ...more].join(' ')} />`
+/**
+ * The markup of an icon.
+ * @param {import('./dialect.js').Dialect} [dialect]
+ */
+export const tagOf = (local, props = {}, more = [], dialect = dialectOf({})) => `<${[local, ...Object.entries(props).map(([name, value]) => dialect.attr(name, value, true)), ...more].join(' ')} />`
 
 /**
  * Puts another icon where one stands. In a tag only its name changes. A drawing that is written out in the code, or is a component
  * of the project, gives way to a tag with `props`.
- * @param {{ id?: string, way?: string, was: string | null, name: string, source: string, from?: string, props?: Record<string, string | number | boolean> }} edit `from` is the set of the old one, where it is another
+ * @param {{ id?: string, way?: string, was: string | null, name: string, source: string, apart?: string | null, from?: string, props?: Record<string, string | number | boolean> }} edit `from` is the set of the old one, where it is another
  */
 export function changeIcon(s, mod, edit) {
   if (!isSet(edit.source) || !/^[A-Z]\w*$/.test(edit.name)) throw new EditError('Такой иконки в наборе нет.')
@@ -96,7 +163,7 @@ export function changeIcon(s, mod, edit) {
     const same = all.filter((one) => one.way === edit.way)
     const [place, ...rest] = same.length ? same : all
     if (!place || rest.length) throw gone()
-    const local = addImports(s, mod, wanted(edit)).get(edit.name)
+    const local = addImports(s, mod, [needOf(edit)]).get(edit.name)
     s.overwrite(place.start, place.end, place.short ? `${mod.code.slice(place.start, place.end)}: ${local}` : local)
     return
   }
@@ -106,13 +173,13 @@ export function changeIcon(s, mod, edit) {
   const icon = iconOf(mod, element.tag)
   if (edit.was !== null) {
     if (icon?.name !== edit.was) throw gone()
-    const next = icon.whole && icon.source === edit.source ? `${icon.whole}.${edit.name}` : addImports(s, mod, wanted(edit), { after: edit.id }).get(edit.name)
+    const next = icon.whole && icon.source === edit.source ? `${icon.whole}.${edit.name}` : addImports(s, mod, [needOf(edit)], { after: edit.id }).get(edit.name)
     for (const tag of [open, close]) if (tag) s.overwrite(tag.name.start, tag.name.end, next)
     return
   }
-  const local = addImports(s, mod, wanted(edit), { after: edit.id }).get(edit.name)
+  const local = addImports(s, mod, [needOf(edit)], { after: edit.id }).get(edit.name)
   const kept = open.attributes.filter((a) => a.type === 'JSXAttribute' && STAYS.test(tagName(a.name))).map((a) => mod.code.slice(a.start, a.end))
-  s.overwrite(start, end, tagOf(local, edit.props, kept))
+  s.overwrite(start, end, tagOf(local, edit.props, kept, dialectOf(mod)))
 }
 
 /** The same in a file without markup. */
@@ -126,7 +193,8 @@ export function changeIconIn(file, code, edit) {
   return rest.toString()
 }
 
-const LEVELS = 3
+/** So far from the file of an element its icons are looked for. */
+export const LEVELS = 3
 const trimmed = (word) => String(word).split(/[?#]/)[0].replace(/(.)\/$/, '$1')
 
 /**
@@ -142,14 +210,13 @@ export async function findIcon(project, { ids, source, names, said = [] }) {
     if (!element) continue
     files.push(file)
     const icon = iconOf(live, element.tag)
-    if (icon?.source === source && names.includes(icon.name)) return [{ file, id, line: element.line, was: icon.name, words: [] }]
+    if (icon?.source === source && among(names, icon.name)) return [{ file, id, line: element.line, was: icon.name, words: [] }]
     // `<Tag icon={Star} />`: what an element is given is said in its tag, and tags inside of it speak for themselves.
     const { start, end } = element.node.openingElement
     const inner = [...live.elements.values()].filter((e) => e.node.start > start && e.node.end <= end).map((e) => e.node)
     const given = saidIn(live, source, names).filter((p) => p.start > start && p.end < end && !inner.some((n) => n.start < p.start && n.end > p.end))
     if (given.length) return given.map((p) => ({ ...plain(file, p), by: id }))
   }
-  const heard = new Set(said.flatMap((word) => [String(word), trimmed(word)]))
   const seen = new Set()
   let near = files
   for (let level = 0; level <= LEVELS && near.length; level++) {
@@ -163,8 +230,8 @@ export async function findIcon(project, { ids, source, names, said = [] }) {
       found.push(...saidIn(mod, source, names).map((p) => plain(file, p)))
       for (const i of mod.imports) if (!isSet(i.source)) next.push(await project.resolveFile(i.source, file))
     }
-    if (found.length) return closest(found, heard)
-    near = next.filter((file) => file && project.exists(file) && /\.[jt]sx?$/.test(file) && !file.includes('node_modules/') && !file.startsWith('..'))
+    if (found.length) return closest(found, said)
+    near = next.filter((file) => file && project.exists(file) && /\.([jt]sx?|vue|svelte|astro)$/.test(file) && !file.includes('node_modules/') && !file.startsWith('..'))
   }
   return []
 }
@@ -172,7 +239,8 @@ export async function findIcon(project, { ids, source, names, said = [] }) {
 const plain = (file, { way, was, words, line }) => ({ file, way, was, words, line })
 
 /** Of the places that show the same icon, those whose words stand with it on the page. */
-function closest(places, heard) {
+export function closest(places, said) {
+  const heard = new Set(said.flatMap((word) => [String(word), trimmed(word)]))
   const rated = places.map((place) => place.words.filter((word) => heard.has(word) || heard.has(trimmed(word))).length)
   const most = Math.max(...rated)
   return places.filter((_, i) => rated[i] === most)

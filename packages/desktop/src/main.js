@@ -6,6 +6,7 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
+import { otherIn } from 'tasweer/apps'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { readKeys } from 'tasweer/keys'
 import { adoptFile } from 'tasweer/legacy'
@@ -18,7 +19,7 @@ const MAC = process.platform === 'darwin'
 /** Width of the list of projects: w-64 in packages/editor/src/components/Sidebar.tsx. */
 const SIDEBAR = 256
 /** In a narrower window the list steps aside while panels are open. Same as in packages/editor/src/lib/list.ts. */
-const TIGHT = 1760
+const TIGHT = 1240
 const UI = path.join(path.dirname(createRequire(import.meta.url).resolve('tasweer/package.json')), 'dist')
 /** Modules do not load from file://, so the window's page has an address of its own. */
 const PAGE = 'tasweer://app/desktop.html'
@@ -39,8 +40,11 @@ const saveSettings = () => {
   fs.writeFileSync(settingsFile, JSON.stringify(settings))
 }
 
-/** The list leaves the screen in so many milliseconds: DURATION in packages/editor/src/lib/slide.ts, and a little more. */
+/** The list leaves the screen in so many milliseconds: DURATION in packages/editor/src/lib/glide.ts, and a little more. */
 const SLIDE = 300
+
+/** What is seen before a page has drawn itself: --background of the editor. On a Mac the pages draw it themselves and leave the glass under the list clear. */
+const paper = () => (MAC ? '#00000000' : settings.light ? '#ffffff' : '#1a1a1a')
 
 /** @type {BrowserWindow} */
 let window
@@ -56,6 +60,10 @@ let choice = null
 let notice = null
 /** The list has given its room to the panels of the editor. */
 let aside = false
+/** The editor on screen has panels open. */
+let crowded = false
+let wasTight = false
+const isTight = () => window.getContentSize()[0] < TIGHT
 /** The Mac's own buttons are in sight. */
 let buttons = true
 /** The keyboard was last used in the list, not in the editor. */
@@ -129,7 +137,9 @@ function layout() {
 
 /** What the editor's top line has to know: it is the title bar of the window. */
 function tellFrame({ webContents }) {
-  const frame = JSON.stringify({ sidebar: sidebarShown(), lights: lights(), list: inList, tight: window.getContentSize()[0] < TIGHT })
+  // The percents of a download would redraw the whole editor.
+  const offered = updater?.offer && updater.offer.status !== 'loading' ? updater.offer : null
+  const frame = JSON.stringify({ sidebar: sidebarShown(), lights: lights(), list: inList, tight: isTight(), update: offered })
   if (webContents.isLoading() || webContents.tasweerFrame === frame) return
   webContents.tasweerFrame = frame
   webContents.executeJavaScript(`window.tasweerFrame = ${frame}; window.dispatchEvent(new Event('tasweer-frame'))`).catch(() => {})
@@ -139,6 +149,7 @@ function tellFrame({ webContents }) {
 const words = {
   // Packages that the project itself lists, after its files came from another commit.
   install: () => calls.renew({ root: settings.active }),
+  update: () => calls.update(),
   claude: () => calls.claude(),
   /** Claude has finished while the person was busy with something else. */
   ready() {
@@ -151,9 +162,11 @@ const words = {
   'list/enter': () => enterList(),
   'list/leave': () => enterEditor(),
   'room/on'() {
-    aside = window.getContentSize()[0] < TIGHT
+    crowded = true
+    aside = isTight()
   },
   'room/off'() {
+    crowded = false
     aside = false
   },
   'bare/on'() {
@@ -233,7 +246,7 @@ function createView(root) {
     systemPreferences.askForMediaAccess('microphone').then(done, () => done(false))
   })
   const view = new WebContentsView({ webPreferences: { session: partition, sandbox: true, contextIsolation: true } })
-  view.setBackgroundColor(settings.light ? '#f3f1ea' : '#201f1d')
+  view.setBackgroundColor(paper())
   const { webContents } = view
   webContents.setUserAgent(webContents.getUserAgent().replace(/ Electron\/\S+/, '').replace(/ \S*tasweer\S*\/\S+/i, '') + ` Tasweer/${app.getVersion()}`)
   webContents.setWindowOpenHandler(({ url }) => {
@@ -314,7 +327,7 @@ function add(folder) {
   if (apps.length) choice = { folder, apps }
   else {
     settings.active = null
-    notice = `В папке ${path.basename(folder)} нет проекта на Vite. Tasweer пока работает с проектами на React и Vite 5 или новее.`
+    notice = `В папке ${path.basename(folder)} ${otherIn(folder)}`
   }
   update()
 }
@@ -357,8 +370,9 @@ const calls = {
     await projects.stop(root)
     return calls.install({ root })
   },
-  async install({ root }) {
-    await projects.install(root)
+  generate: ({ root }) => calls.install({ root, what: 'generate' }),
+  async install({ root, what }) {
+    await projects.install(root, what)
     if (projects.map.get(root)?.status === 'running' && settings.active === root) return open(root)
   },
   cancel() {
@@ -414,6 +428,7 @@ const calls = {
   },
   about: () => appMenu({ claude, light: settings.light, version: app.getVersion() }, menuActions).popup({ window }),
   node: () => shell.openExternal('https://nodejs.org/'),
+  flutter: () => shell.openExternal('https://docs.flutter.dev/install'),
   async claude() {
     if (claude && !claude.installed) return shell.openExternal('https://code.claude.com/docs/en/setup')
     if (claude?.busy) return
@@ -470,7 +485,9 @@ function createWindow() {
     minWidth: 960,
     minHeight: 600,
     title: 'Tasweer',
-    backgroundColor: settings.light ? '#f3f1ea' : '#201f1d',
+    backgroundColor: paper(),
+    // The glass under the list.
+    ...(MAC && { vibrancy: 'sidebar', visualEffectState: 'followWindow' }),
     titleBarStyle: MAC ? 'hidden' : 'default',
     trafficLightPosition: { x: 16, y: 15 },
     webPreferences,
@@ -495,7 +512,16 @@ function createWindow() {
   }
   window.webContents.once('did-finish-load', () => updater?.started())
   layout()
-  window.on('resize', layout)
+  wasTight = isTight()
+  window.on('resize', () => {
+    // A window that has grown narrow has no room for both any more, and one that has grown wide has it again.
+    if (wasTight !== isTight()) {
+      wasTight = !wasTight
+      aside = wasTight && crowded
+      update()
+    }
+    layout()
+  })
   for (const name of ['enter-full-screen', 'leave-full-screen']) window.on(name, update)
   window.on('focus', () => {
     app.dock?.setBadge('')

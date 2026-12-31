@@ -1,6 +1,6 @@
 // Adds and drops imports the way a person would: in the right group, in alphabetical order.
 import { EditError } from './errors.js'
-import { lineStart } from './layout.js'
+import { indentAt, lineStart, step } from './layout.js'
 import { parts } from './names.js'
 import { hiddenAt } from './reach.js'
 import { isPicture } from './sources.js'
@@ -27,7 +27,8 @@ function rename(name, taken) {
 
 /**
  * Make names of other files available in this module, at one place of it at least.
- * @param {{ component: string, imported?: string, importPath: string | null, local?: string, other?: string, resolved?: string[], typeOnly?: boolean }[]} wanted `other` is what it goes by where its own name is taken
+ * @param {{ component: string, imported?: string, importPath: string | null, local?: string, other?: string, resolved?: string[], typeOnly?: boolean, whole?: string, part?: string }[]} wanted `other` is what it goes by where its own name is taken.
+ *   One with a `part` comes with all others of its family: `import * as Card` for `<Card.Header>`, where `whole` is "Card"
  * @param {Set<string>} [taken] names that mean something else here. A component called Error or Map would take the place of the built-in one this file uses
  * @returns {Map<string, string>} the local name of each
  */
@@ -35,7 +36,13 @@ export function addImports(s, mod, wanted, place, taken = new Set([...mod.names,
   const locals = new Map()
   const hidden = hiddenAt(mod, place)
   const missing = new Map()
-  for (const { component, imported = component, importPath, local: own = component, other, resolved = [], typeOnly = false } of wanted) {
+  const fresh = []
+  const families = new Map()
+  for (const { component, imported = component, importPath, local: own = component, other, resolved = [], typeOnly = false, whole, part } of wanted) {
+    if (part && families.has(importPath)) {
+      locals.set(component, `${families.get(importPath)}.${part}`)
+      continue
+    }
     const sources = [importPath, ...resolved]
     const alone = /^(\*|default)$/.test(imported)
     // React is the same by either of its two names.
@@ -43,10 +50,12 @@ export function addImports(s, mod, wanted, place, taken = new Set([...mod.names,
     const known = mod.imports.find((i) => same(i) && sources.includes(i.source) && (typeOnly || !i.typeOnly) && !hidden(i.local))
     // Without a path the component lives in this very file.
     if (!importPath && hidden(own)) throw new EditError(`Блок использует ${own}, а в этом месте так называется другое.`)
-    const local = known?.local ?? (!importPath ? own : [component, other].find((name) => name && !taken.has(name)) ?? rename(component, taken))
-    locals.set(component, local)
+    const local = known?.local ?? (!importPath ? own : [whole ?? component, other].find((name) => name && !taken.has(name)) ?? rename(whole ?? component, taken))
+    if (part) families.set(importPath, local)
+    locals.set(component, part ? `${local}.${part}` : local)
     if (known || !importPath) continue
     taken.add(local)
+    if (!typeOnly) fresh.push(local)
     // A line of types takes either such a name or a list of them.
     const key = `${importPath} ${typeOnly} ${typeOnly && alone ? local : ''}`
     const from = missing.get(key) ?? { importPath, typeOnly, named: [], sources }
@@ -56,8 +65,41 @@ export function addImports(s, mod, wanted, place, taken = new Set([...mod.names,
     missing.set(key, from)
   }
   const lines = [...missing.values()].sort((a, b) => rank(a.importPath) - rank(b.importPath) || compare(a.importPath, b.importPath)).map((from) => addLine(s, mod, from)).filter(Boolean)
-  if (lines.length) addFirst(s, mod, lines.join('\n'))
+  if (lines.length) (mod.sfc ? addScript : addFirst)(s, mod, lines.join('\n'))
+  if (mod.sfc?.lang === 'vue' && !mod.sfc.setup) tellOptions(s, mod, fresh)
   return locals
+}
+
+/** Whether the script of a component is one of TypeScript, or would be if it had any. */
+export const isTyped = ({ code, sfc }) => Boolean(sfc.typed) || sfc.lang === 'astro' || [sfc.setup, sfc.plain].some((block) => block && /\blang=["']tsx?["']/.test(code.slice(code.lastIndexOf('<script', block.start - 1), block.start)))
+
+/** The first imports of a file that is one component go to its script. One that is all markup gets one. */
+function addScript(s, mod, lines) {
+  const { code, sfc } = mod
+  const isSvelte = sfc.lang === 'svelte'
+  // A mark of the encoding is the very first thing in a file.
+  if (sfc.lang === 'astro' && !sfc.setup) return void s.prependLeft(code.startsWith('\uFEFF') ? 1 : 0, `---\n${lines}\n---\n\n`)
+  // The module script of Svelte is for all copies of a component, and its markup has a script of its own.
+  const block = sfc.setup ?? (isSvelte ? null : sfc.plain)
+  const inner = block ? code.slice(block.start, block.end) : ''
+  const indent = inner.match(/^([ \t]*)\S/m)?.[1] ?? (isSvelte ? step(code) : '')
+  const said = lines.replace(/^(?=.)/gm, indent)
+  if (block) return void s.appendRight(block.start, `\n${said}${inner.trim() ? '\n' : /\n[ \t]*$/.test(inner) ? '' : '\n'}`)
+  const at = sfc.head ?? 0
+  s.prependLeft(at, `${at ? '\n\n' : ''}<script${isSvelte ? '' : ' setup'}${isTyped(mod) ? ' lang="ts"' : ''}>\n${said}\n</script>${at ? '' : '\n\n'}`)
+}
+/** Without `setup` a template knows only what the component names itself: `components: { Card }`. */
+function tellOptions(s, { code, sfc }, names) {
+  if (!names.length || !sfc.plain) return
+  if (!sfc.options || names.some((name) => !/^[A-Z]/.test(name))) throw new EditError('Скрипт этого файла написан в старом виде Vue, и сюда это не поставить. Попросите Claude.')
+  const known = sfc.options.properties.find((p) => (p.key?.name ?? p.key?.value) === 'components')
+  if (known && known.value?.type !== 'ObjectExpression') throw new EditError('Список компонентов этого файла собирается в коде. Попросите Claude.')
+  const last = known?.value.properties.at(-1)
+  if (last) return void s.appendLeft(last.end, `, ${names.join(', ')}`)
+  if (known) return void s.appendLeft(known.value.start + 1, ` ${names.join(', ')} `)
+  const [first] = sfc.options.properties
+  const gap = first ? code.slice(sfc.options.start + 1, first.start) : ' '
+  s.appendLeft(sfc.options.start + 1, `${gap}components: { ${names.join(', ')} }${first ? ',' : ' '}`)
 }
 
 /** What has to stay above everything: `#!`, "use client", notes for tools and the license. */
@@ -72,9 +114,11 @@ function addFirst(s, { code, ast: { program } }, lines) {
   else s.appendRight(code.startsWith('\uFEFF') ? 1 : 0, `${lines}\n\n`)
 }
 
+/** Markup and styles beside a script say nothing about how that one is written. */
+const scriptOf = ({ code, sfc }) => (sfc ? [sfc.plain, sfc.setup].flatMap((block) => (block ? code.slice(block.start, block.end) : [])).join('\n') : code)
 /** The quotes that a file is written with: those of its imports, or of its first string when it has none. */
-export const quoteOf = (code) => (code.match(/\bfrom\s+(["'])/) ?? code.match(/(["'])/))?.[1] ?? '"'
-const endOf = (code) => ((/\bfrom\s+["']/.test(code) ? /\bfrom\s+["'][^"']+["'];/ : /;[^\S\n]*$/m).test(code) ? ';' : '')
+export const quoteOf = (mod) => (mod.code.match(/\bfrom\s+(["'])/) ?? scriptOf(mod).match(/(["'])/))?.[1] ?? (mod.sfc ? "'" : '"')
+const endOf = (mod) => ((/\bfrom\s+["']/.test(mod.code) ? /\bfrom\s+["'][^"']+["'];/ : /;[^\S\n]*$/m).test(scriptOf(mod)) ? ';' : '')
 
 /** Adds to a line of imports, or makes a new one. Returns it when there is no other to put it next to. */
 function addLine(s, mod, { importPath, typeOnly, base, named, sources }) {
@@ -92,9 +136,9 @@ function addLine(s, mod, { importPath, typeOnly, base, named, sources }) {
     }
     return
   }
-  const quote = quoteOf(code)
+  const quote = quoteOf(mod)
   const names = [base, named.length && `{ ${named.map((n) => n.spec).join(', ')} }`].filter(Boolean).join(', ')
-  const line = `import ${typeOnly ? 'type ' : ''}${names} from ${quote}${importPath}${quote}${endOf(code)}`
+  const line = `import ${typeOnly ? 'type ' : ''}${names} from ${quote}${importPath}${quote}${endOf(mod)}`
   if (!nodes.length) return line
   const kin = (n) => (n.source.value.startsWith('.') === importPath.startsWith('.') ? common(n.source.value, importPath) + 1 : 0)
   const best = Math.max(...nodes.map(kin))
@@ -105,8 +149,9 @@ function addLine(s, mod, { importPath, typeOnly, base, named, sources }) {
     if (i && /\n[ \t]*\r?\n/.test(code.slice(relatives[i - 1].end, n.start))) group = relatives.slice(i)
   })
   const next = best > 0 && group.find((n) => compare(n.source.value, importPath) > 0)
-  if (next) s.appendLeft(next.start, `${line}\n`)
-  else s.appendRight(group.at(-1).end, `\n${line}`)
+  // The script of a Svelte file stands a step from the margin.
+  if (next) s.appendLeft(next.start, `${line}\n${indentAt(code, next.start)}`)
+  else s.appendRight(group.at(-1).end, `\n${indentAt(code, group.at(-1).start)}${line}`)
 }
 
 const usedIn = new WeakMap()

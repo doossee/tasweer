@@ -12,7 +12,7 @@ import { Segmented, SegmentedItem } from "@/components/ui/segmented"
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select"
 import type { Changes, Slot, Theme } from "@/lib/api"
 import type { Look } from "@/lib/preview"
-import { addable, conditionLabel, nearestTo, PROPERTIES, splitKey, stepBy, stepFor, stepsOf, stepsWith, type Step } from "@/lib/properties"
+import { addable, conditionLabel, nearestTo, PROPERTIES, propertiesOf, splitKey, stepBy, stepFor, stepsOf, stepsWith, themeFor, type Step } from "@/lib/properties"
 import { cn } from "@/lib/utils"
 
 const HERE = "на этом экране"
@@ -51,7 +51,7 @@ export function ClassControl({ property, util, shown, faint, now, fresh, kept, n
   const show = onPreview && ((step: Step | null) => paint(step?.css))
   if (def.color)
     return (
-      <ColorField label={def.label} fresh={fresh} title={look === "bare" ? title : undefined} look={look} value={util.replace(/^[a-z]+-/, "")} now={now} shown={shown} kept={kept} colors={colors} resolveColor={resolveColor} onPreview={onPreview && ((c) => paint(c ? resolveColor(c) : undefined))} onChange={(c) => onChange(c && `${def.color}-${c}`)} />
+      <ColorField label={def.label} fresh={fresh} title={look === "bare" ? title : undefined} look={look} ink={property === "color"} value={util.replace(/^[a-z]+-/, "")} now={now} shown={shown} kept={kept} colors={colors} resolveColor={resolveColor} onPreview={onPreview && ((c) => paint(c ? resolveColor(c) : undefined))} onChange={(c) => onChange(c && `${def.color}-${c}`)} />
     )
   if (def.icons)
     return (
@@ -112,8 +112,8 @@ export function OffScale({ property, util, theme, side, onPick }: { property: st
 }
 
 /** For which screens and states of the element its classes are looked at. */
-export function WhenSelect({ theme, value, others, usual = HERE, onChange }: { theme: Theme; value: string | null; /** Conditions that have classes already, with the number of them. */ others?: Map<string, number>; usual?: string; onChange(value: string | null): void }) {
-  const list = [...new Set([...addable(theme), ...(others?.keys() ?? [])])]
+export function WhenSelect({ theme, value, whens = addable(theme), others, usual = HERE, onChange }: { theme: Theme; value: string | null; /** Those that can be chosen, where not all of them can. */ whens?: string[]; /** Conditions that have classes already, with the number of them. */ others?: Map<string, number>; usual?: string; onChange(value: string | null): void }) {
+  const list = [...new Set([...whens, ...(others?.keys() ?? [])])]
   return (
     <Select value={value === null ? usual : value || ALWAYS} onValueChange={(v) => onChange(v === usual ? null : v === ALWAYS ? "" : v)}>
       <SelectTrigger look="bare" aria-label="Когда действует" className="shrink-0" />
@@ -154,7 +154,7 @@ export function ClassFields({ slot, theme, colors, resolveColor, always = [], on
   }
   for (const property of always) if (!rows.has(`/${property}`)) rows.set(`/${property}`, "")
   if (adding && !rows.has(adding)) rows.set(adding, "")
-  const missing = Object.keys(PROPERTIES).filter((p) => !rows.has(`${when}/${p}`))
+  const missing = propertiesOf(theme).filter((p) => !rows.has(`${when}/${p}`))
 
   return (
     <div className="flex flex-col gap-1.5">
@@ -170,7 +170,7 @@ export function ClassFields({ slot, theme, colors, resolveColor, always = [], on
         return (
           <Fragment key={key}>
             <Field label={def.label} note={stray ? <span className="text-custom">не из дизайн-системы</span> : conditionLabel(condition, theme)}>
-              <ClassControl property={property} util={util} fresh={key === adding} theme={theme} colors={colors} resolveColor={resolveColor} onChange={set} />
+              <ClassControl property={property} util={util} fresh={key === adding} theme={themeFor(theme, property, util, slot)} colors={colors} resolveColor={resolveColor} onChange={set} />
             </Field>
             <OffScale property={property} util={util} theme={theme} onPick={set} />
           </Fragment>

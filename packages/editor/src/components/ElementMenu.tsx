@@ -5,7 +5,9 @@ import type { Doing } from "@/components/Selection"
 import { MenuItem, MenuLine, MenuSub, MenuSubContent, MenuSubTrigger } from "@/components/ui/menu"
 import { openInEditor, type Model } from "@/lib/api"
 import { inOneBox, type Block } from "@/lib/blocks"
+import { isFlutter } from "@/lib/flutter"
 import { nameKeys } from "@/lib/keys"
+import { propsIn } from "@/lib/kinds"
 import { nameOfThing, stepsOf, type Thing, type ThingDoing } from "@/lib/things"
 import type { TreeNode } from "@/lib/tree"
 import { isComponent, labelOf, nameOf } from "@/lib/words"
@@ -25,7 +27,7 @@ type Props = {
   clip: boolean
   look: boolean
   actions: Actions
-  doing: Doing & { ask(): void; whole(): void; copy(): void; cut(): void; paste(): void; copyLook(): void; pasteLook(): void; reload(): void }
+  doing: Doing & { ask(): void; whole(): void; copy(): void; cut(): void; paste(): void; copyLook(): void; pasteLook(): void; reload(): void; /** An app forgets all that it has kept. */ startOver?(): void }
   onSelect(node: TreeNode): void
   onSelectAll(ids: string[]): void
 }
@@ -47,6 +49,7 @@ export function ElementMenu({ model, blocks, outside, alike, thing, onThing, cli
         </MenuItem>
         {paste}
         <MenuItem onSelect={doing.reload}>Обновить страницу</MenuItem>
+        {doing.startOver && <MenuItem onSelect={doing.startOver}>Очистить данные приложения</MenuItem>}
       </>
     )
   const instance = one && isComponent(model, el) ? model.components[el.component!] : null
@@ -152,12 +155,13 @@ export function ElementMenu({ model, blocks, outside, alike, thing, onThing, cli
           <MenuSubContent>
             <MenuItem onSelect={() => doing.wrap("row")}>В ряд</MenuItem>
             <MenuItem onSelect={() => doing.wrap("column")}>В колонку</MenuItem>
+            {one && isFlutter(model) && <MenuItem onSelect={() => doing.wrap("box")}>В блок с отступами</MenuItem>}
           </MenuSubContent>
         </MenuSub>
       ),
       instance && (
-        <MenuItem key="open" onSelect={() => actions.open(instance.key, Object.fromEntries(Object.entries(el.props).map(([k, v]) => [k, String(v)])))}>
-          Открыть {instance.name}
+        <MenuItem key="open" onSelect={() => actions.open(instance.key, { look: propsIn(el) })}>
+          Изменить вид {instance.name}
         </MenuItem>
       ),
       one && (

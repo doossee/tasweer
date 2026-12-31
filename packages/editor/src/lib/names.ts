@@ -4,8 +4,8 @@
 const THINGS: Record<string, string> = {
   title: "Заголовок", heading: "Заголовок", subtitle: "Подзаголовок", sub: "Подзаголовок", eyebrow: "Надзаголовок", label: "Подпись", caption: "Подпись", description: "Описание", text: "Текст", body: "Текст", content: "Текст", quote: "Цитата", question: "Вопрос", answer: "Ответ",
   value: "Значение", hint: "Подсказка", tooltip: "Подсказка", helperText: "Подсказка", placeholder: "Подсказка в поле", message: "Сообщение", error: "Ошибка", note: "Примечание", reason: "Причина", info: "Сведения",
-  icon: "Иконка", arrow: "Стрелка", image: "Картинка", photo: "Фото", avatar: "Фото", logo: "Логотип", cover: "Обложка", video: "Видео", badge: "Метка", tag: "Метка", button: "Кнопка", cta: "Кнопка", link: "Ссылка", header: "Шапка", footer: "Нижняя часть", search: "Поиск", controls: "Кнопки управления",
-  border: "Рамка", divider: "Разделитель", shadow: "Тень", fill: "Заливка", progress: "Прогресс", percent: "Процент", count: "Количество", total: "Итог", number: "Номер", status: "Статус", state: "Состояние",
+  icon: "Иконка", arrow: "Стрелка", image: "Картинка", photo: "Фото", avatar: "Фото", logo: "Логотип", cover: "Обложка", video: "Видео", badge: "Метка", tag: "Метка", button: "Кнопка", cta: "Кнопка", link: "Ссылка", header: "Шапка", footer: "Нижняя часть", search: "Поиск", controls: "Кнопки управления", backButton: "Кнопка назад",
+  border: "Рамка", divider: "Разделитель", shadow: "Тень", fill: "Заливка", loading: "Загрузка", loader: "Значок загрузки", loadingIndicator: "Значок загрузки", spinner: "Значок загрузки", progress: "Прогресс", percent: "Процент", count: "Количество", total: "Итог", number: "Номер", status: "Статус", state: "Состояние",
   price: "Цена", oldPrice: "Старая цена", discount: "Скидка", amount: "Сумма", currency: "Валюта", unit: "Единица", rating: "Оценка", category: "Категория", code: "Код",
   period: "Период", date: "Дата", time: "Время", hours: "Часы работы", year: "Год", month: "Месяц", day: "День",
   address: "Адрес", city: "Город", phone: "Телефон", email: "Почта", author: "Автор", company: "Компания", lang: "Язык", language: "Язык",
@@ -29,6 +29,11 @@ const PROPS: Record<string, string> = {
   inline: "В строке", vertical: "В колонку", horizontal: "В ряд", reverse: "В обратном порядке", reversed: "В обратном порядке", inCard: "Внутри карточки", animated: "С движением",
   collapsible: "Сворачивается", closable: "Можно закрыть", dismissible: "Можно закрыть", clearable: "Можно очистить", allowClear: "Можно очистить", searchable: "С поиском", multiple: "Можно несколько", editable: "Можно править", removable: "Можно убрать",
   defaultOpen: "Сразу открыто", defaultValue: "Значение сначала", defaultChecked: "Сразу отмечено", autoFocus: "Сразу готово к вводу", autoPlay: "Начинается само", loop: "По кругу",
+  onClick: "Что делает нажатие", onPressed: "Что делает нажатие", onTap: "Что делает нажатие", onLongPress: "Что делает долгое нажатие", onChange: "Что делает изменение", onChanged: "Что делает изменение", onSubmit: "Что делает отправка", onSubmitted: "Что делает отправка",
+  // Widgets are told these.
+  style: "Вид", textStyle: "Вид текста", decoration: "Вид", backgroundColor: "Фон", foregroundColor: "Цвет текста", borderRadius: "Скругление", elevation: "Высота тени", opacity: "Непрозрачность", alignment: "Выравнивание", textAlign: "Выравнивание",
+  textColor: "Цвет текста", fillColor: "Заливка", borderColor: "Цвет рамки", borderWidth: "Толщина рамки", iconColor: "Цвет иконки", iconSize: "Размер иконки", buttonSize: "Размер кнопки", fontSize: "Размер текста", obscureText: "Скрывать буквы",
+  spacing: "Промежуток", runSpacing: "Промежуток между рядами", flex: "Доля места", fit: "Картинка в рамке", crossAxisCount: "Колонок", leading: "В начале", trailing: "В конце", actions: "Кнопки", hintText: "Подсказка в поле", labelText: "Подпись",
 }
 /** A switch that puts one of them in: `showIcon`, `withTime`. */
 const PUTS = /^(?:show|with|has)(?=[A-Z])/
@@ -41,6 +46,7 @@ const TONES: Record<string, string> = {
 
 const VALUES: Record<string, string> = {
   ...TONES,
+  true: "Да", false: "Нет",
   default: "Обычный", outline: "Контурный", ghost: "Прозрачный", link: "Как ссылка", solid: "Сплошной", soft: "Мягкий",
   xs: "Очень маленький", sm: "Маленький", md: "Средний", lg: "Большой", xl: "Очень большой", icon: "Под иконку",
   left: "Слева", right: "Справа", top: "Сверху", bottom: "Снизу", start: "В начале", center: "По центру", end: "В конце", horizontal: "В ряд", vertical: "В колонку", none: "Нет", auto: "Авто",
@@ -52,11 +58,28 @@ const VALUES: Record<string, string> = {
 const COLORS: Record<string, string> = {
   ...TONES,
   background: "Фон страницы", foreground: "Основной текст", "muted-foreground": "Приглушённый текст", card: "Карточка", popover: "Всплывающее окно", border: "Линии и рамки", input: "Поле ввода", ring: "Обводка в фокусе",
-  divider: "Разделитель", overlay: "Затемнение", shadow: "Тень", surface: "Поверхность", sidebar: "Боковое меню", chart: "График",
-  white: "Белый", black: "Чёрный", transparent: "Прозрачный", current: "Как текст", inherit: "Как вокруг",
+  // The theme of Material has these.
+  onPrimary: "Текст на главном", primaryContainer: "Главный, мягкий", onPrimaryContainer: "Текст на мягком главном", onSecondary: "Текст на второстепенном", secondaryContainer: "Второстепенный, мягкий", onSecondaryContainer: "Текст на мягком второстепенном",
+  tertiary: "Дополнительный", onTertiary: "Текст на дополнительном", tertiaryContainer: "Дополнительный, мягкий", onTertiaryContainer: "Текст на мягком дополнительном", onError: "Текст на ошибке", errorContainer: "Ошибка, мягкий", onErrorContainer: "Текст на мягкой ошибке",
+  onSurface: "Основной текст", onSurfaceVariant: "Приглушённый текст", surfaceContainerLowest: "Поверхность 1", surfaceContainerLow: "Поверхность 2", surfaceContainer: "Поверхность 3", surfaceContainerHigh: "Поверхность 4", surfaceContainerHighest: "Поверхность 5",
+  outline: "Рамка", outlineVariant: "Линии", inverseSurface: "Обратная поверхность", onInverseSurface: "Текст на обратной поверхности", inversePrimary: "Главный на обратной поверхности",
+  onBackground: "Текст страницы", surfaceVariant: "Поверхность, вариант", surfaceBright: "Поверхность, самая светлая", surfaceDim: "Поверхность, самая тёмная", surfaceTint: "Оттенок поверхности", scrim: "Затемнение под окном",
+  // It had these before there was a scheme of colours.
+  primaryColor: "Главный цвет темы", primaryColorLight: "Главный цвет темы, светлый", primaryColorDark: "Главный цвет темы, тёмный", scaffoldBackgroundColor: "Фон страниц", cardColor: "Фон карточек", canvasColor: "Фон меню", dividerColor: "Разделители",
+  hintColor: "Подсказки", disabledColor: "Выключенное", unselectedWidgetColor: "Невыбранное", secondaryHeaderColor: "Шапка таблиц", shadowColor: "Цвет тени", focusColor: "В фокусе", hoverColor: "Под мышкой", highlightColor: "При нажатии", splashColor: "Волна при нажатии",
+  brand: "Фирменный", alternate: "Другой", divider: "Разделитель", overlay: "Затемнение", shadow: "Тень", surface: "Поверхность", sidebar: "Боковое меню", chart: "График",
+  white: "Белый", black: "Чёрный", transparent: "Прозрачный", current: "Как текст", inherit: "Как вокруг", text: "Текст",
 }
-/** What stands after the name of a colour: `primary-foreground`, `success-bg`. */
-const SHADES: Record<string, string> = { foreground: "текст", fg: "текст", background: "фон", bg: "фон", border: "рамка", ring: "обводка", fill: "заливка", hover: "при наведении", primary: "главный", accent: "акцент" }
+/** Those that Material has in stock for any app: `Colors.teal`. */
+const HUES: Record<string, string> = {
+  red: "Красный", pink: "Розовый", purple: "Фиолетовый", deepPurple: "Тёмно-фиолетовый", indigo: "Индиго", blue: "Синий", lightBlue: "Голубой", cyan: "Лазурный", teal: "Бирюзовый", green: "Зелёный", lightGreen: "Салатовый",
+  lime: "Лаймовый", yellow: "Жёлтый", amber: "Янтарный", orange: "Оранжевый", deepOrange: "Тёмно-оранжевый", brown: "Коричневый", grey: "Серый", blueGrey: "Серо-синий",
+}
+/** What stands after the name of a colour: `primary-foreground`, `success-bg`, `textSecondary`. */
+const SHADES: Record<string, string> = {
+  foreground: "текст", fg: "текст", background: "фон", bg: "фон", border: "рамка", ring: "обводка", fill: "заливка", hover: "при наведении", primary: "главный", accent: "акцент",
+  text: "текст", secondary: "второстепенный", muted: "приглушённый", disabled: "недоступный", hint: "подсказка", light: "светлый", dark: "тёмный", soft: "мягкий", container: "мягкий",
+}
 
 /** Where such corners are, or how large they are. */
 const CORNERS: Record<string, string> = {
@@ -81,13 +104,43 @@ export const valueName = (value: string | number) => {
   return words.every(Boolean) ? words.map((word, i) => (i ? word!.toLowerCase() : word)).join(", ") : String(value)
 }
 
+/** `Colors.grey.shade600` is a step of a hue, and `Colors.black87` a black that so much is seen of. */
+function stockWords(token: string): string | null {
+  const [, name, accent, step] = token.match(/^Colors\.([a-z][A-Za-z]*?)(Accent)?(?:\.shade)?(\d+)?$/) ?? []
+  const hue = known(HUES, name)
+  if (hue) return hue + (accent ? ", яркий" : "") + (step ? ` ${step}` : "")
+  return step && /^(black|white)$/.test(name) ? `${COLORS[name]} ${step}%` : null
+}
+
+/** `AppColors.brand` is a colour by the name that a class has for it, and `AppTheme.colors.brand` has it in a part of that. */
+const inClass = (token: string) => (/^[A-Z]\w*\./.test(token) ? token.replace(/^\w+\./, "").replace(/^(colors?|palette)\./, "").replace(/\.shade/, " ") : token)
 /** "primary/90", or a colour that is written out: "[#ff5500]". */
 export function colorWords(value: string) {
-  const [token, opacity] = value.split("/")
-  const [first, ...rest] = token.split("-")
+  const [written, opacity] = value.split("/")
+  const token = inClass(written)
+  // Dart and JavaScript write such a name as one word: `textPrimary`.
+  const [first, ...rest] = /^[a-z]+([A-Z][a-z]+)*\d*$/.test(token) ? token.split(/(?=[A-Z])|(?<=[a-z])(?=\d)/).map((part) => part.toLowerCase()) : token.split("-")
   const after = rest.map((part) => (/^\d+$/.test(part) ? ` ${part}` : SHADES[part] && `, ${SHADES[part]}`))
-  const name = known(COLORS, token) ?? (known(COLORS, first) && after.every(Boolean) ? COLORS[first] + after.join("") : token.replace(/^\[(.+)\]$/, "$1"))
+  const under = first === "on" && known(COLORS, small(token.slice(2)))
+  const name = stockWords(written) ?? known(COLORS, token) ?? (under ? `Текст на «${under}»` : known(COLORS, first) && after.every(Boolean) ? COLORS[first] + after.join("") : token.replace(/^\[(.+)\]$/, "$1"))
   return opacity ? `${name} ${opacity}%` : name
+}
+
+/** `onSurface`, `muted-foreground`, `primaryText` */
+const isInk = (name: string) => /^on[A-Z]|(^|-)(foreground|fg|text)$|^text[A-Z-]|[a-z]Text$/.test(inClass(name))
+/** White may be the ground of a card, and what the words on a button have. Of colours that look the same this is the one meant for words, or for what they stand on. */
+export const namesake = (names: string[], ink: boolean): string | undefined => names.find((name) => isInk(name) === ink) ?? names[0]
+
+/** Styles of text in the theme of Material, and which form of an adjective goes with the name. */
+const TYPES: Record<string, [name: string, form: 0 | 1]> = { display: ["Вывеска", 1], headline: ["Заголовок страницы", 0], title: ["Заголовок блока", 0], body: ["Текст", 0], label: ["Подпись", 1] }
+const LARGE: Record<string, [string, string]> = { Large: ["крупный", "крупная"], Medium: ["средний", "средняя"], Small: ["мелкий", "мелкая"] }
+/** `titleLarge` of the theme, or `AppText.title` that the project has made itself. */
+export function typeWords(code: string) {
+  const own = code.split(".").at(-1)!
+  const [, kind, size] = own.match(/^(display|headline|title|body|label)(Large|Medium|Small)$/) ?? []
+  if (!kind) return own
+  const [name, form] = TYPES[kind]
+  return `${name}, ${LARGE[size][form]}`
 }
 
 export const cornerName = (name: string) => known(CORNERS, name) ?? (name || "Обычные")

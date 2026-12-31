@@ -1,0 +1,223 @@
+import 'widgets.dart';
+
+export 'widgets.dart';
+
+class MaterialColor extends Color {
+  const MaterialColor(super.primary, this.swatch);
+  final Map<int, Color> swatch;
+}
+
+abstract final class Colors {
+  static const Color transparent = Color(0x00000000);
+  static const Color white = Color(0xFFFFFFFF);
+  static const MaterialColor red = MaterialColor(_redPrimaryValue, <int, Color>{100: Color(0xFFFFCDD2), 500: Color(_redPrimaryValue)});
+  static const int _redPrimaryValue = 0xFFF44336;
+}
+
+abstract final class Icons {
+  static const IconData home = IconData(0xe318, fontFamily: 'MaterialIcons');
+  static const IconData home_outlined = IconData(0xf107, fontFamily: 'MaterialIcons');
+  static const IconData house = IconData(0xe318, fontFamily: 'MaterialIcons');
+  static const IconData search = IconData(0xe567, fontFamily: 'MaterialIcons');
+  static const IconData star = IconData(0xe5f9, fontFamily: 'MaterialIcons');
+}
+
+class ColorScheme {
+  const ColorScheme({required this.primary, required this.onPrimary, required this.surface, required this.onSurface, required this.outline});
+  final Color primary;
+  final Color onPrimary;
+  final Color surface;
+  final Color onSurface;
+  final Color outline;
+}
+
+class TextTheme {
+  const TextTheme({this.headlineSmall, this.titleMedium, this.bodyLarge, this.bodyMedium});
+  final TextStyle? headlineSmall;
+  final TextStyle? titleMedium;
+  final TextStyle? bodyLarge;
+  final TextStyle? bodyMedium;
+}
+
+class ThemeData {
+  ThemeData({this.colorScheme, this.textTheme});
+  final ColorScheme? colorScheme;
+  final TextTheme? textTheme;
+}
+
+class Theme extends StatelessWidget {
+  const Theme({super.key, required this.data, required this.child});
+  final ThemeData data;
+  final Widget child;
+  static ThemeData of(BuildContext context) => throw '';
+}
+
+class MaterialApp extends StatefulWidget {
+  const MaterialApp({super.key, this.home, this.title, this.theme});
+  final Widget? home;
+  final String? title;
+  final ThemeData? theme;
+}
+
+class Scaffold extends StatefulWidget {
+  const Scaffold({super.key, this.appBar, this.body, this.backgroundColor});
+  final PreferredSizeWidget? appBar;
+  final Widget? body;
+  final Color? backgroundColor;
+}
+
+class AppBar extends StatefulWidget implements PreferredSizeWidget {
+  AppBar({super.key, this.title, this.actions, this.backgroundColor, this.foregroundColor, this.elevation});
+  final Widget? title;
+  final List<Widget>? actions;
+  final Color? backgroundColor;
+  final Color? foregroundColor;
+  final double? elevation;
+}
+
+class Card extends StatelessWidget {
+  const Card({super.key, this.color, this.elevation, this.margin, this.child});
+  final Color? color;
+  final double? elevation;
+  final EdgeInsets? margin;
+  final Widget? child;
+}
+
+class CircleAvatar extends StatelessWidget {
+  const CircleAvatar({super.key, this.child, this.backgroundColor, this.backgroundImage, this.foregroundImage, this.foregroundColor, this.radius});
+  final Widget? child;
+  final ImageProvider? backgroundImage;
+  final ImageProvider? foregroundImage;
+  final Color? backgroundColor;
+  final Color? foregroundColor;
+  final double? radius;
+}
+
+class Divider extends StatelessWidget {
+  const Divider({super.key, this.height, this.color});
+  final double? height;
+  final Color? color;
+}
+
+class ListTile extends StatelessWidget {
+  const ListTile({super.key, this.leading, this.title, this.subtitle, this.trailing, this.onTap});
+  final Widget? leading;
+  final Widget? title;
+  final Widget? subtitle;
+  final Widget? trailing;
+  final VoidCallback? onTap;
+}
+
+enum WidgetState { hovered, pressed, disabled }
+
+abstract class WidgetStateProperty<T> {
+  static WidgetStateProperty<T> resolveWith<T>(T Function(Set<WidgetState> states) callback) => throw '';
+  static WidgetStateProperty<T> all<T>(T value) => throw '';
+}
+
+abstract class ShapeBorder {
+  const ShapeBorder();
+}
+
+class RoundedRectangleBorder extends ShapeBorder {
+  const RoundedRectangleBorder({this.side, this.borderRadius});
+  final BorderSide? side;
+  final BorderRadius? borderRadius;
+}
+
+class ButtonStyle {
+  const ButtonStyle({this.textStyle, this.backgroundColor, this.foregroundColor, this.elevation, this.padding, this.side, this.shape});
+  final WidgetStateProperty<TextStyle?>? textStyle;
+  final WidgetStateProperty<Color?>? backgroundColor;
+  final WidgetStateProperty<Color?>? foregroundColor;
+  final WidgetStateProperty<double?>? elevation;
+  final WidgetStateProperty<EdgeInsets?>? padding;
+  final WidgetStateProperty<BorderSide?>? side;
+  final WidgetStateProperty<ShapeBorder?>? shape;
+}
+
+class ElevatedButton extends StatefulWidget {
+  const ElevatedButton({super.key, required this.onPressed, this.style, required this.child});
+  factory ElevatedButton.icon({Key? key, required VoidCallback? onPressed, ButtonStyle? style, Widget? icon, required Widget label}) => throw '';
+  final VoidCallback? onPressed;
+  final ButtonStyle? style;
+  final Widget? child;
+  static ButtonStyle styleFrom({Color? foregroundColor, Color? backgroundColor, double? elevation, TextStyle? textStyle, EdgeInsets? padding, BorderSide? side, ShapeBorder? shape}) => throw '';
+}
+
+class InkWell extends StatelessWidget {
+  const InkWell({super.key, this.onTap, this.child});
+  final VoidCallback? onTap;
+  final Widget? child;
+}
+
+class FilledButton extends StatefulWidget {
+  const FilledButton({super.key, required this.onPressed, required this.child});
+  final VoidCallback? onPressed;
+  final Widget child;
+}
+
+abstract class InputBorder {
+  const InputBorder({this.borderSide = BorderSide.none});
+  static const InputBorder none = _NoInputBorder();
+  final BorderSide borderSide;
+}
+
+class _NoInputBorder extends InputBorder {
+  const _NoInputBorder();
+}
+
+class UnderlineInputBorder extends InputBorder {
+  const UnderlineInputBorder({super.borderSide = const BorderSide(), this.borderRadius = BorderRadius.zero});
+  final BorderRadius borderRadius;
+}
+
+class OutlineInputBorder extends InputBorder {
+  const OutlineInputBorder({super.borderSide = const BorderSide(), this.borderRadius = BorderRadius.zero, this.gapPadding = 4.0});
+  final BorderRadius borderRadius;
+  final double gapPadding;
+}
+
+class InputDecoration {
+  const InputDecoration({this.labelText, this.labelStyle, this.hintText, this.hintStyle, this.isDense, this.contentPadding, this.prefixIcon, this.filled, this.fillColor, this.border, this.enabledBorder, this.focusedBorder, this.errorBorder});
+  const InputDecoration.collapsed({required this.hintText, this.filled = false, this.fillColor}) : labelText = null, border = InputBorder.none;
+  final String? labelText;
+  final TextStyle? labelStyle;
+  final String? hintText;
+  final TextStyle? hintStyle;
+  final bool? isDense;
+  final EdgeInsetsGeometry? contentPadding;
+  final Widget? prefixIcon;
+  final bool? filled;
+  final Color? fillColor;
+  final InputBorder? border;
+  final InputBorder? enabledBorder;
+  final InputBorder? focusedBorder;
+  final InputBorder? errorBorder;
+}
+
+class InputDecorationTheme {
+  const InputDecorationTheme({this.filled = false, this.fillColor, this.contentPadding, this.border, this.enabledBorder});
+  final bool filled;
+  final Color? fillColor;
+  final EdgeInsetsGeometry? contentPadding;
+  final InputBorder? border;
+  final InputBorder? enabledBorder;
+}
+
+class TextField extends StatefulWidget {
+  const TextField({super.key, this.controller, this.decoration = const InputDecoration(), this.style, this.textAlign = TextAlign.start, this.obscureText = false});
+  final TextEditingController? controller;
+  final InputDecoration? decoration;
+  final TextStyle? style;
+  final TextAlign textAlign;
+  final bool obscureText;
+}
+
+class TextFormField extends StatefulWidget {
+  TextFormField({super.key, this.controller, String? initialValue, this.decoration = const InputDecoration(), this.style, this.textAlign = TextAlign.start, bool obscureText = false});
+  final TextEditingController? controller;
+  final InputDecoration? decoration;
+  final TextStyle? style;
+  final TextAlign textAlign;
+}

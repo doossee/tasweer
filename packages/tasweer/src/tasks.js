@@ -6,6 +6,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { applyPatch, createTwoFilesPatch } from 'diff'
+import { called } from './called.js'
 import { ask, Lost, SHOWN } from './claude.js'
 import { isPicture, names } from './sources.js'
 
@@ -19,7 +20,7 @@ export const DIRECTIONS = [
 ]
 /** Claude Code knows them by these names, and picks the newest of each itself. */
 export const MODELS = ['opus', 'sonnet', 'haiku']
-const SKIP = new Set(['node_modules', 'dist', 'build', 'coverage', '.git', '.tasweer'])
+const SKIP = new Set(['node_modules', 'dist', 'build', 'coverage', '.git', '.tasweer', '.dart_tool'])
 const LIMIT = 1 << 20
 /** So much of the project's own pictures Claude can look at. More would take long to copy. */
 const PICTURES = 100 << 20
@@ -30,9 +31,9 @@ const SETTINGS = /(^|\/)\.claude\/settings[\w.]*\.json$/
 
 /**
  * A message and what came of it. Messages written while Claude is busy are answered together, in the last of them.
- * @typedef {{ text: string, details?: string, pictures: string[], originals?: Record<string, Original>, answer: string, patches: Patch[], assets?: { file: string, kept: string }[], applied?: boolean }} Turn
- *   `details` go to Claude and are not shown: the person has seen them elsewhere. `originals` are the files behind the pictures, for
- *   those that may go on the site itself, and `assets` the ones that the answer has put there
+ * @typedef {{ text: string, details?: string, failure?: string, pictures: string[], originals?: Record<string, Original>, answer: string, patches: Patch[], assets?: { file: string, kept: string }[], applied?: boolean }} Turn
+ *   `details` go to Claude and are not shown: the person has seen them elsewhere. `failure` is what was wrong with its first answer, which
+ *   nobody has seen. `originals` are the files behind the pictures, for those that may go on the site itself, and `assets` the ones that the answer has put there
  * @typedef {{ file: string, created?: boolean, patch: string }} Patch
  * @typedef {{ kept: string, name: string, width?: number, height?: number }} Original
  * @typedef {{ shown: string, name?: string, kept: string, file: string, address: string | null, fresh: boolean, width?: number, height?: number }} Given
@@ -40,7 +41,7 @@ const SETTINGS = /(^|\/)\.claude\/settings[\w.]*\.json$/
  *   how a page names the file, unless it is imported, and it is not `fresh` when the project has it already
  */
 
-const turn = (text, { pictures = [], originals = {} } = {}) => ({ text, pictures, ...(Object.keys(originals).length && { originals }), answer: '', patches: [] })
+const turn = (text, { pictures = [], originals = {}, details } = {}) => ({ text, ...(details && { details }), pictures, ...(Object.keys(originals).length && { originals }), answer: '', patches: [] })
 /** The messages after the last answer. */
 const unanswered = ({ turns }) => turns.slice(turns.findLastIndex((t) => t.answer) + 1)
 export const answered = ({ turns }) => turns.findLastIndex((t) => t.answer)
@@ -62,7 +63,11 @@ export function adopt({ text, more = [], pictures = [], answer = '', changes = [
 }
 
 function* walk(root, dir = '') {
-  for (const e of fs.readdirSync(path.join(root, dir), { withFileTypes: true })) {
+  let entries = []
+  try {
+    entries = fs.readdirSync(path.join(root, dir), { withFileTypes: true })
+  } catch {} // It may not be read.
+  for (const e of entries) {
     if (SKIP.has(e.name) || /^\.env/.test(e.name)) continue
     const rel = path.posix.join(dir, e.name)
     if (e.isDirectory()) yield* walk(root, rel)
@@ -169,28 +174,39 @@ function changesIn(dir, before, but) {
   return changes
 }
 
+/** So much of a change is enough to know it again. */
+const MUCH = 20_000
+/** What Claude hears of code that an app cannot be made with. Nothing of it has stayed in the copy. */
+export const failureOf = ({ said }, patches) =>
+  `С твоей правкой к этому приложение не собралось, поэтому её нет ни на странице, ни в файлах. Инструменты пишут:\n${said}\n\nВот эта правка:\n${patches.map(({ patch }) => patch).join('\n').slice(0, MUCH)}\n\nСделай то же так, чтобы приложение собралось.`
+
 const PLACED = { page: 'Эта правка сейчас на странице.', files: 'Эта правка уже записана в файлы проекта.', off: 'Эту правку человек убрал со страницы, в файлах её нет.' }
 const short = (text) => (text.length > 200 ? `${text.slice(0, 200)}…` : text).replace(/\s+/g, ' ')
 
+/** A site is to look right everywhere, and sizes in pixels stand in the way of that. */
+const RULES = ['- Вид должен работать и на телефоне, и на компьютере: без отступов и размеров в пикселях.']
+
 /**
  * What Claude is told.
- * @param {{ uiDir: string, resumed?: boolean, place?: (turn: number) => string | null, others?: { label: string, text: string, answer: string }[], given?: Given[] }} about
- *   `resumed` – Claude remembers the talk itself. `place` – where the changes of an earlier message are now. `others` – what was asked about other elements.
+ * @param {{ uiDir: string | null, title?: string, platform?: string, rules?: string[], resumed?: boolean, place?: (turn: number) => string | null, others?: { label: string, text: string, answer: string }[], given?: Given[] }} about
+ *   `title` – what the code is written for, `rules` – what is to be known about such code. `resumed` – Claude remembers the talk itself. `place` – where the changes of an earlier message are now. `others` – what was asked about other elements.
  */
-export function prompt(task, { uiDir, resumed = false, place = () => null, others = [], given = [] }) {
+export function prompt(task, { uiDir, title = 'React', platform, rules = RULES, resumed = false, place = () => null, others = [], given = [] }) {
+  const site = called(platform)
   const asked = unanswered(task)
   const earlier = task.turns.slice(0, task.turns.length - asked.length)
-  const said = ({ text, details, pictures }) => text + (details ? `\n\n${details}` : '') + (pictures.length ? `\n(К этому приложены картинки: ${pictures.map((name) => `${SHOWN}/${name}`).join(', ')})` : '')
-  const { page, width, within = [], nth, also = [], thing } = task.where ?? {}
+  const said = ({ text, details, failure, pictures }) => [text, details, failure].filter(Boolean).join('\n\n') + (pictures.length ? `\n(К этому приложены картинки: ${pictures.map((name) => `${SHOWN}/${name}`).join(', ')})` : '')
+  const { page, width, within = [], nth, also = [], thing, piece } = task.where ?? {}
   const where = [
     page && `Страница: ${page}${width ? `, ширина экрана ${width}` : ''}`,
     within.length > 0 && `Компоненты вокруг, от ближнего к дальнему: ${within.map((key) => key.replace(/^(.*)#(.*)$/, '$2 ($1)')).join(', ')}`,
     thing && `В нём человек выбрал одно из списка: ${thing.name}. В коде это ${thing.file}:${thing.line}: ${thing.code}`,
+    piece && `В нём человек выбрал часть «${piece.name}»${piece.code ? `, на странице это ${piece.code}` : ''}. Её рисует библиотека, и вид ей задают стили или тема проекта`,
     nth && `Таких элементов на странице ${nth[1]}, человек выбрал ${nth[0]}-й по порядку`,
     also.length > 0 && `Вместе с ним выбраны и другие, просьба касается всех: ${also.map((o) => `${o.label} (${o.file}:${o.line})`).join(', ')}`,
   ].filter(Boolean)
   const parts = [
-    !resumed && 'Ты правишь код сайта на React вместе с человеком. Он смотрит на страницу в визуальном редакторе, выбирает на ней элемент и пишет, что изменить. Твои правки сразу появляются у него на странице.',
+    !resumed && `Ты правишь код ${site.of} на ${title} вместе с человеком. Он смотрит на страницу в визуальном редакторе, выбирает на ней элемент и пишет, что изменить. Твои правки сразу появляются у него на странице.`,
     resumed && `Человек пишет дальше. ${PLACED[place(earlier.length - 1)] ?? ''} Код мог измениться с прошлого раза, поэтому перед правкой прочитай файл заново.`.replace('  ', ' '),
     [...(task.element ? [`Элемент: ${task.label}`, `Место: ${task.file}:${task.line}`] : []), ...where, ...(task.element ? ['Код элемента:', task.code] : [])].join('\n'),
     !resumed && others.length > 0 && `Недавно человек просил и о другом:\n${others.map((o) => `- ${o.label}: «${short(o.text)}». Ответ: ${short(o.answer)}`).join('\n')}`,
@@ -200,12 +216,12 @@ export function prompt(task, { uiDir, resumed = false, place = () => null, other
     [
       'Правила:',
       '- Сделай только то, о чём просит комментарий. Остальной код не меняй.',
-      `- Используй готовые компоненты из ${uiDir} и токены проекта. Не пиши свои кнопки, поля и цвета, если такие уже есть.`,
+      `- Используй готовые компоненты${uiDir ? ` из ${uiDir}` : ''} и токены проекта. Не пиши свои кнопки, поля и цвета, если такие уже есть.`,
       '- Если элемент стоит в нескольких местах, а просьба только про это место, меняй место, где он используется, а не общий компонент.',
       '- Если тексты лежат в файлах перевода, меняй и добавляй их там, на всех языках проекта.',
-      '- Вид должен работать и на телефоне, и на компьютере: без отступов и размеров в пикселях.',
-      asked.some((t) => t.pictures.length) && `- Сначала открой приложенные картинки инструментом Read. Обычно они показывают, что имеется в виду: снимок этого сайта или образец. Рамка вокруг выбранного элемента – от редактора. На папку ${SHOWN} в коде не ссылайся: на сайте её не будет.`,
-      given.length > 0 && `- Бывает, что человек просит поставить на сайт саму приложенную картинку: «поставь это фото», «вот логотип». Тогда бери её файл, он уже лежит в проекте, и подключай его так, как в проекте подключают другие картинки. Если картинка только образец, на её файл не ссылайся.\n${given.map(({ shown, name, file, address, width, height }) => `  ${SHOWN}/${shown}${name ? ` («${short(name)}»)` : ''}: ${file}${address ? `, в коде её адрес ${address}` : ''}${width && height ? `, ${width} × ${height}` : ''}`).join('\n')}`,
+      ...rules,
+      asked.some((t) => t.pictures.length) && `- Сначала открой приложенные картинки инструментом Read. Обычно они показывают, что имеется в виду: снимок этого ${site.of} или образец. Рамка вокруг выбранного элемента – от редактора. На папку ${SHOWN} в коде не ссылайся: ${site.at} её не будет.`,
+      given.length > 0 && `- Бывает, что человек просит поставить ${site.to} саму приложенную картинку: «поставь это фото», «вот логотип». Тогда бери её файл, он уже лежит в проекте, и подключай его так, как в проекте подключают другие картинки. Если картинка только образец, на её файл не ссылайся.\n${given.map(({ shown, name, file, address, width, height }) => `  ${SHOWN}/${shown}${name ? ` («${short(name)}»)` : ''}: ${file}${address ? `, в коде её адрес ${address}` : ''}${width && height ? `, ${width} × ${height}` : ''}`).join('\n')}`,
       '- Не добавляй зависимости и не меняй настройки сборки.',
       '- Если просьбу нельзя выполнить, ничего не меняй и коротко объясни почему.',
       '- В конце напиши одним-двумя предложениями простыми словами, что изменилось. На языке комментария. О том, что сборка, тесты и браузер не запускались, не пиши: их проверят отдельно.',
@@ -218,7 +234,10 @@ export class Tasks {
   /**
    * @param {{
    *   root: string,
-   *   uiDir: () => string,
+   *   uiDir: () => string | null,
+   *   title?: string,
+   *   platform?: string,
+   *   rules?: string[],
    *   drafted: (task: object) => { file: string, code: string }[],
    *   picture?: (name: string) => string,
    *   assets?: { read: (kept: string) => Buffer, put: (bytes: Buffer, kind: string) => string },
@@ -239,7 +258,7 @@ export class Tasks {
   }
 
   create({ text, details, pictures, originals, ...about }) {
-    return { id: randomBytes(4).toString('hex'), created: new Date().toISOString(), status: 'waiting', step: '', problem: '', turns: [{ ...turn(text, { pictures, originals }), ...(details && { details }) }], ...about }
+    return { id: randomBytes(4).toString('hex'), created: new Date().toISOString(), status: 'waiting', step: '', problem: '', turns: [turn(text, { pictures, originals, details })], ...about }
   }
 
   start(task) {
@@ -249,8 +268,8 @@ export class Tasks {
   }
 
   /** One more message. While Claude is at work it waits for the answer to the ones before it. */
-  say(task, text, shown) {
-    task.turns.push(turn(text, shown))
+  say(task, text, more) {
+    task.turns.push(turn(text, more))
     if (!['running', 'waiting'].includes(task.status)) this.start(task)
   }
 
@@ -316,7 +335,8 @@ export class Tasks {
       this.hear(task, signal, { step: 'Думает' })
       // From here on a new message belongs to the next run.
       const asked = unanswered(task)
-      const about = { uiDir: this.host.uiDir(), place: (i) => this.host.place?.(task, i) ?? null, others: this.host.others?.(task), given }
+      const { title, platform, rules } = this.host
+      const about = { uiDir: this.host.uiDir(), title, platform, rules, place: (i) => this.host.place?.(task, i) ?? null, others: this.host.others?.(task), given }
       const [whole, next] = [prompt(task, about), prompt(task, { ...about, resumed: true })]
       const again = () => ask(whole, cwd, signal, on)
       const { text: answer } = await (task.claude
@@ -364,7 +384,7 @@ export const plainTask = ({ turns, claude, code, ...task }, place = () => null) 
   // Between the answer and the page there is a moment that nobody has to see.
   status: task.status === 'review' && !task.group ? 'running' : task.status,
   text: turns[0].text,
-  turns: turns.map(({ patches, assets = [], applied, details, originals, ...t }, i) => ({
+  turns: turns.map(({ patches, assets = [], applied, details, failure, originals, ...t }, i) => ({
     ...t,
     files: [...patches.map(({ file, patch }) => ({ file, added: count(patch, '+'), removed: count(patch, '-') })), ...assets.map(({ file }) => ({ file, added: 0, removed: 0 }))],
     place: place(i),

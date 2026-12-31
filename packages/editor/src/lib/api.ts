@@ -1,13 +1,17 @@
-import { knowSizes } from 'tasweer/classes'
+import { knowSizes, type SizeKind } from 'tasweer/classes'
 
 import type { Away } from './dragged'
+import { RETURNED } from './frame'
 
 /**
  * Where classes are written. `parts` are there when the code picks from several looks: words that stand always, and lists of those that
  * it picks from, with null for one that comes from elsewhere. `picked` says which of them the page shows, and null is one that is not known.
- * `coded` are the classes on the page that come from elsewhere.
+ * `coded` are the classes on the page that come from elsewhere. Where only some properties can be changed, `can` names them, and `busy` those that the code picks itself.
+ * `units` tell what new sizes are counted in there, when that is not pixels.
  */
-export type Slot = { target: string; classes: string; parts?: (string | (string | null)[])[]; picked?: (number | null)[]; coded?: string }
+export type Slot = { target: string; classes: string; parts?: (string | (string | null)[])[]; picked?: (number | null)[]; coded?: string; can?: string[]; busy?: string[]; /** Sides where something in it keeps the room, `pl`, as an icon at the beginning of a field does. */ taken?: string[]; /** Settings of the component that a property goes by: a copy can say it itself, and has to where that is `busy`. */ asks?: Record<string, string[]>; /** Those that the copy on the page does say. */ own?: Record<string, string[]>; units?: Units }
+/** What sizes are counted in, by their kinds: an app may have `16.w`, which grows with the screen. */
+export type Units = Partial<Record<SizeKind, string>>
 
 /** While the editor edits itself, it shows the demo site behind a proxy (scripts/self.js). */
 const API = import.meta.env.DEV ? '/demo/__tasweer/' : new URL('./', location.href).pathname
@@ -117,6 +121,10 @@ export type ElementInfo = {
   icon?: string
   /** It draws something that a file can take the place of. */
   drawing?: true
+  /** Whether other blocks are put into it, where its tag does not tell that. */
+  takes?: boolean
+  /** It is all that the block around it has room for. */
+  alone?: boolean
 }
 
 export type Cva = {
@@ -128,10 +136,12 @@ export type Cva = {
   typed?: boolean
   /** Props without a default: the value is always written out. */
   required?: string[]
+  /** Groups whose variants are called by a number: `columns={2}`. */
+  numbers?: string[]
 }
 
 /** What a copy of a component can be told, by its props type. `note` is what the developers have written about it. */
-export type Prop = { name: string; kind: 'choice' | 'flag' | 'text' | 'number'; values?: (string | number)[]; optional: boolean; fallback: string | number | boolean | null; note?: string }
+export type Prop = { name: string; kind: 'choice' | 'flag' | 'text' | 'number'; values?: (string | number)[]; optional: boolean; fallback: string | number | boolean | null; note?: string; /** It is a part of its look, and stands with that. */ isLook?: boolean }
 
 export type ComponentInfo = {
   key: string
@@ -149,6 +159,8 @@ export type ComponentInfo = {
   takesClass: boolean
   takesChildren: boolean
   props: Prop[]
+  /** A whole page, however many ways lead to it. */
+  page?: boolean
 }
 
 /** Something the insert menu offers: a component alone or a family that works together. */
@@ -164,6 +176,8 @@ export type Phrase = { key: string; uses: number; values: Record<string, string>
 export type FilePatch = { file: string; patch: string }
 /** A picture that comes to the project together with the code. */
 export type FilePicture = { file: string; picture: { kept: string; bytes: number } }
+/** A picture that nothing asks for any more, now that a lighter one stands in its place. */
+export type FileGone = { file: string; gone: true }
 
 /** A message to Claude and what came of it. */
 export type Turn = {
@@ -181,6 +195,8 @@ export type Task = {
   id: string
   /** Nothing when the talk is about the project itself. */
   element: string | null
+  /** Of an app that does not come to its first page. */
+  about?: 'start'
   file: string
   line: number
   label: string
@@ -210,6 +226,8 @@ export type Where = {
   also?: { id: string; label: string }[]
   /** The one thing of a list that is meant in it, and where the code has it. */
   thing?: { name: string; file: string; line: number; code: string }
+  /** A part of the component that no tag of the code shows: what the person sees it as, and what the page calls it. */
+  piece?: { name: string; code: string }
 }
 
 export type DataSource = { name?: string; url: string; paths?: string[] }
@@ -228,6 +246,8 @@ export type Seam = { prev?: { words?: string; src?: string }; next?: { words?: s
 
 /** A picture for the site that the server keeps until an edit puts it somewhere: under the name of its file, and in its own size. One that is `heavy` holds the page back, and `file` is where the project has it already. */
 export type Photo = { kept: string; name: string; width: number; height: number; bytes: number; heavy: boolean; file?: string; /** A drawing that may stand in a row of words. */ icon?: true; /** The person has it as code, and not as a file. */ written?: true }
+/** What the page would do to a picture at a place: `stretch` it as wide as the others there, or keep it within its place, where it is `fluid`. `side` is how high an icon is in a row of words, or a picture in a row of an app, and `room` how wide one may get there. In a grid of an app it `fills` a cell. */
+export type PlaceLook = { stretch?: boolean; fluid?: boolean; side?: number; room?: number; fills?: boolean }
 /** A picture that the project has. `now`: the page shows it in the place that another one is looked for. */
 export type OwnPicture = { file: string; version: string; bytes: number; now?: true }
 /** The picture that another one was cut from, so that its frame shows this part of it: shares of what is cut off, in per cent, on the left and at the top. */
@@ -242,10 +262,16 @@ export type Shown = { src: string; ids: string[]; sheet?: true; nth?: [at: numbe
 export type Standing = { size: [width: number, height: number]; on: { fill?: string; stroke?: string; strokeWidth?: string }; loose: boolean }
 /** What an icon is told about its look: `{ size: 18, variant: "Linear" }`. */
 export type IconLook = Record<string, string | number | boolean>
-/** Where the code says which icon it is: in a tag, or in a value with these names and `words` around it. `by` is the element that is given the value. `was` is nothing for a drawing that is no icon of a set. */
-export type IconPlace = { file: string; line: number; was: string | null; id?: string; way?: string; by?: string; words: string[] }
+/**
+ * Where the code says which icon it is: in a tag, or in a value with these names and `words` around it. `by` is the element that is given the value. `was` is nothing for a drawing that is no icon of a set.
+ * `sources` are the sets that the place can have one of, where the server knows that.
+ */
+export type IconPlace = { file: string; line: number; was: string | null; id?: string; way?: string; by?: string; words: string[]; sources?: string[] }
 /** Where the code names it. `about` is what the data around says of itself. With `itself` the code does not say what the file is called, and it can only get another picture under its own name. */
 export type PhotoPlace = { file: string; line: number | null; name: string | null; about: string | null; itself?: true }
+
+/** What a block is wrapped in. A `box` gives one block room and a look of its own, where a row has none. */
+export type Around = 'row' | 'column' | 'box'
 
 /** `name` is what the block is called in the list of changes, where it may be gone from the page. */
 export type EditInput =
@@ -260,14 +286,14 @@ export type EditInput =
   | { type: 'literal'; file: string; index: number; was: string; value: string; id?: string }
   /** A thing of a list of the code. `was` is what the code says of it, and `said` what the page calls it. */
   | { type: 'list'; file: string; path: string; index: number; was: string; act: 'move' | 'copy' | 'remove'; to?: number; said: string; name: string; id?: string }
-  | { type: 'wrap'; id: string; last?: string; direction: 'row' | 'column'; name: string }
+  | { type: 'wrap'; id: string; last?: string; direction: Around; name: string }
   | { type: 'insert'; place: Place; componentKey: string; block?: undefined; from?: undefined }
   | { type: 'insert'; place: Place; block: 'heading' | 'text' | 'row' | 'column'; componentKey?: undefined; from?: undefined }
   | { type: 'insert'; place: Place; icon: { name: string; source: string; props: IconLook }; block?: undefined; componentKey?: undefined; from?: undefined }
   /** Another icon of the set `source`. The old one is known by its name, `was`, and by its own set, `from`, where that is another one. `props` are for the place of a drawing that is no icon of a set. */
-  | ({ type: 'icon'; was: string | null; name: string; source: string; from?: string; props?: IconLook } & ({ id: string } | { file: string; way: string }))
+  | ({ type: 'icon'; was: string | null; name: string; source: string; from?: string; props?: IconLook } & ({ id: string; way?: string } | { file: string; way: string }))
   /** `look` is what the page does to a picture there: it may `stretch` it, and is `fluid` when it keeps pictures from getting wider than their place. */
-  | { type: 'insert'; place: Place; pictures: Photo[]; look?: { stretch: boolean; fluid: boolean; /** How high an icon is in a row of words. */ side?: number }; block?: undefined; componentKey?: undefined; from?: undefined }
+  | { type: 'insert'; place: Place; pictures: Photo[]; look?: PlaceLook; block?: undefined; componentKey?: undefined; from?: undefined }
   | { type: 'insert'; seam: Seam; pictures: Photo[]; place?: undefined; look?: undefined; block?: undefined; componentKey?: undefined; from?: undefined }
   /** `index` is what the person has chosen when the code names the picture in several places. */
   | (Shown & Photo & { type: 'picture'; index?: number; whole?: Whole; /** The file that gets it and keeps its name. */ itself?: string; drawn?: undefined })
@@ -275,9 +301,12 @@ export type EditInput =
   | (Shown & { type: 'picture'; gone: true; index?: number; itself?: undefined; drawn?: undefined })
   /** A file in the place of a drawing that the code holds itself. */
   | (Pick<Shown, 'ids' | 'lines'> & Photo & { type: 'picture'; drawn: Standing })
-  /** `alone`: only the state on the page changes, and the others keep what they had of these classes, which are those from before. */
-  | { type: 'class'; target: string; picked?: Slot['picked']; changes: Changes; alone?: string }
-  | { type: 'replace'; id: string; componentKey: string; props: Record<string, string | null> }
+  /**
+   * `alone`: only the state on the page changes, and the others keep what they had of these classes, which are those from before.
+   * `room` is how much an app shows inside and outside of a widget that is told none of it.
+   */
+  | { type: 'class'; target: string; picked?: Slot['picked']; changes: Changes; alone?: string; room?: Partial<Record<'p' | 'm', Partial<Record<'t' | 'r' | 'b' | 'l', number>>>> }
+  | { type: 'replace'; id: string; componentKey: string; props: Record<string, string | number | boolean | null> }
   | { type: 'variant'; cva: string; group: string; name: string; classes: string }
   /** Another colour of the whole site, or other corners. `name` is what it is called there, and `also` are other places that say the same. */
   | { type: 'token'; file: string; way: string[]; value: string; name: string; /** The name of the theme, when the site has several. */ theme?: string; also?: { file: string; way: string[] }[] }
@@ -285,6 +314,22 @@ export type EditInput =
   | { type: 'head'; name: 'title' | 'description' | 'linkTitle' | 'linkDescription' | 'lang'; value: string }
   | { type: 'head'; name: 'icon'; photo: Photo; touch?: string }
   | { type: 'head'; name: 'image'; photo?: Photo | null; site?: string }
+  /** Another look for a part of a component that no tag of the code shows. `name` is the component and `piece` the part, as the person sees them. */
+  | { type: 'piece'; name: string; piece: string; id?: string; changes: Record<string, Wish> }
+
+/** A place that says how a part of a component looks, or could say it. `px` and `text` are for a name of a theme, which may count in another way than the page does. */
+export type Way =
+  | { to: 'rule'; file: string; selector: string; at?: string[]; nth?: number }
+  | { to: 'new'; selector: string; /** The rule that it goes behind. */ after?: string; file?: string }
+  | { to: 'library'; component: string; token: string; px?: number; text?: string | number }
+/** What a property is to be: `css` has the lines for it, `util` is the class that means the same, and `color` a colour of the site that goes into the lines. The first of the places that has words for it gets it. */
+export type Wish = { css: Record<string, string | null>; util?: string | null; color?: string; ways: Way[] }
+
+/** A rule in a stylesheet of the project. `nth` tells rules with the same selector apart, and `applies` are the classes that it takes from Tailwind. */
+export type SheetRule = { file: string; line: number; selector: string; at: string[]; nth: number; says: [name: string, value: string, important?: true][]; applies: string }
+/** The theme of a library of components. `global` are its names for all of them, and `said` is what the project says there, with the name of a colour of the site where it goes by those. */
+export type Library = { name: string; global: string[]; components: Record<string, string[]>; file: string | null; said: { /** Empty for all of them. */ component: string; token: string; text: string; color?: string; px?: number }[] }
+export type Sheets = { rules: SheetRule[]; library: Library | null }
 
 /** Edits the server makes itself: a block that was copied, or came from another file as one of a pair, and code written by Claude. */
 type ServerEdit =
@@ -295,6 +340,9 @@ type ServerEdit =
   | { type: 'phrase'; id: string; was: string; value: string }
   /** `value` is the address of the picture on the site. */
   | { type: 'head'; name: 'icon' | 'image'; value: string; site?: string }
+  /** What has become of another look for a part of a component: lines of a rule, or a name of the theme. With `made` the rule is a new one. */
+  | { type: 'rule'; name: string; piece: string; id?: string; file: string; selector: string; at: string[]; nth: number; made?: true; after?: string; changes: Record<string, Pick<Wish, 'css' | 'util'>> }
+  | { type: 'library'; name: string; piece: string; id?: string; key: string; file: string; component: string; token: string; value: string | null; css: Record<string, string | null>; util: string | null }
 
 /** `stale`: it changes nothing now. Of those `present` ones are in the code already, and `waits` is set where the person can say what to do with it. `quiet`: it only comes along with another of its pair. `page` is where it was made, `was` holds the classes before an edit of classes, `left` the languages that still say what the phrase said before, `from` the words that a translation was made from, and `picture` the files of pictures that it shows. */
 export type Edit = (EditInput | ServerEdit) & { uid: string; /** Counts its later changes. */ v?: number; file: string; stale: boolean; present?: boolean; waits?: boolean; pair?: string; quiet?: boolean; page?: string; was?: string; left?: string[]; from?: string; picture?: { file?: string; files?: string[]; /** The address on the page of the one that was there. */ src?: string; /** What a drawing was called that is code now. */ name?: string; light?: boolean; whole?: Whole; /** Nothing but the part that is seen has changed. */ moved?: boolean; gone?: boolean } }
@@ -362,8 +410,10 @@ export type Git = {
 }
 
 export type Side = 'mine' | 'theirs' | 'both'
-/** One version of a thing: `said` when it is words or a plain value, `blocks` that it is made of, and its code. What stands in a list of the code has no tag. */
-export type Version = { said?: string | number | boolean; blocks?: { tag: string; text: string }[]; /** The icon of a set that it has there. */ icon?: { source: string; name: string }; code: string }
+/** A block that a version is made of, by its tag and its first words. What stands in a list of the code has no tag, and only a widget of Flutter tells whether others are in it. */
+export type VersionBlock = { tag: string; text: string; hasElements?: boolean }
+/** One version of a thing: `said` when it is words or a plain value, `blocks` that it is made of, and its code. */
+export type Version = { said?: string | number | boolean; blocks?: VersionBlock[]; /** The icon of a set that it has there. */ icon?: { source: string; name: string }; code: string }
 /** A thing that two sides have changed, each in its own way. A version is null where there is nothing. */
 export type Dispute = {
   /** The same for as long as the two versions differ. */
@@ -404,12 +454,18 @@ export type Branch = { name: string; remote: string | null }
 export type Change = { id: string; title: string; name: string | null; at: string }
 
 /** Steps of the design system by kind. A number is pixels, or a number without a unit. */
-export type Theme = { /** Every number is a step of spacing. */ any: boolean; /** There are classes for screens up to a width: `max-sm:p-4`. */ max: boolean; /** One class says how wide and how high: `size-4`. */ pair: boolean; /** The site has Tailwind at all. */ on: boolean } & Record<'spacing' | 'text' | 'radius' | 'leading' | 'tracking' | 'weight' | 'maxW' | 'shadow' | 'font' | 'screens', Record<string, number | string>>
+export type Theme = { /** Every number is a step of spacing. */ any: boolean; /** There are classes for screens up to a width: `max-sm:p-4`. */ max: boolean; /** One class says how wide and how high: `size-4`. */ pair: boolean; /** The site has Tailwind at all. */ on: boolean; /** A look has nothing but numbers and words: no shares of a width, no `auto`, and no other look for another screen. */ plain?: boolean; /** Styles of text that have a name, with their sizes, or how they look where only the page knows it. */ typo?: Record<string, number | string>; /** What some of the sizes that have a name are counted in, when that is not pixels. */ units?: Record<string, string>; /** The same for all sizes without a name: a theme for one property of one element has it. */ unit?: string } & Record<'spacing' | 'text' | 'radius' | 'leading' | 'tracking' | 'weight' | 'maxW' | 'shadow' | 'font' | 'screens', Record<string, number | string>>
 
 /** What an edit does, and to what. `mark` is the language of words. */
 export type Told = { text: string; mark?: string; about: string }
 
 export type Model = {
+  /** The kind of the project, from packages/tasweer/src/platforms. */
+  platform: string
+  /** The page does not know its icons from the inside, and the server draws them. */
+  drawsIcons: boolean
+  /** An app that people have on their phones. It is shown as wide as one, until the person chooses another screen. */
+  onPhone?: boolean
   elements: Record<string, ElementInfo>
   components: Record<string, ComponentInfo>
   insertable: Insertable[]
@@ -466,7 +522,7 @@ export type Model = {
 
 export type CommitTarget = 'session' | 'current'
 
-export type Diff = { files: (FilePatch | FilePicture)[]; dirty: string[] }
+export type Diff = { files: (FilePatch | FilePicture | FileGone)[]; dirty: string[] }
 
 type Delta = { number: number; base: number; gone: string[]; files: Record<string, Model['elements']>; components: Model['components'] }
 
@@ -523,6 +579,8 @@ export const lookAtGit = () => call<{ branches: Branch[] }>('git-look', {})
 export const getNews = (from?: string) => call<{ changes: Change[] }>('git-news', { from })
 export const getModel = () => call<Model>('model')
 export const getDiff = () => call<Diff>('diff')
+/** What the stylesheets and the theme of the project say now, with the edits. */
+export const getSheets = () => call<Sheets>('sheets', {})
 export const getProjects = () => call<{ projects: OtherProject[] }>('projects')
 /** `keys` are what the code around the words asks for, `files` is where that code is, and `page` holds words from all over the page: they tell which language it speaks. */
 export const findPhrases = (query: { keys: string[]; texts: string[]; files: string[]; page: string[]; ids: string[] }) => call<{ locale: string | null; phrases: Phrase[] }>('phrases', query)
@@ -539,8 +597,8 @@ export type ThingList = { group: number; file: string; path: string; index: numb
 type ListThing = { name: string; was: string; line: number; named?: true; words?: { type: 'locale'; space: string; path: string[]; locale: string } | { type: 'literal'; file: string; index: number; was: string } }
 /** Lists behind what stands side by side around a place, the closest first: `items` holds the words of each thing, and `at` tells which one the place is in, or null when any will do. */
 export const findLists = (query: { groups: { items: string[][]; at: number | null }[]; files: string[]; page: string[] }) => call<{ lists: ThingList[] }>('lists', query)
-/** Addresses that the site's router knows: "/tenants/:id" among them. With a file, only of the pages that it is seen on, the closest first. */
-export const getPages = (file?: string) => call<{ pages: string[] }>('pages', { file })
+/** Addresses that the site's router knows: "/tenants/:id" among them. With a file, only of the pages that it is seen on, the closest first, and `all` of them beside. */
+export const getPages = (file?: string) => call<{ pages: string[]; all: string[] }>('pages', { file })
 /** Where the code of the site says something. The pages closest to that place come first. */
 export type Hit = { text: string; pages: string[]; files: string[] }
 export const searchSite = (query: { text: string; page: string[] }) => call<{ found: Hit[] }>('search', query)
@@ -566,8 +624,11 @@ export const watch = ({ onChange, onInterface, onBlocked, onSpeech, onTalk }: Li
   const events = new EventSource(`${API}events`)
   let isBack = false
   events.onopen = () => {
-    // Nobody has told what happened while the line was down.
-    if (isBack) onChange()
+    if (isBack) {
+      // Nobody has told what happened while the line was down.
+      onChange()
+      window.dispatchEvent(new Event(RETURNED))
+    }
     isBack = true
   }
   events.onmessage = onChange
@@ -602,10 +663,21 @@ export const fitDrawing = ({ type: _, ...edit }: EditInput & { type: 'picture' }
 
 /** Where the code says which icon this is. `said` are the words that stand with it on the page and in its data. */
 export const findIcon = (asked: { ids: string[]; source: string; names: string[]; said: string[] }) => call<{ places: IconPlace[] }>('icon', asked)
+/** A set of icons that the server draws, by all the names of each of them. */
+export const openIcons = (source: string) => call<{ all: string[][] | null; used?: string[] }>('icon-set', { source })
+export const drawIcons = (source: string, names: string[], look: IconLook) => call<{ drawn: (string | null)[] | null }>('icon-draw', { source, names, look })
+/** What a drawing of the page is, in each of the sets that have it. `makers` are the components that it has come through, the nearest first, by what they call themselves and with what they were told. `id` is the place of the tag in the code. */
+export const whichIcon = (asked: { sources: string[]; svg: string; makers: { called: string[]; look: IconLook; id?: string }[] }) => call<{ made: { source: string; names: string[]; look: IconLook }[] }>('icon-made', asked)
 
-/** That of a picture from elsewhere is unknown. `heavy` is only one that a lighter one can take the place of, and with `itself` that one has to be called the same. */
-export type Weight = { bytes: number | null; heavy: boolean; itself?: boolean; /** Several pictures in one file, shown one after another. */ moves?: boolean }
-export const weighPictures = (all: string[]) => call<{ weights: Weight[] }>('picture-weigh', { all }).then(({ weights }) => weights)
+/** That of a picture from elsewhere is unknown, and it has no file. `heavy` is only one that a lighter one can take the place of, and with `itself` that one has to be called the same. */
+export type Weight = { bytes: number | null; file?: string; heavy: boolean; itself?: boolean; /** Several pictures in one file, shown one after another. */ moves?: boolean }
+export const weighPictures = (all: string[]) =>
+  call<{ weights: Weight[] }>('picture-weigh', { all }).then(({ weights }) => {
+    for (const [i, { file }] of weights.entries()) if (file) pictureFiles.set(all[i], file)
+    return weights
+  })
+/** The files of the project behind addresses of its pictures, as far as the server has been asked. A framework may give them others than their own. */
+export const pictureFiles = new Map<string, string>()
 
 /** Opens the line in the developer's own editor (built into Vite). */
 export const openInEditor = (file: string, line: number) =>

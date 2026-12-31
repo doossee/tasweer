@@ -6,6 +6,8 @@ import { iconOf, STAYS } from './icons.js'
 import { addImports, quoteOf } from './imports.js'
 import { indentAt, indented, step } from './layout.js'
 import { freeNames, parts, renamed } from './names.js'
+import { langOf } from './dialect.js'
+import { readTag } from './nodes.js'
 import { bare, isComment, MARK, parseSource, tagName } from './parse.js'
 import { homesAt } from './reach.js'
 
@@ -333,7 +335,7 @@ export function drawnFrom({ root }, { mod, element, old, on = {}, name, isTaken,
   paint(root, old, on)
   gather(root, on)
   root.attrs = { ...Object.fromEntries(Object.entries(attrs).map(([name, value]) => [name, String(value)])), ...root.attrs }
-  const code = codeOf(root, { unit: step(mod.code), margin: indentAt(mod.code, element.node.start).replace(/\t/g, '  ').length, quote: quoteOf(mod.code) })
+  const code = codeOf(root, { unit: step(mod.code), margin: indentAt(mod.code, element.node.start).replace(/\t/g, '  ').length, quote: quoteOf(mod) })
   return code.length > MOST ? null : code
 }
 
@@ -403,7 +405,7 @@ export const fileOfTag = (mod, tag) => mod.imports.find((i) => i.local === tag &
 /** What puts a drawing on the page there: the `code` itself, the component of a `file`, or the `icon` of a set. Null for any other tag. */
 export function kindOf(mod, { tag, node }) {
   if (tag === 'svg') return readCode(mod, node) ? 'code' : null
-  return fileOfTag(mod, tag) ? 'file' : iconOf(mod, tag) ? 'icon' : null
+  return iconOf(mod, tag) ? 'icon' : fileOfTag(mod, tag) ? 'file' : null
 }
 
 const MARKS = new RegExp(` ${MARK}="[^"]*"`, 'g')
@@ -478,12 +480,12 @@ function tagInstead(mod, { node, mark }, { name, given }, indent) {
   const isImage = name === 'img'
   const said = node.openingElement.attributes.filter((a) => a !== mark && isKept(a))
   const label = isImage && named(said, 'aria-label')
-  if (label) given.set('alt', `alt=${wordsOf(mod, label.value)}`)
+  if (label) given.set('alt', `${langOf(mod) === 'vue' && label.value.type !== 'StringLiteral' ? ':' : ''}alt=${wordsOf(mod, label.value)}`)
   const kept = said.filter((a) => !(isImage && a.type === 'JSXAttribute' && /^(role|xmlns|aria-(label|hidden))$/.test(tagName(a.name))))
   for (const a of kept) if (a.type === 'JSXAttribute') given.delete(tagName(a.name))
   const id = mark ? ` ${wordsOf(mod, mark)}` : ''
   const look = { unit: step(mod.code), margin: indent.replace(/\t/g, '  ').length - id.length }
-  return indented(tagText(name + id, [...given.values(), ...kept.map((a) => wordsOf(mod, a))], isImage ? '/>' : '>', look), indent)
+  return indented(tagText(name + id, [...given.values(), ...kept.map((a) => wordsOf(mod, a))], isImage ? '/>' : '>', look), indent, langOf(mod))
 }
 
 /** Another drawing in the same tag. */
@@ -522,12 +524,13 @@ export function changeDrawing(s, mod, edit) {
   if (goneFrom(mod, element) !== edit.was) throw new EditError('Рисунок в коде уже другой.')
   const { openingElement: open, closingElement: close, start, end } = element.node
   const indent = indentAt(mod.code, start)
-  const code = indented(renamed(edit.code, addImports(s, mod, edit.needs, { after: edit.id }), true), indent)
-  const { openingElement: tag, ...whole } = parseSource(`(${code})`).program.body[0].expression
+  const lang = langOf(mod)
+  const code = indented(renamed(edit.code, addImports(s, mod, edit.needs, { after: edit.id }), lang), indent, lang)
+  const { node: { openingElement: tag, ...whole }, lead } = readTag(code, lang)
   const next = {
     name: tagName(tag.name),
-    given: new Map(tag.attributes.map((a) => [tagName(a.name), code.slice(a.start - 1, a.end - 1)])),
-    inside: code.slice(tag.end - 1, whole.end - 1),
+    given: new Map(tag.attributes.map((a) => [tagName(a.name), code.slice(a.start - lead, a.end - lead)])),
+    inside: code.slice(tag.end - lead, whole.end - lead),
   }
   // The component of another file gets all that the old one was given.
   if (/^[A-Z]/.test(next.name)) for (const one of [open, close]) one && s.overwrite(one.name.start, one.name.end, next.name)

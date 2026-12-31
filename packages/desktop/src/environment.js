@@ -38,7 +38,8 @@ function askShell() {
 /** Where tools live when the shell does not say. Claude Code is often only an alias there. */
 const usualPlaces = () => {
   const home = os.homedir()
-  return ['.local/bin', '.claude/local', '.volta/bin', '.bun/bin', 'Library/pnpm'].map((p) => path.join(home, p)).concat('/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin')
+  const flutter = ['develop/flutter/bin', 'development/flutter/bin', 'flutter/bin', 'fvm/default/bin']
+  return ['.local/bin', '.claude/local', '.volta/bin', '.bun/bin', 'Library/pnpm', ...flutter].map((p) => path.join(home, p)).concat('/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin')
 }
 
 export function find(name, env) {

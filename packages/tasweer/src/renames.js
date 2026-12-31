@@ -1,13 +1,17 @@
 // Files that somebody has given other names, or put into other folders. What the person has changed there goes along with them.
 import fs from 'node:fs'
 import path from 'node:path'
+import { isDart } from './dart/module.js'
 import { spaceAt } from './locales.js'
 
 const { posix } = path
-export const CODE = /\.[cm]?[jt]sx?$/
+export const CODE = /\.([cm]?[jt]sx?|vue|svelte|astro)$/
 const STYLES = /\.(css|scss|sass|less)$/
-/** What code takes from other files: `from './a'`, `import '@/a.css'`, `import('./a')`, `require('./a')`. In a patch it looks the same. */
-const TAKEN = /(\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*|\bnew URL\(\s*)(["'])([^"'\n]+)\2/g
+/**
+ * What code takes from other files: `from './a'`, `import '@/a.css'`, `import('./a')`, `require('./a')`, and in Dart also `export 'a.dart'`, `part 'a.g.dart'`
+ * and `import 'a.dart' if (dart.library.io) 'b.dart'`. In a patch it looks the same.
+ */
+const TAKEN = /(\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*|\bnew URL\(\s*|^[ +-]?\s*(?:export|part(?:\s+of)?)\s+|\bif\s*\(dart\.[\w.]+(?:\s*==\s*(?:'[^'\n]*'|"[^"\n]*"))?\)\s*)(["'])([^"'\n]+)\2/gm
 
 /** The file that something is in: an element by its id, a component by its key, or the file itself. */
 export const fileOf = (at) => at.split('#')[0].replace(/:[^:]+:\d+$/, '')
@@ -81,9 +85,12 @@ export const moves = (names, aliases = new Map()) => ({ names, was: turned(names
 /** The way back. */
 export const backwards = ({ was, aliases }) => moves(was, turned(aliases))
 
+/** Whether an address begins at the file that has it. In Dart each one does that does not name its package, `package:shop/app.dart`, or begin at the top of it, `/app.dart`. */
+const isNear = (source, from) => (isDart(from) ? isDart(source) && !/^(\w+:|\/)/.test(source) : /^\.\.?(\/|$)/.test(source))
+
 /** What code takes from other files when it goes from one place to another, and they may have gone somewhere too. */
 export function sourceAt(source, from, to, { names, aliases }) {
-  if (!/^\.\.?(\/|$)/.test(source)) return aliases.get(source) ?? source
+  if (!isNear(source, from)) return aliases.get(source) ?? source
   const [, way, rest] = source.match(/^([^?#]*)(.*)$/s)
   const leadsTo = (file) => posix.join(posix.dirname(file), way).replace(/\/$/, '')
   let file = leadsTo(from)
@@ -94,12 +101,12 @@ export function sourceAt(source, from, to, { names, aliases }) {
   // The way it is written stays, as long as it leads to the right place.
   if (leadsTo(to) === file) return source
   const next = posix.relative(posix.dirname(to), file)
-  return (next.startsWith('.') ? next : `./${next}`) + rest
+  return (next.startsWith('.') || isDart(from) ? next : `./${next}`) + rest
 }
 
 /** The same code, or a patch of it, in another place. */
 export const codeAt = (code, from, to, moved) =>
-  CODE.test(from) || STYLES.test(from) ? code.replace(TAKEN, (all, before, quote, source) => before + quote + sourceAt(source, from, to, moved) + quote) : code
+  CODE.test(from) || STYLES.test(from) || isDart(from) ? code.replace(TAKEN, (all, before, quote, source) => before + quote + sourceAt(source, from, to, moved) + quote) : code
 
 /** An id, a key or a name of a file under its other name. */
 export const placeAt = (at, { names }) => {

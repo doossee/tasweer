@@ -2,6 +2,9 @@
 import { propertyOf, splitClass, tokens } from "tasweer/classes"
 
 import type { ComponentInfo, ElementInfo, Model, Slot } from "@/lib/api"
+import { copyAround, saidBy } from "@/lib/copies"
+import { isFlutter } from "@/lib/flutter"
+import { lookOf } from "@/lib/tree"
 import { wornBy } from "@/lib/ways"
 
 /** What a place decides for a component that stands in it. */
@@ -12,11 +15,36 @@ export const ownLook = (classes: string) => (tokens(classes) as string[]).flatMa
 /** A window over the page. It takes no room among the others, so there is nothing to stand in a row with. */
 export const isAfloat = (dom: Element | undefined) => [dom, dom?.firstElementChild].some((d) => d?.ownerDocument.defaultView?.getComputedStyle(d).position === "fixed")
 
-/** It is a component that does nothing with the classes it is given. */
-export const isDeaf = (model: Model, el: ElementInfo) => !el.hasClassName && el.component !== null && !model.components[el.component].takesClass
+/** It is a component that does nothing with the classes it is given, or a widget of Flutter that has nothing to change in its look. */
+export const isDeaf = (model: Model, el: ElementInfo) => (isFlutter(model) ? !el.className : !el.hasClassName && el.component !== null && !model.components[el.component].takesClass)
+/** A copy of a widget that is told its look right where it stands, `AppButton(color: …)`. A component of a site has that inside, one for all of its copies. */
+export const hasOwnLook = (model: Model, el: ElementInfo) => isFlutter(model) && [...(el.className?.can ?? []), ...(el.className?.busy ?? [])].some((property) => !PLACING.includes(property))
+/** The properties that a place decides about, where those are not all of them. A widget of Flutter knows itself what it has, and what of that its code picks. */
+export const onlyIn = ({ can, busy, classes }: Slot, isInstance: boolean): string[] | undefined => (can ? [...can, ...(busy ?? [])] : isInstance ? [...PLACING, ...ownLook(classes)] : undefined)
+/** The same for several of them together: what one of them has and another does not is no business of all. */
+export function onlyInAll(slots: Slot[], areInstances: boolean, isOneKind: boolean): string[] | undefined {
+  const [first, ...others] = slots.map((slot) => (slot.can ? onlyIn(slot, false)! : null))
+  if (first) return first.filter((property) => others.every((list) => list?.includes(property)))
+  return areInstances ? [...PLACING, ...(isOneKind ? slots.flatMap((slot) => ownLook(slot.classes)) : [])] : undefined
+}
+/** A part of the design system is looked at apart from the pages, with all its variants side by side. An app of Flutter has no place for that yet, and it is opened where it stands. */
+export const isStaged = (model: Model, key: string | null | undefined) => !isFlutter(model) && Boolean(key && model.components[key]?.system)
+/** The block that dresses an element. A component that is used once is a block like any other for whoever looks at the page, and what it looks like stands in the one that it starts with. */
+export function wearerOf(model: Model, el: ElementInfo, dom: Element | undefined): ElementInfo {
+  const component = el.component ? model.components[el.component] : null
+  if (isFlutter(model) || component?.kind !== "single" || component.takesClass) return el
+  const starts = Object.values(model.elements).filter((one) => one.owner === el.component && !one.parent)
+  const start = starts.length > 1 ? starts.find((one) => one.id === (dom as HTMLElement | undefined)?.dataset.tsv) : starts[0]
+  return start ? wearerOf(model, start, dom) : el
+}
 /** Where the classes of an element are, or can be. Nothing when all of them come from somewhere else. */
-export function slotOf(model: Model, el: ElementInfo, dom: Element | undefined): Slot | null {
-  if (el.className) return wornBy(el.className, dom, Boolean(el.component))
+export function slotOf(model: Model, of: ElementInfo, dom: Element | undefined): Slot | null {
+  const el = wearerOf(model, of, dom)
+  if (el.className) {
+    const taken = isFlutter(model) && dom && lookOf(dom).getPropertyValue("--taken")
+    const own = el.className.asks && saidBy(copyAround(model, el, dom), el)
+    return { ...wornBy(el.className, dom, Boolean(el.component)), ...(taken && { taken: taken.split(" ") }), ...(own && Object.keys(own).length > 0 && { own }) }
+  }
   return el.hasClassName || isDeaf(model, el) ? null : { target: el.id, classes: "" }
 }
 
@@ -24,18 +52,19 @@ export function slotOf(model: Model, el: ElementInfo, dom: Element | undefined):
 export const keysOf = (model: Model, el: ElementInfo) =>
   el.phrases.length || !el.component ? el.phrases : [...new Set(Object.values(model.elements).flatMap((e) => (e.owner === el.component ? e.phrases : [])))]
 
+/** What a copy of a component is told in its tag. */
+export const propsIn = (el: ElementInfo) => Object.fromEntries(Object.entries(el.props).map(([name, value]) => [name, String(value)]))
 /** The block that a component starts with. */
 export const rootOf = (model: Model, component: ComponentInfo) => Object.values(model.elements).find((el) => el.owner === component.key && !el.parent)
 
-/** The file of the component has no classes to change its look by. `why` says so to the person, and `ask` is the beginning of a request to Claude. */
+/** The file of the component has classes that say how it looks. */
+export const hasClasses = ({ slot, cva }: ComponentInfo) => Boolean(slot || cva?.base || Object.values(cva?.groups ?? {}).some((values) => Object.values(values).some(Boolean)))
+
+/** The file of the component has no classes to change its look by, and where that comes from is only seen on a page. `why` says so to the person, and `ask` is the beginning of a request to Claude. */
 export function fixedLook(model: Model, component: ComponentInfo): { why: string; ask: string } | null {
-  const { name, system, slot, cva } = component
-  if (!system || slot || cva?.base || Object.values(cva?.groups ?? {}).some((values) => Object.values(values).some(Boolean))) return null
-  const root = rootOf(model, component)
-  // Variants without classes go on to a component from outside of the project. `Comp` of shadcn is a tag in a variable, and parts of Radix have no look.
-  return cva?.typed && root && !root.component && /^(?!Comp|Slot)[A-Z]\w*$/.test(root.tag)
-    ? { why: `Цвет, скругление и форму ${name} задаёт тема библиотеки, одна на весь сайт.`, ask: `Измени в теме библиотеки вид ${name}: ` }
-    : { why: `Вид ${name} собирается в коде, здесь его не изменить.`, ask: `Измени вид ${name}: ` }
+  const { name, system, usages } = component
+  if (isFlutter(model) || !system || hasClasses(component)) return null
+  return { why: usages.length ? `Вид ${name} меняется прямо на странице, где он стоит.` : `${name} пока нигде не стоит. Поставьте его на страницу, и там меняется любая его часть.`, ask: `Измени вид ${name}: ` }
 }
 
 /** Words straight in the element, not in the blocks that it holds. */
@@ -51,7 +80,8 @@ export function kindOf(el: ElementInfo, dom: Element | undefined) {
     flex,
     // What comes from code may be words as well as blocks, and only the page knows.
     text: el.texts.length > 0 || el.phrases.length > 0 || (el.dynamicText && !!dom && speaks(dom)),
-    picture: ["img", "video", "canvas"].includes(el.tag),
+    // The component of a framework that shows a picture: `Image` of Next.
+    picture: ["img", "video", "canvas"].includes(el.tag) || (!el.component && dom?.localName === "img"),
     box: ["button", "a", "input"].includes(el.tag) || has("bg", "borderWidth", "shadow", "radius"),
     has,
   }
@@ -61,8 +91,25 @@ export function kindOf(el: ElementInfo, dom: Element | undefined) {
 const isDrawing = (el: ElementInfo, dom: Element | undefined) => Boolean(el.icon) || el.tag === "svg" || (!el.component && dom?.localName === "svg")
 const isLine = (dom: Element | undefined) => Boolean(dom?.parentElement?.closest("svg"))
 
+/** A box and words in one. */
+const BUTTON = ["bg", "color", "fontSize", "radius"]
+/** Where only some of the look can be changed, those that count most go first. Sizes are for what has little else. */
+const FIRST = ["fontSize", "weight", "size", "cols", "direction", "gap", "gapX", "gapY", "items", "bg", "color", "align", "p", "radius", "fit", "opacity", "aspect"]
+const SIZES = ["w", "h", "maxW"]
+const USUAL = ["typo", "fontSize", "weight", "color", "align", "size", "cols", "direction", "items", "justify", "gap", "gapX", "gapY", "bg", "radius", "fit", "opacity", "aspect"]
+/** So many have room in the bar. */
+const FEW = 4
+
 /** The few for the bar by the element. */
 export function quickOf(el: ElementInfo, dom: Element | undefined): string[] {
+  const { can, classes = "" } = el.className ?? {}
+  if (can) {
+    if (BUTTON.every((property) => can.includes(property))) return BUTTON
+    const there = (list: string[]) => list.filter((property) => can.includes(property))
+    const first = there(FIRST)
+    const byPairs = /(^| )p[xy]-/.test(classes)
+    return [...first, ...(first.length < 3 ? there(SIZES) : [])].flatMap((property) => (property === "p" && byPairs ? ["px", "py"] : property)).slice(0, FEW)
+  }
   if (isLine(dom)) return []
   if (isDrawing(el, dom)) return ["size", "color"]
   const { grid, flex, text, picture, box, has } = kindOf(el, dom)
@@ -75,6 +122,8 @@ export function quickOf(el: ElementInfo, dom: Element | undefined): string[] {
 
 /** What the panel shows even while nothing is set. `pair`: the design system has one class for the width and the height. */
 export function usualOf(el: ElementInfo, dom: Element | undefined, pair: boolean): string[] {
+  const can = el.className?.can
+  if (can) return [...USUAL, ...(can.includes("bg") ? [] : SIZES)].filter((property) => can.includes(property))
   const { grid, flex, text, picture, has } = kindOf(el, dom)
   if (isLine(dom)) return []
   if (isDrawing(el, dom)) return [...(pair && !has("w", "h") ? ["size"] : ["w", "h"]), "color"]

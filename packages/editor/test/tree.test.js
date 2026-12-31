@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import './alias.js'
 
-const { around, aroundAll, besides, homesOf, isFrame, isProse, meant, partAt, reachable, readTree, sentFrom } = await import('../src/lib/tree.ts')
+const { around, aroundAll, besides, homesOf, isAsleep, isFrame, isProse, meant, partAt, reachable, readTree, sentFrom } = await import('../src/lib/tree.ts')
 const { insidesOf, layerRows } = await import('../src/lib/layers.ts')
 const { partOf, timesSeen } = await import('../src/lib/words.ts')
 
@@ -237,4 +237,40 @@ test('the chosen option in a field is known by the option that it comes from', (
   assert.deepEqual(sentFrom(words([text], [tag], [portal], [component, 'window'])), [], 'a window of the site holds words of its own')
   assert.deepEqual(sentFrom(words([text], [component, 'button'], [tag, 'button'])), [])
   assert.deepEqual(sentFrom({}), [], 'not made by React')
+})
+
+test('a page that has come from the server is asleep until its app knows every block of it', () => {
+  const [main, title] = [{}, {}]
+  const fiber = (stateNode, id, child = null) => ({ tag: 5, type: 'p', memoizedProps: { 'data-tsv': id }, stateNode, child, sibling: null })
+  const doc = (...known) => {
+    const own = known.reduceRight((inside, [dom, id]) => fiber(dom, id, inside), null)
+    return { querySelectorAll: (which) => (which === '[data-tsv]' ? [main, title] : own ? [{ __reactContainer$1: { stateNode: { current: { child: own } } } }] : [{}]) }
+  }
+  const asleep = (page) => isAsleep(page, readTree(page))
+  assert.deepEqual([doc(), doc([main, 'main']), doc([main, 'main'], [title, 'title'])].map(asleep), [true, true, false])
+})
+
+test('a page in Markdown only names its layout, and what that lays out can be pressed all the same', () => {
+  const el = (id, owner, more) => ({ id, owner, tag: 'div', parent: null, list: null, moves: false, component: null, props: {}, bare: false, ...more })
+  const elements = Object.fromEntries([
+    el('usage', 'Page', { component: 'Layout' }), el('usage-other', 'Other', { component: 'Layout' }), el('header-other', 'Other', { component: 'Header' }), el('body', 'Layout', { tag: 'body' }),
+    el('header', 'Layout', { parent: 'body', component: 'Header', moves: true }), el('bar', 'Header', { tag: 'header' }), el('main', 'Layout', { parent: 'body', tag: 'main', moves: true }),
+  ].map((one) => [one.id, one]))
+  const kinds = { Layout: ['usage', 'usage-other'], Header: ['header', 'header-other'], Page: [], Other: [] }
+  const site = { elements, components: Object.fromEntries(Object.entries(kinds).map(([key, usages]) => [key, { key, name: key, system: false, usages, kind: usages.length > 1 ? 'reused' : 'single' }])) }
+  const page = { roots: [], all: [], byDom: new Map(), byId: new Map() }
+  const put = (id, parent, [top, bottom]) => {
+    const node = { id, parent, children: [], doms: [{ localName: elements[id].tag, ownerDocument, getBoundingClientRect: () => ({ left: 0, top, right: 1000, bottom, width: 1000, height: bottom - top }) }] }
+    ;(parent?.children ?? page.roots).push(node)
+    page.all.push(node)
+    page.byId.set(id, [node])
+    return node
+  }
+  const body = put('body', null, [0, 800])
+  const header = put('header', body, [0, 100])
+  const [bar, main] = [put('bar', header, [0, 100]), put('main', body, [100, 500])]
+  const picked = (hit, entered = null) => meant(site, page, hit, entered)?.id
+  assert.deepEqual([picked(bar), picked(main)], ['header', 'main'])
+  assert.equal(reachable(site, main, null), null, 'сам макет закрыт: им пользуются и другие страницы')
+  assert.equal(picked(null), undefined)
 })

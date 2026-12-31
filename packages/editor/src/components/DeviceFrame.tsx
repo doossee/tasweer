@@ -13,23 +13,28 @@ import { Menu, MenuContent, MenuItem, MenuLine, MenuTrigger } from "@/components
 import { Panel, PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
 import { findWords, type EditInput, type Git, type Model, type Place } from "@/lib/api"
+import { CALLED } from "@/lib/called"
+import { COMPLAINING, complaintIn, FAULT, faultIn, isPosed } from "@/lib/complaints"
 import { openingAt, partOf, seenPart, type Seen } from "@/lib/cuts"
+import { isMade, ownAt, type Design } from "@/lib/design"
 import { distances } from "@/lib/distances"
+import { type Condition, isApp, mirrorOf } from "@/lib/flutter"
 import { canReplace, isDrawing } from "@/lib/drawings"
-import { addressIn, pageOf } from "@/lib/frame"
+import { addressIn, pageOf, useReturn } from "@/lib/frame"
 import { useCut } from "@/lib/framing"
 import { useWindow } from "@/lib/heard"
 import { drawingAround, iconIn } from "@/lib/icons"
 import { isDeep, isRight, PRESS } from "@/lib/keys"
-import { fixedLook } from "@/lib/kinds"
+import { isStaged } from "@/lib/kinds"
 import { propName } from "@/lib/names"
 import { holderOf, isImage, pictureAt, seenOf, sourceOf, spotOf, type Question, type Spot } from "@/lib/photos"
 import { hear } from "@/lib/pictures"
+import { groundOf, pathTo, pieceAt, pieceBy, type Piece } from "@/lib/pieces"
 import { usePointed } from "@/lib/pointed"
 import { hasMenu, isPressable, leaveOpen, pressAt } from "@/lib/press"
 import { seamAt, textAround } from "@/lib/seams"
 import { seenAt } from "@/lib/seen"
-import { besides, blockOf, chainOf, findDrops, homeOf, isOpen, isProse, line, lookOf, meant, partAt, readTree, rectOf, sameTree, sentFrom, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
+import { ASK, besides, blockOf, chainOf, findDrops, homeOf, isAsleep, isOpen, isProse, line, lookOf, meant, partAt, readTree, rectOf, sameTree, sentFrom, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
 import { carry, judge, pullOf } from "@/lib/drag"
 import { gapAt, itemOf, placeAt, rectOfThing, type Thing, type ThingDoing } from "@/lib/things"
 import { isOn, partsOf, rangeOf, saidBy, typeOver, wordsAt, type Part, type Words } from "@/lib/typing"
@@ -50,6 +55,8 @@ export type Picking = {
   stay?: boolean
   /** What was pressed: it may be one thing of a list that the element shows. */
   at?: Element | null
+  /** In a component that is open: the way to the part of the block that is meant, or null for all of it. */
+  way?: number[] | null
 }
 
 type Props = {
@@ -57,7 +64,11 @@ type Props = {
   path: string
   model: Model
   entered: string | null
+  /** The component that is open is worked with here, part by part, and the rest of the page steps back. */
+  design: Design
   selected: string | null
+  /** The part of the selected block that is meant there. */
+  way: number[] | null
   /** Which of the copies of a repeated element is meant. */
   copy: number
   /** What is selected together with it. */
@@ -95,12 +106,13 @@ type Props = {
   writing: string | null
   onWriting(): void
   onNavigate(path: string): void
-  /** What the page has stumbled over, or null while it is all right. */
-  onHealth(problem: string | null): void
+  /** What the page has stumbled over, or null while it is all right. It is `posed` when it was asked to show itself without its data, and has no view for that. An app tells of itself too. */
+  onHealth(problem: string | null, posed: boolean, app?: Condition | null): void
   /** `texts`: words on the page have changed too. */
   onReady(device: string, doc: Document, tree: Tree, texts: boolean): void
   /** `open`: the component that it is about can be opened. */
-  onLocked(message: string, open?: (() => void) | null): void
+  /** Something cannot be done here. `ask` is how a request about it to Claude begins. */
+  onLocked(message: string, ask: string): void
   /** What was asked for can be done in the properties of this element. */
   onFields(id: string, message: string): void
   /** Words were double-clicked while the site is in use. After `write` they are written as soon as the site is edited. */
@@ -158,11 +170,16 @@ type Held = {
 type Source = { title: string; note: string; file: string; write(): void }
 
 const QUIET = "tasweer-quiet"
+/** So often a page that still waits for its app is looked at again. It takes about a minute, and any change on the page begins it anew. */
+const TRIES = 20
+/** So much of a text is said again in a request about it. */
+const SAID = 40
 
-/** Marks of git in the code tell nothing to whoever looks at the site, and what to do about them is said over the page. */
+/** Marks of git in the code tell nothing to whoever looks at the site, and what to do about them is said over the page. A page that stumbles because it was asked to has nothing wrong with it. */
 const hush = (d: Document, { stuck }: Git) => {
-  const overlay = d.querySelector<HTMLElement>("vite-error-overlay")
-  if (overlay) overlay.style.display = stuck?.here ? "none" : ""
+  const complaint = complaintIn(d)
+  if (complaint) complaint.el.style.display = stuck?.here || !complaint.message || (isPosed(d) && !complaint.built) ? "none" : ""
+  return complaint
 }
 
 /** The background of a page, which is white when it has none. */
@@ -201,11 +218,30 @@ function Outline({ kind, tone, label, inside, style }: { kind: OutlineKind; tone
   )
 }
 
+type Hole = { left: number; top: number; width: number; height: number; radius?: string }
+/** Lies over all of the page but the copies of the component that is open. */
+function Veil({ holes, paper }: { holes: Hole[]; paper: string }) {
+  const id = React.useId()
+  if (!holes.length) return null
+  return (
+    <svg aria-hidden data-veil="" className="pointer-events-none absolute inset-0 size-full opacity-70">
+      <mask id={id}>
+        <rect width="100%" height="100%" fill="white" />
+        {holes.map(({ left, top, width, height, radius }, i) => (
+          // A radius of 9999 px would round the longer sides more than the shorter ones here.
+          <rect key={i} x={left} y={top} width={Math.max(0, width)} height={Math.max(0, height)} rx={Math.max(0, Math.min(Number.parseFloat(radius ?? "") || 0, width / 2, height / 2))} fill="black" />
+        ))}
+      </mask>
+      <rect width="100%" height="100%" fill={paper} mask={`url(#${id})`} />
+    </svg>
+  )
+}
+
 const toneOf = (model: Model, id: string): Tone =>
   model.custom.some((c) => c.id === id) ? "custom" : isComponent(model, model.elements[id]) ? "component" : "plain"
 
 export function DeviceFrame(props: Props) {
-  const { device, path, model, entered, selected, copy, more, marks, pins, interactive, height, caption, scale } = props
+  const { device, path, model, entered, design, selected, copy, more, marks, pins, interactive, height, caption, scale } = props
   const zoom = useZoom(device.id)
   const pointed = usePointed()
   /** Pixels of the canvas in one pixel of the page. */
@@ -216,6 +252,10 @@ export function DeviceFrame(props: Props) {
   latest.current = props
   const [tree, setTree] = useState<Tree | null>(null)
   const [hover, setHover] = useState<TreeNode | null>(null)
+  /** The part of it that is under the pointer, in a component that is open. */
+  const [over, setOver] = useState<Piece | null>(null)
+  /** Words or a picture under the pointer that no block of the project holds. */
+  const [loose, setLoose] = useState<Element | null>(null)
   const [drop, setDrop] = useState<Drop | null>(null)
   const [editing, setEditing] = useState(false)
   /** A side, a gap or a corner of the selected element is in the hand. */
@@ -266,21 +306,31 @@ export function DeviceFrame(props: Props) {
   const [coming, setComing] = useState(true)
 
   const doc = () => iframe.current?.contentDocument ?? null
+  /** The page that has come. One that a server sends in pieces says so before the last of them is there, and the browser says it once more. */
+  const here = useRef<Document | null>(null)
 
   const onLoad = useCallback(() => {
     moving.current = false
-    setComing(false)
     const d = doc()
-    if (!d?.defaultView) return
+    // The page of an app is there long before the app has something to show on it.
+    const isComing = () => mirrorOf(d)?.start?.state === 'comes'
+    setComing(isComing())
+    if (!d?.defaultView || here.current === d) return
+    here.current = d
     d.defaultView.addEventListener('pagehide', () => setComing(true))
     fault.current = null
     left.current = null
     const health = (tree: Tree) => {
-      hush(d, latest.current.model.git)
-      const overlay = d.querySelector('vite-error-overlay')?.shadowRoot?.querySelector('.message-body')?.textContent
+      const complaint = hush(d, latest.current.model.git)
+      if (complaint?.el.shadowRoot) watcher.observe(complaint.el.shadowRoot, COMPLAINING)
       // A click puts it away, and the page is as empty as before.
-      if (overlay && !fault.current?.caught) fault.current = { message: overlay, at: performance.now(), caught: false }
-      latest.current.onHealth(overlay || (fault.current && (fault.current.caught || !tree.roots.length) ? fault.current.message : null))
+      if (complaint?.message && !fault.current?.caught) fault.current = { message: complaint.message, at: performance.now(), caught: false }
+      const { message = null, caught = false } = fault.current ?? {}
+      const empty = !tree.roots.length
+      if (isPosed(d) && !complaint?.built) return latest.current.onHealth(!caught && (complaint?.message || empty) ? message : null, true)
+      const mirror = mirrorOf(d)
+      setComing(isComing())
+      latest.current.onHealth(complaint?.message || mirror?.problem || (caught || empty ? message : null), false, mirror && { unbuilt: mirror.isUnbuilt, behind: mirror.behind, start: isComing() ? null : mirror.start })
     }
     const failed = (message: unknown, caught: boolean) => {
       fault.current = { message: String(message || 'неизвестная ошибка'), at: performance.now(), caught }
@@ -291,6 +341,9 @@ export function DeviceFrame(props: Props) {
     let texts = false
     /** The page is not read again before this moment, however often it changes. */
     let rest = 0
+    let waking = 0
+    let patience = 100
+    let tries = 0
     const refresh = () => {
       if (queued) return
       queued = true
@@ -299,7 +352,7 @@ export function DeviceFrame(props: Props) {
           queued = false
           if (doc() !== d) return
           const start = performance.now()
-          const next = readTree(d)
+          const next = readTree(d, latest.current.model)
           const tree = read.current && sameTree(read.current, next) ? read.current : next
           read.current = tree
           setTree(tree)
@@ -311,6 +364,10 @@ export function DeviceFrame(props: Props) {
           follow()
           const now = performance.now()
           rest = now + Math.max(200, (now - start) * 10)
+          // An app that takes over a page of the server changes nothing on it, so nothing tells of that.
+          clearTimeout(waking)
+          // Blocks that the site has put on the page as ready markup stay unknown to its app for good.
+          if (tries++ < TRIES && isAsleep(d, tree)) waking = window.setTimeout(refresh, (patience = Math.min(patience * 1.5, 5000)))
         })
       const wait = rest - performance.now()
       if (wait > 0) setTimeout(run, wait)
@@ -331,10 +388,14 @@ export function DeviceFrame(props: Props) {
       // While someone types, the page is not what it will be. The end of typing counts as a change.
       if (typing.current || records.every((r) => r.attributeName === 'style')) return follow()
       texts ||= records.some((r) => r.type === 'characterData' || r.type === 'childList')
+      patience = 100
+      tries = 0
       refresh()
     }
-    new MutationObserver(changed).observe(d, {
-      childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'data-tsv', 'style'],
+    const watcher = new MutationObserver(changed)
+    watcher.observe(d, {
+      // An island of Astro says by "ssr" that its component has not come to life yet.
+      childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'data-tsv', 'style', 'ssr'],
     })
     d.addEventListener('scroll', follow, { capture: true, passive: true })
     d.addEventListener('transitionend', follow)
@@ -389,6 +450,14 @@ export function DeviceFrame(props: Props) {
       if (said.some((part) => typeof part === 'string' && part.includes('The above error occurred in'))) failed((said.find((part) => (part as Error | null)?.message) as Error | undefined)?.message, true)
       error.apply(log, said)
     }
+    const heard = () => {
+      if (faultIn(d) !== undefined) return failed(faultIn(d), true)
+      // The part that was broken is made anew.
+      fault.current = null
+      refresh()
+    }
+    d.defaultView.addEventListener(FAULT, heard)
+    if (faultIn(d) !== undefined) heard()
     keepKeys()
     d.fonts.ready.then(refresh)
     refresh()
@@ -402,7 +471,7 @@ export function DeviceFrame(props: Props) {
   useEffect(() => {
     if (!fault.current || performance.now() - fault.current.at < 1500) return
     fault.current = null
-    latest.current.onHealth(null)
+    latest.current.onHealth(null, false)
   }, [model.edits, path])
 
   // Follow links clicked in "use the site" mode, so both frames stay on one page.
@@ -413,6 +482,7 @@ export function DeviceFrame(props: Props) {
     }, 400)
     return () => clearInterval(timer)
   }, [])
+  useReturn(iframe, () => latest.current.path)
   /** The frame is made with this address. It learns the later ones here, unless the site has gone there by itself: a new "src" would load the page once more. */
   const [first] = useState(path)
   const given = useRef(path)
@@ -421,6 +491,9 @@ export function DeviceFrame(props: Props) {
     given.current = path
     const now = addressIn(iframe.current!)
     if (now === path) return
+    // An app of Flutter goes to its pages by itself, and would be loaded anew from the beginning.
+    const app = mirrorOf(doc())
+    if (app) return app.go(path)
     // Another place on the same page loads nothing.
     moving.current = now !== pageOf(path)
     iframe.current!.contentWindow!.location.replace(path)
@@ -502,9 +575,19 @@ export function DeviceFrame(props: Props) {
   const nodeAt = (e: Pointer) => nodeOn(point(e))
   const nodeOn = ({ x, y }: { x: number; y: number }) => nodeOf(doc() && seenAt(doc()!, x, y))
   const nodeOf = (dom: Node | null) => blockOf(tree ?? undefined, dom)
+  /** A theme from a package may make the whole page. The words and the pictures in it can still be those of an article of the project. */
+  const looseAt = (at: { x: number; y: number }): Element | null => {
+    const d = doc()
+    if (!d || nodeOn(at)) return null
+    const picture = pictureAt(d, at.x, at.y)
+    const words = wordsAt(d, at.x, at.y)
+    return picture && isImage(picture) ? picture : words?.nodeType === 3 && isOn(words, at.x, at.y) ? words.parentElement : null
+  }
 
+  const isTaken = (node: TreeNode | null | undefined) => Boolean(tree && node && design.holds(tree, node))
+  const inside = props.way && isTaken(chosen[0]) ? (pieceBy(props.way, groundOf(tree!, chosen[0])) ?? null) : null
   /** The part of the selected element that is meant. A block that has just been put there is selected before the page has it. */
-  const seen = props.thing?.inner && chosen.length ? itemOf(props.thing) : null
+  const seen = inside?.[0] ?? (props.thing?.inner && chosen.length ? itemOf(props.thing) : null)
   const part = seen?.ownerDocument === doc() ? seenPart(rectOfThing(seen!), openingAt(seen!)) : null
 
   const draws = (svg: Element) => canReplace(model, tree!, svg, entered)
@@ -515,14 +598,24 @@ export function DeviceFrame(props: Props) {
     const isInside = chosen[0]?.doms.some((dom) => dom !== svg && svg.contains(dom))
     return ((iconIn([svg]) || (!isInside && draws(svg))) && nodeOf(svg)) || hit
   }
-  const aimedAt = (hit: TreeNode | null) => meant(model, tree!, wholeDrawing(hit), entered, chosen[0])
+  const aimedAt = (hit: TreeNode | null) => (design.isOpen ? ownAt(model, hit, design.open) : null) ?? meant(model, tree!, wholeDrawing(hit), entered, chosen[0])
   /** What a press there would select. */
   const under = (e: Pointer & Pick<MouseEvent, "metaKey" | "ctrlKey">) => {
     const hit = nodeAt(e)
-    if (!isDeep(e)) return aimedAt(hit)
+    if (!isDeep(e) || (design.isOpen && ownAt(model, hit, design.open))) return aimedAt(hit)
     // Only in a drawing that is picked already a press goes on to its lines.
     const drawing = wholeDrawing(hit)
     return drawing && !chosen.includes(drawing) ? drawing : hit
+  }
+
+  /** The part of a block that something of it on the page is. With `deep` it is the smallest one. */
+  const pieceOn = (node: TreeNode | null, dom: Element | null | undefined, deep = false) => (node && dom && isTaken(node) ? pieceAt(dom, groundOf(tree!, node), deep) : [])
+  /** The same as the way to it. Undefined where a press is about the block of the code itself. */
+  const wayTo = (node: TreeNode | null, dom: Element | null | undefined, deep = false) => {
+    if (!node || !design.isOpen) return undefined
+    if (!isTaken(node)) return model.elements[node.id]?.component === entered && entered !== null ? null : undefined
+    const piece = pieceOn(node, dom, deep)
+    return (piece.length > 0 && pathTo(piece, groundOf(tree!, node))) || [0]
   }
 
   /** Where the pointer is over the site, and where in the window it was pressed last. */
@@ -534,13 +627,20 @@ export function DeviceFrame(props: Props) {
   const onKey = (e: KeyboardEvent) => {
     if (interactive) return
     setMeasuring(e.altKey && !onGrip.current)
-    if (pointer.current && !drag.current && /^(Meta|Control)/.test(e.code)) setHover(under({ clientX: pointer.current.clientX, clientY: pointer.current.clientY, metaKey: e.metaKey, ctrlKey: e.ctrlKey }))
+    if (pointer.current && !drag.current && /^(Meta|Control)/.test(e.code)) lookAt({ clientX: pointer.current.clientX, clientY: pointer.current.clientY, metaKey: e.metaKey, ctrlKey: e.ctrlKey })
+  }
+  const lookAt = (e: Pointer & Pick<MouseEvent, "metaKey" | "ctrlKey">) => {
+    const node = under(e)
+    const { x, y } = point(e)
+    setHover(node)
+    const piece = isTaken(node) ? pieceOn(node, seenAt(doc()!, x, y), isDeep(e)) : []
+    setOver((was) => (was?.[0] === piece[0] ? was : piece.length ? piece : null))
   }
   // The key may come up in another window.
   useWindow({ keydown: onKey, keyup: onKey, blur: () => setMeasuring(false) })
 
   const isPicked = (id: string) => id === selected || more.includes(id)
-  const pick = (node: TreeNode | null, options: Picking = {}) => props.onSelect(node?.id ?? null, { copy: node ? tree!.byId.get(node.id)!.indexOf(node) : 0, ...options })
+  const pick = (node: TreeNode | null, { deep, ...options }: Picking & { deep?: boolean } = {}) => props.onSelect(node?.id ?? null, { copy: node ? tree!.byId.get(node.id)!.indexOf(node) : 0, way: wayTo(node, options.at ?? node?.doms[0], deep), ...options })
 
   /** The site is used without leaving the mode: a window opens, and what is in it can be edited. */
   const press = (at: { x: number; y: number }) => {
@@ -569,8 +669,9 @@ export function DeviceFrame(props: Props) {
     if (e.shiftKey) return void (node && pick(node, { add: true }))
     // Several blocks stay together until it is clear that they are not being moved.
     const kept = Boolean(node && more.length && isPicked(node.id))
-    if (!kept) pick(node, { at: on })
-    if (node) {
+    if (!kept) pick(node, { at: on, deep: isDeep(e) })
+    // The parts of a component stay where its code has them.
+    if (node && wayTo(node, on) === undefined) {
       drag.current = { ...hold(node), kept, ...at, on, again: Boolean(part && node.id === selected && at.x > part.left && at.x < part.right && at.y > part.top && at.y < part.bottom) }
       overlay.current!.setPointerCapture(e.pointerId)
     }
@@ -587,6 +688,7 @@ export function DeviceFrame(props: Props) {
   const onPointerLeave = () => {
     pointer.current = null
     setHover(null)
+    setLoose(null)
     if (!props.carried) return
     drag.current!.at = null
     setDrop(null)
@@ -596,8 +698,9 @@ export function DeviceFrame(props: Props) {
     pointer.current = e.nativeEvent
     onGrip.current = Boolean((e.target as Element).closest("[data-grip], [data-grips]"))
     setMeasuring(e.altKey && !onGrip.current)
+    setLoose(d || onGrip.current ? null : looseAt(point(e)))
     // What is pulled lies over the page, and nothing under it is meant.
-    if (!d) return setHover(onGrip.current ? null : under(e))
+    if (!d) return onGrip.current ? setHover(null) : lookAt(e)
     const { x, y } = point(e)
     if (!d.active) {
       if (Math.hypot(x - d.x, y - d.y) * shown < 5 || props.isAsking()) return
@@ -609,7 +712,7 @@ export function DeviceFrame(props: Props) {
       const why = !d.thing && whyFixed([model.elements[whole]])
       if (why) {
         drag.current = null
-        props.onLocked(why)
+        props.onLocked(why, ASK.move)
         return
       }
       d.whole = chainOf(d.node).find((n) => n.id === whole)!
@@ -670,7 +773,7 @@ export function DeviceFrame(props: Props) {
   }
 
   /** The words that the menu was opened on, if they can be changed, the place, if something can be pressed there, and the picture. */
-  const [words, setWords] = useState<{ said: Words; hit: TreeNode } | null>(null)
+  const [words, setWords] = useState<{ said: Words; hit: TreeNode | null } | null>(null)
   const [button, setButton] = useState<{ x: number; y: number } | null>(null)
   const [photo, setPhoto] = useState<Spot | null>(null)
   const cut = useCut(photo?.dom, model)
@@ -683,7 +786,7 @@ export function DeviceFrame(props: Props) {
     if (!node || !isPicked(node.id) || more.length === 0) pick(node, { at: seenAt(doc()!, x, y) })
     const said = wordsAt(doc()!, x, y)
     const found = said && isOn(said, x, y) ? said : node && more.length === 0 ? ownText(node) : null
-    setWords(found && hit ? { said: found, hit: nodeOf(found) ?? hit } : null)
+    setWords(found && (hit || looseAt({ x, y })) ? { said: found, hit: nodeOf(found) ?? hit } : null)
     const icon = iconAt({ x, y })
     const picture = pictureAt(doc()!, x, y, draws, true)
     setPhoto(picture && picture !== icon ? spotOf(picture, tree!) : null)
@@ -704,7 +807,11 @@ export function DeviceFrame(props: Props) {
   const dive = ({ x, y }: { x: number; y: number }) => {
     const hit = nodeOn({ x, y })
     const picked = aimedAt(hit)
-    if (!picked) return
+    if (!picked) {
+      const dom = looseAt({ x, y })
+      const spot = dom && tree && isImage(dom) ? spotOf(dom, tree) : null
+      return spot ? props.onSwap(spot) : void (dom && editWords(wordsAt(doc()!, x, y)!, null))
+    }
     const icon = iconAt({ x, y })
     if (icon) return props.onIcon(icon, tree!)
     const picture = pictureAt(doc()!, x, y, draws)
@@ -719,16 +826,19 @@ export function DeviceFrame(props: Props) {
     const { component } = model.elements[picked.id]
     const own = component ? model.components[component] : null
     const part = partAt(model, picked, hit)
-    // The design system has a stage, where the look of its components is changed. The parts of any other are worked with right here.
-    const open = own && own.kind !== 'single' && (!part || (own.system && !fixedLook(model, own))) ? () => props.onSelect(picked.id, { open: true, part }) : null
-    const deeper = () => (open ? open() : part && pick(part))
+    const at = seenAt(doc()!, x, y)
+    const isInside = wayTo(picked, at) !== undefined
+    // The look of the design system, and of what a library has made, is one for the whole site: they are opened for that. The parts of any other component are worked with right away.
+    const isOpened = !isInside && (own ? own.kind !== 'single' && (!part || isStaged(model, own.key)) : isMade(model, tree!, picked, design.written))
+    const open = isOpened ? () => props.onSelect(picked.id, { open: true, part, at }) : null
+    const deeper = () => (open ? open() : isInside ? pick(picked, { at, deep: true }) : part && pick(part))
     if (spot) {
       pick(holderOf(model, tree!, spot.dom, entered))
       return props.onSwap(spot, open)
     }
     // Words under the pointer are what a double click is about, and so is the whole of what holds only them, like a cell of a table.
     // It goes into the component where there are none, or none to change.
-    if (said && (isAimed || said.parentElement === doc()!.elementFromPoint(x, y) || (!open && !part && hit?.doms.some((dom) => dom.contains(said))))) return void editWords(said, from, open, part)
+    if (said && (isAimed || said.parentElement === doc()!.elementFromPoint(x, y) || (!open && !part && !isInside && hit?.doms.some((dom) => dom.contains(said))))) return void editWords(said, from, open || isInside ? deeper : null, part)
     deeper()
   }
 
@@ -809,8 +919,9 @@ export function DeviceFrame(props: Props) {
     if (found.length) return setChoice({ found, rect: rangeOf(said).getBoundingClientRect() })
     const parts = joined && near.find((el) => el.phrases.length && el.dynamicText)
     if (parts) return props.onFields(parts.id, 'Этот текст собирается из частей, все они в панели справа')
-    if (!open && part) pick(part)
-    props.onLocked('Этот текст приходит из данных. Измените его там, где он задан.', open)
+    // What the words look like can be changed all the same.
+    open ? open() : part && pick(part)
+    props.onLocked('Этих слов нет в коде: они приходят из данных. А их вид меняется как обычно.', `${ASK.text} «${value.length > SAID ? `${value.slice(0, SAID).trimEnd()}…` : value}»: `)
   }
 
   // The question goes away together with the selection it was about.
@@ -884,7 +995,8 @@ export function DeviceFrame(props: Props) {
     return { left, top, width: right - left, height: bottom - top }
   }
   /** A square frame would hide how round the block is. */
-  const round = ({ doms }: TreeNode) => (doms.length === 1 ? lookOf(doms[0]).borderRadius.replace(/[\d.e+]+(?=px)/g, (n) => String(Number(n) * shown)) : undefined)
+  const roundOf = (dom: Element) => lookOf(dom).borderRadius.replace(/[\d.e+]+(?=px)/g, (n) => String(Number(n) * shown))
+  const round = ({ doms }: TreeNode) => (doms.length === 1 ? roundOf(doms[0]) : undefined)
   const known = (id: string | undefined | null): id is string => Boolean(id && model.elements[id])
   /** What a list has scrolled away lies behind other things, and nothing is drawn over them. */
   const openings: Seen = new Map()
@@ -897,8 +1009,16 @@ export function DeviceFrame(props: Props) {
         return r && <Outline key={`${kind}${id}${i}`} kind={one && one !== n ? "twin" : kind} tone={toneOf(model, id)} style={{ ...place(r), borderRadius: round(n) }} label={(one ? one === n : i === 0) ? label : undefined} inside={onCanvas(r).top < 20} />
       })
 
+  /** The outline of a part that no block of the code stands for. */
+  const piece = (dom: Element, kind: OutlineKind, key: string | number, label?: string) => {
+    const r = dom.isConnected && dom.ownerDocument === doc() ? seenPart(rectOfThing(dom), openingAt(dom, openings)) : null
+    return r && <Outline key={`${kind}${key}`} kind={kind} tone="component" style={{ ...place(r), borderRadius: roundOf(dom) }} label={label} inside={onCanvas(r).top < 20} />
+  }
+  /** The copies of what is open. All that is beside them steps back. */
+  const scopes = design.isOpen && tree ? tree.all.filter((n) => !n.of && n.doms.length > 0 && (design.open.block !== null ? n.id === design.open.block : model.elements[n.id]?.component === entered)) : []
+
   useLayoutEffect(() => {
-    outlined.current = !interactive && Boolean(marks || entered || hover || pointed || selected || pins.length)
+    outlined.current = !interactive && Boolean(marks || entered || design.isOpen || hover || loose || pointed || selected || pins.length)
   })
 
   const page = doc()
@@ -924,7 +1044,7 @@ export function DeviceFrame(props: Props) {
         </figcaption>
       )}
       <div className="relative">
-        <div data-on={props.on || undefined} className="relative overflow-clip rounded-xl" style={{ width: device.width * scale, height, background: paper }}>
+        <div data-on={props.on || undefined} className="relative overflow-clip" style={{ width: device.width * scale, height, background: paper }}>
           <iframe
             ref={iframe}
             src={first}
@@ -941,7 +1061,7 @@ export function DeviceFrame(props: Props) {
             <div role="status" className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center transition-opacity delay-500 duration-200 starting:opacity-0">
               <Panel className="flex-row items-center gap-2 py-2 pr-3.5 pl-3 text-sm shadow-lg">
                 <LoaderCircle className="size-4 animate-spin text-muted-foreground" />
-                Страница загружается
+                {isApp ? "Приложение запускается" : "Страница загружается"}
               </Panel>
             </div>
           )}
@@ -967,12 +1087,14 @@ export function DeviceFrame(props: Props) {
                   onContextMenu={onContextMenu}
                 >
                   {marks && [...model.custom, ...model.strays].filter((c) => c.id !== selected).map((c) => outline(c.id, "mark"))}
-                  {entered && model.components[entered]?.usages.map((id) => outline(id, "scope"))}
-                  {!editing && !drop && !aimed && known(hover?.id) && !isPicked(hover.id) && outline(hover.id, "hover")}
+                  {design.isOpen ? <Veil holes={scopes.flatMap((n) => { const r = partOf([n], openings); return r ? { ...place(r), radius: round(n) } : [] })} paper={paper} /> : entered && model.components[entered]?.usages.map((id) => outline(id, "scope"))}
+                  {!editing && design.alike.map((dom, i) => piece(dom, "twin", i))}
+                  {!editing && !drop && !aimed && known(hover?.id) && (over && isTaken(hover) ? over[0] !== inside?.[0] && piece(over[0], "hover", "over", design.nameOf(over)) : !isPicked(hover.id) && outline(hover.id, "hover"))}
+                  {loose?.isConnected && !editing && !drop && !aimed && <Outline kind="hover" tone="plain" style={place(loose.getBoundingClientRect())} inside={false} />}
                   {known(pointed) && !isPicked(pointed) && outline(pointed, "hover", nameOf(model, model.elements[pointed]))}
                   {!editing && !aimed && more.filter(known).map((id) => outline(id, "selected"))}
-                  {!editing && !aimed && known(selected) && outline(selected, part ? "twin" : "selected", near ? undefined : nameOf(model, model.elements[selected]), chosen[0])}
-                  {!editing && !aimed && part && <Outline kind="selected" tone="plain" style={place(part)} inside={false} />}
+                  {!editing && !aimed && known(selected) && !inside && outline(selected, part ? "twin" : "selected", near ? undefined : nameOf(model, model.elements[selected]), chosen[0])}
+                  {!editing && !aimed && part && (inside ? piece(inside[0], "selected", "inside", near ? undefined : design.nameOf(inside)) : <Outline kind="selected" tone="plain" style={place(part)} inside={false} />)}
                   {!editing && !drop && pins.map((id) => tree?.byId.get(id)?.map((n, i) => {
                     const r = n.of ? null : rectOf([n])
                     return r && (
@@ -1003,7 +1125,7 @@ export function DeviceFrame(props: Props) {
                 {icon && <MenuItem keys="двойной щелчок" onSelect={() => props.onIcon(icon, tree!)}>Сменить иконку…</MenuItem>}
                 {button && (
                   <MenuItem keys={PRESS} onSelect={() => press(button)}>
-                    Нажать на сайте
+                    Нажать {CALLED.at}
                   </MenuItem>
                 )}
                 {(words || photo || button) && <MenuLine />}
@@ -1031,7 +1153,7 @@ export function DeviceFrame(props: Props) {
         )}
         {near && near.bottom > 0 && near.top < height && near.right > 0 && near.left < device.width * scale && (
           <Floating
-            key={`${selected} ${part ? props.thing!.index : ""}`}
+            key={`${selected} ${inside ? props.way!.join() : part ? props.thing!.index : ""}`}
             rect={near}
             around={dialog && onCanvas(dialog.getBoundingClientRect())}
             height={height}

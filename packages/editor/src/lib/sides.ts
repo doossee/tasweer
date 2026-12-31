@@ -1,6 +1,9 @@
 // Room inside and outside of a block, side by side: which class decides each side, and what to write to change some of them.
-import type { Changes } from "@/lib/api"
+import type { Changes, EditInput, Model } from "@/lib/api"
+import { isFlutter } from "@/lib/flutter"
+import { without } from "@/lib/preview"
 import { chainTo, given, type Acting } from "@/lib/properties"
+import { lookOf } from "@/lib/tree"
 
 export type Box = "p" | "m"
 export type Side = "t" | "r" | "b" | "l"
@@ -15,6 +18,9 @@ export function sidesOf(property: string): { box: Box; codes: Side[] } | null {
   if (!box) return null
   return { box: box as Box, codes: code === "x" ? ["l", "r"] : code === "y" ? ["t", "b"] : code ? [code as Side] : [...ALL] }
 }
+
+/** Whether a place decides about a property, where `only` names those that it does. It may decide about some sides of a box and not about others. */
+export const decidesOn = (only: string[] | null | undefined, property: string) => !only || (isBox(property) ? codesOf(property) : sidesOf(property) ? chainTo(property) : [property]).some((one) => only.includes(one))
 
 /** What stands behind the name of a class for a side: "4", "auto" or "-2". */
 const amount = (util: string) => util.replace(/^(-?)[pm][xytrbl]?-/, "$1")
@@ -50,4 +56,20 @@ export function sideChanges({ box, codes }: { box: Box; codes: Side[] }, classes
   const sides = Object.fromEntries(ALL.map((code) => [code, given(classes, chainTo(box + code), condition)?.util ?? null]).map(([code, own]) => [code, own && amount(own)])) as Record<Side, string | null>
   for (const code of codes) sides[code] = util && amount(util)
   return classesFor(box, classes, condition, sides)
+}
+
+const CSS = { p: "padding", m: "margin" }
+const EDGE = { t: "Top", r: "Right", b: "Bottom", l: "Left" }
+/** A widget may have room that nobody has told it: a field and a button get theirs from the theme. Dart tells all sides together, so a change of one goes with what the others are on the page. */
+export function withRoom(model: Pick<Model, "platform" | "elements">, edit: EditInput, domOf: (id: string) => Element | undefined): EditInput {
+  if (edit.type !== "class" || !isFlutter(model)) return edit
+  const classes = model.elements[edit.target]?.className?.classes ?? ""
+  const boxes = (["p", "m"] as const).filter((box) => codesOf(box).some((code) => edit.changes[`/${code}`]) && !codesOf(box).some((code) => given(classes, [code], "")))
+  const dom = boxes.length ? domOf(edit.target) : undefined
+  if (!dom) return edit
+  const sidesIn = (box: Box) => {
+    const look = lookOf(dom)
+    return Object.fromEntries(ALL.map((side) => [side, Math.round((Number.parseFloat(look[`${CSS[box]}${EDGE[side]}` as "color"]) || 0) * 100) / 100]))
+  }
+  return { ...edit, room: without(() => Object.fromEntries(boxes.map((box) => [box, sidesIn(box)]))) }
 }

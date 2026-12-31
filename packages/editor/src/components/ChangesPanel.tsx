@@ -3,7 +3,6 @@ import { ArrowRight, Check, ChevronRight, GitCommitHorizontal, LoaderCircle, Sen
 
 import type { Say, Send } from "@/App"
 import { ChoicePanel } from "@/components/ChoicePanel"
-import { Swatch } from "@/components/ColorField"
 import { DiffFile } from "@/components/DiffFile"
 import { stayed, TranslateButton } from "@/components/RestNote"
 import { gistOf, SendPanel, SentNote } from "@/components/SendPanel"
@@ -12,14 +11,16 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { PanelNote } from "@/components/ui/panel"
 import { Segmented, SegmentedItem } from "@/components/ui/segmented"
+import { Swatch } from "@/components/ui/swatch"
 import { Tooltip } from "@/components/ui/tooltip"
 import { getDiff, type Changes, type CommitTarget, type Diff, type Edit, type Model, type Told } from "@/lib/api"
+import { CALLED } from "@/lib/called"
 import type { IconChoice } from "@/lib/icons"
 import { valueName } from "@/lib/names"
 import { placeName } from "@/lib/search"
 import { turnOf } from "@/lib/skin"
 import { cn } from "@/lib/utils"
-import { blockOf, isHeldUp, leftIn, linesOf, madeIn, plural, seenAt } from "@/lib/words"
+import { blockOf, isHeldUp, isPieceEdit, leftIn, linesOf, lowered, madeIn, plural, seenAt } from "@/lib/words"
 
 type Props = {
   model: Model
@@ -52,6 +53,7 @@ type Props = {
 /** What an edit is about: a block, or a component whose look it changes, and the page if it is not the one that is open. */
 function aboutOf(model: Model, edit: Edit, page?: string) {
   if (edit.type === "head") return ["title", "icon"].includes(edit.name) ? "Вкладка браузера" : edit.name === "lang" ? "Название и значок" : "Ссылка в сообщении"
+  if (isPieceEdit(edit)) return `${edit.name}: ${lowered(edit.piece)}`
   const { id, key, look } = seenAt(model, edit)
   const { type } = (edit.type === "patch" && edit.like) || edit
   return [
@@ -84,7 +86,7 @@ function EditRow({ model, edits, page, onShow, onDrop }: { edits: Edit[] } & Pic
   )
   return (
     <div data-edit="" className="group relative rounded-lg py-1 pr-1 pl-2 hover:bg-accent">
-      {about && <button type="button" aria-label={`Показать на сайте: ${lines[0].text}`} className="absolute inset-0 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset" onClick={() => onShow(edit)} />}
+      {about && <button type="button" aria-label={`Показать ${CALLED.at}: ${lines[0].text}`} className="absolute inset-0 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset" onClick={() => onShow(edit)} />}
       <div className="pointer-events-none relative">
         {lines.map(({ text, back, mark, uid }) => (
           <div key={text + mark} className="flex min-h-7 items-center gap-1">

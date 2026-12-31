@@ -1,0 +1,135 @@
+// An app of Flutter paints on one canvas. Its page in Tasweer has an element for each widget of the project, out of sight: in the same place, with the same
+// words and look. What keeps them there is packages/tasweer/src/flutter/app/mirror.js.
+
+import type { ElementInfo, Model } from './api'
+
+export const isFlutter = ({ platform }: Pick<Model, 'platform'>) => platform === 'flutter'
+/** A page of the editor has one project, and says from the start of which kind that is. */
+export const isApp = globalThis.document?.documentElement?.dataset.platform === 'flutter'
+/** The address by which the page asks for a file of the project. All those of an app are in one folder there. */
+export const fileUrl = (file: string) => `${isApp ? '/assets' : ''}/${file}`
+
+/** An element that stands for something on the canvas, and the widgets that it is, the outer ones first. */
+type Stand = Element & { tasweer?: string[] }
+
+type Mirror = {
+  /** Shows another page of the app, as if its address had been written by hand. */
+  go(path: string): void
+  /** Lays a paragraph over the canvas, for its words to be written there, and the canvas shows each letter at once. What it returns ends that. */
+  lift(dom: Element): (isSaved: boolean) => void
+  /** Closes the menu that is open, when what has been pressed is not in it. */
+  leave(dom: Element | null, at: { x: number; y: number }): void
+  /** Why the page does not show the code as it is, or what has failed in it. */
+  problem: string | null
+  /** The app cannot be made with the code as it is now, so the page still shows the one before. No edit does that: one that would is refused. */
+  isUnbuilt: boolean
+  /** How the app gets to its first page. Null once it is there, or while the last one before a new start is still to be seen. */
+  start: Start | null
+  /** A window over the page was opened before the last edit of what is in it, and cannot show it. It can be opened again, or only be closed. */
+  behind: Behind | null
+  reopen(): void
+}
+export type Behind = 'opens' | 'closes'
+/**
+ * An app `comes`, or it has `failed` before its first page over the `problem`, or it only `waits` for what does not come. `files` are the places of the project that have led to that, and `said` is what the app has
+ * written down so far. One that `hasPast` has been open here before and has kept something, and may stumble over that.
+ */
+export type Start = { state: 'comes' | 'failed' | 'waits'; problem: string | null; files: string[]; said: string[]; hasPast?: boolean }
+/** How an app is, beside its page. One that is `unbuilt` shows an older code. */
+export type Condition = { unbuilt: boolean; behind: Behind | null; start: Start | null }
+export const WELL: Condition = { unbuilt: false, behind: null, start: null }
+/** The condition that the page has told of, or the one before when nothing in it is new. A site tells of none. */
+export const conditionNow = (was: Condition, told: Condition | null = null): Condition => {
+  const now = told ?? WELL
+  return was.unbuilt === now.unbuilt && was.behind === now.behind && was.start === now.start ? was : now
+}
+/** When its page opens the next time, the app begins as if it had just been installed: its databases, files and settings are gone. See packages/tasweer/src/flutter/app/phone.js. */
+export const forgetPast = () => sessionStorage.setItem('tasweer-forget', 'on')
+export const mirrorOf = (doc: Document | null | undefined) => (doc?.defaultView as { tasweerMirror?: Mirror } | null | undefined)?.tasweerMirror ?? null
+
+/** Where these elements are. */
+export const mirrorRoot = (doc: Document) => (mirrorOf(doc) ? doc.getElementById('tasweer-mirror') : null)
+export const widgetsAt = (dom: Element) => (dom as Stand).tasweer ?? []
+
+/** Whether the page only stands for what is painted on the canvas. */
+export const isMirrored = (dom: Element) => Boolean(mirrorRoot(dom.ownerDocument)?.contains(dom))
+
+let meant = new Set<string>()
+/** Tells which widgets are picked. Several of them may share one box of the page. */
+export const mean = (ids: string[]) => void (meant = new Set(ids))
+/** What each property of a look is where there is none of it. */
+const NONE: Record<string, [names: RegExp, none: string]> = {
+  bg: [/^backgroundColor$/, 'rgba(0, 0, 0, 0)'], radius: [/^border\w*Radius$/, '0px'], shadow: [/^boxShadow$/, 'none'],
+  borderWidth: [/^border\w*Width$/, '0px'], borderColor: [/^border\w*Color$/, 'rgba(0, 0, 0, 0)'], p: [/^padding/, '0px'], m: [/^margin/, '0px'],
+}
+/** A copy of a widget looks like what in it wears what it is told. A box that only holds that inside of the copy shares its place on the page, and not its look: those properties. */
+function lentTo(dom: Stand, style: CSSStyleDeclaration, isMeant: (id: string) => boolean) {
+  const lent = style.getPropertyValue('--lent')
+  const at = lent ? Math.max(...dom.tasweer!.map((id, i) => (isMeant(id) ? i : -1))) : -1
+  return lent.split(' ').map((one) => one.split('/')).flatMap(([property, last]) => (Number(last) < at ? property : []))
+}
+/** Whether a widget shows the look of what is in it, and has none itself. */
+export const isHolder = (dom: Element, id: string) => Boolean((dom as Stand).tasweer) && lentTo(dom, dom.ownerDocument.defaultView!.getComputedStyle(dom), (one) => one === id).length > 0
+
+const placed = new WeakMap<Element, CSSStyleDeclaration>()
+/** The look of such an element. Each of them is put in its place by hand, so the page says that all of them float, and only the app knows which of them really do. */
+export function placedLook(dom: Element, style: CSSStyleDeclaration): CSSStyleDeclaration {
+  if (!(dom as Stand).tasweer) return style
+  let look = placed.get(dom)
+  if (!look) {
+    look = new Proxy(style, {
+      get(style, name) {
+        if (name === 'position') return style.getPropertyValue('--tasweer-place') || 'static'
+        const lent = typeof name === 'string' && Object.values(NONE).some(([names]) => names.test(name)) ? lentTo(dom, style, (id) => meant.has(id)).find((property) => NONE[property]?.[0].test(name)) : undefined
+        if (lent) return NONE[lent][1]
+        const value = Reflect.get(style, name, style)
+        return typeof value === 'function' ? value.bind(style) : value
+      },
+    })
+    placed.set(dom, look)
+  }
+  return look
+}
+
+/** What an app has stumbled over at its start, in plain words, or null when its own words have to do. */
+export function plainTrouble(problem: string): string | null {
+  if (/DefaultFirebaseOptions have not been configured|FirebaseOptions cannot be null|\[core\/no-app\]/.test(problem)) return 'Firebase в этом проекте настроен только для телефона.'
+  const [, file] = /Unable to load asset: "?([^"\n]+?)"?(?:\.?\n|\.?$)/.exec(problem) ?? []
+  if (file) return `В проекте нет файла ${file}, а приложению он нужен.`
+  const [, lack] = /^Unsupported operation: (.+)/.exec(problem) ?? []
+  if (lack) return `Приложению нужно то, чего в браузере нет: ${lack}`
+  if (/Failed to fetch|SocketException|Connection (refused|timed out)|connection error/i.test(problem)) {
+    const [host] = /https?:\/\/[^/\s,]+/.exec(problem) ?? []
+    return `Приложение не дождалось ответа сервера${host ? ` ${host}` : ''}.`
+  }
+  return null
+}
+
+/** What a person would call a widget, by the class that makes it. */
+const WIDGETS: Record<string, string> = {
+  Row: 'Ряд', Column: 'Колонка', Flex: 'Ряд', Wrap: 'Ряд с переносом', OverflowBar: 'Ряд с переносом', Stack: 'Слои', IndexedStack: 'Слои', Table: 'Таблица', DataTable: 'Таблица',
+  Container: 'Блок', AnimatedContainer: 'Блок', DecoratedBox: 'Блок', ColoredBox: 'Блок', Material: 'Блок', Ink: 'Блок', SizedBox: 'Блок', ConstrainedBox: 'Блок', FractionallySizedBox: 'Блок', AspectRatio: 'Блок с пропорциями',
+  Padding: 'Блок с отступом', AnimatedPadding: 'Блок с отступом', SliverPadding: 'Блок с отступом', SafeArea: 'Блок с отступом', Center: 'Блок по центру', Align: 'Блок у края', AnimatedAlign: 'Блок у края',
+  ClipRRect: 'Скруглённая рамка', ClipOval: 'Круглая рамка', ClipRect: 'Рамка', Opacity: 'Полупрозрачный блок', AnimatedOpacity: 'Полупрозрачный блок',
+  Spacer: 'Пустое место', Gap: 'Промежуток', Divider: 'Линия', VerticalDivider: 'Линия',
+  Text: 'Текст', SelectableText: 'Текст', RichText: 'Текст', Icon: 'Иконка', ImageIcon: 'Иконка', Image: 'Картинка', FadeInImage: 'Картинка', SvgPicture: 'Картинка', CachedNetworkImage: 'Картинка', ExtendedImage: 'Картинка', CircleAvatar: 'Аватар', Placeholder: 'Место под картинку', CustomPaint: 'Рисунок',
+  ListView: 'Список', ReorderableListView: 'Список', AnimatedList: 'Список', SliverList: 'Список', PageView: 'Страницы', GridView: 'Сетка', SliverGrid: 'Сетка', SingleChildScrollView: 'Прокрутка', CustomScrollView: 'Прокрутка', NestedScrollView: 'Прокрутка', Scrollbar: 'Прокрутка', RefreshIndicator: 'Прокрутка',
+  Scaffold: 'Страница', CupertinoPageScaffold: 'Страница', CupertinoTabScaffold: 'Страница', AppBar: 'Шапка', SliverAppBar: 'Шапка', CupertinoNavigationBar: 'Шапка', CupertinoSliverNavigationBar: 'Шапка', BottomAppBar: 'Нижняя панель',
+  BottomNavigationBar: 'Нижнее меню', NavigationBar: 'Нижнее меню', CupertinoTabBar: 'Нижнее меню', NavigationRail: 'Боковое меню', Drawer: 'Боковая панель', NavigationDrawer: 'Боковая панель', NavigationDestination: 'Пункт меню', TabBar: 'Вкладки', Tab: 'Вкладка', TabBarView: 'Страницы вкладок', DefaultTabController: 'Вкладки',
+  FilledButton: 'Кнопка', ElevatedButton: 'Кнопка', OutlinedButton: 'Кнопка', TextButton: 'Кнопка', CupertinoButton: 'Кнопка', FloatingActionButton: 'Плавающая кнопка', IconButton: 'Кнопка с иконкой', BackButton: 'Кнопка назад', CloseButton: 'Кнопка закрытия', SegmentedButton: 'Переключатель', PopupMenuButton: 'Меню', MenuAnchor: 'Меню',
+  InkWell: 'Нажимаемый блок', GestureDetector: 'Нажимаемый блок', InkResponse: 'Нажимаемый блок', Dismissible: 'Смахиваемая строка', Tooltip: 'Подсказка', Hero: 'Плавный переход',
+  TextField: 'Поле', TextFormField: 'Поле', CupertinoTextField: 'Поле', SearchBar: 'Поиск', CupertinoSearchTextField: 'Поиск', DropdownButton: 'Список выбора', DropdownButtonFormField: 'Список выбора', DropdownMenu: 'Список выбора', Autocomplete: 'Поле с подсказками', Form: 'Форма',
+  Checkbox: 'Галочка', CheckboxListTile: 'Строка с галочкой', Switch: 'Выключатель', CupertinoSwitch: 'Выключатель', SwitchListTile: 'Строка с выключателем', Radio: 'Кружок выбора', RadioListTile: 'Строка с выбором', Slider: 'Ползунок', RangeSlider: 'Ползунок', CupertinoSlider: 'Ползунок',
+  Card: 'Карточка', ListTile: 'Строка списка', CupertinoListTile: 'Строка списка', ExpansionTile: 'Раскрывающаяся строка', ExpansionPanelList: 'Раскрывающийся список', Chip: 'Метка', ActionChip: 'Метка', FilterChip: 'Метка', ChoiceChip: 'Метка', InputChip: 'Метка', Badge: 'Метка', Stepper: 'Шаги',
+  AlertDialog: 'Окно', SimpleDialog: 'Окно', Dialog: 'Окно', CupertinoAlertDialog: 'Окно', BottomSheet: 'Нижнее окно', SnackBar: 'Сообщение', MaterialBanner: 'Сообщение', CircularProgressIndicator: 'Загрузка', LinearProgressIndicator: 'Полоса загрузки', CupertinoActivityIndicator: 'Загрузка',
+  MaterialApp: 'Приложение', CupertinoApp: 'Приложение', WidgetsApp: 'Приложение', Theme: 'Тема', SliverToBoxAdapter: 'Часть страницы', SliverFillRemaining: 'Часть страницы',
+}
+/** Whether it is a button that holds whatever it is given. One with a place for an icon has got one there. */
+export const isButton = ({ tag }: Pick<ElementInfo, 'tag'>) => WIDGETS[tag] === 'Кнопка' || tag === 'CupertinoButton.filled'
+/** The name of a widget that is not one of the project. `ListView.builder` is a list like any other. */
+export function widgetName({ tag, hasElements }: Pick<ElementInfo, 'tag' | 'hasElements'>) {
+  const [name] = tag.split('.')
+  // Many apps have it between blocks instead of a gap.
+  if (name === 'SizedBox' && !hasElements) return 'Промежуток'
+  return Object.hasOwn(WIDGETS, name) ? WIDGETS[name] : /[a-z]Icon$/.test(name) ? WIDGETS.Icon : tag
+}

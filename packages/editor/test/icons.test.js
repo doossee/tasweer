@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import './alias.js'
 
 globalThis.window = {}
-const { calledIn, hasWordsInRow, nameIn, rowOf, settledIn, squareOf, swapsFor, titlesOf, told, usualLook } = await import('../src/lib/icons.ts')
+const { calledIn, faceOf, hasWordsInRow, makersOf, nameIn, rowOf, setOn, settledIn, squareOf, swapsFor, titlesOf, told, usualLook } = await import('../src/lib/icons.ts')
 
 const SET = 'iconsax-react'
 const theme = { any: true, pair: true, spacing: { 4: 16, 5: 20, 6: 24 } }
@@ -128,6 +128,9 @@ test('sets are called by the shortest names that tell them apart', () => {
   const named = (...sources) => [...titlesOf(sources).values()]
   assert.deepEqual(named('lucide-react', '@phosphor-icons/react', '@tabler/icons-react', 'iconsax-react', '@heroicons/react/24/outline'), ['Lucide', 'Phosphor', 'Tabler', 'Iconsax', 'Heroicons'])
   assert.deepEqual(named('@heroicons/react/24/outline', '@heroicons/react/24/solid', 'react-icons/fa6', 'react-icons/md'), ['Heroicons 24 outline', 'Heroicons 24 solid', 'Font Awesome 6', 'Material'])
+  // Those that are nothing but files.
+  assert.deepEqual(named('@tabler/icons/outline/*.svg', 'lucide-static/icons/*.svg', 'bootstrap-icons/icons/*.svg'), ['Tabler', 'Lucide', 'Bootstrap'])
+  assert.deepEqual(named('@tabler/icons/outline/*.svg', '@tabler/icons/filled/*.svg'), ['Tabler outline', 'Tabler filled'])
 })
 
 test('an icon has a place before words only where they stand in a row', () => {
@@ -142,4 +145,40 @@ test('an icon has a place before words only where they stand in a row', () => {
   const doms = [dom('inline-flex')]
   const nodeOf = (id) => ({ id, doms, children: [{ id: 'link', doms, children: [] }] })
   assert.deepEqual(['link', 'button', 'row', 'gone'].map((id) => rowOf({ elements }, nodeOf(id))), ['link', 'link', null, null])
+})
+
+test('иконка, которую собрал сервер, узнаётся по тому, что от неё осталось', () => {
+  // A general one draws those of the set, and it stands behind React's own wrappings.
+  const link = { tag: 5, type: 'a', return: null }
+  const star = { tag: 11, type: { displayName: 'Star', render: { name: 'render' } }, memoizedProps: { size: 16, className: 'mr-2', 'aria-hidden': true }, return: link }
+  const general = { tag: 14, type: { type: { render: { name: 'Icon' } } }, memoizedProps: { iconNode: [], strokeWidth: 1.5 }, return: star, _debugInfo: [{ name: 'Promo', props: { title: 'Чай' } }, { time: 5 }, { name: 'Menu', props: { size: 20, onClick() {} } }] }
+  const svg = { __reactFiber$1: { tag: 5, type: 'svg', memoizedProps: { width: 24 }, return: general, _debugInfo: [{ name: 'Leaf', props: null }] } }
+  assert.deepEqual(makersOf({ elements: {} }, svg), [
+    { called: ['Leaf'], look: {} },
+    { called: ['Icon'], look: { strokeWidth: 1.5 } },
+    { called: ['Menu'], look: { size: 20 } },
+    { called: ['Promo'], look: {} },
+    { called: ['Star', 'render'], look: { size: 16 } },
+  ])
+  assert.deepEqual(makersOf({ elements: {} }, { __reactFiber$1: { tag: 5, type: 'svg', return: link } }), [])
+  // Svelte has left nothing but the place of the tag, and the rest is in the code.
+  const marked = { tag: 0, type: { name: 'CartIcon' }, memoizedProps: { 'data-tsv': 'src/a.svelte:3:1' }, return: link }
+  assert.deepEqual(makersOf({ elements: { 'src/a.svelte:3:1': { props: { size: 16, className: 'x', title: 'Cart' } } } }, { __reactFiber$1: { tag: 5, type: 'svg', return: marked } }), [{ called: ['CartIcon'], look: { size: 16 }, id: 'src/a.svelte:3:1' }])
+})
+
+test('где страница набора не знает, его рисует сервер, и один раз на все страницы', async (t) => {
+  const asked = []
+  const server = { 'icon-set': ({ source }) => ({ all: source === SET ? [['Bell'], ['Home', 'HomeIcon']] : null }), 'icon-draw': ({ names, look }) => ({ drawn: names.map((name) => (name === 'None' ? null : `<svg width="${look.size}" class="${name}">`)) }) }
+  t.mock.method(globalThis, 'fetch', async (url, { body }) => {
+    const name = String(url).split('/').at(-1)
+    asked.push(name)
+    return Response.json(server[name](JSON.parse(body)))
+  })
+  const model = { ...modelOf(icon('a', { size: 18 })), icons: [SET, TABLER], drawsIcons: true }
+  const [one, two] = await Promise.all([setOn(model, {}, SET), setOn(model, {}, SET)])
+  assert.equal(one, two)
+  assert.deepEqual([one.all, one.sized, one.namesOf()], [[['Bell'], ['Home', 'HomeIcon']], true, null])
+  assert.equal(await faceOf(model, {}, { source: SET, name: 'Bell' }), '<svg width="18" class="Bell">')
+  assert.equal(await setOn(model, {}, TABLER), null, 'этого набора у проекта нет')
+  assert.deepEqual(asked, ['icon-set', 'icon-draw', 'icon-draw', 'icon-set'])
 })

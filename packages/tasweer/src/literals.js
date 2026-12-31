@@ -1,5 +1,8 @@
 // Words on the page that the markup does not hold: `{ title: 'Orders' }` in a list, or
 // `<Header title="Orders" />`. Finds them in the code and puts other words in their place.
+import { isDart } from './dart/module.js'
+import { stringsInDart, writeString } from './dart/words.js'
+import { dialects, givenTo, noBraces, quotedIn } from './dialect.js'
 import { children, parseSource } from './parse.js'
 
 /** Attributes and calls whose strings are never read by a visitor. */
@@ -16,10 +19,12 @@ const nameOf = (node) => node?.name?.name ?? node?.name ?? node?.value ?? null
 /**
  * Every string of the code that a visitor may read, in order.
  * `name` is the property or attribute it belongs to, `attribute` is set for one written right in a tag, and `markup` for plain words between tags.
+ * `loose` are such words in a block of Svelte: `{#if isNew}Новый{/if}`. No tag has them as its own.
  * `own` is the value of that property itself, and not what is handed to a function on the way to it.
  * `aside` are the hints and labels of a plain tag, which never become words on the page.
  */
 export function stringsIn(file, code) {
+  if (isDart(file)) return stringsInDart(code)
   let ast
   try {
     ast = parseSource(code, file)
@@ -28,10 +33,14 @@ export function stringsIn(file, code) {
   }
   const found = []
   let aside = false
-  const add = (node, value, more) => found.push({ value, start: node.start, end: node.end, line: node.loc.start.line, aside, ...more })
+  /** The words are for a component of Astro. */
+  let isGiven = false
+  // Code of a template of Vue stands between quotes itself.
+  const inside = ({ start, end }) => ast.sfc.quoted.some((q) => q.start <= start && q.end >= end)
+  const add = (node, value, more) => found.push({ value, ...(ast.sfc && { lang: ast.sfc.lang, quoted: inside(node), given: isGiven }), start: node.start, end: node.end, line: node.loc.start.line, aside, ...more })
   const visit = (node, name, attribute, own) => {
     if (/^(Import|ExportAll)/.test(node.type) || /^TS(?!AsExpression|SatisfiesExpression|NonNullExpression)/.test(node.type)) return
-    if (node.type === 'JSXText') return add(node, node.value, { name: null, attribute: false, own: true, markup: true })
+    if (node.type === 'JSXText') return add(node, node.value, { name: null, attribute: false, own: true, ...(node.loose ? { loose: true } : { markup: true }) })
     if (node.type === 'JSXOpeningElement') {
       const plain = node.name.type === 'JSXIdentifier' && /^[a-z]/.test(node.name.name)
       for (const attr of node.attributes) {
@@ -39,8 +48,9 @@ export function stringsIn(file, code) {
         if (TECHNICAL.has(key)) continue
         aside = plain || Boolean(key?.startsWith('aria-'))
         const value = attr.value ?? attr.argument
+        isGiven = !plain && value?.type === 'StringLiteral' && ast.sfc?.lang === 'astro'
         if (value) visit(value, key, value.type === 'StringLiteral', true)
-        aside = false
+        aside = isGiven = false
       }
       return
     }
@@ -93,12 +103,19 @@ export function literalsBy(file, code) {
 }
 
 /** Written with the quotes and the blanks at both ends that were there: `{"Total: "}{sum}`. */
-export function writeLiteral(code, { start, end, attribute, value: was }, words) {
+export function writeLiteral(code, { start, end, attribute, value: was, lang = 'jsx', quoted, given, loose, dart }, words) {
+  if (dart) return writeString(code, { start, end, value: was, dart }, words)
   const quote = code[start]
   const value = was.match(/^\s*/)[0] + words + was.match(/\s*$/)[0]
   let text
-  if (attribute) text = /["'&\\\n]/.test(value) ? `{${JSON.stringify(value)}}` : quote + value + quote
+  if (loose) text = dialects[lang].words(value)
+  else if (attribute && lang === 'svelte') text = noBraces(quotedIn(value, quote))
+  else if (attribute && lang !== 'jsx' && !given) text = quotedIn(value, quote)
+  else if (attribute && given) text = givenTo(value, quote)
+  else if (attribute) text = /["'&\\\n]/.test(value) ? `{${JSON.stringify(value)}}` : quote + value + quote
   else if (quote === '`') text = `\`${value.replace(/[`\\]|\$(?=\{)/g, '\\$&')}\``
   else text = quote + JSON.stringify(value).slice(1, -1).replace(/\\"/g, '"').replaceAll(quote, `\\${quote}`) + quote
+  // The quotes around the code would end there.
+  if (quoted && !attribute) text = quote + text.slice(1, -1).replace(/"/g, '&quot;') + quote
   return code.slice(0, start) + text + code.slice(end)
 }

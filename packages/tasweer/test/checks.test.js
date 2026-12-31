@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
-import { checksOf, isCommand } from '../src/checks.js'
+import { checksOf, isCommand, makerOf } from '../src/checks.js'
 import { sweepCopies } from '../src/delivery.js'
 import { PACKAGE, step, team, text } from './team.js'
 
@@ -235,6 +235,107 @@ test('проверки проекта находятся сами', () => {
   assert.deepEqual(found('app', ['make check', { name: 'Тесты', command: 'make test', folder: '.' }]), ['app: make check', '.: make test'])
   put('other/package.json', PACKAGE({ test: 'echo "Error: no test specified" && exit 1' }))
   assert.deepEqual(found('other'), ['.: bash scripts/check.sh'])
-  const files = ['app/package.json', 'pnpm-lock.yaml', '.githooks/pre-push', 'scripts/check.sh', 'app/tools/all.js', 'app/src/package.tsx', 'src/tools/all.json']
-  assert.deepEqual(files.filter((f) => !isCommand(f, ['make check', { command: 'node ./tools/all.js' }])), files.slice(5))
+  // An app of Flutter has no scripts, and those of the repository around it are about something else.
+  put('package.json', PACKAGE({ typecheck: 'tsc', lint: 'eslint functions' }))
+  put('shop/pubspec.yaml', 'name: shop\n')
+  put('shop/test/helpers/pump.dart', '')
+  assert.deepEqual(found('shop'), ['.: bash scripts/check.sh'])
+  fs.rmSync(path.join(dir, 'scripts/check.sh'))
+  assert.deepEqual(found('shop'), ['shop: flutter analyze'])
+  put('shop/test/pages/home_test.dart', '')
+  assert.deepEqual(found('shop'), ['shop: flutter analyze', 'shop: flutter test'])
+  put('scripts/check.sh', '(cd shop && flutter analyze)')
+  assert.deepEqual(found('shop'), ['shop: flutter test', '.: bash scripts/check.sh'])
+  const files = ['app/package.json', 'pnpm-lock.yaml', '.githooks/pre-push', 'scripts/check.sh', 'app/tools/all.js', 'shop/pubspec.yaml', 'analysis_options.yaml', 'app/src/package.tsx', 'src/tools/all.json', 'shop/lib/pubspec.dart']
+  assert.deepEqual(files.filter((f) => !isCommand(f, ['make check', { command: 'node ./tools/all.js' }])), files.slice(7))
+})
+
+test('приложение на Flutter проверяют его же инструменты, а код, который они сделали, приносят с собой', async () => {
+  const { dir, mine, edit, start } = team({ 'app/pubspec.yaml': 'name: shop\n', 'app/lib/main.dart': text(), 'app/test/main_test.dart': '', 'packages/ui/lib/ui.dart': '1', '.gitignore': '*.g.dart\n.dart_tool\n.tasweer\nbuild\n' })
+  const sdk = path.join(dir, 'sdk/bin')
+  fs.mkdirSync(sdk, { recursive: true })
+  // It is not known to the whole computer.
+  fs.writeFileSync(path.join(sdk, 'flutter'), `#!/bin/sh
+echo "$1: $(cat lib/order.g.dart ../packages/ui/lib/color.g.dart | tr '\\n' ' ')$(ls -d .dart_tool .tasweer build 2>/dev/null)"
+grep -n плохо lib/main.dart && exit 1
+exit 0
+`, { mode: 0o755 })
+  mine.put('app/lib/order.g.dart', 'order\n')
+  mine.put('packages/ui/lib/color.g.dart', 'color\n')
+  for (const file of ['.dart_tool/x/lib/a.g.dart', '.tasweer/flutter/lib/a.g.dart', 'build/x/lib/a.dart']) mine.put(`app/${file}`, '')
+  const good = await start([await edit('lib/main.dart', text({ 3: 'правка\n' }))], { platform: 'flutter', tools: [sdk] })
+  assert.deepEqual([good.problem, good.passed, ...['lint', 'tests'].map((id) => [step(good, id).command, good.logs.get(step(good, id).id)])], ['', true, ['flutter analyze', 'analyze: order color'], ['flutter test', 'test: order color']])
+  assert.deepEqual(good.files, ['app/lib/main.dart'])
+  good.stop()
+  const bad = await start([await edit('lib/main.dart', text({ 3: 'плохо\n' }))], { platform: 'flutter', tools: [sdk] })
+  assert.deepEqual([step(bad, 'lint').status, bad.passed], ['failed', false])
+  bad.stop()
+})
+
+test('типы проверяет программа, которая понимает файлы проекта, а без неё никто', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tasweer-types-'))
+  const put = (file, body = '') => (fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true }), fs.writeFileSync(path.join(dir, file), body))
+  const found = (folder) => checksOf(dir, folder).map((c) => c.command)
+  const make = (folder, packages, tools, files = {}) => {
+    put(`${folder}/package.json`, JSON.stringify({ devDependencies: Object.fromEntries(packages.map((name) => [name, '*'])) }))
+    put(`${folder}/tsconfig.json`, files['tsconfig.json'] ?? '{}')
+    for (const [name, text] of Object.entries(files)) put(`${folder}/${name}`, text)
+    for (const tool of ['tsc', ...tools]) put(`${folder}/node_modules/.bin/${tool}`)
+  }
+  const SPLIT = { 'tsconfig.json': '{ "files": [], "references": [{ "path": "./tsconfig.app.json" }] }', 'tsconfig.app.json': '{}' }
+  make('react', ['react'], [])
+  make('split', ['react'], [], SPLIT)
+  make('vue', ['vue'], ['vue-tsc'])
+  make('vues', ['vue'], ['vue-tsc'], SPLIT)
+  make('nuxt', ['nuxt', 'vue'], ['vue-tsc'])
+  make('svelte', ['svelte'], ['svelte-check'], SPLIT)
+  make('kit', ['svelte', '@sveltejs/kit'], ['svelte-check'])
+  assert.deepEqual(['react', 'split', 'vue', 'vues', 'nuxt', 'svelte', 'kit'].flatMap(found), [
+    'npx tsc --noEmit', 'npx tsc -b', 'npx vue-tsc --noEmit', 'npx vue-tsc -b', 'npx nuxt typecheck', 'npx svelte-check --tsconfig ./tsconfig.app.json', 'npx svelte-check --tsconfig ./tsconfig.json',
+  ])
+  // To `tsc` alone every import of such a file is an error.
+  make('vue', ['vue'], [])
+  make('kits', ['svelte', '@sveltejs/kit'], [])
+  fs.rmSync(path.join(dir, 'vue/node_modules'), { recursive: true })
+  put('vue/node_modules/.bin/tsc')
+  assert.deepEqual([...found('vue'), ...found('kits')], [])
+  put('kit/package.json', PACKAGE({ check: 'svelte-kit sync && svelte-check --tsconfig ./tsconfig.json' }))
+  assert.deepEqual(found('kit'), ['npm run check'])
+  // Astro may have files of Svelte too. What it checks with is a package of its own.
+  make('astro', ['astro', 'svelte'], ['svelte-check'])
+  assert.deepEqual(found('astro'), [])
+  put('astro/node_modules/@astrojs/check/package.json', '{ "version": "0.9.6" }')
+  assert.deepEqual(found('astro'), ['npx astro check'])
+  put('astro/package.json', JSON.stringify({ scripts: { check: 'astro check && prettier --check .' }, dependencies: { astro: '*' } }))
+  assert.deepEqual(found('astro'), ['npm run check'])
+
+  assert.deepEqual(['react', 'vue', 'nuxt', 'kits', 'astro'].map((name) => makerOf(path.join(dir, name))), [null, null, 'npx nuxt prepare', 'npx svelte-kit sync', 'npx astro sync'])
+  const next = (version) => {
+    make('next', ['next'], [])
+    put('next/node_modules/next/package.json', JSON.stringify({ version }))
+    return makerOf(path.join(dir, 'next'))
+  }
+  assert.deepEqual(['15.4.9', '15.5.0', '16.0.1'].map(next), [null, 'npx next typegen', 'npx next typegen'])
+})
+
+test('перед проверками есть всё, что делает сам фреймворк, и в папке человека при этом ничего не меняется', async () => {
+  const says = { scripts: { lint: 'node look.cjs' }, devDependencies: { '@sveltejs/kit': '^3' } }
+  const { mine, edit, start } = team({ 'app/package.json': JSON.stringify(says), 'app/server/start.ts': '1', 'app/look.cjs': "for (const f of ['.svelte-kit/tsconfig.json', 'node_modules/$app/made', 'auto-imports.d.ts', 'server/gen/api.ts']) require('fs').readFileSync(f)", '.gitignore': 'node_modules\n.svelte-kit\n*.d.ts\ngen\ndist\n' })
+  const at = (file) => path.join(mine.root, 'app', file)
+  mine.put('app/node_modules/$app/made', 'в папке')
+  mine.put('app/node_modules/kit/sync.js', `#!/usr/bin/env node\nconst fs = require('fs')\nfs.mkdirSync('.svelte-kit', { recursive: true })\nfs.writeFileSync('.svelte-kit/tsconfig.json', '{}')\nfs.writeFileSync('node_modules/$app/made', 'в копии')\n`)
+  fs.chmodSync(at('node_modules/kit/sync.js'), 0o755)
+  fs.mkdirSync(at('node_modules/.bin'), { recursive: true })
+  fs.symlinkSync('../kit/sync.js', at('node_modules/.bin/svelte-kit'))
+  mine.put('app/auto-imports.d.ts', 'export {}')
+  mine.put('app/server/gen/api.ts', 'export {}')
+  mine.put('app/dist/all.js', 'собрано')
+  const delivery = await start([await edit('src/b.tsx', text({ 3: 'правка\n' }))], { src: '.' })
+  assert.equal(step(delivery, 'lint').status, 'ok', delivery.logs.get(step(delivery, 'lint').id))
+  const copied = (file) => fs.existsSync(path.join(delivery.dir, 'app', file)) && fs.readFileSync(path.join(delivery.dir, 'app', file), 'utf8')
+  assert.deepEqual([copied('node_modules/$app/made'), copied('dist/all.js')], ['в копии', false])
+  assert.equal(fs.readFileSync(at('node_modules/$app/made'), 'utf8'), 'в папке')
+  assert.equal(fs.existsSync(at('.svelte-kit')), false)
+  assert.deepEqual(delivery.files, ['app/src/b.tsx'])
+  delivery.stop()
 })

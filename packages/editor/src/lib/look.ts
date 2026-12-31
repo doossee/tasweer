@@ -4,6 +4,7 @@ import { classKey, propertyOf, splitClass, tokens } from "tasweer/classes"
 import type { Changes, EditInput, ElementInfo, Model } from "@/lib/api"
 import { slotOf } from "@/lib/kinds"
 import { PROPERTIES } from "@/lib/properties"
+import { variantEdit } from "@/lib/variants"
 import { isComponent, nameOf } from "@/lib/words"
 
 export type Taken = { name: string; component: string | null; classes: string; /** Variants of a component. */ props: Record<string, string> }
@@ -46,7 +47,7 @@ export function giveLook(model: Model, taken: Taken, el: ElementInfo, dom: Eleme
   const props = Object.entries(taken.props).filter(([name, value]) => name in now && now[name] !== value)
   const changes = slot ? changesTo(slot.classes, taken.classes) : {}
   return [
-    ...props.map(([name, value]): EditInput => ({ type: "prop", id: el.id, name, value: value === cva?.defaults[name] && !cva.required?.includes(name) ? null : value })),
+    ...props.map(([name, value]) => variantEdit(cva!, el.id, name, value)),
     ...(slot && Object.keys(changes).length ? [{ type: "class", target: slot.target, picked: slot.picked, changes } satisfies EditInput] : []),
   ]
 }

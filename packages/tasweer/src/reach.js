@@ -1,4 +1,6 @@
 // What a block takes from the code around it, and whether another place has the same.
+import { reach as reachOfDart } from './dart/reach.js'
+import { langOf } from './dialect.js'
 import { EditError } from './errors.js'
 import { indentAt } from './layout.js'
 import { freeNames, madeBy, namesOf, references, topNames } from './names.js'
@@ -35,6 +37,8 @@ export const hiddenAt = (mod, place) => {
 
 /** Whether the code there runs only after the line that makes the name. */
 function isReady(way, home, name) {
+  // The whole script of such a file runs before its markup, wherever it stands.
+  if (home.sfc) return true
   const line = home.type === 'BlockStatement' && home.body.find((l) => /^(Variable|Class)Declaration$/.test(l.type) && madeBy({ type: 'BlockStatement', body: [l] }).has(name))
   if (!line || line.end <= way.at(-1).start) return true
   const inner = way.slice(way.indexOf(home) + 1)
@@ -78,6 +82,9 @@ const hookIn = (node) => {
 }
 /** Hooks that a piece of code calls. */
 export const hooksIn = (node) => [hookIn(node), ...[...children(node)].flatMap(hooksIn)].filter(Boolean)
+
+/** Whether something in a block answers to what a person does: `onClick={…}`. */
+export const doesAnswer = (node) => (node.type === 'JSXAttribute' && /^(on[A-Z]\w*|ref)$/.test(node.name.name) && node.value?.type === 'JSXExpressionContainer') || [...children(node)].some(doesAnswer)
 
 /**
  * Whether a hook hands out what it keeps for one component only: a ref, or a way to change its state.
@@ -140,6 +147,7 @@ function guardsOf(mod, way) {
  * @returns {{ uses: Map<string, boolean>, hooks: { name: string, line: string }[] }} what the block takes from its file, with true where only a type is meant, and the hooks that it needs in another component
  */
 export function reach(from, node, to, place) {
+  if (from.dart) return reachOfDart(from, node, to, place)
   const top = topNames(from.ast)
   const here = wayTo(from.ast, node)
   const there = wayToPlace(to, place)
@@ -177,9 +185,11 @@ export function reach(from, node, to, place) {
       take(own.uses)
     }
   }
-  if (missing.length) throw new EditError(`Блок использует данные, которых в этом месте нет: ${missing.join(', ')}.`)
-
   const code = from.code.slice(node.start, node.end)
+  // What a component of Astro is given, and the place for what is put into it, are there without a name of their own.
+  if (langOf(from) === 'astro' && from.file !== to.file) missing.push(...(code.match(/\bAstro\.(props|slots|params)\b|<slot\b/g) ?? []).map((said) => said.replace('<slot', '<slot />')))
+  if (missing.length) throw new EditError(`Блок использует данные, которых в этом месте нет: ${[...new Set(missing)].join(', ')}.`)
+
   const held = guardsOf(to, there)
   for (const [guard, names] of guardsOf(from, here)) {
     // Outside of the condition there may be no user to read from.
@@ -195,6 +205,13 @@ export function addHooks(s, mod, place, hooks = []) {
   const lines = hooks.filter(({ name, line }) => hooked(mod, name, homeOf(there, name))?.line !== line).map(({ line }) => line)
   const body = mod.components.get(elementAt(mod, place)?.owner)?.fn.body
   if (!lines.length || body?.type !== 'BlockStatement') return
+  if (mod.sfc) {
+    const { setup, importEnd } = mod.sfc
+    if (!setup) throw new EditError('Блок использует данные, которых в этом месте нет.')
+    const inner = mod.code.slice(setup.start, setup.end)
+    const indent = inner.match(/^([ \t]*)\S/m)?.[1] ?? ''
+    return void s.appendRight(importEnd ?? setup.start, lines.map((line) => `\n${indent}${line}${/;\s*$/m.test(inner) ? ';' : ''}`).join(''))
+  }
   const [first] = body.body
   const indent = first ? indentAt(mod.code, first.start) : `${indentAt(mod.code, body.start)}  `
   const end = /;\s*$/m.test(mod.code) ? ';' : ''

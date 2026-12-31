@@ -1,7 +1,7 @@
 // Several blocks at once: which of them count, and the edits that change them together.
 import { tokens } from "tasweer/classes"
 
-import type { EditInput, ElementInfo, Model, Place } from "@/lib/api"
+import type { Around, EditInput, ElementInfo, Model, Place } from "@/lib/api"
 import { reachable, type Tree } from "@/lib/tree"
 import { isComponent, labelAll, labelOf } from "@/lib/words"
 
@@ -49,7 +49,7 @@ export const copyAll = (model: Model, blocks: Block[]): EditInput[] =>
   inOneRow(blocks) ? [{ type: "duplicate", ...ends(blocks), name: nameAll(model, blocks) }] : blocks.map((el) => ({ type: "duplicate", id: el.id, name: labelOf(model, el.picked) }))
 
 /** Those that stand apart come together first. */
-export const wrapAll = (model: Model, blocks: Block[], direction: "row" | "column"): EditInput[] => [
+export const wrapAll = (model: Model, blocks: Block[], direction: Around): EditInput[] => [
   ...(inOneRow(blocks) ? [] : moveAll(model, blocks, { after: blocks[0].id }).slice(1)),
   { type: "wrap", ...ends(blocks), direction, name: nameAll(model, blocks) },
 ]

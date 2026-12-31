@@ -2,6 +2,7 @@
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
+import { own } from './packages.js'
 
 const readJson = (file) => {
   try {
@@ -15,9 +16,9 @@ const readJson = (file) => {
 const WHOLE = { scripts: ['check', 'checks', 'check:all', 'validate', 'verify', 'ci', 'precommit', 'pre-commit'], files: ['scripts/check.sh', 'scripts/checks.sh', 'script/check', 'bin/check', 'check.sh'] }
 /** The rest by kind. `known` tells that a bigger command already does it. */
 const KINDS = [
-  { kind: 'types', label: 'Типы', names: ['typecheck', 'type-check', 'types', 'check:types', 'check-types', 'types:check', 'tsc'], known: /\btsc\b|type-?check|check-?types/ },
-  { kind: 'lint', label: 'Правила кода', names: ['lint', 'eslint', 'lint:check', 'biome'], known: /\blint\b|eslint|biome|oxlint/ },
-  { kind: 'tests', label: 'Тесты', names: ['test:unit', 'unit', 'test:ci', 'test'], known: /\b(npm|pnpm|yarn|bun) (run )?test\b|test:unit|\bvitest\b|\bjest\b/ },
+  { kind: 'types', label: 'Типы', names: ['typecheck', 'type-check', 'types', 'check:types', 'check-types', 'types:check', 'tsc'], known: /\btsc\b|type-?check|check-?types|svelte-check|\bastro check\b/ },
+  { kind: 'lint', label: 'Правила кода', names: ['lint', 'eslint', 'lint:check', 'biome'], known: /\blint\b|eslint|biome|oxlint|\b(flutter|dart) analyze\b/ },
+  { kind: 'tests', label: 'Тесты', names: ['test:unit', 'unit', 'test:ci', 'test'], known: /\b(npm|pnpm|yarn|bun) (run )?test\b|test:unit|\bvitest\b|\bjest\b|\b(flutter|dart|very_good) test\b/ },
 ]
 /** Such scripts need a browser or a server, wait for a person, or do nothing. */
 const NOT_HERE = /playwright|cypress|\be2e\b|storybook|--watch(?!=false|All=false)|no test specified/
@@ -33,13 +34,51 @@ export function managerOf(top, folder) {
   }
 }
 
+/** An app of Flutter needs no scripts for that, its tools check it by themselves. Null when there is no such app in the folder. */
+function flutterIn(dir) {
+  if (!fs.existsSync(path.join(dir, 'pubspec.yaml'))) return null
+  const tests = path.join(dir, 'test')
+  const hasTests = fs.existsSync(tests) && fs.readdirSync(tests, { recursive: true }).some((file) => /_test\.dart$/.test(file))
+  return { lint: 'flutter analyze', ...(hasTests && { tests: 'flutter test' }) }
+}
+
 /**
  * Whether a file tells what is run here: scripts of packages, what is installed, hooks and their settings, a file that is a check itself.
  * @param {(string | { command: string })[]} [listed]
  */
 export function isCommand(file, listed = []) {
   const named = [...WHOLE.files, ...listed.flatMap((c) => String(c.command ?? c).split(/\s+/)).map((f) => path.posix.normalize(f))]
-  return /(^|\/)(\.|package\.json$|makefile$|lefthook|lint-staged)/i.test(file) || RUNNERS.some(([lock]) => path.posix.basename(file) === lock) || named.some((f) => `/${file}`.endsWith(`/${f}`))
+  return /(^|\/)(\.|package\.json$|makefile$|lefthook|lint-staged|pubspec(_overrides)?\.(yaml|lock)$|analysis_options\.yaml$|dart_test\.yaml$|build\.yaml$)/i.test(file) || RUNNERS.some(([lock]) => path.posix.basename(file) === lock) || named.some((f) => `/${file}`.endsWith(`/${f}`))
+}
+
+/** Whether a package.json asks for a package. */
+const usesIn = (at) => {
+  const { dependencies, devDependencies } = readJson(path.join(at, 'package.json')) ?? {}
+  return (name) => Boolean(dependencies?.[name] ?? devDependencies?.[name])
+}
+
+/** What checks the types where no script does. To `tsc` itself the files of Vue, Svelte and Astro are nothing, and it would call every import of one an error. */
+function typesOf(at) {
+  const settings = path.join(at, 'tsconfig.json')
+  if (!fs.existsSync(settings)) return null
+  const uses = usesIn(at)
+  // Without that package Astro asks in the terminal whether to install it.
+  if (uses('astro')) return own(at, '@astrojs/check') ? 'npx astro check' : null
+  const tool = uses('svelte') ? 'svelte-check' : uses('nuxt') || uses('vue') ? 'vue-tsc' : 'tsc'
+  if (!fs.existsSync(path.join(at, 'node_modules/.bin', tool))) return null
+  if (tool === 'svelte-check') return `npx svelte-check --tsconfig ./${fs.existsSync(path.join(at, 'tsconfig.app.json')) ? 'tsconfig.app.json' : 'tsconfig.json'}`
+  if (uses('nuxt')) return 'npx nuxt typecheck'
+  return /"references"/.test(fs.readFileSync(settings, 'utf8')) ? `npx ${tool} -b` : `npx ${tool} --noEmit`
+}
+
+/** How a framework makes what git does not keep and the code cannot be checked without, the types of its pages for one. Null when there is none. */
+export function makerOf(at) {
+  const uses = usesIn(at)
+  if (uses('nuxt')) return 'npx nuxt prepare'
+  if (uses('@sveltejs/kit')) return 'npx svelte-kit sync'
+  if (uses('astro')) return 'npx astro sync'
+  const [major, minor] = (uses('next') && own(at, 'next')?.version.split('.').map(Number)) || []
+  return major > 15 || (major === 15 && minor >= 5) ? 'npx next typegen' : null
 }
 
 /**
@@ -56,6 +95,7 @@ export function checksOf(top, folder, listed) {
   }
   const found = []
   const covered = []
+  const flutter = flutterIn(path.join(top, folder))
   for (const dir of new Set([folder, '.'])) {
     const own = readJson(path.join(top, dir, 'package.json'))
     const scripts = own?.scripts ?? {}
@@ -72,12 +112,16 @@ export function checksOf(top, folder, listed) {
     }
     for (const { kind, label, names } of KINDS) {
       if (found.some((c) => c.id.startsWith(`${kind}:`))) continue
+      if (flutter) {
+        // Scripts of a package around it are about something else.
+        if (dir === folder && flutter[kind]) add(kind, label, flutter[kind])
+        continue
+      }
       const name = names.find((n) => scripts[n] && !NOT_HERE.test(scripts[n]))
       if (name) add(kind, label, run(name))
       else if (kind === 'types' && dir === folder) {
-        const settings = path.join(top, dir, 'tsconfig.json')
-        if (!fs.existsSync(settings) || !fs.existsSync(path.join(top, dir, 'node_modules/.bin/tsc'))) continue
-        add(kind, label, /"references"/.test(fs.readFileSync(settings, 'utf8')) ? 'npx tsc -b' : 'npx tsc --noEmit')
+        const command = typesOf(path.join(top, dir))
+        if (command) add(kind, label, command)
       }
     }
   }
@@ -151,4 +195,10 @@ export function run(command, { cwd, signal, env, onLine }) {
 }
 
 /** The end of a log, where the tools sum up. Lines with ">" are the package manager repeating the command. */
-export const tail = (log, lines, letters = 8000) => log.split('\n').filter((l) => l.trim() && !l.startsWith('> ')).slice(-lines).join('\n').slice(-letters)
+export function tail(log, lines, letters = 8000) {
+  const text = log.split('\n').filter((l) => l.trim() && !l.startsWith('> ')).slice(-lines).join('\n')
+  if (text.length <= letters) return text
+  // A line that does not fit whole is left out, unless there is no other.
+  const cut = text.slice(-letters)
+  return cut.slice(cut.indexOf('\n') + 1)
+}

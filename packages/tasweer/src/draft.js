@@ -3,20 +3,25 @@
 // carries its id as an attribute while it is a draft.
 import { applyPatch } from 'diff'
 import MagicString from 'magic-string'
+import { dropImports as dropDartImports } from './dart/imports.js'
 import { openGate } from './gate.js'
 import { setHead } from './head.js'
 import { changeIconIn } from './icons.js'
+import { bornId } from './ids.js'
 import { dropImports } from './imports.js'
 import { sameEnds } from './layout.js'
+import { libraryPuts } from './library.js'
 import { changeText } from './lists.js'
 import { setPhrase } from './locales.js'
-import { parseModule } from './parse.js'
+import { createHash } from 'node:crypto'
+import { MARK, parseModule } from './parse.js'
 import { lineMap } from './rebase.js'
 import { apply, EditError, mark, unmarked } from './render.js'
+import { putAll, setRule } from './sheets.js'
 import { setValue } from './skin.js'
+import { isSince } from './sveltefile.js'
 
-/** Id of the n-th element that an edit brought to the page. */
-export const bornId = (file, uid, n = 0) => `${file}:+${uid}:${n}`
+export { bornId }
 
 /** Give every element its id. `uid` names the edit that made the elements without one. */
 function marked(mod, uid) {
@@ -31,7 +36,7 @@ function marked(mod, uid) {
   return changed ? parseModule(mod.file, s.toString()) : mod
 }
 
-const start = (mod) => (mod.start ??= marked(mod))
+const start = (mod) => (mod.start ??= Object.assign(marked(mod), { disk: mod }))
 
 const patched = (code, patch) => {
   const next = applyPatch(code, patch, { fuzzFactor: 1 })
@@ -39,12 +44,20 @@ const patched = (code, patch) => {
   return next
 }
 
+/** The code that a patch is for. It was made of what goes into the file, and from there the imports are gone that nothing needs any more. */
+function baseFor(draft, patch) {
+  const fits = (mod) => applyPatch(mod.code, patch) !== false
+  const plain = parseModule(draft.file, unmarked(draft.code))
+  const next = fits(plain) || !draft.disk ? plain : parseModule(draft.file, output(draft.disk, draft))
+  return fits(next) ? next : plain
+}
+
 /**
  * Code rewritten as a whole, by Claude for one. Elements on untouched lines keep their ids; on
  * rewritten lines an element with the same tag in the same order counts as the same one.
  */
 function rewrite(draft, edit) {
-  const before = parseModule(draft.file, unmarked(draft.code))
+  const before = baseFor(draft, edit.patch)
   const after = parseModule(draft.file, patched(before.code, edit.patch))
   const ids = [...draft.elements.keys()]
   const old = [...before.elements.values()].map((el, i) => ({ id: ids[i], tag: el.tag, line: el.node.loc.start.line, column: el.node.loc.start.column }))
@@ -77,14 +90,15 @@ function rewrite(draft, edit) {
 export function play(draft, edit) {
   let next
   try {
-    const code = edit.type === 'patch' ? rewrite(draft, edit) : apply(draft, edit)
-    if (code === draft.code) return draft
+    // A change of Dart may take several steps, and each of them looks for its blocks anew.
+    const code = edit.type === 'patch' ? rewrite(draft, edit) : apply(draft.dart ? start(draft) : draft, edit)
+    if (code === draft.code || code === draft.start?.code) return draft
     next = parseModule(draft.file, code, true)
   } catch (error) {
     if (error instanceof EditError) throw error
     throw new EditError('С этой правкой код уже не прочитать, поэтому она не сделана.')
   }
-  return marked(next, edit.uid)
+  return Object.assign(marked(next, edit.uid), { disk: draft.disk })
 }
 
 /**
@@ -123,7 +137,7 @@ export function foldText(file, before, edits) {
   let code = before
   for (const edit of edits) {
     try {
-      const next = edit.type === 'locale' ? setPhrase(file, code, edit) : edit.type === 'list' ? changeText(file, code, edit) : edit.type === 'icon' ? changeIconIn(file, code, edit) : edit.type === 'token' ? setValue(file, code, edit) : edit.type === 'head' ? setHead(code, edit) : patched(code, edit.patch)
+      const next = edit.type === 'locale' ? setPhrase(file, code, edit) : edit.type === 'list' ? changeText(file, code, edit) : edit.type === 'icon' ? changeIconIn(file, code, edit) : edit.type === 'token' ? setValue(file, code, edit) : edit.type === 'rule' ? setRule(file, code, edit) : edit.type === 'library' ? putAll(code, libraryPuts(file, code, edit)) : edit.type === 'head' ? setHead(code, edit) : patched(code, edit.patch)
       if (next === null) throw new EditError('Для этого текста нет места в файле перевода.')
       code = next
     } catch (error) {
@@ -146,18 +160,70 @@ export function output(mod, draft) {
   return code
 }
 
+const EMPTY_SCRIPT = {
+  vue: /^<script setup( lang="ts")?>\s*<\/script>\n\n/,
+  svelte: /^<script( lang="ts")?>\s*<\/script>\n\n|\n\n<script( lang="ts")?>\s*<\/script>/,
+  astro: /^\uFEFF?---\s*---\n\n/,
+}
 function written(mod, draft) {
   const plain = parseModule(mod.file, unmarked(draft.code))
   const s = new MagicString(plain.code)
-  dropImports(s, plain, mod)
-  return sameEnds(s.toString(), mod.code)
+  if (mod.dart) dropDartImports(s, plain, mod)
+  else dropImports(s, plain, mod)
+  // A script that came for a block goes with it.
+  const code = mod.sfc && !mod.sfc.setup ? s.toString().replace(EMPTY_SCRIPT[mod.sfc.lang], '') : s.toString()
+  return sameEnds(code, mod.code)
 }
 
-/** What the browser runs: the module with ids on everything that can carry one, and with the place where a component may stand alone. */
-export function preview(mod, gate = null) {
+/**
+ * Vue gives whatever a component is told to the root of it, where it takes the place of what is there by the same name. So the tag
+ * of a component has its id under a name that no other has.
+ */
+const markOf = (id) => `${MARK}-${createHash('sha1').update(id).digest('hex').slice(0, 10)}`
+
+/** Values among words, as a file shows them. */
+const VALUE = { vue: /^\{\{/, svelte: /^\{[^@#]/, astro: /^\{/ }
+/** Words and a value next to them come to a page of Vue, of Svelte and of Astro as one text, in which nobody can tell what is written in the code. A comment keeps them apart. */
+function partTexts(s, { sfc, code }, { tag, node: { children, isComponent, unmarked } }) {
+  if (!sfc || /^(textarea|title|option)$/.test(tag)) return
+  const isSvelte = sfc.lang === 'svelte'
+  const isValue = (c) => c?.type === 'JSXExpressionContainer' && VALUE[sfc.lang].test(code.slice(c.start, c.start + 2)) && c.expression.type !== 'JSXEmptyExpression'
+  const isText = (c) => c?.type === 'JSXText' && /\S/.test(code.slice(c.start, c.end))
+  // Astro leaves out a comment that a component is given, but not one that somebody has made.
+  const part = isSvelte ? "{@html ''}" : sfc.lang === 'astro' && (isComponent || unmarked) ? `<Fragment set:html={'<!---->'} />` : '<!---->'
+  children.forEach((c, i) => {
+    const next = children[i + 1]
+    if ((isText(c) && isValue(next)) || (isValue(c) && isText(next))) s.appendRight(next.start, part)
+  })
+  // Where there was nothing to say yet, Svelte before 5.3 looks for the place of a value and may find the end of the tag instead.
+  const [before, last] = children.filter((c) => (c.type === 'JSXText' ? isText(c) : c.expression?.type !== 'JSXEmptyExpression')).slice(-2)
+  if (isSvelte && isText(before) && isValue(last) && !isSince(3)) s.appendLeft(last.end, part)
+}
+/** What stands around a component of Svelte on the page: it is given nothing but what it asks for, so its tag cannot carry an id. */
+const shellOf = ({ id, tag }) => [`{@html '<!--tsv:${id.replace(/[%\\'>\s-]/g, (sign) => encodeURIComponent(sign).replace(/^[^%]$/, (one) => `%${one.charCodeAt(0).toString(16)}`))} ${tag}-->'}`, "{@html '<!--/tsv-->'}"]
+
+/**
+ * What the browser runs: the module with ids on everything that can carry one, and with the place where a component may stand alone.
+ * @param {(s: MagicString) => void} [alter] what else is to be another in it
+ */
+export function preview(mod, gate = null, alter = () => {}) {
   const s = new MagicString(mod.code)
   openGate(s, mod, gate)
+  alter(s)
   for (const el of mod.elements.values()) {
+    partTexts(s, mod, el)
+    if (el.marked && el.node.isComponent && mod.sfc.lang === 'svelte') {
+      if (el.mark) s.remove(el.mark.start - 1, el.mark.end)
+      if (el.node.slot) continue
+      const [head, tail] = shellOf(el)
+      s.appendRight(el.node.start, head).prependLeft(el.node.end, tail)
+      continue
+    }
+    if (el.marked && el.node.isComponent && mod.sfc?.lang !== 'astro') {
+      if (el.mark) s.overwrite(el.mark.start, el.mark.end, `${markOf(el.id)}="${el.id}"`)
+      else mark(s, el, el.id, markOf(el.id))
+      continue
+    }
     if (!el.mark && el.marked) mark(s, el, el.id)
     if (el.mark && !el.marked) s.remove(el.mark.start - 1, el.mark.end)
   }

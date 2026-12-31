@@ -1,6 +1,7 @@
 // A session is a named set of drafts with a branch of its own. It outlives the dev server.
 import fs from 'node:fs'
 import path from 'node:path'
+import { aside } from './aside.js'
 import { EditError } from './render.js'
 import { slug } from './slug.js'
 import { adopt } from './tasks.js'
@@ -10,8 +11,8 @@ const LONG = 60
 
 export class Sessions {
   constructor(root) {
-    this.dir = path.join(root, '.tasweer')
-    this.file = path.join(this.dir, 'sessions.json')
+    this.root = root
+    this.file = path.join(root, '.tasweer/sessions.json')
     this.list = []
     this.current = null
     /** Where the page takes its data from, for this developer only. */
@@ -29,9 +30,7 @@ export class Sessions {
   }
 
   save() {
-    fs.mkdirSync(this.dir, { recursive: true })
-    // The folder ignores itself, so drafts never end up in the developer's commits.
-    fs.writeFileSync(path.join(this.dir, '.gitignore'), '*\n')
+    aside(this.root)
     fs.writeFileSync(`${this.file}.tmp`, JSON.stringify({ current: this.current?.id ?? null, data: this.data, off: this.off, list: this.list }, null, 1))
     fs.renameSync(`${this.file}.tmp`, this.file)
   }

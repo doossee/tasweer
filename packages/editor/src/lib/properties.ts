@@ -1,8 +1,8 @@
 import { ALargeSmall, AlignCenter, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalJustifyCenter, AlignHorizontalJustifyEnd, AlignHorizontalJustifyStart, AlignHorizontalSpaceBetween, AlignLeft, AlignRight, AlignStartHorizontal, ArrowDown, ArrowRight, BetweenHorizontalStart, Columns3, FoldHorizontal, MoveHorizontal, Scaling, SquareDashed, SquareRoundCorner, StretchHorizontal, UnfoldHorizontal, UnfoldVertical, type LucideIcon } from "lucide-react"
-import { changeClasses, colorName, propertyOf, splitClass, tokens } from "tasweer/classes"
+import { changeClasses, colorName, countOf, inUnit, propertyOf, splitClass, tokens, unitFor } from "tasweer/classes"
 
-import type { Changes, Theme } from "@/lib/api"
-import { colorWords } from "@/lib/names"
+import type { Changes, Slot, Theme } from "@/lib/api"
+import { colorWords, typeWords } from "@/lib/names"
 
 /** One thing that can be chosen for a property. */
 export type Step = {
@@ -34,14 +34,19 @@ export type Property = {
   icon?: LucideIcon
   /** The steps are sizes: they can be typed, and one is larger than another. */
   sized?: boolean
+  /** Only some projects have it at all. */
+  isIn?(theme: Theme): boolean
 }
 
 const round = (n: number) => String(Math.round(n * 100) / 100)
+/** How many pixels one of a unit is, the page of the app says itself. */
+const nameOfUnit = (unit: string) => `--tasweer-unit-${unit}`
+const cssOf = (px: number, unit?: string) => (unit && px ? `calc(${px}px * var(${nameOfUnit(unit)}, 1))` : `${px}px`)
 const sizes = (steps: Record<string, number | string> = {}) => Object.entries(steps).filter((s): s is [string, number] => typeof s[1] === "number").sort((a, b) => a[1] - b[1])
 /** The spacing of the design system under one prefix, up to a size that makes sense for the property. */
 const spacing = (prefix: string, most = Infinity, words: Step[] = []) => (theme: Theme): Step[] => [
   ...words,
-  ...sizes(theme.spacing).filter(([, px]) => px <= most).map(([code, px]) => ({ util: `${prefix}-${code}`, name: round(px), code, px, css: `${px}px` })),
+  ...sizes(theme.spacing).filter(([, px]) => px <= most).map(([code, px]) => ({ util: `${prefix}-${code}`, name: round(px), code, px, css: cssOf(px, theme.units?.[code]) })),
 ]
 /** Which part of a picture is seen in a frame that cuts it. */
 const SPOTS: Record<string, [css: string, name: string]> = {
@@ -98,7 +103,8 @@ const offsets = Object.fromEntries(
 
 /** Every property offers steps of the design system only. A size that is not among them can be typed. */
 export const PROPERTIES: Record<string, Property> = {
-  fontSize: { label: "Размер", group: "text", icon: ALargeSmall, css: ["fontSize"], sized: true, steps: (t) => sizes(t.text).map(([code, px]) => ({ util: `text-${code}`, name: round(px), code, px, css: `${px}px` })) },
+  typo: { label: "Стиль текста", group: "text", css: ["font"], isIn: (t) => Boolean(t.typo), steps: (t) => Object.entries(t.typo ?? {}).map(([code, size]) => ({ util: `textstyle-${code}`, name: typeWords(code), css: typeof size === "number" ? `var(--type-${code})` : size || undefined })) },
+  fontSize: { label: "Размер", group: "text", icon: ALargeSmall, css: ["fontSize"], sized: true, steps: (t) => sizes(t.text).map(([code, px]) => ({ util: `text-${code}`, name: round(px), code, px, css: cssOf(px, t.units?.[code]) })) },
   weight: { label: "Жирность", group: "text", css: ["fontWeight"], steps: (t) => sizes(t.weight).map(([code, n]) => ({ util: `font-${code}`, name: WEIGHTS[code] ?? code, code: String(n), css: String(n) })) },
   color: { label: "Цвет", group: "text", color: "text", css: ["color"] },
   align: { label: "Выравнивание", group: "text", css: ["textAlign"], icons: { "text-left": [AlignLeft, "Слева"], "text-center": [AlignCenter, "По центру"], "text-right": [AlignRight, "Справа"] } },
@@ -149,7 +155,7 @@ export const PROPERTIES: Record<string, Property> = {
   radius: {
     label: "Скругление", group: "look", icon: SquareRoundCorner, css: ["borderRadius"], sized: true,
     steps: (t) => [
-      ...sizes({ ...("none" in t.radius ? {} : { none: 0 }), ...t.radius }).filter(([code]) => code !== "full").map(([code, px]) => ({ util: code === "DEFAULT" ? "rounded" : `rounded-${code}`, name: round(px), code: code === "DEFAULT" ? "обычное" : code, px, css: `${px}px` })),
+      ...sizes({ ...("none" in t.radius ? {} : { none: 0 }), ...t.radius }).filter(([code]) => code !== "full").map(([code, px]) => ({ util: code === "DEFAULT" ? "rounded" : `rounded-${code}`, name: round(px), code: code === "DEFAULT" ? "обычное" : code, px, css: cssOf(px, t.units?.[code]) })),
       { util: "rounded-full", name: "полное", css: "9999px" },
     ],
   },
@@ -157,7 +163,7 @@ export const PROPERTIES: Record<string, Property> = {
   borderColor: { label: "Цвет рамки", group: "look", color: "border", css: ["borderColor"] },
   borderStyle: { label: "Вид рамки", group: "look", css: ["borderStyle"], steps: words({ "border-solid": "Сплошная", "border-dashed": "Штрихи", "border-dotted": "Точки" }, { "border-solid": "solid", "border-dashed": "dashed", "border-dotted": "dotted" }) },
   ...edges,
-  shadow: { label: "Тень", group: "look", steps: (t) => [{ util: "shadow-none", name: "нет" }, ...Object.keys(t.shadow).filter((code) => !["none", "inner", "DEFAULT"].includes(code)).map((code) => ({ util: `shadow-${code}`, name: SHADOWS[code] ?? code, code }))] },
+  shadow: { label: "Тень", group: "look", css: ["boxShadow"], steps: (t) => [{ util: "shadow-none", name: "нет", css: t.plain ? "none" : undefined }, ...Object.keys(t.shadow).filter((code) => !["none", "inner", "DEFAULT"].includes(code)).map((code) => ({ util: `shadow-${code}`, name: SHADOWS[code] ?? code, code, css: t.plain ? String(t.shadow[code]) : undefined }))] },
   opacity: { label: "Непрозрачность", group: "look", css: ["opacity"], steps: () => ["100", "90", "80", "70", "60", "50", "40", "30", "20", "10", "5", "0"].map((n) => ({ util: `opacity-${n}`, name: `${n}%`, css: String(Number(n) / 100) })) },
   overflow: { label: "Что выходит за край", group: "look", css: ["overflow"], steps: words({ "overflow-visible": "Видно", "overflow-hidden": "Обрезать", "overflow-auto": "Прокручивать" }, { "overflow-visible": "visible", "overflow-hidden": "hidden", "overflow-auto": "auto" }) },
   fit: { label: "Картинка в рамке", group: "look", css: ["objectFit"], steps: words({ "object-cover": "Заполнить", "object-contain": "Целиком", "object-fill": "Растянуть", "object-none": "Как есть" }, { "object-cover": "cover", "object-contain": "contain", "object-fill": "fill", "object-none": "none" }) },
@@ -169,13 +175,53 @@ export const PROPERTIES: Record<string, Property> = {
   z: { label: "Слой", group: "place", css: ["zIndex"], steps: () => ["0", "10", "20", "30", "40", "50"].map((n) => ({ util: `z-${n}`, name: n, css: n })) },
 }
 
+/** What a person calls these properties in the middle of a sentence. The sides of a box go by one name, and so do those of a frame that is told as a whole. */
+export function listOf(properties: string[], { can, busy = [] }: Pick<Slot, "can" | "busy">): string {
+  // What has a colour but no letters is a drawing.
+  const hasLetters = !can || [...can, ...busy].includes("fontSize")
+  const called = (property: string) => (property === "color" && hasLetters ? "цвет текста" : property === "fontSize" ? "размер текста" : (PROPERTIES[/^[pm][xytrbl]$/.test(property) ? property[0] : property]?.label ?? property).toLowerCase())
+  return [...new Set(properties.filter((property) => !/^border[TRBL]$/.test(property) || !properties.includes("borderWidth")).map(called))].join(", ")
+}
+
 function leading(theme: Theme): Step[] {
   const rows = sizes(theme.leading)
   const share = rows.filter(([, n]) => n < 4).map(([code, n]) => ({ util: `leading-${code}`, name: `${round(n * 100)}%`, code, css: String(n) }))
   if (!share.some((s) => s.util === "leading-none")) share.unshift({ util: "leading-none", name: "100%", code: "none", css: "1" })
+  // Without words of CSS a height of a line is always a share of its letters.
+  if (theme.plain) return share
   const fixed = theme.any ? sizes(theme.spacing).filter(([, px]) => px >= 12 && px <= 48) : rows.filter(([, n]) => n >= 4)
   return [...share, ...fixed.map(([code, px]) => ({ util: `leading-${code}`, name: `${round(px)} px`, code, css: `${px}px` }))]
 }
+
+/** What this project has properties for, in the order that they are shown in. */
+export const propertiesOf = (theme: Theme) => Object.keys(PROPERTIES).filter((property) => PROPERTIES[property].isIn?.(theme) ?? true)
+
+/** Words of CSS that mean nothing where a look is only told in numbers: Flutter has no share of a width there, and nothing that is `auto`. */
+const WEBBY = /^(?!aspect-(square|video)$)(.*-(auto|fit|screen|\d\/\d)|(min|max)-[wh]-(none|full)|leading-none|flex-none|text-(balance|pretty)|whitespace-normal)$/
+const LOOSE = "flex-auto"
+
+/** The share of the room in a row is something else in Flutter: nobody grows from their own size there. */
+const PLAIN: Record<string, string> = { "flex-1": "Всё свободное место", [LOOSE]: "Не больше свободного места" }
+
+/** Themes with sizes in a unit, for each theme: what is known of one stays with it. */
+const scaled = new WeakMap<Theme, Map<string, Theme>>()
+/**
+ * The theme as one property of one element has it: an app may count in something that grows with the screen, and a new size goes on with that.
+ * @param now the class that says the size now
+ */
+export function themeFor(theme: Theme, property: string, now: string | null | undefined, { units, classes }: Pick<Slot, "units" | "classes">): Theme {
+  const unit = theme.plain ? unitFor(property, now, units, classes) : ""
+  if (!unit) return theme
+  if (!scaled.has(theme)) scaled.set(theme, new Map())
+  const kept = scaled.get(theme)!
+  if (!kept.has(unit)) kept.set(unit, { ...theme, unit })
+  return kept.get(unit)!
+}
+/** How many pixels of the page one of the sizes of a theme is, where an element with this look stands. */
+export const unitIn = (theme: Theme, style: CSSStyleDeclaration | null) => (theme.unit && Number.parseFloat(style?.getPropertyValue(nameOfUnit(theme.unit)) ?? "")) || 1
+
+/** A plain step is counted in the unit. One that has a name says itself what it is. */
+const counted = (step: Step, unit: string): Step => (step.px && step.code === String(step.px) ? { ...step, util: inUnit(step.util, unit), code: `${step.code}.${unit}`, css: cssOf(step.px, unit) } : step)
 
 const known = new WeakMap<Theme, Map<string, { all: Step[]; list: Step[] }>>()
 function read(property: string, theme: Theme) {
@@ -183,7 +229,8 @@ function read(property: string, theme: Theme) {
   if (!kept) known.set(theme, (kept = new Map()))
   let steps = kept.get(property)
   if (!steps) {
-    const all = PROPERTIES[property].steps?.(theme) ?? []
+    const given = PROPERTIES[property].steps?.(theme) ?? []
+    const all = theme.plain ? given.filter((s) => s.util === LOOSE || !WEBBY.test(s.util)).map((s) => ({ ...(theme.unit ? counted(s, theme.unit) : s), name: PLAIN[s.util] ?? s.name })) : given
     kept.set(property, (steps = { all, list: all.filter((s, i) => all.findIndex((o) => isSame(o, s)) === i) }))
   }
   return steps
@@ -206,6 +253,10 @@ export function stepBy(property: string, util: string, theme: Theme): Step | nul
     return { ...(x ? spotAt(property, Number(x), Number(y)) : { name: corner?.[1] ?? util, css: corner?.[0] }), util }
   }
   const [, sign, tail] = util.match(/^(-?)[a-z]+(?:-[a-z]+)*?-(\[.+\]|\d.*)$/) ?? []
+  if (theme.plain && property === "leading" && Number(tail)) return { util, name: `${round(Number(tail) * 100)}%`, code: tail, css: tail }
+  if (theme.plain && property === "stretch" && tail) return { util, name: `Свободное место, долей: ${tail}` }
+  const count = theme.plain && (PROPERTIES[property].sized || property.startsWith("border")) ? countOf(util) : null
+  if (count) return { util, name: sign + round(count.n), code: tail, px: sign ? -count.n : count.n, css: sign ? `calc(-1 * ${cssOf(count.n, count.unit)})` : cssOf(count.n, count.unit) }
   const [, size, unit] = tail?.match(/^\[(-?[\d.]+)(px|rem)\]$/) ?? []
   const named = tail && theme.spacing[tail]
   const px = size ? Number(size) * (unit === "rem" ? 16 : 1) : typeof named === "number" ? named : theme.any && tail && /^[\d.]+$/.test(tail) ? Number(tail) * Number(theme.spacing["1"]) : null
@@ -228,8 +279,8 @@ export function stepFor(property: string, typed: string, theme: Theme): Step | n
   const spaced = property !== "fontSize" && property !== "radius"
   const unit = theme.any && spaced ? Number(theme.spacing["1"]) : 0
   const known = spaced ? sizes(theme.spacing).find(([, size]) => size === px) : undefined
-  const code = step?.code ?? known?.[0] ?? (unit && Number.isInteger((px / unit) * 4) ? px / unit : `[${px}px]`)
-  return stepBy(property, sign + named.util.slice(0, -named.code!.length) + code, theme)
+  const code = step?.code ?? known?.[0] ?? (theme.unit ? px : unit && Number.isInteger((px / unit) * 4) ? px / unit : `[${px}px]`)
+  return stepBy(property, inUnit(sign + named.util.slice(0, -named.code!.length) + code, theme.unit ?? ""), theme)
 }
 /** The closest step to a size that the design system does not have. None where every step is far from it. */
 export function nearestTo(property: string, step: Step | null, theme: Theme): Step | null {
@@ -301,11 +352,12 @@ export const describeChange = (key: string, value: string | null, theme: Theme) 
 /** What the page has for a property that has no class of its own, in the same words: "14" or "Обычная". */
 export function shownNow(property: string, style: CSSStyleDeclaration | null, theme: Theme): string {
   const { css, sized } = PROPERTIES[property]
-  const value = (css && style?.[css[0] as "color"]) || ""
+  // An icon of an app may stand in a box that is larger than itself.
+  const value = (property === "size" && style?.getPropertyValue("--tasweer-icon")) || (css && style?.[css[0] as "color"]) || ""
   const step = value && stepsOf(property, theme).find((s) => s.css === value)
   if (step) return step.name
   const size = value.match(/^(-?[\d.]+)px$/)
-  return size && sized ? round(Math.round(Number(size[1]))) : ""
+  return size && sized ? round(Math.round(Number(size[1]) / unitIn(theme, style))) : ""
 }
 
 export type Acting = { condition: string; property: string; util: string }

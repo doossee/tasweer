@@ -4,6 +4,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
 import { Assets, isHeavy, nameFor, sizeOfSvg } from '../src/assets.js'
+import * as compiler from 'svelte/compiler'
+import { readWith } from '../src/sveltefile.js'
 import { open, temp } from './site.js'
 
 Object.assign(process.env, { GIT_AUTHOR_NAME: 'a', GIT_AUTHOR_EMAIL: 'a@localhost', GIT_COMMITTER_NAME: 'a', GIT_COMMITTER_EMAIL: 'a@localhost', GIT_CONFIG_GLOBAL: '/dev/null' })
@@ -673,6 +675,16 @@ test('новые картинки встают на страницу и прих
   assert.deepEqual([applied.length, site.has('src/assets/page.jpg'), site.read('src/assets/gora.png')], [3, false, png(1)])
 })
 
+test('знак процента в коде рядом с адресом картинки ничему не мешает', async (t) => {
+  const page = "export const Page = ({ people = ['Анна'] }) => (\n  <main>\n    {people.map((name, i) => <img key={name} src={`/photos/${i % 3}.jpg`} alt=\"\" />)}\n    <img src=\"/sale-50%.jpg\" alt=\"\" />\n  </main>\n)\n"
+  const site = await gallery(t, { 'src/Page.tsx': page, 'public/photos/0.jpg': jpg(1), 'public/sale-50%.jpg': jpg(2) })
+  assert.deepEqual((await site.call('picture-weigh', { all: ['/sale-50%.jpg'] })).weights.length, 1)
+  const model = await site.add({ into: site.by('main') }, [['tea.png', png(1)]], {})
+  assert.deepEqual(model.edits.filter((e) => e.type === 'asset').map((e) => e.file), ['public/tea.png'])
+  await site.replace('/sale-50%.jpg', site.by('img', 1), 'cake.png', png(2))
+  assert.match((await site.changes()).code, /\+ {4}<img src="\/cake\.png" alt="" \/>/)
+})
+
 test('новая картинка пишется так, как в проекте записаны другие', async (t) => {
   const site = await gallery(t, {
     'src/Page.tsx': PAGE,
@@ -847,17 +859,20 @@ test('легче предлагают сделать только ту карт�
     'src/Page.tsx': `import hero from './assets/hero.jpg'\n\nexport function Page() {\n  return (\n    <main>\n      <img src={hero} alt="" />\n      <img src="/tea.jpg" alt="" />\n    </main>\n  )\n}\n`,
     'src/assets/hero.jpg': heavy(jpg(1)), 'public/tea.jpg': jpg(2), 'public/unknown.jpg': heavy(jpg(3)), 'public/steam.webp': moving[1],
   })
-  const weigh = async (src) => Object.values((await site.call('picture-weigh', { all: [src] })).weights[0])
+  const weigh = async (src) => {
+    const [{ bytes, heavy }] = (await site.call('picture-weigh', { all: [src] })).weights
+    return [bytes, heavy]
+  }
   assert.deepEqual(await weigh('/src/assets/hero.jpg?t=1'), [mega.length + 8, true])
   assert.deepEqual(await weigh('/tea.jpg'), [8, false])
   // The code does not name it, and a lighter one can only come under the same name.
-  assert.deepEqual((await site.call('picture-weigh', { all: ['/unknown.jpg'] })).weights, [{ bytes: mega.length + 8, heavy: true, itself: true }])
+  assert.deepEqual((await site.call('picture-weigh', { all: ['/unknown.jpg'] })).weights, [{ bytes: mega.length + 8, file: 'public/unknown.jpg', heavy: true, itself: true }])
   const [edit] = (await site.lighten(['/unknown.jpg', jpg(5)])).edits
   assert.deepEqual([edit.type, edit.file, edit.picture.light, await weigh('/unknown.jpg')], ['asset', 'public/unknown.jpg', true, [8, false]])
   await assert.rejects(site.lighten(['/unknown.jpg', webp(5)]), /ждёт здесь файл \.jpg/)
   assert.deepEqual(await weigh('https://example.com/hero.jpg'), [null, false])
   const { weights } = await site.call('picture-weigh', { all: ['/steam.webp', '/tea.jpg'] })
-  assert.deepEqual(weights, [{ bytes: moving[1].length, heavy: false, moves: true }, { bytes: 8, heavy: false }])
+  assert.deepEqual(weights, [{ bytes: moving[1].length, file: 'public/steam.webp', heavy: false, moves: true }, { bytes: 8, file: 'public/tea.jpg', heavy: false }])
   // One that is only going to be there weighs too.
   await site.add({ after: site.by('img') }, [['Гора.jpg', heavy(jpg(4))]])
   assert.deepEqual(await weigh('/src/assets/gora.jpg'), [mega.length + 8, true])
@@ -985,6 +1000,32 @@ test('картинка статьи меняется в её файле Markdown
   assert.match(await (await fetch(`${site.url}/src/help/tea.md?raw&import`)).text(), /chay-novyy\.jpg.*nebo\.jpg/s)
 })
 
+test('картинка из данных YAML и из того, что статья говорит о себе, меняется в своей записи', async (t) => {
+  const site = await gallery(t, {
+    'src/Page.tsx': `import home from './home.md?raw'\nimport sorts from './sorts.yml?raw'\n\nexport const Page = ({ cards }) => (\n  <main>\n    {cards.map((card) => (\n      <img key={card.name} src={card.photo} alt="" />\n    ))}\n  </main>\n)\n`,
+    'src/sorts.yml': '- name: Улун\n  photo: /images/cup.jpg # общий вид\n- name: Пуэр\n  photo: "/images/cup.jpg"\n- { name: Мята, photo: /images/cup.jpg }\n',
+    'src/home.md': '---\nbanner:\n  title: Лавка\n  photo: /images/shop.jpg\n---\nСлова.\n',
+    'public/images/cup.jpg': jpg(1), 'public/images/shop.jpg': jpg(2),
+  })
+  await Promise.all(['home.md', 'sorts.yml'].map((file) => fetch(`${site.url}/src/${file}?raw&import`)))
+  const said = async (src, before, after, words) => (await site.call('image', { src, ids: [site.by('img')], beside: { before, after }, words })).places.map(({ file, line, name, about }) => [`${file}:${line}`, name, about])
+  assert.deepEqual(await said('/images/cup.jpg', ['Улун'], ['Пуэр'], 'Улун'), [['src/sorts.yml:2', null, 'Улун']])
+  assert.deepEqual(await said('/images/shop.jpg', [], [], 'Лавка'), [['src/home.md:4', null, 'Лавка']])
+  // Where no block of the code is known around a picture, what stands beside it is enough.
+  const next = { 'Улун': ['ulun.jpg', 3, [], ['Улун', 'Пуэр']], 'Мята': ['myata.jpg', 4, ['Пуэр'], ['Мята']] }
+  for (const [words, [name, bytes, before, after]] of Object.entries(next)) await site.replace('/images/cup.jpg', words === 'Мята' ? [] : site.by('img'), name, jpg(bytes), { beside: { before, after }, words })
+  await site.replace('/images/shop.jpg', site.by('img'), 'Дом.jpg', jpg(5), { words: 'Лавка' })
+  assert.deepEqual(await site.changes(), {
+    code: `-  photo: /images/cup.jpg # общий вид
++  photo: /images/ulun.jpg # общий вид
+-- { name: Мята, photo: /images/cup.jpg }
++- { name: Мята, photo: /images/myata.jpg }
+-  photo: /images/shop.jpg
++  photo: /images/dom.jpg`,
+    pictures: ['public/images/dom.jpg', 'public/images/myata.jpg', 'public/images/ulun.jpg'],
+  })
+})
+
 test('новая картинка встаёт между абзацами статьи, в её файле Markdown', async (t) => {
   const site = await gallery(t, {
     'src/Page.tsx': `import tea from './help/tea.md?raw'\nimport pot from './help/pot.md?raw'\n\nexport const Page = () => (\n  <main>\n    <article dangerouslySetInnerHTML={{ __html: tea + pot }} />\n  </main>\n)\n`,
@@ -1044,7 +1085,7 @@ test('тяжёлая картинка статьи становится легч
     'public/more.md': '![](/help/pot.jpg)\n',
     'public/help/pot.jpg': Buffer.concat([jpg(1), Buffer.alloc(1 << 20)]),
   })
-  assert.deepEqual((await site.call('picture-weigh', { all: ['/help/pot.jpg'] })).weights, [{ bytes: (1 << 20) + 8, heavy: true }])
+  assert.deepEqual((await site.call('picture-weigh', { all: ['/help/pot.jpg'] })).weights, [{ bytes: (1 << 20) + 8, file: 'public/help/pot.jpg', heavy: true }])
   await site.lighten(['/help/pot.jpg', webp(2)])
   const asked = { src: far, ids: [site.by('article')], beside: { before: ['Чай'], after: [] } }
   assert.deepEqual((await site.call('picture-named', { all: [asked] })).named, [true])
@@ -1142,4 +1183,103 @@ test('файл называется по-русски понятно и так, 
     assert.equal(name(given, { was: 'IMG_1.jpg', owner: 'CoffeeCard' }), 'coffee-card.png', given)
     assert.equal(name(given), 'picture.png', given)
   }
+})
+
+test('путь картинки в шаблоне Vue меняется на месте, без нового импорта', async (t) => {
+  const page = `<script setup lang="ts">
+import leaf from './assets/leaf.jpg'
+</script>
+
+<template>
+  <main>
+    <img src="@/assets/tea.jpg" alt="Чай">
+    <img src="./assets/tea.jpg" alt="Тоже чай">
+    <img src="/images/tea.jpg" alt="Чашка">
+    <img :src="leaf" alt="Лист">
+    <video poster="@/assets/tea.jpg" />
+  </main>
+</template>
+`
+  const vue = {
+    name: 'vue',
+    config: ({ root }) => ({ resolve: { alias: { '@': path.join(root, 'src') } } }),
+    transform: (code, id) => (id.endsWith('.vue') ? { code: 'export default {}', map: null } : undefined),
+  }
+  const site = await gallery(t, {
+    'package.json': '{ "type": "module", "dependencies": { "vue": "^3" } }',
+    'src/Page.vue': page, 'src/assets/tea.jpg': jpg(1), 'src/assets/leaf.jpg': jpg(2), 'public/images/tea.jpg': jpg(3),
+  }, { plugins: [vue] })
+  assert.deepEqual(await site.call('image', { ids: [site.by('img')], src: '/src/assets/tea.jpg' }), { why: null, places: [{ file: 'src/Page.vue', line: 7, name: 'src', about: null }] })
+  await site.replace('/src/assets/tea.jpg', site.by('img'), 'Зелёный.png', png(1))
+  await site.replace('/src/assets/tea.jpg', site.by('img', 1), 'Чёрный.png', png(2))
+  await site.replace('/images/tea.jpg', site.by('img', 2), 'Чашка.png', png(3))
+  await site.replace('/src/assets/leaf.jpg', site.by('img', 3), 'Белый.png', png(4))
+  await site.replace('/src/assets/tea.jpg', site.by('video'), 'Красный.png', png(5))
+  await site.add({ after: site.by('video') }, [['Новый.png', png(6)]], { stretch: false, fluid: true })
+  assert.deepEqual(await site.changes(), {
+    code: `-import leaf from './assets/leaf.jpg'
++import belyy from './assets/belyy.png'
+-    <img src="@/assets/tea.jpg" alt="Чай">
+-    <img src="./assets/tea.jpg" alt="Тоже чай">
+-    <img src="/images/tea.jpg" alt="Чашка">
+-    <img :src="leaf" alt="Лист">
+-    <video poster="@/assets/tea.jpg" />
++    <img src="@/assets/zelenyy.png" alt="Чай">
++    <img src="./assets/chernyy.png" alt="Тоже чай">
++    <img src="/images/chashka.png" alt="Чашка">
++    <img :src="belyy" alt="Лист">
++    <video poster="@/assets/krasnyy.png" />
++    <img src="@/assets/novyy.png" alt="" />`,
+    pictures: ['public/images/chashka.png', 'src/assets/belyy.png', 'src/assets/chernyy.png', 'src/assets/krasnyy.png', 'src/assets/novyy.png', 'src/assets/zelenyy.png'],
+  })
+})
+
+test('картинка, из которой SvelteKit делает несколько, находится по тегу, а новая ложится туда же', async (t) => {
+  readWith(compiler)
+  const page = `<script lang="ts">
+  import leaf from './leaf.jpg?enhanced'
+  import plain from './leaf.jpg'
+  import far from '$lib/far.jpg?enhanced'
+</script>
+
+<main>
+  <enhanced:img src="./tea.jpg" alt="Чай" />
+  <enhanced:img src={leaf} alt="Лист" />
+  <img src={plain} alt="Тоже лист" />
+  <enhanced:img src={far} alt="Издалека" />
+  <enhanced:img src={data.photo} alt="Из данных" />
+</main>
+`
+  const svelte = {
+    name: 'svelte',
+    config: ({ root }) => ({ resolve: { alias: { $lib: path.join(root, 'src/lib') } } }),
+    transform: (code, id) => (id.endsWith('.svelte') ? { code: 'export default {}', map: null } : undefined),
+  }
+  const site = await gallery(t, {
+    'package.json': '{ "type": "module", "devDependencies": { "svelte": "^5" } }',
+    'src/pages/Page.svelte': page, 'src/pages/tea.jpg': jpg(1), 'src/pages/leaf.jpg': jpg(2), 'src/lib/far.jpg': jpg(3), 'src/lib/ready.png': png(9), 'public/shown.png': png(8),
+  }, { plugins: [svelte] })
+  const made = '/@imagetools/0123'
+  assert.deepEqual(await site.call('image', { ids: [site.by('enhanced:img')], src: made }), { why: null, places: [{ file: 'src/pages/Page.svelte', line: 8, name: 'src', about: null }] })
+  assert.match((await site.call('image', { ids: [site.by('enhanced:img', 3)], src: made })).why, /приходит из данных/)
+  await site.replace(made, site.by('enhanced:img'), 'Зелёный.png', png(1))
+  await site.replace(made, site.by('enhanced:img', 1), 'Белый.png', png(2))
+  // One of the public folder cannot be made smaller by the build, so it comes to the others as a file of its own.
+  await site.replace(made, site.by('enhanced:img', 2), 'Показанный.png', png(8))
+  const { code, pictures } = await site.changes()
+  assert.equal(code, `-  import leaf from './leaf.jpg?enhanced'
++  import belyy from './belyy.png?enhanced'
+-  import far from '$lib/far.jpg?enhanced'
++  import pokazannyy from '$lib/pokazannyy.png?enhanced'
+-  <enhanced:img src="./tea.jpg" alt="Чай" />
+-  <enhanced:img src={leaf} alt="Лист" />
++  <enhanced:img src="./zelenyy.png" alt="Чай" />
++  <enhanced:img src={belyy} alt="Лист" />
+-  <enhanced:img src={far} alt="Издалека" />
++  <enhanced:img src={pokazannyy} alt="Издалека" />`)
+  assert.deepEqual(pictures, ['src/lib/pokazannyy.png', 'src/pages/belyy.png', 'src/pages/zelenyy.png'])
+  // An import of the same file that is for something else is no good here, and one from another folder says that too what it is for.
+  await site.call('clear', {})
+  await site.replace(made, site.by('enhanced:img', 1), 'ready.png', png(9), { file: 'src/lib/ready.png' })
+  assert.match((await site.changes()).code, /\+ {2}import ready from '(\$lib|\.\.\/lib)\/ready\.png\?enhanced'/)
 })

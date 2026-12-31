@@ -2,8 +2,9 @@
 import { useState } from "react"
 
 import type { Say } from "@/App"
-import { addressOf, findPicture, fitDrawing, keptUrl, listPictures, type EditInput, type Model, type OwnPicture, type Photo, type PhotoPlace, type Place, type Seam, type Shown, type Whole } from "@/lib/api"
+import { addressOf, findPicture, fitDrawing, keptUrl, listPictures, pictureFiles, type EditInput, type Model, type OwnPicture, type Photo, type PhotoPlace, type Place, type PlaceLook, type Seam, type Shown, type Whole } from "@/lib/api"
 import { drawnFrom, isDrawing, linesOf, saidBy, standingOf, waysTo } from "@/lib/drawings"
+import { fileUrl, isApp, isMirrored } from "@/lib/flutter"
 import { drawingAround, sideBeside, tryIcon } from "@/lib/icons"
 import { lighter, recast } from "@/lib/lighter"
 import { fileFrom, keep, ownFile } from "@/lib/pictures"
@@ -57,14 +58,28 @@ export function pictureIn({ doms }: TreeNode, draws = none): Element | null {
   return found.length === 1 ? found[0] : null
 }
 
+const givenBy = (dom: Element) => (isImage(dom) ? dom.getAttribute("src") || (dom as HTMLImageElement).currentSrc : behind(dom))
+/** The address of a picture of the site. Null for one that is written out in the code, and for one that only lives in the memory of the page. */
+function addressIn(dom: Element): URL | null {
+  const given = givenBy(dom)
+  const url = given ? URL.parse(given, dom.ownerDocument.baseURI) : null
+  return url && /^(data|blob):$/.test(url.protocol) ? null : url
+}
+/** Next and Nuxt make a picture as large as the page wants it, and tell in its address which one it is: `/_next/image?url=%2Fphoto.png&w=640`, `/_ipx/w_640/photo.png`. */
+function made({ origin, pathname, searchParams }: URL): string | null {
+  if (origin !== location.origin) return null
+  const [, base, ours] = pathname.match(/^(.*)\/_ipx\/[^/]+\/(.+)$/) ?? []
+  if (ours) return /^https?:/.test(ours) ? ours : `${base}/${ours}`
+  return /\/_next\/image\/?$/.test(pathname) ? searchParams.get("url") : null
+}
+
 /** How the site itself calls the picture. One that only lives in the memory of the page has no address, and a drawing of the code is known by what it says. */
 export function sourceOf(dom: Element): string | null {
   if (isDrawing(dom)) return saidBy(dom)
-  const given = isImage(dom) ? dom.getAttribute("src") || (dom as HTMLImageElement).currentSrc : behind(dom)
-  if (!given || given.startsWith("data:")) return given || null
-  const url = URL.parse(given, dom.ownerDocument.baseURI)
-  if (!url || url.protocol === "blob:") return null
-  return url.origin === location.origin ? url.pathname + url.search : url.href
+  const url = addressIn(dom)
+  if (url) return made(url) ?? (url.origin === location.origin ? url.pathname + url.search : url.href)
+  const given = givenBy(dom)
+  return given?.startsWith("data:") ? given : null
 }
 
 /** The other site that a picture comes from. */
@@ -72,7 +87,7 @@ export const hostOf = (src: string | null) => (src && /^https?:/i.test(src) ? ne
 
 /** What the file behind an address is called. */
 export function fileName(src: string): string {
-  const name = src.startsWith("data:") ? "" : src.split(/[?#]/)[0].split("/").at(-1)!
+  const name = pictureFiles.get(src)?.split("/").at(-1) ?? (src.startsWith("data:") ? "" : src.split(/[?#]/)[0].split("/").at(-1)!)
   try {
     return decodeURIComponent(name)
   } catch {
@@ -98,7 +113,9 @@ export function spotOf(dom: Element, tree: Tree): Spot | null {
     return ids.length ? { dom, src: src!, ids, lines: linesOf(dom) } : null
   }
   const chain = chainOf(blockOf(tree, dom))
-  if (!src || !chain.length) return null
+  if (!src) return null
+  // A package may make the whole page, and still show a picture of the project in an article of it.
+  if (!chain.length) return isImage(dom) ? { dom, src, ids: [], beside: besides(dom) } : null
   const rows = chain.flatMap((node) => {
     const same = (node.parent?.children ?? tree.roots).filter((n) => n.id === node.id)
     return same.length > 1 ? [{ node, at: same.indexOf(node), of: same.length }] : []
@@ -113,7 +130,8 @@ export function spotOf(dom: Element, tree: Tree): Spot | null {
 }
 
 /** The same picture on every screen that shows it. */
-export function onScreens({ src, ids, nth }: Spot, trees: Tree[]): Element[] {
+export function onScreens({ dom, src, ids, nth }: Spot, trees: Tree[]): Element[] {
+  if (!ids.length) return [dom]
   const isIt = (dom: Element, tree: Tree) => {
     const spot = sourceOf(dom) === src && spotOf(dom, tree)
     return spot && String([spot.ids, spot.nth]) === String([ids, nth])
@@ -188,8 +206,13 @@ export function bentTo(dom: Element, file: string, { width, height }: Size): Siz
   return box.width && box.height && off > Math.max(PIXELS, box.width * ROUGHLY) ? box : null
 }
 
-/** The page takes one of several files for its screen, so the one that is seen says little of the others. */
-export const isOneOfMany = (dom: Element) => dom.hasAttribute("srcset") || dom.parentElement?.localName === "picture"
+/** The page takes one of several files for its screen, so the one that is seen says little of the others. Those that the site makes itself all come from one. One that is drawn into its address only keeps the place until the others come. */
+export function isOneOfMany(dom: Element) {
+  if (dom.parentElement?.localName === "picture") return true
+  if (!dom.hasAttribute("srcset")) return false
+  const url = addressIn(dom)
+  return !url || made(url) === null
+}
 
 /** The block that something put at a place is going to be in. */
 const boxAt = (tree: Tree, place: Place) => {
@@ -201,10 +224,28 @@ const roomIn = (box: Element) => {
   return box.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight)
 }
 
+/** So little height says nothing of a row: one that is empty has none. */
+const LOW = 16
+/** In a row a picture takes no more than a part of it. */
+const PART = 0.5
+/** The same for an app, which keeps a picture within its place, but in a row knows no end to that. */
+function standsAt(box: Element, photos: Photo[]): PlaceLook | undefined {
+  const { display, flexDirection, alignItems } = lookOf(box)
+  if (display.includes("grid")) return { fills: true }
+  if (!display.includes("flex")) return undefined
+  const room = Math.round(roomIn(box))
+  if (flexDirection.startsWith("row")) {
+    const { height } = box.getBoundingClientRect()
+    return { room: Math.round(room * PART), ...(height > LOW && { side: Math.round(height) }) }
+  }
+  return /^(normal|stretch)$/.test(alignItems) && photos.some((p) => p.width < room) ? { stretch: true, room } : undefined
+}
+
 /** What the page does to a picture that is put at a place. */
-export function lookAt(tree: Tree, place: Place, photos: Photo[]) {
+export function lookAt(tree: Tree, place: Place, photos: Photo[]): PlaceLook | undefined {
   const box = boxAt(tree, place)
   if (!box) return undefined
+  if (isMirrored(box)) return standsAt(box, photos)
   const probe = box.ownerDocument.createElement("img")
   box.append(probe)
   const fluid = lookOf(probe).maxWidth !== "none"
@@ -367,12 +408,12 @@ export function usePhotos({ tree, say, stage, onLighten, onTake, onCarry, onUnbe
     const places = new Map(heavy.map((one) => [edits.findLast((e) => e.type === "asset" && e.kept === one.photo.kept)?.file ?? one.photo.file, one]))
     const found = await Promise.all([...places].map(async ([at, { photo, shown }]) => {
       const file = at ? await lighter({ ...photo, url: keptUrl(photo.kept) }, shown).catch(() => null) : null
-      return file && { src: `/${at}`, file, was: photo.bytes }
+      return file && { src: fileUrl(at!), file, was: photo.bytes }
     }))
     const all = found.filter((one) => one !== null)
     if (!all.length) return
     const [was, now] = [all.reduce((sum, one) => sum + one.was, 0), all.reduce((sum, { file }) => sum + file.size, 0)]
-    say(`${all.length > 1 ? "Картинки весят" : "Картинка весит"} ${weightOf(was)}, страница будет открываться дольше`, false, { label: `Уменьшить до ${weightOf(now)}`, run: () => void lighten(all) })
+    say(`${all.length > 1 ? "Картинки весят" : "Картинка весит"} ${weightOf(was)}, ${isApp ? "и приложение станет тяжелее" : "страница будет открываться дольше"}`, false, { label: `Уменьшить до ${weightOf(now)}`, run: () => void lighten(all) })
   }
   /** Without a place they wait for one. Returns what came of it, and whether the person is told more about them. Some are still on their way here, and may not come. */
   const put = async (coming: File[] | Promise<File[]>, goal: Goal | null) => {

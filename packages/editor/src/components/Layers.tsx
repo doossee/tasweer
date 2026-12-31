@@ -7,7 +7,7 @@ import type { Model, Place } from "@/lib/api"
 import { carry, judge, pullOf } from "@/lib/drag"
 import { dropAt, insidesOf, layerRows, openTo, type LayerDrop, type LayerRow } from "@/lib/layers"
 import { point } from "@/lib/pointed"
-import { firstWords, homeOf, rectOf, whyFixed, wholeOf, type Tree, type TreeNode } from "@/lib/tree"
+import { ASK, firstWords, homeOf, rectOf, whyFixed, wholeOf, type Tree, type TreeNode } from "@/lib/tree"
 import { cn } from "@/lib/utils"
 import { isComponent, nameOf, REPEATS, timesOf } from "@/lib/words"
 
@@ -27,7 +27,7 @@ type Props = {
   onMove(id: string, place: Place): void
   /** Why a block cannot go to a place, or null. */
   onTry(id: string, place: Place): Promise<string | null>
-  onLocked(message: string): void
+  onLocked(message: string, ask: string): void
 }
 
 const inSight = (node: TreeNode) => {
@@ -75,7 +75,7 @@ export const Layers = memo(function Layers({ model, tree, entered, selected, mor
       const why = whyFixed([model.elements[d.whole]])
       if (why) {
         drag.current = null
-        return onLocked(why)
+        return onLocked(why, ASK.move)
       }
       d.active = true
       d.free = carry(() => roll.current(), letGo)

@@ -1,6 +1,8 @@
 // Every shortcut of the editor. A key is written by its place on the keyboard, so it works in any layout.
 import { createContext, useContext } from "react"
 
+import { CALLED } from "@/lib/called"
+
 const MAC = /Mac/.test(navigator.platform)
 
 export const GROUPS = ["Области", "Режимы", "Панели", "Правка"] as const
@@ -20,12 +22,12 @@ export const COMMANDS = [
   { id: "grow", label: "Расширить область и вернуть", group: "Области", key: "Shift+Escape", anywhere: true, words: "развернуть на весь экран уменьшить" },
   { id: "list", label: "Список слева", group: "Области", key: "Mod+KeyB", anywhere: true, words: "проекты сайдбар боковая" },
   { id: "panel", label: "Панель справа", group: "Области", key: "Mod+Alt+KeyB", anywhere: true, words: "сайдбар боковая" },
-  { id: "bare", label: "Только сайт", group: "Области", key: "Mod+Backslash", anywhere: true, words: "скрыть панели полный экран" },
+  { id: "bare", label: `Только ${CALLED.it}`, group: "Области", key: "Mod+Backslash", anywhere: true, words: "скрыть панели полный экран" },
   { id: "go-list", label: "Перейти к списку", group: "Области", key: "Mod+Digit1", anywhere: true },
-  { id: "go-site", label: "Перейти к сайту", group: "Области", key: "Mod+Digit2", anywhere: true },
+  { id: "go-site", label: `Перейти к ${CALLED.for}`, group: "Области", key: "Mod+Digit2", anywhere: true },
   { id: "go-panel", label: "Перейти к панели", group: "Области", key: "Mod+Digit3", anywhere: true },
   { id: "edit", label: "Правка", group: "Режимы", key: "KeyV", anywhere: true, words: "редактировать менять выделять" },
-  { id: "view", label: "Просмотр", group: "Режимы", key: "KeyP", anywhere: true, words: "посмотреть пользоваться сайтом" },
+  { id: "view", label: "Просмотр", group: "Режимы", key: "KeyP", anywhere: true, words: `посмотреть пользоваться ${CALLED.by}` },
   { id: "state", label: "Состояния страницы по кругу", group: "Режимы", key: "KeyS", anywhere: true, words: "пусто ошибка загрузка" },
   { id: "original", label: "Как было до правок", group: "Режимы", key: "KeyB", anywhere: true, words: "сравнить до и после" },
   { id: "closer", label: "Ближе", group: "Режимы", key: "Mod+Equal", anywhere: true, words: "увеличить масштаб zoom" },
@@ -70,7 +72,7 @@ export const isRight = (e: Pick<MouseEvent, "button" | "ctrlKey">) => e.button !
 /** These move over the page, where they have one meaning each. */
 export const FIXED = [
   [DEEP, "Выбрать самое мелкое под курсором"],
-  [PRESS, "Нажать на сайте"],
+  [PRESS, `Нажать ${CALLED.at}`],
   ["Держать ⌥", "Расстояния от выбранного блока до того, что под курсором"],
   ["⌥, ⇧ и ⌘, пока тянете", "С двух сторон, со всех, точный размер"],
   ["⇧ и щелчок", "Выбрать несколько"],

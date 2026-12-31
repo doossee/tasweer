@@ -73,3 +73,27 @@ test('when the page cannot take the words, it says so', async () => {
   assert.deepEqual((await page(translation(), [title({ from: 'Другое' })])).lost, [7])
   assert.deepEqual((await page(translation(), [title()], { fixed: true })).lost, [7])
 })
+
+test('страница с сервера говорит, какие правки в ней есть, и не меняется, пока её скрипты не взялись за неё', async () => {
+  const sent = []
+  const heard = {}
+  let reloads = 0
+  const run = (window, isTaken) => {
+    const code = pageModule('/', { taken: 'document.taken' }).replace('import.meta.hot.accept()', '').replaceAll('import.meta.hot', 'hot').replace('import(/* @vite-ignore */ url)', 'load(url)')
+    vm.runInNewContext(code, {
+      hot: { on: (name, act) => (heard[name] ??= []).push(act), send: (name, data) => sent.push([name, data]) },
+      document: { taken: isTaken, body: { querySelectorAll: () => [] }, documentElement: {} }, window, load() {}, setTimeout() {},
+      sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} }, location: { href: 'http://localhost/start', reload: () => reloads++ },
+    })
+  }
+  const update = async () => Promise.race([Promise.all(heard['vite:beforeUpdate'].map((act) => act())).then(() => 'меняется'), new Promise((done) => setTimeout(done, 20, 'ждёт'))])
+  run({ tasweerTurn: 4, innerWidth: 1 }, null)
+  assert.deepEqual(JSON.parse(JSON.stringify(sent)), [['tasweer:here', { turn: 4 }]])
+  assert.deepEqual([await update(), reloads], ['ждёт', 1])
+  for (const window of [{ tasweerTurn: 4, innerWidth: 1 }, { innerWidth: 1 }]) {
+    delete heard['vite:beforeUpdate']
+    run(window, 'tasweerTurn' in window ? {} : null)
+    assert.deepEqual([await update(), reloads], ['меняется', 1], 'страница уже живёт сама, или её никто не собирал заранее')
+  }
+  assert.equal(sent.length, 2)
+})

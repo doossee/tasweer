@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
+import { createTwoFilesPatch } from 'diff'
 import { changeClasses, classKey, isToken, knowSizes, layoutClasses } from '../src/classes.js'
 import { parseModule } from '../src/parse.js'
 import { git } from '../src/git.js'
@@ -260,6 +261,37 @@ test('a base change also updates sizes that repeated it', () => {
   assert.match(code, /"inline-flex rounded-xl font-medium"/)
   assert.match(code, /sm: "h-8 rounded-xl px-3"/)
   assert.match(code, /pill: "h-8 rounded-full px-3"/)
+})
+
+test('вид, записанный списком, правится в той его строке, где он стоит', () => {
+  const code = `const button = tv({
+  base: [
+    // place
+    "relative inline-flex rounded-md px-3",
+    "font-medium",
+    focusRing,
+  ],
+  variants: {
+    variant: { primary: ["bg-primary", "hover:bg-primary/90"], plain: null, own: OWN },
+    level: { 1: "text-4xl", 2: ["text-2xl", "rounded-md"] },
+    wide: { true: "w-full", false: "" },
+  },
+  defaultVariants: { variant: "primary", level: 2, wide: false },
+})
+`
+  const mod = parseModule('button.ts', code)
+  const { base, groups, defaults, numbers } = mod.cvas.get('button')
+  assert.equal(base.classes, 'relative inline-flex rounded-md px-3 font-medium')
+  assert.deepEqual([groups.variant.primary.classes, groups.variant.plain, groups.variant.own], ['bg-primary hover:bg-primary/90', null, null], 'выбрать можно и то, чьих классов здесь нет')
+  assert.deepEqual([defaults, numbers], [{ variant: 'primary', level: '2', wide: 'false' }, ['level']])
+  const change = (target, changes) => render(mod, [{ type: 'class', target, changes }]).code
+  assert.equal(change(base.target, { '/radius': 'rounded-xl', '/weight': 'font-bold' }), code.replaceAll('rounded-md', 'rounded-xl').replace('font-medium', 'font-bold'))
+  assert.equal(change(base.target, { '/shadow': 'shadow-sm' }), code.replace('rounded-md px-3"', 'rounded-md px-3 shadow-sm"'))
+  assert.equal(change(base.target, { '/weight': null }), code.replace(',\n    "font-medium"', ''))
+  assert.equal(change(groups.variant.primary.target, { 'hover/bg': 'hover:bg-accent' }), code.replace('hover:bg-primary/90', 'hover:bg-accent'))
+  // The way of the newer `cva`, and one that only says what all have in common.
+  const others = parseModule('b.ts', 'const a = cva({ base: "p-2", variants: { size: { sm: "p-1" } } })\nconst b = tv({ base: "p-3" })\nconst c = tv({ slots: { base: "p-4" } })\nconst d = cva(["p-5", "m-1"])')
+  assert.deepEqual([...others.cvas].map(([name, one]) => [name, one.base.classes, Object.keys(one.groups)]), [['a', 'p-2', ['size']], ['b', 'p-3', []], ['d', 'p-5 m-1', []]])
 })
 
 test('a new variant lands next to the others', () => {
@@ -522,6 +554,36 @@ test('rewritten code keeps the ids of what stayed', async () => {
   assert.equal(fs.existsSync(path.join(p.root, 'src/Extra.tsx')), false)
   p.unstage(p.edits.at(-1).uid)
   assert.deepEqual(p.edits.map((e) => e.type), ['text'])
+})
+
+test('правка кода встаёт на место и там, где рядом ушли импорты, которые больше не нужны', async () => {
+  const code = `import a from './a.png'
+import b from './b.png'
+import c from './c.png'
+
+const items = ['чай', 'кофе']
+
+export function Page() {
+  return (
+    <main>
+      <img src={a} />
+      <img src={b} />
+      <p>{items.join()}</p>
+    </main>
+  )
+}
+`
+  const mod = parseModule('src/Page.tsx', code)
+  const [a, b] = [...mod.elements.values()].filter((e) => e.tag === 'img').map((e) => e.id)
+  const removed = [a, b].map((id, i) => ({ type: 'remove', id, uid: `r${i}` }))
+  const before = output(mod, fold(mod, removed).draft)
+  assert.doesNotMatch(before, /[ab]\.png/)
+  // It is made of what goes into the file, and played over a draft that still has the imports.
+  const patch = createTwoFilesPatch('a', 'a', before, before.replace("'кофе'", "'какао'"), '', '', { context: 3 })
+  const { draft, failed } = fold(mod, [...removed, { type: 'patch', uid: 'p', patch }])
+  assert.equal(failed.size, 0)
+  assert.equal(output(mod, draft), before.replace("'кофе'", "'какао'"))
+  assert.match(output(mod, draft), /c\.png/, 'этот не был нужен и раньше, а чужое остаётся')
 })
 
 test('phrases are found and changed in every kind of translation file', async () => {

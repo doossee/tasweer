@@ -9,9 +9,11 @@ export type DesktopProject = {
   name: string
   url: string | null
   status: "stopped" | "starting" | "installing" | "running" | "failed"
+  /** What a start that takes long is at. */
+  step: string
   error: string
   /** What has to be put right before it can start. */
-  needs: "install" | "node" | null
+  needs: "install" | "generate" | "node" | "flutter" | null
   log: string
   sessions: Session[]
   /** The session that is open in it. */
@@ -53,7 +55,7 @@ export type Desktop = {
 export const inDesktop = navigator.userAgent.includes("Tasweer/")
 
 /** What the app's window tells the editor in it: is the list of projects in sight, and do the Mac's window buttons stand over the corner. */
-export type Frame = { sidebar: boolean; lights: boolean; /** The list has the keyboard. */ list?: boolean; /** No room for the list and a panel together. */ tight?: boolean }
+export type Frame = { sidebar: boolean; lights: boolean; /** The list has the keyboard. */ list?: boolean; /** No room for the list and a panel together. */ tight?: boolean; /** A newer version that waits for a press. */ update?: DesktopState["update"] }
 const frame = () => (window as { tasweerFrame?: Frame }).tasweerFrame ?? { sidebar: true, lights: false }
 
 /** The window's answer to a request for a picture of the page. */
@@ -81,7 +83,7 @@ export function useFrame() {
  * The editor shares its page's origin with the site, so it gets no bridge to the app: only these few
  * harmless words, which the window takes from an address that never opens.
  */
-export const tell = (word: "sidebar" | "list/enter" | "list/leave" | "room/on" | "room/off" | "bare/on" | "bare/off" | "install" | "claude" | "ready" | "front") => void (inDesktop && window.open(`tasweer://${word}`))
+export const tell = (word: "sidebar" | "list/enter" | "list/leave" | "room/on" | "room/off" | "bare/on" | "bare/off" | "install" | "update" | "claude" | "ready" | "front") => void (inDesktop && window.open(`tasweer://${word}`))
 
 /** Lets the app's window be opened, and edited in Tasweer, as an ordinary page. */
 function sample(): Desktop {
@@ -90,8 +92,8 @@ function sample(): Desktop {
     lights: true, version: "1.4.0", sidebar: true, list: true, keys: {}, light: false, active: null, choice: null, notice: null, update: { status: "ready", version: "1.5.0" },
     claude: { installed: true, signedIn: false, busy: false },
     projects: [
-      { root: "/projects/shop", name: "shop", url: null, status: "stopped", error: "", needs: null, log: "", own: true, session: "shapka", sessions: [session("shapka", "Новая шапка", "draft"), session("ceny", "Цены", "applied")] },
-      { root: "/projects/cabinet", name: "cabinet", url: null, status: "failed", error: "Зависимости не установлены.", needs: "install", log: "", own: true, session: null, sessions: [] },
+      { root: "/projects/shop", name: "shop", url: null, status: "stopped", error: "", needs: null, step: "", log: "", own: true, session: "shapka", sessions: [session("shapka", "Новая шапка", "draft"), session("ceny", "Цены", "applied")] },
+      { root: "/projects/cabinet", name: "cabinet", url: null, status: "failed", error: "Зависимости не установлены.", needs: "install", step: "", log: "", own: true, session: null, sessions: [] },
     ],
   }
   const listeners = new Set<(state: DesktopState) => void>()

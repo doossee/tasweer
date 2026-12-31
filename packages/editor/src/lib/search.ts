@@ -1,5 +1,6 @@
 // Finding by typing: what fits the words that are typed, and where the site itself says them.
 import type { LucideIcon } from "lucide-react"
+import { piecesOf } from "tasweer/slots"
 
 import { SITE, type Model } from "@/lib/api"
 import { line, reachable, type Tree, type TreeNode } from "@/lib/tree"
@@ -93,38 +94,52 @@ function headOf(heading: HTMLElement) {
   return head
 }
 const onSite = ({ pathname }: { pathname: string }) => `/${pathname.slice(SITE.length)}`
+/** The home page of a site that stands in a folder may have no slash at its end. */
+const isOnSite = ({ pathname }: { pathname: string }) => `${pathname}/`.startsWith(SITE)
 export function learnPages(doc: Document) {
   for (const a of doc.querySelectorAll<HTMLAnchorElement>("a[href]")) {
-    if (a.origin !== location.origin || !a.pathname.startsWith(SITE) || a.pathname.startsWith(`${SITE}__tasweer`) || a.hasAttribute("download")) continue
+    if (a.origin !== location.origin || !isOnSite(a) || a.pathname.startsWith(`${SITE}__tasweer`) || a.hasAttribute("download")) continue
     const [seen, name] = [names[a.closest(MENU) ? "menu" : "link"], named(a.textContent) ?? named(a.ariaLabel) ?? named(a.title)]
     if (name && !seen.has(onSite(a))) seen.set(onSite(a), name)
   }
   const heading = doc.querySelector("h1")
   const own = heading && named(headOf(heading))
   // Its words may still have been on their way when the page was looked at first. One that is being loaded anew has left its window, and its address with it.
-  if (own && doc.location?.pathname.startsWith(SITE)) names.own.set(onSite(doc.location), own)
+  if (own && doc.location && isOnSite(doc.location)) names.own.set(onSite(doc.location), own)
 }
 /** Addresses that have been seen on the site, the ones of its menus first. */
 const seen = () => [...new Set(Object.values(names).flatMap((found) => [...found.keys()]))]
 
 const isOpenPart = (part: string) => /^[:$]/.test(part)
+/** ":slug*" at the end of a route stands for as many parts as there are, and ":slug+" for one at least. */
+const OPEN_END = /\/:[\w-]+([*+])$/
 const partsOf = (path: string) => path.replace(/[?#].*$/, "").split("/").filter(Boolean)
 /** "/tenants/:id" is the address of "/tenants/42". */
 function isAt(route: string, path: string) {
-  const [asked, given] = [partsOf(route), partsOf(path)]
-  return asked.length === given.length && asked.every((part, i) => isOpenPart(part) || part === given[i])
+  const [, end] = route.match(OPEN_END) ?? []
+  const [asked, given] = [partsOf(route.replace(OPEN_END, "")), partsOf(path)]
+  const isLong = end ? given.length >= asked.length + Number(end === "+") : given.length === asked.length
+  return isLong && asked.every((part, i) => isOpenPart(part) || part === given[i])
 }
+/** Every route of the site, once they have been asked for. */
+let all: string[] = []
+export const learnRoutes = (routes: string[]) => void (all = routes)
+/** What each part of a route leaves open. Of two that fit an address a router takes the one that says more of it, and an open end is the last. */
+const openness = (route: string) => partsOf(route).map((part) => (!isOpenPart(part) ? 0 : OPEN_END.test(`/${part}`) ? 2 : 1)).join("")
+/** Whether what is open at this address is a page of one of these routes. */
+export const isAmong = (routes: string[], path: string) =>
+  routes.some((route) => isAt(route, path) && !all.some((other) => !routes.includes(other) && isAt(other, path) && openness(other) < openness(route)))
 /** Where a page of the router can be opened. One of many like it needs an address that has been seen. */
 function addressOfPage(route: string): string | null {
-  if (!partsOf(route).some(isOpenPart)) return route
-  return seen().find((path) => isAt(route, path)) ?? null
+  const least = route.endsWith("*") ? route.replace(OPEN_END, "") || "/" : route
+  if (!partsOf(least).some(isOpenPart) && isAmong([route], least)) return least
+  return seen().find((path) => isAmong([route], path)) ?? null
 }
 /** The page that leads to one of many: "/tenants" for "/tenants/:id". */
 const wayTo = (route: string) => {
   const parts = partsOf(route)
   return `/${parts.slice(0, parts.findIndex(isOpenPart)).join("/")}`
 }
-export const isAmong = (routes: string[], path: string) => routes.some((route) => isAt(route, path))
 /** Which of these to open: the page that is open already, one whose address is known, or the page that leads to them. */
 export const pageOf = (routes: string[], current: string) => (isAmong(routes, current) ? current : (routes.flatMap((route) => addressOfPage(route) ?? [])[0] ?? wayTo(routes[0])))
 export const pageName = (path: string) => {
@@ -142,14 +157,13 @@ export function pagesOf(routes: string[], current: string): string[] {
   return [...new Set([...open, ...routes.flatMap((route) => addressOfPage(route) ?? []), ...(routes.length ? [] : [current])])]
 }
 
-const SLOT = /\{\{?[^}]+\}\}?/
 const cleared = (text: string) => line(text.replace(/<\/?[\w-]+\s*\/?>/g, ""))
-/** A phrase as a person sees it: what the code puts in is not known here. */
-export const asShown = (text: string) => cleared(text).split(SLOT).join("…")
+/** A phrase as a person sees it: what the code puts in is not known here. "@tasweer" may be just that. */
+export const asShown = (text: string) => piecesOf(cleared(text)).map((piece, i) => (i % 2 && !piece.startsWith("@") ? "…" : piece)).join("")
 /** Whether words on a page are this phrase, whatever the code has put into it. */
 export function likeness(text: string) {
-  const parts = cleared(text).split(SLOT).map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
-  const pattern = new RegExp(`^${parts.join(".*")}$`, "iu")
+  const parts = piecesOf(cleared(text)).map((part, i) => (i % 2 ? ".*" : part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")))
+  const pattern = new RegExp(`^${parts.join("")}$`, "iu")
   return (shown: string) => pattern.test(shown)
 }
 

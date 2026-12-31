@@ -1,6 +1,6 @@
 {
   "name": "@tasweer/editor",
-  "version": "1.28.1",
+  "version": "1.34.0",
   "private": true,
   "type": "module",
   "scripts": { "build": "vite build" },

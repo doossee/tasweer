@@ -2,19 +2,7 @@
 // change something are stopped until the developer allows them.
 import http from 'node:http'
 import https from 'node:https'
-
-const READS = new Set(['GET', 'HEAD', 'OPTIONS'])
-/** Signing in changes nothing but the visitor's own session, and nothing is visible without it. */
-const SIGN_IN = /\/(login|log-in|signin|sign-in|refresh|refresh-token|logout|sign-out|(auth|oauth2?|connect)(\/v\d+)?\/token)\/?$/i
-
-const isQuery = (body) => {
-  try {
-    const all = [JSON.parse(body)].flat()
-    return all.length > 0 && all.every((b) => typeof b.query === 'string' && !/\b(mutation|subscription)\b/.test(b.query))
-  } catch {
-    return false
-  }
-}
+import { FORBIDDEN, isFrom, isHarmless, READS, SIGN_IN } from './answers.js'
 
 const read = async (req) => {
   const chunks = []
@@ -34,18 +22,19 @@ export async function forward(req, res, route, source, { writes, onBlocked }) {
   const DATA = '/__tasweer/data'
   const direct = route.startsWith(`${DATA}/`)
   const target = new URL(direct ? route.slice(DATA.length) : route, source.url)
-  if (!direct && !(source.paths ?? ['/api']).some((p) => target.pathname === p || target.pathname.startsWith(`${p.replace(/\/$/, '')}/`))) return false
+  if (!direct && !isFrom(source, target.pathname)) return false
   // A "//host" path must not lead anywhere else.
   if (target.origin !== new URL(source.url).origin) return false
 
   const body = READS.has(req.method) ? null : await read(req)
-  if (body && !writes && !SIGN_IN.test(target.pathname) && !(req.method === 'POST' && isQuery(body.toString()))) {
+  if (body && !writes && !isHarmless(req.method, target.pathname, body.toString())) {
     onBlocked({ method: req.method, path: target.pathname })
     res.writeHead(403, { 'content-type': 'application/json; charset=utf-8' })
-    res.end(JSON.stringify({ error: 'Tasweer: запросы, которые меняют данные, выключены' }))
+    res.end(JSON.stringify({ error: FORBIDDEN }))
     return true
   }
-  const headers = { ...req.headers, host: target.host }
+  // Over HTTP/2 the request itself stands among them.
+  const headers = { ...Object.fromEntries(Object.entries(req.headers).filter(([name]) => !name.startsWith(':'))), host: target.host }
   if (headers.origin) headers.origin = target.origin
   if (headers.referer) headers.referer = `${target.origin}/`
   if (body) headers['content-length'] = String(body.length)
@@ -61,7 +50,7 @@ export async function forward(req, res, route, source, { writes, onBlocked }) {
       const back = { ...answer.headers }
       if (back['set-cookie']) back['set-cookie'] = back['set-cookie'].map(localCookie)
       if (back.location?.startsWith(target.origin)) back.location = back.location.slice(target.origin.length) || '/'
-      for (const h of ['connection', 'transfer-encoding', 'strict-transport-security', 'access-control-allow-origin']) delete back[h]
+      for (const h of ['connection', 'keep-alive', 'transfer-encoding', 'strict-transport-security', 'access-control-allow-origin']) delete back[h]
       res.writeHead(answer.statusCode, back)
       answer.pipe(res)
       answer.on('end', resolve)
@@ -81,7 +70,7 @@ export const shim = (base, source, writes) => `(() => {
   const reroute = (input, method) => {
     const url = new URL(input, location.href)
     if (url.origin === remote) return base + url.pathname + url.search
-    if (!writes && url.origin !== location.origin && !/^(GET|HEAD|OPTIONS)$/i.test(method || 'GET') && !signIn.test(url.pathname)) throw new TypeError('Tasweer: запросы, которые меняют данные, выключены')
+    if (!writes && url.origin !== location.origin && !/^(GET|HEAD|OPTIONS)$/i.test(method || 'GET') && !signIn.test(url.pathname)) throw new TypeError(${JSON.stringify(FORBIDDEN)})
     return null
   }
   const { fetch } = window
