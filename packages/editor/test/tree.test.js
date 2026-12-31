@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import './alias.js'
 
-const { around, aroundAll, besides, homesOf, isAsleep, isFrame, isProse, meant, partAt, reachable, readTree, sameTree, sentFrom } = await import('../src/lib/tree.ts')
+const { around, aroundAll, besides, homesOf, isAsleep, isFrame, isProse, linesOf, meant, partAt, reachable, readTree, sameTree, sentFrom } = await import('../src/lib/tree.ts')
 const { insidesOf, layerRows } = await import('../src/lib/layers.ts')
 const { partOf, timesSeen } = await import('../src/lib/words.ts')
 
@@ -301,4 +301,19 @@ test('a page in Markdown only names its layout, and what that lays out can be pr
   assert.deepEqual([picked(bar), picked(main)], ['header', 'main'])
   assert.equal(reachable(site, main, null), null, 'сам макет закрыт: им пользуются и другие страницы')
   assert.equal(picked(null), undefined)
+})
+
+test('a block that the data repeats comes with all of its lines, its own first', () => {
+  const node = (id, parent, more) => {
+    const one = { id, parent, children: [], ...more }
+    parent?.children.push(one)
+    return one
+  }
+  const list = node('list', null)
+  const [first, second, drawn, third] = [node('line', list), node('line', list), node('line', list, { of: {} }), node('line', list)]
+  const foot = node('foot', list)
+  assert.deepEqual(linesOf(node('words', second)), [second, first, third])
+  // Another place that shows the same one is no line of the list.
+  assert.ok(!linesOf(first).includes(drawn))
+  assert.deepEqual(linesOf(foot), [])
 })

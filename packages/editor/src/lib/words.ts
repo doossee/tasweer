@@ -69,8 +69,9 @@ export function knowPage(tree: Tree | undefined, picked: TreeNode[]) {
   mean(picked.map((n) => n.id))
 }
 
-/** The first words of a block, as they stand in the code or on the page. */
+/** The first words of a block, as they stand in the code or on the page. Those of a chart are numbers along its sides, which name nothing. */
 export function wordsOf(model: Model, id: string) {
+  if (model.elements[id].chart) return ""
   const node = chainOf(meant[0] ?? null).find((n) => n.id === id) ?? page?.byId.get(id)?.[0]
   return model.elements[id].texts[0]?.value ?? (node ? firstWords(node) : "")
 }
