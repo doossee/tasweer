@@ -1176,6 +1176,8 @@ export function DeviceFrame(props: Props) {
             </Menu>
           )}
         </div>
+        {/* Under the bars: a button that has come over an edge is what is pressed there. */}
+        {props.edges}
         {choice && !interactive && (
           <Floating rect={onCanvas(choice.rect)} height={height}>
             <Panel data-choice="" className="w-80 gap-0.5 p-1.5 shadow-lg">
@@ -1212,7 +1214,6 @@ export function DeviceFrame(props: Props) {
             <div className={cn((pulling || other) && "invisible")}>{props.bar}</div>
           </Floating>
         )}
-        {props.edges}
       </div>
     </figure>
   )
