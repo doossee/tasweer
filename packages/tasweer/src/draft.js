@@ -2,6 +2,7 @@
 // Ids stay with their elements all the way, whatever moves around them, because every element
 // carries its id as an attribute while it is a draft.
 import { applyPatch } from 'diff'
+import { isAngular } from './angularfile.js'
 import { dropImports as dropDartImports } from './dart/imports.js'
 import { openGate } from './gate.js'
 import { setHead } from './head.js'
@@ -223,7 +224,7 @@ export function preview(mod, gate = null, alter = () => {}) {
   const s = penFor(mod)
   openGate(s, mod, gate)
   alter(s)
-  if (mod.sfc?.lang === 'angular' && hasStyles(mod.file, mod.code)) for (const { start, text } of signsFor(mod.file, mod.code)) s.appendLeft(start, text)
+  if (isAngular(mod.file, mod.code) && hasStyles(mod.file, mod.code)) for (const { start, text } of signsFor(mod.file, mod.code)) s.appendLeft(start, text)
   // Its templates need it on the page as well.
   if (mod.disk) giveUses(s, mod, ownAsks(mod, mod.disk).filter(({ add }) => add.length).map((ask) => ({ ...ask, drop: [] })))
   for (const el of mod.elements.values()) {
