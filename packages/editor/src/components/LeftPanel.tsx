@@ -1,35 +1,88 @@
+import { useEffect, useMemo, useState } from "react"
 import { Component } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
+import { Input } from "@/components/ui/input"
 import { PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
 import type { Model } from "@/lib/api"
 import type { Match } from "@/lib/match"
+import { point } from "@/lib/pointed"
 import { describeChange } from "@/lib/properties"
+import { fits } from "@/lib/search"
 import { misnamed } from "@/lib/tongues"
-import { nameOf } from "@/lib/words"
+import type { Tree } from "@/lib/tree"
+import { calledOf, nameOf, nounOf } from "@/lib/words"
 import { classKey } from "tasweer/classes"
 
-export function ComponentList({ model, entered, onOpen }: { model: Model; entered: string | null; onOpen(key: string): void }) {
-  const all = Object.values(model.components)
-    .filter((c) => c.kind !== "single" && c.exported)
-    .sort((a, b) => b.usages.length - a.usages.length)
+/** More than that are looked for by their names. */
+const LONG = 12
+
+/** Building blocks of the project, those of the open page first. `tree` is that page, also while the samples of a component lie over it. */
+export function ComponentList({ model, tree, entered, onOpen }: { model: Model; tree?: Tree; entered: string | null; onOpen(key: string): void }) {
+  const [typed, setTyped] = useState("")
+  const all = useMemo(() => {
+    const owners = new Set(Object.values(model.elements).map((el) => el.owner))
+    // One that only lets others through, like a guard of pages, has nothing to look at and nothing to change.
+    return Object.values(model.components)
+      .filter((c) => c.kind !== "single" && c.exported && (c.system || owners.has(c.key)))
+      .sort((a, b) => Number(b.system) - Number(a.system) || b.usages.length - a.usages.length)
+  }, [model])
+  const seen = useMemo(() => {
+    const seen = new Map<string, number>()
+    for (const n of tree?.all ?? []) {
+      const key = !n.of && n.doms.length ? model.elements[n.id]?.component : null
+      if (key) seen.set(key, (seen.get(key) ?? 0) + 1)
+    }
+    return seen
+  }, [model, tree])
+  // The page is told what is pointed at, and may not have it for long.
+  useEffect(() => () => point(null), [])
+  const fitting = all.filter((c) => fits(c.name, `${calledOf(c.name)} ${nounOf(c.name) ?? ""}`, typed))
+  const rest = fitting.filter((c) => !seen.has(c.key))
   const groups = [
-    { title: "Дизайн-система", list: all.filter((c) => c.system) },
-    { title: "Собраны в проекте", list: all.filter((c) => !c.system) },
+    { title: "На этой странице", list: fitting.filter((c) => seen.has(c.key)) },
+    { title: "Дизайн-система", list: rest.filter((c) => c.system) },
+    { title: "Собраны в проекте", list: rest.filter((c) => !c.system) },
   ].filter((g) => g.list.length)
-  return groups.map((g) => (
-    <section key={g.title} className="mb-3">
-      <PanelNote className="px-2 py-1.5">{g.title}</PanelNote>
-      {g.list.map((c) => (
-        <RowButton key={c.key} data-component={c.name} variant="component" aria-selected={entered === c.key} onClick={() => onOpen(c.key)}>
-          <Component />
-          <span className="flex-1 truncate">{c.name}</span>
-          <span className="text-xs text-muted-foreground tabular-nums">{c.usages.length}</span>
-        </RowButton>
+  return (
+    <>
+      {all.length > LONG && (
+        <form
+          className="sticky -top-1.5 z-1 -mx-1.5 -mt-1.5 bg-background p-1.5"
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (typed.trim() && groups.length) onOpen(groups[0].list[0].key)
+          }}
+        >
+          <Input data-find-component="" aria-label="Найти компонент" placeholder="Найти: кнопка, таблица, Card" value={typed} onChange={(e) => (point(null), setTyped(e.target.value))} />
+        </form>
+      )}
+      {!groups.length && <PanelNote className="px-2 py-1.5">Такого компонента в проекте нет.</PanelNote>}
+      {groups.map((g) => (
+        <section key={g.title} data-group={g.title} className="mb-3">
+          <PanelNote className="px-2 py-1.5">{g.title}</PanelNote>
+          {g.list.map((c) => (
+            <RowButton
+              key={c.key}
+              data-component={c.name}
+              variant="component"
+              aria-selected={entered === c.key}
+              title={seen.has(c.key) ? `На этой странице: ${seen.get(c.key)}` : `В проекте: ${c.usages.length}`}
+              onPointerEnter={() => seen.has(c.key) && point(c.key)}
+              onPointerLeave={() => point(null)}
+              onClick={() => onOpen(c.key)}
+            >
+              <Component />
+              <span className="truncate">{c.name}</span>
+              <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{nounOf(c.name)}</span>
+              <span className="text-xs text-muted-foreground tabular-nums">{seen.get(c.key) ?? c.usages.length}</span>
+            </RowButton>
+          ))}
+        </section>
       ))}
-    </section>
-  ))
+    </>
+  )
 }
 
 type Found = { model: Model; /** The page that is open. */ doc?: Document; matches: Record<string, Match>; selected: string | null; onReveal(id: string): void; /** To the name and the icon of the site. */ onAbout(): void }

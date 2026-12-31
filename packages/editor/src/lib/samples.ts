@@ -259,9 +259,11 @@ export function samplesOver(doc: Document, { React, createRoot }: Kit, say: Say 
       const wide = room > 0 && width > room * WIDE ? Math.round(width) : null
       const guarded = (instead: ReactOf.ReactNode, sample: ReactOf.ReactNode) => h(Guard, { instead, turn }, h(React.Suspense, { fallback: null }, sample))
       const lack = h("tasweer-note", { "data-lack": "", style: CAPTION }, LACK)
+      // One sample alone needs no words that tell it from others.
+      const isLone = sections.length === 1 && sections[0].cells.length === 1
       const drawn = (sections: Section[], { isFull, isOpen }: Way) => sections.map(({ title, cells }) =>
         h("tasweer-row", { key: title, style: { display: "block" } },
-          h("tasweer-note", { style: { ...CAPTION, fontWeight: 600, padding: "0 12px 4px" } }, title),
+          !isLone && h("tasweer-note", { style: { ...CAPTION, fontWeight: 600, padding: "0 12px 4px" } }, title),
           h("tasweer-cells", { style: { display: "flex", flexWrap: "wrap", alignItems: "end", gap: 4 } },
             cells.map(({ id, label, look, props: told, more, icon, children }) => {
               const props = { ...told, ...(isOpen && openingOf(component)) }
@@ -274,9 +276,10 @@ export function samplesOver(doc: Document, { React, createRoot }: Kit, say: Say 
                 ...[...(Object.keys(made).length ? [{ ...more, ...made }] : []), more, {}].flatMap((more) => [...new Set([inside, null])].map((inside) => make({ ...more, ...props }, inside))),
               ]
               return h("tasweer-cell", { key: id, "data-cell": id, "data-look": JSON.stringify(look), style: { display: "grid", gridTemplateColumns: "minmax(0, 1fr)", justifyItems: "start", gap: 8, padding: 12, boxSizing: "border-box", maxWidth: "100%", width: wide ? wide + 24 : undefined } },
-                h(ONE, { style: { display: "block", maxWidth: "100%", width: wide ? "100%" : undefined, visibility: "visible", pointerEvents: "auto" } },
+                // A line of a list has its dot from the list that it stands in.
+                h(ONE, { style: { display: "block", maxWidth: "100%", width: wide ? "100%" : undefined, visibility: "visible", pointerEvents: "auto", listStyle: copy ? undefined : "none" } },
                   tries.reduceRight<ReactOf.ReactNode>(guarded, lack)),
-                h("tasweer-note", { style: CAPTION }, label))
+                !isLone && h("tasweer-note", { style: CAPTION }, label))
             }))))
       const draw: Draw = (isAll, way) =>
         h("tasweer-rows", { style: { display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 32, padding: 32, boxSizing: "border-box", width: "100%" } },

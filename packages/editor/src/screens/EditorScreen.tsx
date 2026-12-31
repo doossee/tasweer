@@ -383,6 +383,9 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const makesSamples = model.platform === "vite"
   /** Where it cannot make any, the component stands on a page of its own. */
   const staged = (makesSamples && sampled.state !== "none") || !apart?.system ? null : apart
+  /** The page itself, also while the samples of a component lie over it. */
+  const ground = useRef<Tree>(undefined)
+  if (frame && !frame.tree.samples) ground.current = frame.tree
   const current = selected && model.elements[selected] ? selected : null
   const picks = useMemo(() => (current ? [current, ...more.filter((id) => model.elements[id])] : []), [current, more, model])
   const copies = (current && frame?.tree.byId.get(current)?.filter((n) => n.doms[0]?.isConnected)) || []
@@ -1897,7 +1900,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       case "system":
         return (
           <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
-            <ComponentList model={model} entered={entered} onOpen={(key) => actions.open(key)} />
+            <ComponentList model={model} tree={ground.current} entered={entered} onOpen={(key) => actions.open(key)} />
           </div>
         )
       case "keys":
