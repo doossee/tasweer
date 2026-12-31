@@ -701,6 +701,37 @@ exports.build = async (options) => {
   assert.deepEqual(inside(root, ask), { 'count.worker': ['default: with drafts', true], 'same.worker': ['сразу', true], 'new.worker': ['default: draft', true], 'gone.worker': ['gone.worker'] })
 })
 
+test('простые стили приходят к сборщику с черновиками, и на странице видно, из какого они файла', (t) => {
+  const note = "import { Component } from '@angular/core';\n\n@Component({ selector: 'app-note', template: 'Чай', styles: '.note { color: red }' })\nexport class Note {}\n"
+  const { root } = folder({
+    'src/styles.css': 'body { margin: 0 }\n', 'src/look.module.css': '.a { gap: 0 }\n', 'src/theme.scss': '$gap: 4px;\n', 'src/note.ts': note, 'node_modules/kit/kit.css': '.kit { gap: 0 }\n',
+    'node_modules/esbuild/package.json': '{ "name": "esbuild", "version": "0.28.1" }',
+    // It asks one plugin after the other, and reads by itself what none of them has given to it.
+    'node_modules/esbuild/index.js': `
+exports.context = async ({ plugins }) => {
+  const loads = []
+  for (const { setup } of plugins) await setup({ initialOptions: {}, onResolve() {}, onLoad: ({ filter }, call) => loads.push([filter, call]) })
+  return async (file) => {
+    for (const [filter, call] of loads) {
+      const got = filter.test(file) && (await call({ path: file, namespace: 'file', with: {} }))
+      if (got) return got.loader + ': ' + got.contents
+    }
+    return null
+  }
+}`,
+  })
+  t.after(() => fs.rmSync(root, { recursive: true }))
+  const ask = `
+    require('node:module').createRequire(at('x.js'))('esbuild').context({ plugins: [] }).then(async (load) =>
+      say([...(await Promise.all(['src/styles.css', 'src/look.module.css', 'node_modules/kit/kit.css'].map((name) => load(at(name))))), fs.readFileSync(at('src/theme.scss'), 'utf8'), fs.readFileSync(at('src/note.ts'), 'utf8')]))`
+  const sign = (file) => `\ntasweer-sheet { --file: "${file}"; }\n`
+  const [common, own, kit, values, code] = inside(root, ask)
+  assert.deepEqual([common, own, kit, values], [`css: body { margin: 0 }\n${sign('src/styles.css')}`, `local-css: .a { gap: 0 }\n${sign('src/look.module.css')}`, null, '$gap: 4px;\n'])
+  assert.match(code, /styles: '\.note \{ color: red \} tasweer-sheet \{ --file: "src\/note\.ts"; \}'/)
+  new Copies(root, { isExact: true }).keep(new Map([[changedAt('src/styles.css'), JSON.stringify({ rev: revOf('body { margin: 0 }\n'), code: 'body { margin: 8px }\n' })]]))
+  assert.equal(inside(root, ask)[0], `css: body { margin: 8px }\n${sign('src/styles.css')}`)
+})
+
 test('с новой загрузкой страницы прежние быстрые правки больше не нужны', async () => {
   const { leaving } = await import('../src/angular/making.js')
   const sent = []

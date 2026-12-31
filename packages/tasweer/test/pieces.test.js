@@ -82,6 +82,16 @@ test('the editor is told what the stylesheets and the theme of the library say',
   assert.equal(sheetsOf((await projectWith({ 'node_modules/antd/package.json': null, 'package.json': '{}' })).project).library, null)
 })
 
+test('the editor is told which stylesheets are for all of the site', async () => {
+  const more = { 'src/more.css': 'a { gap: 0 }\n', 'src/_part.scss': 'b { gap: 0 }\n', 'src/old.sass': 'c\n  gap: 0\n', 'src/card.module.css': '.card { gap: 0 }\n' }
+  const { project } = await projectWith(more)
+  // Rules are read in all of them, but a new one is not written into what is only a part of another, or of one component.
+  assert.deepEqual([sheetsOf(project).homes, [...new Set(sheetsOf(project).rules.map(({ file }) => file))].sort()], [['src/styles.css', 'src/more.css'], ['src/_part.scss', 'src/card.module.css', 'src/more.css', 'src/styles.css']])
+  // A framework may know it better: all the others are of one component each.
+  project.known = { ...project.known, sheets: () => ['src/styles.css', 'src/old.sass'] }
+  assert.deepEqual(sheetsOf(project).homes, ['src/styles.css'])
+})
+
 test('a colour is written the way the site knows it', () => {
   assert.equal(cssColor(COLORS, 'card'), 'rgb(var(--card))')
   assert.equal(cssColor(COLORS, 'primary'), 'rgb(var(--primary))')

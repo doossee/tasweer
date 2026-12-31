@@ -6,7 +6,7 @@ import { getSheets, type Changes, type EditInput, type ElementInfo, type Model, 
 import { slotFor, slotsFor, variantsOn, wearers, type Variants } from "@/lib/dress"
 import { isFlutter } from "@/lib/flutter"
 import { hasClasses } from "@/lib/kinds"
-import { around, fewFor, fullName, groundOf, inside, kindsIn, nameOf, pathTo, pieceBy, readPiece, type Piece, type PieceLook } from "@/lib/pieces"
+import { around, fewFor, fullName, groundOf, inside, kindsIn, nameOf, PART, pathTo, pieceBy, readPiece, type Piece, type PieceLook } from "@/lib/pieces"
 import { without } from "@/lib/preview"
 import { describeChange } from "@/lib/properties"
 import { chainOf, reachable, samplesAround, type Tree, type TreeNode } from "@/lib/tree"
@@ -24,14 +24,18 @@ export type PartOf = { id: string; copy: number; path?: number[]; name: string; 
 /** A package draws it, and nothing of what is in it stands in the code. `motion.div` is a tag of the page like any other. */
 export const isForeign = ({ component, icon, tag }: Pick<ElementInfo, "component" | "icon" | "tag">) => !component && !icon && /^[A-Z]|-/.test(tag.replace(/^[a-z]\w*\./, ""))
 
+/** A directive may dress a plain tag of Angular, `td mat-cell`: the code has no classes for it then, and the page has some. */
+const mayBeDressed = ({ platform }: Model, el: ElementInfo) => platform === "angular" && !el.component && !el.icon && !el.className && !el.hasClassName
+/** Whether it is worth to look at the page for what a library has made of a block. */
+export const mayBeMade = (model: Model, el: ElementInfo | undefined) => Boolean(el && (el.component || isForeign(el) || mayBeDressed(model, el)))
 /** Whether a library has made what is in a block, so that its parts can be taken one by one: a component gives its only tag all that it is told, and then the page knows that one only as the copy itself. */
 export function isMade(model: Model, tree: Tree, node: TreeNode, written: Pick<Written, "nameOf" | "theirName"> | null): boolean {
   const el = model.elements[node.id]
   const [root] = node.doms
   if (!el || !root || root.localName === "svg" || isFlutter(model)) return false
-  if (el.component ? tree.byDom.get(root) !== node : !isForeign(el)) return false
+  if (el.component ? tree.byDom.get(root) !== node : !isForeign(el) && !mayBeDressed(model, el)) return false
   // One with classes of its own is changed by those, as long as no library has dressed it before: a link of a router has no look but these.
-  if (el.component ? hasClasses(model.components[el.component]) : el.className) return Boolean(written?.theirName(root))
+  if (el.component ? hasClasses(model.components[el.component]) : el.className || !isForeign(el)) return Boolean(written?.theirName(root))
   return !written || written.nameOf(root) !== null
 }
 /** The same for what is open. */
@@ -183,7 +187,8 @@ export function useDesign({ model, frame, open, at, chosen, soon, isAway }: Aske
   const called = piece && written ? nameOf(piece, written) : null
   const [root] = (block !== null && tree?.byId.get(block)?.[0]?.doms) || []
   /** What is open, in a word. */
-  const title = component?.name ?? (root && written ? nameOf([root as HTMLElement], written).name : "")
+  const said = root && written ? nameOf([root as HTMLElement], written).name : ""
+  const title = component?.name ?? (said === PART ? calledOf(model, model.elements[block!]) : said)
   const [outer, inner]: Piece[][] = useMemo(() => (piece && ground ? [around(piece, ground), inside(piece, ground)] : [[], []]), [piece?.[0], tree])
   const isAnchored = Boolean(look && written && scope && written.anchorFor(look.box, scope.doms, isOwn))
   /** All that a change goes to: the copies of the component, where the project tells them from others, or the same parts wherever they are. */

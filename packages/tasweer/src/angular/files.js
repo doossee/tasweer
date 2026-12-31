@@ -29,11 +29,13 @@ const statOf = (at) => statSync(at, { throwIfNoEntry: false })
 export const isGiven = (file) => assets.some((dir) => file.startsWith(`${dir}/`))
 /** A template, and not a page that goes out as it is. */
 const isTemplate = (file) => /\.html?$/i.test(file) && file !== index && !isGiven(file)
-/** The code of a file with our marks. Only a class that has its template in it has some. */
+/** The code of a file with our marks. Only a class that has its template or its styles in it has some. */
 function marked(file, code) {
-  if (!isTemplate(file) && !(/(?<!\.d)\.[cm]?ts$/i.test(file) && /\btemplate\s*:/.test(code))) return code
+  if (!isTemplate(file) && !(/(?<!\.d)\.[cm]?ts$/i.test(file) && /\b(template|styles)\s*:/.test(code))) return code
   return need('./marks.js').marked(root, file, code)
 }
+/** A sheet that says which file it was, see sheets.js. */
+const signed = (file, text) => (isSheet(file) ? need('../sheets.js').signed(file, String(text)) : text)
 
 /** Sheets that Tailwind makes something of. */
 export const sheets = new Set()
@@ -41,10 +43,10 @@ export const sheets = new Set()
 /** What a file of the site is to hold. Null for what is on the disk. */
 function textOf(file, full) {
   const added = beside(addedAt(file))
-  if (statOf(added)?.isFile()) return readFileSync(added)
+  if (statOf(added)?.isFile()) return signed(file, readFileSync(added))
   if (!TEXT.test(file) || !statOf(full)?.isFile()) return null
   const code = readFileSync(full, 'utf8')
-  const text = changedNow(root, file, code)?.code ?? marked(file, code)
+  const text = signed(file, changedNow(root, file, code)?.code ?? marked(file, code))
   return text === code ? null : text
 }
 /** The same for a sheet of Tailwind, which knows nothing of classes that are only in the drafts. */

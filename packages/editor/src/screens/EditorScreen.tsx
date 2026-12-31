@@ -67,7 +67,7 @@ import { fixedLook, isStaged, onlyIn, propsIn, rootOf, slotOf } from "@/lib/kind
 import type { Area, List } from "@/lib/list"
 import { CHAT, chosenModel, type Chat } from "@/lib/chat"
 import { attend, CLOSED, hide, inSight, show as put, toggle, type Dock, type Tab } from "@/lib/dock"
-import { CLOSED as SHUT, isForeign, isMade, useDesign, type At, type Open } from "@/lib/design"
+import { CLOSED as SHUT, isMade, mayBeMade, useDesign, type At, type Open } from "@/lib/design"
 import { giveLook, takeLook, type Taken } from "@/lib/look"
 import { bestMatch, samples, type Match } from "@/lib/match"
 import { ASK, aroundAll, blockOf, chainOf, homeIn, homeOf, homesOf, isBox, isOpen, neighbours, reachable, rectOf, shownBy, step, whyFixed, wholeOf, wordsOn, type Tree, type TreeNode } from "@/lib/tree"
@@ -385,7 +385,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     const dom = chosen && !more.length ? pictureIn(chosen, draws) : null
     return dom && spotOf(dom, frame!.tree) ? dom : null
   }, [chosen, more, model, entered])
-  const design = useDesign({ model, frame, open, at, chosen, soon: Boolean(chosen && !more.length && frame && (model.elements[chosen.id]?.component || isForeign(model.elements[chosen.id]))), isAway: Boolean(apart) && sampled.state !== "on" })
+  const design = useDesign({ model, frame, open, at, chosen, soon: Boolean(chosen && !more.length && frame && mayBeMade(model, model.elements[chosen.id])), isAway: Boolean(apart) && sampled.state !== "on" })
   // Whoever opens a component for the first times is told what to press there.
   useEffect(() => {
     if (!design.isOpen || taught >= TOLD) return
@@ -1916,7 +1916,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
               {component || open.block ? (
                 <ComponentHead
                   name={design.title || component?.name || ""}
-                  reach={component ? reachOf(component) : "вид меняется на всём сайте"}
+                  reach={component ? reachOf(component) : design.isAnchored ? "вид меняется только здесь" : "вид меняется на всём сайте"}
                   stage={isStaged(model, entered) && component?.exported && (open.stage || hasLooks(component)) ? open.stage : null}
                   onStage={toStage}
                   back={cameFrom?.title || null}
@@ -2226,7 +2226,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
             {panels && teaching && design.title && !choice && !carried && !pictures.held && !model.showOriginal && (
               <CanvasNote data-parts-hint="">
                 <span>
-                  Нажмите на любую часть {design.title} и измените её. {model.onPhone ? "" : "Esc вернёт назад."}
+                  Нажмите на любую часть{component ? ` ${design.title}` : ""} и измените её. {model.onPhone ? "" : "Esc вернёт назад."}
                 </span>
                 <Button variant="ghost" size="icon-sm" aria-label="Понятно" onClick={() => (setTeaching(false), setTaught(TOLD))}>
                   <X />

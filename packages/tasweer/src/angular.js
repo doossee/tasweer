@@ -7,7 +7,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { pageScript, stagedScript, waitScript } from './angular/page.js'
 import { Stage } from './angular/stage.js'
-import { configOf, fileOf, sharesOf, siteIn } from './angular/workspace.js'
+import { commonSheets, configOf, fileOf, sharesOf, siteIn } from './angular/workspace.js'
 import { BARE, LINE, notePage } from './apart.js'
 import { aside, built } from './aside.js'
 import { latest, launch } from './child.js'
@@ -248,7 +248,7 @@ export async function openAngular(root, { port: given, isOnly = false, env }) {
       root,
       base: site.base,
       src: site.src,
-      known: { made: () => site.made, homes: homesOf(site), configs: () => site.configs, shares: sharesOf(site), head: site.index ?? undefined, relative: site.relative, addressed: /^/, behind },
+      known: { made: () => site.made, homes: homesOf(site), configs: () => site.configs, shares: sharesOf(site), head: site.index ?? undefined, relative: site.relative, addressed: /^/, behind, sheets: () => commonSheets(root, site) },
       logger: { info: console.log, error: console.error },
       listening,
       resolve: async (source, importer) => resolve(source, importer),

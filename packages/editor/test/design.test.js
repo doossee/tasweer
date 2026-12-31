@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import './alias.js'
 
-const { isForeign, isMade, ownAt } = await import('../src/lib/design.ts')
+const { isForeign, isMade, mayBeMade, ownAt } = await import('../src/lib/design.ts')
 const { slotFor, slotsFor, variantsOn, wearers } = await import('../src/lib/dress.ts')
 const { hasClasses } = await import('../src/lib/kinds.ts')
 const { homeOfPiece, linesOf } = await import('../src/lib/words.ts')
@@ -30,6 +30,17 @@ test('what a library has made is told from the blocks of the project', () => {
   // The page may know a block of its own for what the copy shows.
   const node = { id: 'button', doms: [button] }
   assert.equal(isMade(model, { byDom: new Map([[button, { id: 'inner', doms: [button] }]]) }, node, written), false)
+})
+
+test('a plain tag of Angular may be dressed by a directive, and then it has parts of a library too', () => {
+  const [cell, plain, classed] = [dom('mat-mdc-cell'), dom('note'), dom('mat-mdc-cell wide')]
+  const model = { ...modelOf([element('cell', { tag: 'td' }), element('plain', { tag: 'td' }), element('classed', { tag: 'td', className: { target: 'classed', classes: 'wide' } }), element('bound', { tag: 'td', hasClassName: true })]), platform: 'angular' }
+  const written = { nameOf: (one) => [...one.classList][0], theirName: (one) => [...one.classList].find((name) => name.startsWith('mat-')) ?? null }
+  const is = (id, one, from = model) => isMade(from, treeOf({ id, doms: [one] }), { id, doms: [one] }, written)
+  assert.deepEqual([is('cell', cell), is('plain', plain), is('classed', classed), is('bound', cell)], [true, false, false, false])
+  // Anywhere else nobody but the code gives a plain tag its classes.
+  assert.equal(is('cell', cell, { ...model, platform: 'vite' }), false)
+  assert.deepEqual([mayBeMade(model, model.elements.cell), mayBeMade(model, model.elements.classed), mayBeMade(model, undefined)], [true, false, false])
 })
 
 test('a press goes to a block of the component that is open, and to nothing beside it', () => {

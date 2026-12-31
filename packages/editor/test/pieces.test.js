@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import './alias.js'
 import { dom, pageOf } from './page.js'
 
-const { readPiece } = await import('../src/lib/pieces.ts')
+const { nameOf, readPiece, wordForTag } = await import('../src/lib/pieces.ts')
 const { writtenOn } = await import('../src/lib/written.ts')
 
 const theme = { platform: 'web', spacing: '0.25rem', colors: {}, radius: {}, text: {}, weight: {}, tracking: {}, shadow: {}, screens: {} }
@@ -22,4 +22,11 @@ test('the words of a selected tab get their look where it is told, and the other
   assert.deepEqual(['color', 'fontSize', 'weight'].map(look.whose), [on, label, label])
   const goesTo = (look, change) => Object.values(look.editOf(change, { name: 'Tabs', piece: 'Вкладка' }).changes)[0].ways[0].selector
   assert.deepEqual([goesTo(look, { '/color': 'text-primary' }), goesTo(read(off, other), { '/color': 'text-primary' }), goesTo(look, { '/fontSize': 'text-[16px]' })], ['.tab-selected', '.tab', '.tab-label'])
+})
+
+test('a part is called by a word of its library, also where the project has a name of its own for it', () => {
+  const written = { prefix: null, nameOf: (one) => one.classList[0], theirName: (one) => one.classList.find((name) => /^(el|mat|mdc)-/.test(name)) ?? null }
+  const called = (what) => nameOf([Object.assign(dom(what), { getAttribute: () => null, querySelector: () => null })], written).name
+  assert.deepEqual(['div.el-card.order', 'div.order.el-card', 'div.order', 'span.mdc-evolution-chip__cell', 'div.mat-mdc-form-field', 'mat-toolbar.mat-toolbar'].map(called), ['Карточка', 'Карточка', 'Часть', 'Метка', 'Поле', 'Панель'])
+  assert.deepEqual(['mat-card-title', 'mat-nav-list', 'router-outlet', 'div'].map(wordForTag), ['Заголовок карточки', 'Меню', null, null])
 })

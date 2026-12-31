@@ -5,7 +5,7 @@ import { colorName } from './classes.js'
 import { EditError } from './errors.js'
 import { libraryEdit, libraryOf } from './library.js'
 import { isSfc } from './nodes.js'
-import { ruleAt, rulesIn, selectorOf } from './sheets.js'
+import { hasStyles, ruleAt, rulesIn, selectorOf } from './sheets.js'
 import { STYLES } from './skin.js'
 
 const newId = () => randomBytes(4).toString('hex')
@@ -19,8 +19,9 @@ const newId = () => randomBytes(4).toString('hex')
 /** What the stylesheets of the project and the theme of its library say, with the drafts. */
 export function sheetsOf(project) {
   const drafted = new Map(project.drafted().map(({ file, code }) => [file, code]))
-  const main = project.cssFile()
-  const files = [...new Set([...(main ? [project.rel(main)] : []), ...project.filesLike(STYLES), ...project.files().filter(isSfc).map((file) => project.rel(file))])]
+  const homes = project.commonSheets()
+  const parts = project.files().map((file) => project.rel(file)).filter((file) => isSfc(file) || (project.lang === 'angular' && hasStyles(file, project.disk(file))))
+  const files = [...new Set([...homes, ...project.filesLike(STYLES), ...parts])]
   const rules = files.flatMap((file) => {
     const met = new Map()
     return rulesIn(file, (project.showOriginal ? null : drafted.get(file)) ?? project.disk(file)).map((rule) => {
@@ -30,7 +31,7 @@ export function sheetsOf(project) {
       return { file, line: rule.line, selector, at: rule.at, nth: met.get(key), says: rule.says.map(({ name, value, important }) => [name, value, ...(important ? [true] : [])]), applies: rule.applies.map(({ classes }) => classes.replace(/\s*!important$/, '')).join(' ') }
     })
   })
-  return { rules, library: libraryOf(project) }
+  return { rules, library: libraryOf(project), homes }
 }
 
 /** A colour of the site in the words of CSS, `primary/50` with some of it see-through. */
@@ -47,12 +48,9 @@ export function cssColor(colors, said) {
 
 /** The stylesheet that a new rule goes to: the one that has the most of them for the same library, or else the main one. */
 function homeFor(project, selector) {
-  const main = project.cssFile()
-  const files = project.filesLike(/(?<!\.module)\.(css|scss|sass|less)$/)
   const [family] = selector.match(/\.[a-z]+-/i) ?? ['']
   const count = (file) => (family ? project.disk(file).split(family).length - 1 : 0)
-  const [best] = files.toSorted((a, b) => count(b) - count(a))
-  return best && count(best) ? best : main ? project.rel(main) : (best ?? null)
+  return project.commonSheets().toSorted((a, b) => count(b) - count(a))[0] ?? null
 }
 
 const isSameRule = (e, { file, selector, at = [], nth = 0 }) => e.type === 'rule' && e.file === file && e.selector === selector && String(e.at ?? []) === String(at) && (e.nth ?? 0) === nth

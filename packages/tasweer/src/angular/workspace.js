@@ -233,6 +233,9 @@ export function sharesOf({ assets }) {
   return all.sort((a, b) => Number('fits' in a) - Number('fits' in b) || a.at.length - b.at.length)
 }
 
+/** The stylesheets of the project that all of its pages have. Others that are named in the same place come from packages. */
+export const commonSheets = (root, { styles }) => styles.map((one) => path.posix.normalize(posix(one))).filter((file) => !/(^|\/)node_modules\//.test(file) && fs.existsSync(path.join(root, file)))
+
 /** The file behind an address of the site that it gives out by itself: `src/favicon.ico` for `/favicon.ico`. */
 export const fileOf = ({ assets }, address) => {
   const one = assets.find(({ glob, input, output }) => !/[*{?[]/.test(glob) && isOurs(path.posix.join(input, glob)) && address === path.posix.join('/', output, glob))

@@ -103,6 +103,9 @@ export function nested(selector: string, parent: string): string {
 
 type AnyRule = CSSRule & { selectorText?: string; style?: CSSStyleDeclaration; cssRules?: CSSRuleList; conditionText?: string; name?: string; nameList?: readonly string[]; styleSheet?: CSSStyleSheet | null; layerName?: string | null; media?: MediaList }
 
+/** A rule about nothing, which the server puts at the end of what the page has of one file where nothing else says which one it was. */
+const SIGN = /(^|\s)tasweer-sheet(?![\w-])/
+
 /** All rules of the page that work on this screen, in the order that the page has them. */
 export function rulesOn(doc: Document): PageRule[] {
   const win = doc.defaultView!
@@ -121,11 +124,16 @@ export function rulesOn(doc: Document): PageRule[] {
   /** One without a layer, or right in a layer that has more of them inside, is stronger than those. */
   const placeOf = (path: string) => [...(path ? path.split(".").map((part, i, all) => layers.get(all.slice(0, i).join("."))!.indexOf(part)) : []), Infinity]
   let nameless = 0
+  /** The first of those that nobody has said the file of. */
+  let first = 0
   const paths = new Map<PageRule, string>()
   const read = (rules: CSSRuleList, file: string, parent: string, at: string[], layer: string) => {
     for (const rule of [...rules] as AnyRule[]) {
       const kind = rule.constructor.name
-      if (kind === "CSSStyleRule" || kind === "CSSNestedDeclarations") {
+      if (SIGN.test(rule.selectorText ?? "")) {
+        const name = decodeURI(rule.style!.getPropertyValue("--file").trim().slice(1, -1))
+        while (first < found.length) found[first++].file = name
+      } else if (kind === "CSSStyleRule" || kind === "CSSNestedDeclarations") {
         const selector = rule.selectorText === undefined ? parent : nested(rule.selectorText, parent)
         if (rule.style!.length) {
           const one: PageRule = { selector, each: split(selector).map((text) => ({ text, weight: weigh(text) })), style: rule.style!, file, at, layer: [], order: found.length }
@@ -149,6 +157,7 @@ export function rulesOn(doc: Document): PageRule[] {
   for (const sheet of [...doc.styleSheets, ...(doc.adoptedStyleSheets ?? [])]) {
     if (sheet.disabled || (sheet.media.mediaText && !win.matchMedia(sheet.media.mediaText).matches)) continue
     const from = sheet.ownerNode as Element | null
+    first = found.length
     try {
       read(sheet.cssRules, from?.getAttribute?.("data-vite-dev-id") ?? sheet.href ?? "", "", [], "")
     } catch {} // It comes from another site.
@@ -200,7 +209,7 @@ export const STATES = Object.keys(POSED)
 /** The selector as if the element was in a state, or in none. */
 export const posed = (selector: string, state: string) => (state ? selector.replace(POSED[state], ":where(*)") : selector).replace(IDLE, ":not(*)")
 
-const isStronger = (a: Said, b: Said) => {
+export const isStronger = (a: Said, b: Said) => {
   if (a.important !== b.important) return a.important
   if (!a.rule || !b.rule) return !a.rule
   const [one, other] = [a.rule.layer, b.rule.layer]

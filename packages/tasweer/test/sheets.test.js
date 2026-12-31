@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { rulesIn, ruleAt, setRule } from '../src/sheets.js'
+import { rulesIn, ruleAt, setRule, signed } from '../src/sheets.js'
 
 const CSS = `:root { --card: 255 255 255; }
 
@@ -119,4 +119,48 @@ test('a new rule comes after the one that it is like', () => {
   assert.equal(setRule('a.css', '.b {\n    color: red;\n}', { ...made, at: ['@media print'], selector: '.c, .d' }), '.b {\n    color: red;\n}\n\n@media print {\n    .c,\n    .d {\n        color: gray;\n    }\n}\n')
   assert.equal(setRule('a.css', '', made), '.tabs .item-off {\n  color: gray;\n}\n')
   assert.throws(() => setRule('a.css', first, { ...made, made: false }), /больше нет/)
+})
+
+const NOTE = (styles) => `import { Component } from '@angular/core';
+
+@Component({
+  selector: 'app-note',
+  template: '<p class="note">Чай</p>',
+  styles: ${styles},
+})
+export class Note {}
+`
+test('a class of Angular may have its styles in it, between quotes of any kind', () => {
+  const [one, list] = [NOTE('`\n    .note { color: red; }\n  `'), NOTE("[\n    '.note { color: red }', // the usual one\n    /* and */ \".note-on::before { content: 'a'; margin: 0 }\",\n  ]")]
+  assert.deepEqual([seen('src/note.ts', one), seen('src/note.ts', list)], [[['.note', 'color: red']], [['.note', 'color: red'], ['.note-on::before', "content: 'a'", 'margin: 0']]])
+  assert.deepEqual(rulesIn('src/note.ts', list).map(({ line }) => line), [7, 8])
+  // Styles that are asked for by a name are none of these, and neither is a file that is no component.
+  assert.deepEqual([seen('src/note.ts', NOTE('sheet')), seen('src/note.ts', "export const look = { styles: '.a { color: red }' }")], [[], []])
+  assert.throws(() => setRule('src/note.ts', NOTE('sheet'), { made: true, selector: '.a', changes: { '/x': { css: { gap: '1px' } } } }), /больше нет/)
+  const blue = (file, code, selector, css = { color: 'blue' }) => setRule(file, code, { selector, changes: { '/x': { css } } })
+  assert.equal(blue('src/note.ts', one, '.note'), one.replace('red', 'blue'))
+  assert.equal(blue('src/note.ts', list, '.note-on::before', { 'font-family': '"A", \'B\'' }), list.replace('margin: 0', `margin: 0; font-family: \\"A\\", 'B';`))
+})
+
+test('a new rule stands in the styles of the file, set in as the others', () => {
+  const made = (after) => ({ made: true, selector: '.new', after, changes: { '/color': { css: { color: 'gray' } } } })
+  const vue = '<template>\n  <p class="a">x</p>\n</template>\n\n<style scoped>\n.a {\n  color: red;\n}\n</style>\n'
+  assert.equal(setRule('a.vue', vue, made()), vue.replace('}\n</style>', '}\n\n.new {\n  color: gray;\n}\n</style>'))
+  const svelte = '<p class="a">x</p>\n\n<style>\n  .a {\n    color: red;\n  }\n\n  .b { gap: 0 }\n</style>\n'
+  assert.equal(setRule('a.svelte', svelte, made('.a')), svelte.replace('red;\n  }\n', 'red;\n  }\n\n  .new {\n    color: gray;\n  }\n'))
+  // Of several sheets it is the one with the rule that it is like.
+  const two = '<style>\n.a { color: red }\n</style>\n<style scoped>\n.b { color: red }\n</style>\n'
+  assert.equal(setRule('a.vue', two, made('.a')), two.replace('.a { color: red }\n', '.a { color: red }\n\n.new {\n  color: gray;\n}\n'))
+  assert.equal(setRule('a.vue', '<style>\n</style>\n', made()), '<style>\n.new {\n  color: gray;\n}\n</style>\n')
+  assert.throws(() => setRule('a.vue', '<template>x</template>\n', made()), /больше нет/)
+  const [lines, words] = [NOTE('`\n    .note {\n      color: red;\n    }\n  `'), NOTE("'.note { color: red }'")]
+  assert.equal(setRule('src/note.ts', lines, made()), lines.replace('red;\n    }\n', 'red;\n    }\n\n    .new {\n      color: gray;\n    }\n'))
+  assert.equal(setRule('src/note.ts', words, made()), words.replace('red }', 'red } .new { color: gray; }'))
+})
+
+test('a sheet says at its end which file it was, as long as nobody is in the middle of writing it', () => {
+  assert.equal(signed('src/a b/it\'s.css', '.a { color: red }\n'), '.a { color: red }\n\ntasweer-sheet { --file: "src/a%20b/it%27s.css"; }\n')
+  for (const css of ['', '$gap: 4px;\n', '.a { color: red', '.a { color: red }\n/* and', '.a { color: red }\n.b']) assert.equal(signed('src/a.scss', css), css)
+  assert.equal(signed('src/note.ts', NOTE("['.a { color: red }', '$gap: 4px']")), NOTE(`['.a { color: red } tasweer-sheet { --file: "src/note.ts"; }', '$gap: 4px']`))
+  assert.equal(signed('src/note.ts', NOTE('".a { color: red }"')), NOTE(`".a { color: red } tasweer-sheet { --file: 'src/note.ts'; }"`))
 })

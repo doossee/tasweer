@@ -2,7 +2,7 @@
 import { propertyOf, splitClass } from "tasweer/classes"
 
 import type { Library, SheetRule, Sheets, Way } from "@/lib/api"
-import { cascadeOn, posed, split, weigh, type PageRule, type Said } from "@/lib/cascade"
+import { cascadeOn, isStronger, posed, split, weigh, type PageRule, type Said } from "@/lib/cascade"
 
 type Token = { component: string | null; token: string }
 
@@ -25,11 +25,39 @@ function bookOf(library: Library) {
 }
 
 /** Marks that a framework puts on the rules of one component, so that they are about nothing else. */
-const SCOPE = /:where\((?:\.svelte-|\.astro-|\[data-)[^)]*\)|\[data-(?:v|astro-cid|s)-[\w-]+\]|\.(?:svelte|astro)-[\w-]+/g
+const SCOPE = /:where\((?:\.svelte-|\.astro-|\[data-)[^)]*\)|\[data-(?:v|astro-cid|s)-[\w-]+\]|\.(?:svelte|astro)-[\w-]+|\[_ngcontent-[\w-]+\]/g
+/** The tag that a component of Angular stands in has a mark of its own. */
+const HOST = /\[_nghost-([\w-]+)\]/g
 /** The same in the code: what is to stay without such a mark. */
 const UNSCOPED = /(?::deep|::v-deep|:global|:slotted)\(((?:[^()]|\([^()]*\))*)\)|::v-deep\s+|:global\s+/g
-/** Classes that are made by a program, and are other ones tomorrow. */
-const MADE = /^(css|sc|jss|emotion|makeStyles)-|^_|__[\w-]{5,}$|^[a-z]{1,2}[A-Z\d][\w]{3,6}$/
+const BEYOND = /\s*(?:::ng-deep|\/deep\/|>>>)\s*/g
+const AT_HOST = /:host\(((?:[^()]|\([^()]*\))*)\)/g
+/** A rule of the page and one of the code in the same words. */
+const asOnPage = (selector: string) => selector.replace(HOST, ":host").replace(SCOPE, "")
+const asInCode = (selector: string) => selector.replace(UNSCOPED, (_, within = "") => within).replace(BEYOND, " ").trim().replace(AT_HOST, "$1:host")
+/** The mark that the tags of a component have, as its rules ask for it. */
+const markIn = (selector: string) => selector.replace(HOST, "[_ngcontent-$1]").match(SCOPE)?.[0] ?? null
+
+/** Where a new rule can stand: after one of those that a sheet has, or at its end. `order` is the place that the page gives it then. */
+type Place = { file?: string; after?: string; order: number; /** What the rules there are about has this mark. Null where nobody knows it. */ mark?: string | null }
+/** The ways to write a selector in a sheet, each with what the page has then. Rules of a component are only about its own tags, and most frameworks have a word for what is in there besides them. */
+function* wordings({ file = "", mark }: Place, selector: string): Generator<{ text: string; onPage: string }> {
+  if (mark === undefined) return yield { text: selector, onPage: selector }
+  const [, kind] = file.match(/\.(vue|svelte|astro)$/) ?? []
+  // A name may begin with a digit, and that has a space of its own after it.
+  const parts = selector.split(/(?<!\\[\da-f]{1,6})\s+/i)
+  const marked = (some: string[]) => {
+    const last = some.findLastIndex((one) => one !== ">")
+    return some.map((one, i) => (one === ">" || (kind === "vue" && i !== last) ? one : kind === "svelte" && i ? `${one}:where(${mark})` : one + mark)).join(" ")
+  }
+  if (mark) yield { text: selector, onPage: marked(parts) }
+  // Angular has a word for it too, but wants nobody to use it any more.
+  if (!kind) return
+  for (let i = parts.length - 1; mark && i > 0; i--) if (parts[i] !== ">") yield { text: `${parts.slice(0, i).join(" ")} ${kind === "vue" ? ":deep" : ":global"}(${parts.slice(i).join(" ")})`, onPage: `${marked(parts.slice(0, i))} ${parts.slice(i).join(" ")}` }
+  yield { text: `:global(${selector})`, onPage: selector }
+}
+/** Classes that are made by a program, and are other ones tomorrow. Those of Angular only tell what a person has done with a field. */
+const MADE = /^(css|sc|jss|emotion|makeStyles)-|^_|__[\w-]{5,}$|^[a-z]{1,2}[A-Z\d][\w]{3,6}$|^ng-((un)?touched|pristine|dirty|(in)?valid|pending|submitted|star-inserted|animat|trigger|tns-)/
 /** Libraries of components call the parts of theirs so, even where they dress them by other classes. */
 const LIBRARIES = /^(Mui|mantine-|chakra-|p-|el-|v-|rs-|bp\d-|ant-|q-|mat-|mdc-)[\w-]*[A-Za-z]/
 const CLASSES = /\.((?:\\.|[\w-]|[^\x00-\x7f])+)/gu
@@ -73,12 +101,12 @@ type Goal = {
 
 export type Written = ReturnType<typeof writtenOn>
 /** Reads the page together with the code that dresses it. Once one of them has changed, it has to be read anew. */
-export function writtenOn(doc: Document, { rules, library }: Sheets) {
+export function writtenOn(doc: Document, { rules, library, homes = [] }: Sheets) {
   const cascade = cascadeOn(doc)
   const win = doc.defaultView!
   const bySelector = new Map<string, SheetRule[]>()
   for (const rule of rules) {
-    const key = spelling(rule.selector.replace(UNSCOPED, (_, within = "") => within))
+    const key = spelling(asInCode(rule.selector))
     bySelector.set(key, [...(bySelector.get(key) ?? []), rule])
   }
   /** Rules of files whose classes get other names on the page: each is named by the one that it holds. */
@@ -90,16 +118,24 @@ export function writtenOn(doc: Document, { rules, library }: Sheets) {
   }
 
   const sources = new Map<PageRule, SheetRule | null>()
+  /** The other way round: the last place that the page has a rule of the code in. */
+  const places = new Map<SheetRule, PageRule>()
+  const marks = new Map<string, string>()
   const met = new Map<string, number>()
   for (const rule of cascade.rules) {
-    const from = rule.file.includes("/node_modules/") ? [] : (bySelector.get(spelling(named(rule.file, rule.selector).replace(SCOPE, ""))) ?? [])
+    const from = rule.file.includes("/node_modules/") ? [] : (bySelector.get(spelling(asOnPage(named(rule.file, rule.selector)))) ?? [])
     const near = from.filter(({ file }) => isHere(rule.file, file))
     const all = near.length || /\.\w+$/.test(rule.file.split("?")[0]) ? near : from
     const same = all.filter(({ at }) => saidAt(at.filter((one) => /^@(media|supports)/.test(one))) === saidAt(rule.at))
     const key = `${rule.file} ${rule.selector} ${rule.at}`
     const nth = met.get(key) ?? 0
     met.set(key, nth + 1)
-    sources.set(rule, same[Math.min(nth, same.length - 1)] ?? (all.length === 1 && all[0].at.length && rule.at.length ? all[0] : null))
+    const source = same[Math.min(nth, same.length - 1)] ?? (all.length === 1 && all[0].at.length && rule.at.length ? all[0] : null)
+    sources.set(rule, source)
+    if (!source) continue
+    places.set(source, rule)
+    const mark = markIn(rule.selector)
+    if (mark) marks.set(source.file, mark)
   }
   /** The rule of the code that a rule of the page is made from. Null for one of a library, and for a class of Tailwind. */
   const sourceOf = (rule: PageRule | null | undefined) => (rule && sources.get(rule)) ?? null
@@ -227,8 +263,36 @@ export function writtenOn(doc: Document, { rules, library }: Sheets) {
     return `${/^(td|th|tr)$/.test(dom.localName) ? dom.localName : ""}.${escaped(name)}${kinds.map((kind) => `.${escaped(kind)}`).join("")}`
   }
 
-  /** A selector for a new rule that is about this part and wins over what there is now. */
-  const selectorFor = ({ dom, names, state, tops }: Goal, winner: Said | null, anchor: string | null): string | null => {
+  /** The last rule that the page has of each file, by what the page calls that. */
+  const ends = new Map(cascade.rules.map(({ file, order }) => [file, order]))
+  /** Where on the page a sheet ends. Less than nothing for one that the page does not have, as far as anybody can tell. */
+  const endOf = (file: string) => Math.max(-1, ...[...ends].flatMap(([page, order]) => (isHere(page, file) ? order : [])), ...[...places].flatMap(([rule, { order }]) => (rule.file === file ? order : [])))
+  const placeAfter = (rule: SheetRule): Place => {
+    const { selector, order } = places.get(rule)!
+    // What stays without a mark by a word of its own says nothing of the rules beside it.
+    const isMarked = markIn(selector) !== null || rule.selector !== asInCode(rule.selector) || /\.svelte$/.test(rule.file)
+    return { file: rule.file, after: rule.selector, order, ...(isMarked && { mark: marks.get(rule.file) ?? null }) }
+  }
+  /** The first of those that say the same. */
+  const distinct = (some: Place[]) => some.filter((one, i) => some.findIndex((other) => other.file === one.file && other.mark === one.mark) === i)
+  /** The sheets for a new rule about such a class, the best one first: where others are about it, then those for all of the site, and at last those of single components. */
+  const placesFor = (name: string, isAnchored: boolean): Place[] => {
+    const about = rules.filter((rule) => classesIn(rule.selector).includes(name)).reverse()
+    const near = about.filter((rule) => places.has(rule)).map(placeAfter)
+    const [family] = name.match(/^[a-z]+-/i) ?? [null]
+    const count = (file: string) => (family ? rules.filter((rule) => rule.file === file && rule.selector.includes(`.${family}`)).length : 0)
+    // Not every page has all of them, as far as anybody can tell.
+    const common = homes.map((file): Place => ({ file, order: endOf(file) })).sort((a, b) => Number(b.order >= 0) - Number(a.order >= 0) || count(b.file!) - count(a.file!))
+    const others = [...places.keys()].filter(({ file }) => /\.(vue|svelte|astro)$/.test(file)).reverse().map(placeAfter)
+    const away = about.filter((rule) => !places.has(rule) && (homes.includes(rule.file) || !homes.length)).slice(0, 1).map((rule): Place => ({ file: rule.file, after: rule.selector, order: endOf(rule.file) }))
+    return [
+      ...distinct(near.filter(({ mark }) => isAnchored || mark === undefined)), ...(common.some(({ order }) => order >= 0) ? [] : away), ...common,
+      ...distinct([...others.filter(({ mark }) => mark === undefined), ...others.map((one) => ({ ...one, mark: null }))]), ...(homes.length ? [] : [...away, { order: endOf("") }]),
+    ]
+  }
+
+  /** Selectors for a new rule that is about this part, the simplest one first. */
+  const selectorsFor = ({ dom, names, state, tops }: Goal, winner: Said | null, anchor: string | null): string[] => {
     const by = winner?.rule && winner.dom === dom ? [winner.by.text, ...names.flatMap((name) => { const line = cascade.said(dom, name, state); return line ? cascade.trail(line, state).flatMap(({ said }) => (said?.dom === dom && said.rule ? said.by.text : [])) : [] })] : []
     const around: Element[] = []
     for (let at = dom.parentElement; at && isInside(at, tops); at = at.parentElement) around.push(at)
@@ -236,19 +300,25 @@ export function writtenOn(doc: Document, { rules, library }: Sheets) {
     const holder = own ? null : around.find((one) => nameOf(one))
     // One without a name is known by where it stands.
     const last = own ?? (holder ? `${wordsFor(holder)} ${dom.parentElement === holder ? "> " : ""}${dom.localName}` : null)
-    if (!last) return null
+    if (!last) return []
     const end = `${last}${state === "hover" || state === "active" || state === "focus-visible" || state === "disabled" ? `:${state}` : ""}`
-    const lastOwn = Math.max(-1, ...cascade.rules.filter((rule) => sourceOf(rule)).map(({ order }) => order))
-    const wins = (selector: string) => !winner?.rule || !Number.isFinite(winner.by.weight) || (lastOwn > winner.rule.order ? weigh(selector) >= winner.by.weight : weigh(selector) > winner.by.weight)
-    const fits = (selector: string) => dom.matches(posed(selector, state))
     const start = anchor && !own?.includes(`.${escaped(anchor)}`) ? `.${escaped(anchor)} ` : ""
     const more = around.filter((one) => one !== holder).flatMap((one) => wordsFor(one) ?? []).filter((one, i, all) => all.indexOf(one) === i && one !== `.${escaped(anchor ?? "")}`)
     // The outermost says the most, and after it those that are the closest.
     const tries = [start + end, ...[more.slice(-1), [...more.slice(-1), ...more.slice(0, 1)]].filter((list) => list.length).map((list) => `${start}${[...new Set(list)].join(" ")} ${end}`)]
-    const found = tries.find((one) => wins(one) && fits(one))
-    if (found) return found
-    const doubled = `${start}${end.replace(/\.(?:\\.|[\w-])+/, "$&$&")}`
-    return [doubled, `${start}${end.replace(/\.(?:\\.|[\w-])+/, "$&$&$&")}`].find((one) => wins(one) && fits(one)) ?? null
+    return [...tries, ...["$&$&", "$&$&$&"].map((again) => `${start}${end.replace(/\.(?:\\.|[\w-])+/, again)}`)]
+  }
+  /** A new rule that wins over what there is now, in the first of the sheets that can say it. */
+  const newRule = ({ dom, state }: Goal, winner: Said | null, selectors: string[], places: Place[]): Way | null => {
+    // What an element only takes from the one around it gives way to every rule about itself.
+    const rival = winner?.dom === dom ? winner : null
+    if (rival?.important) return null
+    const wins = (weight: number, order: number) => !rival?.rule || rival.rule.layer.length > 1 || weight > rival.by.weight || (weight === rival.by.weight && order >= rival.rule.order)
+    for (const place of places)
+      for (const selector of selectors)
+        for (const { text, onPage } of wordings(place, selector))
+          if (wins(weigh(onPage), place.order) && dom.matches(posed(onPage, state))) return { to: "new", selector: text, ...(place.after && { after: place.after }), ...(place.file && { file: place.file }) }
+    return null
   }
 
   /** The nearest class around an element, or its own, that the project has only for this component: a rule that begins with it is about nothing else. */
@@ -260,7 +330,7 @@ export function writtenOn(doc: Document, { rules, library }: Sheets) {
     return null
   }
 
-  const strongest = (lines: (Said | null)[]) => lines.filter((line) => line !== null).sort((a, b) => Number(b.important) - Number(a.important) || (b.rule ? b.by.weight : Infinity) - (a.rule ? a.by.weight : Infinity) || (b.rule?.order ?? 0) - (a.rule?.order ?? 0))[0] ?? null
+  const strongest = (lines: (Said | null)[]) => lines.filter((line) => line !== null).reduce<Said | null>((best, line) => (!best || isStronger(line, best) ? line : best), null)
   const place = ({ file, selector, at, nth }: SheetRule): Way => ({ to: "rule", file, selector, at, nth })
 
   /** The places that could say it, the best one first: where it is said now, then a rule for this component alone, then the theme, and a rule for the part wherever it stands. */
@@ -276,16 +346,15 @@ export function writtenOn(doc: Document, { rules, library }: Sheets) {
     const others = cascade.about(dom, state).flatMap(([rule, by]) => {
       const source = sourceOf(rule)
       const line = source && !rule.at.length && names.length ? { dom, rule, by, name: names[0], value: "", important: false } : null
-      const isAbove = line && (!winner?.rule || by.weight > winner.by.weight || (by.weight === winner.by.weight && rule.order > winner.rule.order))
+      const isAbove = line && (!winner?.rule || (!winner.important && isStronger(line, winner)))
       return line && isAbove && isPrecise(line) && (!state || isForState(line, state) || source!.applies) ? [{ source: source!, weight: by.weight }] : []
     }).sort((a, b) => b.weight - a.weight)
     const add = (isAnchored: boolean) => {
       ways.push(...others.filter(({ source }) => source !== now && (anchor !== null && classesIn(source.selector).includes(anchor)) === isAnchored).slice(0, 1).map(({ source }) => place(source)))
-      const selector = selectorFor(goal, winner, isAnchored ? anchor : null)
-      if (!selector) return
-      const [name] = isAnchored ? [anchor!] : classesIn(selector)
-      const last = rules.findLast((rule) => classesIn(rule.selector).includes(name))
-      ways.push({ to: "new", selector, ...(last && { after: last.selector, file: last.file }) })
+      const selectors = selectorsFor(goal, winner, isAnchored ? anchor : null)
+      if (!selectors.length) return
+      const made = newRule(goal, winner, selectors, placesFor(isAnchored ? anchor! : classesIn(selectors[0])[0], isAnchored))
+      if (made) ways.push(made)
     }
     const byName: Way[] = (winner && library?.file && isForState(winner, state) ? tokensOf(winner, state) : []).flatMap((token) => {
       // One that the look goes by at all times is not only about the state.

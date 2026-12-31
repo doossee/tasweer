@@ -4,7 +4,7 @@
 import Module from 'node:module'
 import path from 'node:path'
 import { isMainThread } from 'node:worker_threads'
-import { drafts, look, withWorkers } from './bundler.js'
+import { drafts, look, plainSheets, withWorkers } from './bundler.js'
 import { isGiven, isSheet, placeOf, sheets } from './files.js'
 import { leaving } from './making.js'
 
@@ -64,7 +64,7 @@ Module._load = function (name) {
   if (/(^|\/)middlewares(\/index(\.js)?)?$/.test(name) && made.createAngularSsrInternalMiddleware) return instead(made, leaving(made))
   if (name === 'esbuild' && made.context) {
     const own = withWorkers(made, Module._resolveFilename(...arguments))
-    const withDrafts = (make) => (options) => make({ ...options, plugins: [drafts(), ...(options.plugins ?? []).map(own)] })
+    const withDrafts = (make) => (options) => make({ ...options, plugins: [drafts(), ...(options.plugins ?? []).map(own), plainSheets] })
     return instead(made, { context: withDrafts(made.context), build: withDrafts(made.build) })
   }
   if (!/(^|\/)watcher(\.js)?$/.test(name) || typeof made?.ChangedFiles !== 'function') return made

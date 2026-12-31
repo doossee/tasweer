@@ -2,6 +2,7 @@ import type { Changes, Edit, ElementInfo, Model, Session, SkinPlace } from "@/li
 import { isFlutter, mean, widgetName } from "@/lib/flutter"
 import { isLarge } from "@/lib/icons"
 import { colorWords, cornerName, propName, rawName, valueName } from "@/lib/names"
+import { wordForTag } from "@/lib/pieces"
 import { changedBy, describeChange } from "@/lib/properties"
 import { TONGUES } from "@/lib/tongues"
 import { chainOf, firstWords, homesOf, isFrame, type Tree, type TreeNode } from "@/lib/tree"
@@ -44,7 +45,7 @@ export function nameOf(model: Model, el: ElementInfo): string {
   if (tag === "svg") return dom && isLarge(dom) ? "Рисунок" : TAGS.svg
   if (/icon$/i.test(tag) || dom?.localName === "svg") return TAGS[tag] ?? TAGS.svg
   const made = more.length || dom?.localName === "span" ? "" : (dom?.localName ?? "")
-  return TAGS[tag] ?? TAGS[made] ?? el.tag
+  return TAGS[tag] ?? TAGS[made] ?? wordForTag(tag) ?? el.tag
 }
 
 /** What the parts of a design system are called by those who do not write code: they are looked for by these words too. */

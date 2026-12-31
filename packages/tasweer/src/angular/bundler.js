@@ -56,6 +56,18 @@ export const drafts = ({ isAlone = false } = {}) => ({
   },
 })
 
+/** Where nothing else has to be made of plain CSS, no plugin of Angular asks for it, and esbuild would read it by itself. */
+export const plainSheets = {
+  name: 'tasweer-sheets',
+  setup(build) {
+    build.onLoad({ filter: /\.css$/i, namespace: 'file' }, async ({ path: full }) => {
+      if (!placeOf(full)) return undefined
+      const loader = build.initialOptions.loader?.['.css'] ?? (/\.module\.css$/i.test(full) ? 'local-css' : 'css')
+      return { contents: await fs.promises.readFile(full, 'utf8'), loader, watchFiles: [full] }
+    })
+  },
+}
+
 /** Bundles something while everything else stands still, see aside.js. */
 function bundledAside(options, tool) {
   const { stdout, error } = spawnSync(process.execPath, [fileURLToPath(new URL('./aside.js', import.meta.url))], { input: serialize({ tool, options }), maxBuffer: Infinity, stdio: ['pipe', 'pipe', 'inherit'] })

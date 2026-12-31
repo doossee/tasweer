@@ -106,6 +106,10 @@ const NAMES: Record<string, string> = {
   modal: "Окно", "modal-header": "Шапка окна", "modal-title": "Заголовок окна", "modal-body": "Содержимое окна", "modal-footer": "Низ окна", "modal-close": "Крестик", "modal-mask": "Затемнение", "modal-wrap": "Место вокруг окна", drawer: "Боковое окно", dialog: "Окно",
   "form-item": "Поле с подписью", "form-item-label": "Подпись поля", "form-item-explain": "Пояснение под полем", "form-item-extra": "Пояснение под полем", checkbox: "Галочка", "checkbox-wrapper": "Галочка с подписью", radio: "Кружок выбора", "radio-wrapper": "Кружок с подписью", switch: "Переключатель", "switch-handle": "Бегунок", "switch-inner": "Надпись в переключателе",
   descriptions: "Список сведений", "descriptions-item": "Строка сведений", "descriptions-item-label": "Название", "descriptions-item-content": "Значение", "dropdown-menu": "Меню", "dropdown-menu-item": "Пункт меню", menu: "Меню", "menu-item": "Пункт меню", tooltip: "Подсказка", popover: "Всплывающее окно", alert: "Сообщение", avatar: "Фото", divider: "Линия", empty: "Пустой список", spin: "Загрузка", progress: "Полоса прогресса", steps: "Шаги", "steps-item": "Шаг", collapse: "Раскрывающийся блок", "collapse-header": "Шапка блока", breadcrumb: "Путь", statistic: "Показатель", upload: "Загрузка файла", tree: "Дерево", "tree-node": "Пункт дерева", notification: "Уведомление", message: "Сообщение", list: "Список", "list-item": "Пункт списка", skeleton: "Заглушка", rate: "Оценка", slider: "Ползунок",
+  "icon-button": "Кнопка", fab: "Кнопка", "mini-fab": "Кнопка", "button-toggle": "Кнопка", "button-toggle-group": "Ряд кнопок", toolbar: "Панель", "app-bar": "Панель", sidenav: "Боковое меню", "nav-list": "Меню", "list-item-title": "Название пункта", "tab-group": "Вкладки", "tab-header": "Ряд вкладок", "tab-body": "Содержимое",
+  "card-title": "Заголовок карточки", "card-subtitle": "Подзаголовок карточки", "card-header": "Шапка карточки", "card-content": "Содержимое карточки", "card-footer": "Низ карточки", "card-image": "Картинка карточки", "card-media": "Картинка карточки", "card-avatar": "Фото",
+  "dialog-container": "Окно", "dialog-title": "Заголовок окна", "dialog-content": "Содержимое окна", "dialog-actions": "Кнопки окна", "chip-set": "Ряд меток", "chip-cell": "Метка", "chip-action": "Метка", "chip-text-label": "Метка", "header-cell": "Заголовок столбца", "header-row": "Шапка таблицы", "footer-row": "Итоги таблицы", paginator: "Номера страниц",
+  hint: "Пояснение под полем", "form-field": "Поле", "form-field-hint": "Пояснение под полем", "form-field-error": "Пояснение под полем", datepicker: "Поле даты", "slide-toggle": "Переключатель", "radio-button": "Кружок с подписью", "progress-bar": "Полоса прогресса", "progress-spinner": "Загрузка", "snack-bar": "Сообщение", snackbar: "Сообщение", "expansion-panel": "Раскрывающийся блок", "expansion-panel-header": "Шапка блока",
 }
 /** The same by the last word alone, for components that are not known. */
 const ENDS: Record<string, string> = {
@@ -118,22 +122,27 @@ const ENDINGS: [RegExp, string][] = [[/^\S*[ая](\s|$)/, "ая"], [/^\S*[ое](
 const STATES: Record<string, string> = { selected: "выбранн", active: "выбранн", checked: "отмеченн", disabled: "недоступн", open: "открыт", expanded: "раскрыт", error: "с ошибкой", loading: "с загрузкой" }
 
 const parted = (name: string, prefix: string | null) => {
-  const bare = prefix && name.startsWith(`${prefix}-`) ? name.slice(prefix.length + 1) : name.replace(/^(Mui|mantine-|chakra-|p-|v-|el-|bp\d-|rs-)/, "")
+  const bare = prefix && name.startsWith(`${prefix}-`) ? name.slice(prefix.length + 1) : name.replace(/^(Mui|mantine-|chakra-|p-|v-|el-|bp\d-|rs-|mat-mdc-|mdc-evolution-|mdc-|mat-|cdk-)/, "")
   return bare.replace(/([a-z\d])([A-Z])/g, "$1-$2").toLowerCase().split(/[-_]+/).filter((word) => word && word !== "root")
 }
 const wordFor = (words: string[]) => {
   for (let n = words.length; n; n--) if (NAMES[words.slice(0, n).join("-")] && (n === words.length || !ENDS[words.at(-1)!])) return NAMES[words.slice(0, n).join("-")]
   return ENDS[words.at(-1) ?? ""] ?? null
 }
+/** What it is when nothing tells more of it. */
+export const PART = "Часть"
+/** The same for a tag that a library has thought of: `mat-card-title`. Null for one that nobody knows here. */
+export const wordForTag = (tag: string) => (tag.includes("-") ? wordFor(parted(tag, null)) : null)
 /** What a person calls it: "Вкладка", and with its state "Вкладка, выбранная". */
-export function nameOf(piece: Piece, written: Pick<Written, "prefix" | "nameOf">): { name: string; state: string } {
+export function nameOf(piece: Piece, written: Pick<Written, "prefix" | "nameOf" | "theirName">): { name: string; state: string } {
   const by = (dom: HTMLElement) => {
     // A cell of the head and one of a row have the same class.
     if (/^(th|td)$/.test(dom.localName)) return TAGS[dom.localName]
-    const cls = written.nameOf(dom)
-    return (cls && wordFor(parted(cls, written.prefix))) ?? ROLES[dom.getAttribute("role") ?? ""] ?? TAGS[dom.localName] ?? null
+    // The project may call it by a word of its own, and the library then still by one that is known.
+    const word = [written.nameOf(dom), written.theirName(dom)].flatMap((cls) => (cls && wordFor(parted(cls, written.prefix))) || [])[0]
+    return word ?? ROLES[dom.getAttribute("role") ?? ""] ?? TAGS[dom.localName] ?? null
   }
-  const name = piece.map(by).find((one) => one !== null) ?? (piece.some(speaks) ? "Текст" : piece.at(-1)?.querySelector("svg") ? "Значок" : "Часть")
+  const name = piece.map(by).find((one) => one !== null) ?? (piece.some(speaks) ? "Текст" : piece.at(-1)?.querySelector("svg") ? "Значок" : PART)
   const classes = piece.flatMap((dom) => [...dom.classList].flatMap((cls) => parted(cls, written.prefix).at(-1) ?? []))
   const said = Object.keys(STATES).find((state) => classes.includes(state) || piece.some((dom) => dom.getAttribute(`aria-${state}`) === "true" || dom.dataset.state === state))
   const state = !said ? "" : / /.test(STATES[said]) ? STATES[said] : STATES[said] + ENDINGS.find(([end]) => end.test(name))![1]
@@ -151,7 +160,7 @@ export function kindsIn(ground: Ground, written: Written, most = 14): Piece[] {
     if (found.size >= most || left-- < 0 || !isHtml(dom) || !ground.isIn(dom) || !isSeen(dom)) return
     const piece = pieceOf(dom, ground)
     const called = nameOf(piece, written)
-    if (!found.has(fullName(called)) && called.name !== "Часть") found.set(fullName(called), piece)
+    if (!found.has(fullName(called)) && called.name !== PART) found.set(fullName(called), piece)
     for (const child of (piece.at(-1) ?? dom).children) visit(child)
   }
   ground.tops.forEach(visit)

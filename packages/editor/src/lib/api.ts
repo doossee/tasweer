@@ -333,7 +333,8 @@ export type Wish = { css: Record<string, string | null>; util?: string | null; c
 export type SheetRule = { file: string; line: number; selector: string; at: string[]; nth: number; says: [name: string, value: string, important?: true][]; applies: string }
 /** The theme of a library of components. `global` are its names for all of them, and `said` is what the project says there, with the name of a colour of the site where it goes by those. */
 export type Library = { name: string; global: string[]; components: Record<string, string[]>; file: string | null; said: { /** Empty for all of them. */ component: string; token: string; text: string; color?: string; px?: number }[] }
-export type Sheets = { rules: SheetRule[]; library: Library | null }
+/** `homes` are the stylesheets for all of the site, the main one first: a new rule goes into one of them. */
+export type Sheets = { rules: SheetRule[]; library: Library | null; homes?: string[] }
 
 /** Edits the server makes itself: a block that was copied, or came from another file as one of a pair, and code written by Claude. */
 type ServerEdit =

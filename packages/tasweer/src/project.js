@@ -103,6 +103,8 @@ const addressOf = (place) => place.into ?? place.before ?? place.after
 /** Tells which elements stand in a piece of the code. */
 const within = ({ start, end }) => ({ node }) => node.start >= start && node.end <= end
 const isVoid = new Set(['input', 'textarea', 'img', 'hr'])
+/** What a stylesheet for all of a site is mostly called, in the project of any framework. */
+const COMMON = /(^|\/)(index|main|app|globals?|styles?|base|site|common)\.\w+$/i
 /** Undo steps kept with a session. */
 const HISTORY = 50
 
@@ -216,6 +218,7 @@ const ASIDE = /(^|\/)(node_modules|\.[^/]+)\//
  * @property {string[]} [homes] folders that the config of Tailwind 3 may be in, the one that matters most first. The project itself by default
  * @property {string} [head] the page that says what the site is called and looks like from outside, index.html by default
  * @property {boolean} [relative] whether addresses in the code count from where the site stands, so that they do without its base
+ * @property {() => string[]} [sheets] the stylesheets that every page has, where the others are only for the component that names them
  */
 
 export class Project {
@@ -1185,6 +1188,15 @@ export class Project {
   /** Whether all of a component of Angular is in a file. One with its template elsewhere is there only as far as its own tag goes. */
   isWhole(file, name) {
     return !this.selectors || this.selectors.homeOf(file, name) === `${file}#${name}`
+  }
+
+  /** The stylesheets for all of the site that a new rule can be written into, the main one first. */
+  commonSheets() {
+    const main = this.cssFile()
+    // One that begins with a line is a part of others, and braces are not what every kind of Sass is written with.
+    const named = () => this.filesLike(/(?<!\.module)\.(css|scss|less)$/).filter((file) => !path.basename(file).startsWith('_'))
+    const all = this.known.sheets?.() ?? named().sort((a, b) => Number(COMMON.test(b)) - Number(COMMON.test(a)))
+    return [...new Set([...(main ? [this.rel(main)] : []), ...all])].filter((file) => /\.(css|scss|less)$/.test(file))
   }
 
   cssFile() {

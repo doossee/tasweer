@@ -17,7 +17,7 @@ import { MARK, parseModule } from './parse.js'
 import { penFor } from './pen.js'
 import { lineMap } from './rebase.js'
 import { apply, EditError, mark, unmarked } from './render.js'
-import { putAll, setRule } from './sheets.js'
+import { hasStyles, putAll, setRule, signsFor } from './sheets.js'
 import { setValue } from './skin.js'
 import { isSince } from './sveltefile.js'
 import { giveUses, ownAsks } from './uses.js'
@@ -223,6 +223,7 @@ export function preview(mod, gate = null, alter = () => {}) {
   const s = penFor(mod)
   openGate(s, mod, gate)
   alter(s)
+  if (mod.sfc?.lang === 'angular' && hasStyles(mod.file, mod.code)) for (const { start, text } of signsFor(mod.file, mod.code)) s.appendLeft(start, text)
   // Its templates need it on the page as well.
   if (mod.disk) giveUses(s, mod, ownAsks(mod, mod.disk).filter(({ add }) => add.length).map((ask) => ({ ...ask, drop: [] })))
   for (const el of mod.elements.values()) {
