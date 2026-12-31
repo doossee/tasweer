@@ -250,20 +250,48 @@
     return times ? `${address}?v=${times}` : address
   }
   const freshIn = (css) => (css.includes('url(') ? css.replace(/url\("([^"]+)"\)/g, (_, address) => `url("${fresh(address)}")`) : css)
+  /** An empty box between others. One that has come from a package, `16.verticalSpace`, has no widget of the project, and the app knows it by itself. */
+  const isRoom = ({ widgets, css }) => (widgets.length ? Boolean(widgets.at(-1).gap) : css.includes('--tasweer-room'))
+  const isFill = ({ widgets }) => Boolean(widgets.at(-1)?.row)
+  /** So little may two sizes differ and still be one. */
+  const HAIR = 0.5
   /**
-   * What the code puts between all the widgets of a row is no element here, but the gap of that row.
-   * @returns what is left without them, each row with the `spaces` in it, and how large they are
+   * What keeps the widgets of a row apart may be widgets as well: the code puts one between all of them, or there are empty boxes in it. The first is no element here, but only the gap of that row.
+   * The others are elements too, for a hand to find each of them, and they are the gap of their row where they are all as large.
+   * @returns what is left without the first, each row with the `spaces` in it: what stands between two of its blocks each time
    */
   function spaced(boxes) {
-    const rows = new Map(boxes.map((box) => [box.key, box]))
-    return boxes.filter((box) => {
-      const row = box.widgets.at(-1)?.row && rows.get(box.parent)
-      if (!row) return true
-      row.isAcross = row.css.includes('flex-direction:row')
-      row.gap ??= row.isAcross ? box.width : box.height
-      row.spaces = [...(row.spaces ?? []), box.key]
-      return false
-    })
+    const held = Map.groupBy(boxes, ({ parent }) => parent)
+    for (const row of boxes) {
+      const kids = held.get(row.key) ?? []
+      const isFilled = kids.some(isFill)
+      if (!isFilled && !row.widgets.some(({ apart }) => apart)) continue
+      const ends = []
+      const strips = []
+      let last = null
+      let open = []
+      for (const box of kids) {
+        box.isRoom = isRoom(box)
+        if (isFilled ? isFill(box) : box.isRoom) open.push(box)
+        else {
+          if (last) strips.push({ last, box, open })
+          else ends.push(...open)
+          ;[last, open] = [box, []]
+        }
+      }
+      ends.push(...open)
+      const [first] = strips
+      row.isAcross = row.css.includes('flex-direction:') ? row.css.includes('flex-direction:row') : Boolean(first && first.box.y < first.last.y + first.last.height - 1 && first.last.y < first.box.y + first.box.height - 1)
+      // Those that the code puts between all things are as large everywhere.
+      const all = strips.flatMap(({ open }) => (isFilled ? open.map((box) => [box]) : open.length ? [open] : []))
+      const sizes = all.map((open) => open.reduce((sum, { width, height }) => sum + (row.isAcross ? width : height), 0))
+      if (sizes.length && Math.max(...sizes) - Math.min(...sizes) < HAIR) row.gap = sizes[0]
+      // What a loop has behind the last of its blocks is one of those that stand between them.
+      const what = ({ widgets }) => widgets.map(({ id }) => id).join(' ')
+      const between = new Set(all.flat().map(what))
+      row.spaces = [...all, ...ends.flatMap((box) => (what(box) && between.has(what(box)) ? [[box]] : []))].map((open) => open.map(({ key }) => key))
+    }
+    return boxes.filter((box) => !isFill(box))
   }
   /** What each property of a look is in a style, the way that the app tells it and the way that the editor tries it on. */
   const BORDER = 'border(-(top|right|bottom|left))?(-(width|color|style))?'
@@ -324,7 +352,8 @@
     }
     return boxes
   }
-  const gapIn = ({ isAcross, css }, gap) => `${css.includes('display:') ? css : `${css};display:flex;flex-direction:column`};${isAcross ? 'column' : 'row'}-gap:${n(gap)}`
+  /** A list that does not scroll says nothing of being a row. */
+  const asRow = ({ isAcross, css }, gap) => `${css.includes('display:') ? css : `${css};display:flex;flex-direction:${isAcross ? 'row' : 'column'}`}${gap === undefined ? '' : `;${isAcross ? 'column' : 'row'}-gap:${n(gap)}`}`
   let moves = 0
   function show(json, version, isNew = version !== last[1]) {
     if (version !== last[1]) since = Date.now()
@@ -365,7 +394,7 @@
       }
       // The code is another one, and nothing is tried on over it yet.
       if (isNew || !one.worn) one.still = { width: box.width, height: box.height, gap: box.gap }
-      if (box.spaces) box.css = gapIn(box, one.still.gap ?? box.gap)
+      if (box.spaces) box.css = asRow(box, one.still.gap)
       const own = `${box.css};${box.margin}`
       if (one.over) keep(one, own, isNew)
       const css = standing(one, box, holder)
@@ -384,6 +413,7 @@
         else dom.removeAttribute('src')
         one.look = look
       }
+      dom.toggleAttribute('data-tasweer-gap', Boolean(box.isRoom))
       dom.tasweer = one.widgets.map(({ id }) => id)
       const said = dom.tasweer.join(' ')
       if (dom.getAttribute('data-tsv') !== said) said ? dom.setAttribute('data-tsv', said) : dom.removeAttribute('data-tsv')
@@ -607,7 +637,17 @@
     // There the gap may be widgets of their own.
     const all = one.spaces.length ? own : { ...own, ...(down !== undefined && { 'row-gap': down }), ...(across !== undefined && { 'column-gap': across }) }
     app?.wear(one.key, Object.keys(all).length ? JSON.stringify(all) : null)
-    for (const key of one.spaces) app?.wear(key, gap === undefined ? null : JSON.stringify({ [one.isAcross ? 'width' : 'height']: gap }))
+    for (const keys of one.spaces) {
+      keys.forEach((key, i) => {
+        const share = gap === undefined ? null : { [one.isAcross ? 'width' : 'height']: i ? 0 : gap }
+        const to = known.get(key)
+        if (!to) return app?.wear(key, share && JSON.stringify(share))
+        // One that is an element may have something of its own tried on.
+        if (share) to.given.set(one, share)
+        else if (!to.given.delete(one)) return
+        put(to)
+      })
+    }
   }
   /** Another icon in the place of one the editor puts into that, and marks it: see `tryIcon` in the editor. */
   function draw(one, isAgain = false) {

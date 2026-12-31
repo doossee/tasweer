@@ -849,7 +849,8 @@ class _Look {
       _settle(last, e, ro, rect);
       return way.at(ro, matrix);
     }
-    if (way.waiting.isEmpty && (!isText || last?.kind == 'svg') && ro is! RenderImage && !way.isVeil) {
+    final bool isRoom = way.waiting.isEmpty && _isRoom(ro, last);
+    if (way.waiting.isEmpty && (!isText || last?.kind == 'svg') && ro is! RenderImage && !way.isVeil && !isRoom) {
       if (last != null) _dress(last, e, ro, isOwn: false);
       return way.at(ro, matrix);
     }
@@ -870,9 +871,10 @@ class _Look {
         ..margin = keeper.padding.resolve(keeper.textDirection ?? TextDirection.ltr)
         ..keeper = way.keeper;
     }
-    if (_isGround(e, ro)) box.isBare = false;
+    if (_isGround(e, ro) || isRoom) box.isBare = false;
     _boxes[box.key] = box;
     _dress(box, e, ro, isOwn: true);
+    if (isRoom) box.css['--tasweer-room'] = '1';
     return way.into(box, ro, matrix);
   }
 
@@ -886,8 +888,18 @@ class _Look {
   /// The same widget has the same key for as long as it is there, whatever draws it.
   int _freeKey(Object holder, Object other) => _boxes.containsKey(_keyOf(holder)) ? _keyOf(other) : _keyOf(holder);
 
+  /// An empty box, that of the package `gap` too.
+  static bool _isEmpty(RenderObject ro) => ro is RenderConstrainedBox ? ro.child == null : ro.runtimeType.toString() == 'RenderGap';
+
   /// `SizedBox(height: 16)` between two others of a column is as wide as nothing, and a hand could not find it.
-  bool _isGap(RenderObject ro) => ro is RenderConstrainedBox && ro.child == null && ro.parent is RenderFlex && (ro.size.width == 0 || ro.size.height == 0) && ro.size != Size.zero;
+  bool _isGap(RenderObject ro) => ro is RenderBox && ro.parent is RenderFlex && (ro.size.width == 0 || ro.size.height == 0) && ro.size != Size.zero && _isEmpty(ro);
+
+  /// An empty box that a package has made between the widgets of a row: `16.verticalSpace`. All others say themselves where they come from.
+  bool _isRoom(RenderObject ro, _Box? row) {
+    if (row == null || ro is! RenderConstrainedBox || ro.child != null) return false;
+    // What scrolls makes everything in it as wide as itself.
+    return row.scroll != null ? !ro.size.isEmpty : _isGap(ro) && identical(ro.parent, row.element.renderObject);
+  }
   Rect _across(RenderBox ro, Rect rect) {
     final RenderFlex row = ro.parent! as RenderFlex;
     final Rect all = MatrixUtils.transformRect(row.getTransformTo(null), Offset.zero & row.size);
@@ -1992,6 +2004,8 @@ class _Look {
           final Color? back = left.color('background-color');
           if (back != null) (ro as dynamic).color = back;
         }
+        // Such a box knows only how long it is in its row.
+        if (_isEmpty(ro)) (ro as dynamic).mainAxisExtent = left.size('height') ?? left.size('width') ?? (ro as dynamic).mainAxisExtent;
         if (_isDrawing(ro)) {
           final Color? ink = left.color('color');
           if (ink != null) (ro as dynamic).colorFilter = ColorFilter.mode(ink, BlendMode.srcIn);

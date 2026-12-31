@@ -2,7 +2,7 @@
 import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import { knowSizes, tokens } from '../classes.js'
+import { knowSizes, sizesOf, tokens } from '../classes.js'
 import { blockOf, unitsIn } from '../dart/change.js'
 import { fieldsIn } from '../dart/fields.js'
 import { stepOf } from '../dart/gaps.js'
@@ -19,6 +19,7 @@ import { reach } from '../dart/reach.js'
 import { readyCode, readyIn, settingsOf } from '../dart/ready.js'
 import { wideIn } from '../dart/room.js'
 import { isBar, spotFor, spotsOf } from '../dart/spots.js'
+import { thingsIn } from '../dart/spacing.js'
 import { asShares } from '../dart/stand.js'
 import { colorAt, skinIn } from '../dart/theme.js'
 import { countsOf, sizedAs, sumOf } from '../dart/units.js'
@@ -88,6 +89,15 @@ export function findUi(files) {
 
 /** What a look puts before a constant that is in no class: `lib__ui__sizes` for `lib/ui/sizes.dart`. */
 const headOf = (file) => file.replace(/\.dart$/, '').split('/').map((part) => part.replace(/\W+/g, '_')).join('__')
+
+const firsts = new WeakMap()
+/** The empty boxes that keep the blocks of a row apart, by their ids, when each of them has a size of its own. Null where there is none, and where only a name stands for one. */
+function boxesIn(mod, { look, className }) {
+  if (!tokens(className?.classes).some((util) => util.startsWith('gap-[') && sizesOf(util))) return undefined
+  // Of what stands in one place of a list the outer widget is the first.
+  if (!firsts.has(mod)) firsts.set(mod, new Map([...mod.elements.values()].reverse().map(({ unitNode, id }) => [unitNode, id])))
+  return thingsIn(look).map((thing) => (thing && firsts.get(mod).get(thing)) ?? null)
+}
 
 export class FlutterProject extends Project {
   /** @param {ConstructorParameters<typeof Project>[0]} about */
@@ -270,7 +280,7 @@ export class FlutterProject extends Project {
     const ready = component ? null : settingsOf(mod, element)
     const props = component ? info.props : { ...Object.fromEntries(Object.entries(info.props).filter(([name, value]) => typeof value !== 'string' || !(isAddress(value) || isChosen(name)))), ...ready.props }
     return {
-      ...info, props, settings: ready?.settings.length ? ready.settings : undefined, className: info.className && { ...info.className, can, busy, asks, units: unitsIn(mod) ?? undefined }, component, icon: (set && this.addressOfSet(set)) || undefined,
+      ...info, props, settings: ready?.settings.length ? ready.settings : undefined, className: info.className && { ...info.className, can, busy, asks, units: unitsIn(mod) ?? undefined, boxes: boxesIn(mod, element) }, component, icon: (set && this.addressOfSet(set)) || undefined,
       apart: (element.listNode && isLone(mod, element)) || undefined,
       spots: spotsOf(element),
       ...gripOf(element),

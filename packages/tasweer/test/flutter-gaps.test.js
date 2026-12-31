@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { argOf } from '../src/dart/values.js'
+import { placesOf } from '../src/flutter/shadow.js'
 import { edited, PAGE, pageWith, shop } from './flutter.js'
 
 process.env.TASWEER_OFFLINE = '1'
@@ -315,4 +316,41 @@ test('промежутки пишутся так, как написал бы ч�
   // A list may put it between all of its things itself, and there has to be something.
   const separated = (n) => `ListView.separated(itemCount: 3, itemBuilder: (context, index) => Text('$index'), separatorBuilder: (context, index) => const SizedBox(height: ${n}))`
   assert.deepEqual([await made(separated(8), 'ListView.separated', '12'), await made(separated(8), 'ListView.separated', null)], [separated(12), separated(0)])
+})
+
+test('разные промежутки у ряда, который держит все одинаковыми, ставят на их место пустые блоки', async () => {
+  const [А, Б, В] = ['а', 'б', 'в'].map((word) => `Text('${word}')`)
+  const set = (tag, size) => (at) => ({ type: 'class', target: at(tag), changes: { '/gap': `gap-${size}` } })
+  const made = async (code, tag, size) => {
+    const page = (await edited(code, set(tag, size))).code(PAGE)
+    return page.slice(page.indexOf('return ') + 7, page.lastIndexOf(';\n  }\n}'))
+  }
+  const box = (n, side = 'height') => `const SizedBox(${side}: ${n})`
+  assert.equal(await made(`Column(children: [${А}, ${Б}, ${В}])`, 'Column', '[8,16]'), `Column(children: [${А}, ${box(8)}, ${Б}, ${box(16)}, ${В}])`)
+  assert.equal(await made(`Column(spacing: 8, children: [${А}, ${Б}, ${В}])`, 'Column', '[8,16]'), `Column(children: [${А}, ${box(8)}, ${Б}, ${box(16)}, ${В}])`)
+  assert.equal(await made(`Row(spacing: 8, children: [${А}, ${Б}, ${В}])`, 'Row', '[0,16]'), `Row(children: [${А}, ${Б}, ${box(16, 'width')}, ${В}])`)
+  await assert.rejects(made(`Column(spacing: 8, children: [${А}, ${Б}])`, 'Column', '[8,16]'), /Промежутков между блоками здесь 1, а размеров задано 2/)
+})
+
+test('страница знает, что держит блоки порознь, и чей это промежуток', async () => {
+  /** What the page is told of the widgets in a row, and the boxes that the editor has for its gaps. */
+  const told = async (list, tag = 'Column') => {
+    await row(list, [], { tag })
+    const mod = lab.project.live(lab.project.read(PAGE))
+    const { elements } = await lab.project.model()
+    const places = placesOf(mod)
+    const nth = (id) => (id === null ? null : things(tag).findIndex((thing) => thing.id === id))
+    const of = places.find((place) => place.tag === tag)
+    return [Boolean(of.apart), places.filter((place) => place.gap).map(({ id }) => nth(id)), elements[of.id].className.boxes?.map(nth)]
+  }
+  // Where all of them are as large, nobody has to tell one from the others.
+  assert.deepEqual(await told('а 8 б 8 в'), [true, [1, 3], undefined])
+  assert.deepEqual(await told('а 8 б 16 в г'), [true, [1, 3], [1, 3, null]])
+  assert.deepEqual(await told('20 а 8 — gapH8 б 16 в'), [true, [0, 2, 6], [2, null, 6]])
+  assert.deepEqual(await told('а б'), [false, [], undefined])
+  assert.deepEqual(await told('а 8 б 16 в', 'Wrap'), [false, [1, 3], undefined])
+  lab.put(PAGE, pageWith(`Column(spacing: 4, children: [Text('а'), Container(height: 8), Container(height: 1, color: Colors.red), Text('б')])`))
+  assert.deepEqual(placesOf(lab.project.live(lab.project.read(PAGE))).map(({ tag, gap, apart }) => [tag, gap, apart]), [['Column', undefined, undefined], ['Text', undefined, undefined], ['Container', true, undefined], ['Container', undefined, undefined], ['Text', undefined, undefined]])
+  // One that a name stands for is told where it is made.
+  assert.deepEqual(placesOf(lab.project.live(lab.project.read('lib/gaps.dart'))).filter(({ gap }) => gap).map(({ at }) => at.split(':')[0]), ['3', '4', '5', '6', '8', '9', '15', '23'])
 })

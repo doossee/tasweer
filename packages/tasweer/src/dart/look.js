@@ -1,6 +1,6 @@
 // How a widget looks, in the words that the editor has for a look: `p-16` is its padding, `bg-primary` its colour. Flutter keeps all of
 // that in what a widget is told, `padding: EdgeInsets.all(16)`, so each word knows where it is written there and how.
-import { changeClasses, classKey, tokens } from '../classes.js'
+import { changeClasses, classKey, sizesOf, tokens } from '../classes.js'
 import { EditError } from '../errors.js'
 import { field } from './fields.js'
 import { PARTS as LETTERS } from './letters.js'
@@ -8,7 +8,7 @@ import { fillIn, isList, roomsIn } from './lists.js'
 import { circle, color, number, size } from './measures.js'
 import { besides, breadth, byProperty, cast, corner, frame, height, insets, isFree, long, one, pick, radius, saidBy, shape, side, spot, styled, tint } from './parts.js'
 import { alien, apiece, elsewhere, follow, isPlain, Pen } from './pen.js'
-import { readGaps, writeGaps } from './spacing.js'
+import { isApart, readGaps, writeGaps } from './spacing.js'
 import { isTold, real } from './told.js'
 import { argOf, bare, chosenIn, madeIn, numberOf, sizeIn, sizeOf, textOf } from './values.js'
 
@@ -99,9 +99,19 @@ const gap = (() => {
     },
     write(pen, d, look) {
       const found = fillIn(d)
-      if (!found) return inBoxes(d) ? writeGaps(pen, d, look.get('gap')) : own.write(pen, d, look)
-      const { call, fill, name, arg } = found
       const util = look.get('gap')
+      const isEach = Boolean(sizesOf(util))
+      if (!found) {
+        const told = argOf(d.call, 'spacing')
+        if (inBoxes(d) || (isEach && !told)) return writeGaps(pen, d, util)
+        if (!isEach) return own.write(pen, d, look)
+        // The row itself has one size for all, so boxes take its place.
+        if (isTold(told.value)) throw elsewhere()
+        own.write(pen, d, new Map())
+        return pen.more()
+      }
+      if (isEach) throw new EditError('Промежуток здесь один на все блоки: его ставит сам список. Напишите один размер.')
+      const { call, fill, name, arg } = found
       if (!util && !isTold(fill) && isList(call.callee.value)) return void pen.s.remove(call.callee.value.end, call.end)
       const written = size.write(util ? util.slice(4) : '0')
       arg ? pen.swap(arg.value, written) : pen.add(fill, name, written)
@@ -237,6 +247,8 @@ const kept = {
 
 const partsBy = (tag) => PARTS[tag] ?? PARTS[tag.split('.')[0]]
 const partsOf = (d) => [...(d.parts ?? partsBy(d.tag) ?? []), share, kept]
+/** Whether the gap of a row is made of empty boxes in it. @param {Dressed} d */
+export const isBoxed = (d) => partsOf(d).includes(gap) && !fillIn(d) && !argOf(d.call, 'spacing') && isApart(d)
 
 /** Whether the look of a widget is known here at all. */
 export const isDressed = (tag) => Boolean(partsBy(tag))

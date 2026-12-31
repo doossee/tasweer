@@ -100,6 +100,7 @@ export function countOf(util) {
 }
 /** Several sizes one after another, `gap-[8,16,8]`, for something that has one for each of its parts. */
 const LISTED = /^(-?[a-z]+(?:-[a-z]+)*-)\[([^\],]+(?:,[^\],]+)+)\]$/
+const PREFIX = /^-?[a-z]+(?:-[a-z]+)*-/
 /**
  * Each of the sizes that a class says, in words of its own.
  * @param {string | null | undefined} util
@@ -109,10 +110,16 @@ export function sizesOf(util) {
   const [, prefix, list] = util?.match(LISTED) ?? []
   return list ? list.split(',').map((size) => prefix + size) : null
 }
+/** One class for all of these sizes, `gap-[8,16,8]`, or the one that says it where they are the same. @param {string[]} utils @returns {string} */
+export function listed(utils) {
+  const [first] = utils
+  const [prefix] = first.match(PREFIX)
+  return utils.every((util) => util === first) ? first : `${prefix}[${utils.map((util) => util.slice(prefix.length).replace(/^\[(.+?)(?:px)?\]$/, '$1')).join(',')}]`
+}
 /** The same size counted in something else, where nothing says yet what it is counted in. Nothing is nothing in any of them. */
 export function inUnit(util, unit) {
-  const [, prefix] = util?.match(LISTED) ?? []
-  if (prefix) return `${prefix}[${sizesOf(util).map((one) => inUnit(one, unit).slice(prefix.length)).join(',')}]`
+  const each = sizesOf(util)
+  if (each) return listed(each.map((one) => inUnit(one, unit)))
   const count = countOf(util)
   return unit && count?.n && !count.unit ? `${util}.${unit}` : util
 }

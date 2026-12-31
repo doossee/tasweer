@@ -6,6 +6,7 @@ import { children } from '../nodes.js'
 import { gapOf } from './gaps.js'
 import { MARKED, markOf } from './lex.js'
 import { listIn } from './lists.js'
+import { isBoxed } from './look.js'
 import { size } from './measures.js'
 import { comesTo, references, wayTo } from './names.js'
 import { isFree, saidBy } from './parts.js'
@@ -249,6 +250,21 @@ function sumOf(boxes) {
   const parts = boxes.map(({ value }) => value?.match(COUNT))
   const units = [...new Set(parts.map((part) => part?.[2] ?? ''))]
   return parts.every(Boolean) && units.length < 2 ? round(parts.reduce((sum, [, n]) => sum + Number(n), 0)) + (units[0] ?? '') : null
+}
+/** Whether empty boxes keep the blocks of a row apart. @param {Dressed} d */
+export const isApart = (d) => rowIn(d).hasBoxes
+/** What the code has between each two blocks, one thing of a list for each gap, and null where there is none or more of them. @param {Dressed} d @returns {(object | null)[]} */
+export const thingsIn = (d) => rowIn(d).gaps.map(({ boxes }) => (boxes.length === 1 ? (boxes[0].thing?.item ?? null) : null))
+/** Widgets that may have nothing in them. */
+const HOLLOW = /^(SizedBox|Gap|MaxGap|SliverGap|Container|Padding|Center|Align|SliverToBoxAdapter)\b/
+/**
+ * What the page has to know of a widget to show how far others are apart.
+ * @returns {{ gap?: true, apart?: true }} `gap` for one that only keeps others apart, and `apart` for a row that has such ones between its blocks. A line is a thing of its own: there is something to see
+ */
+export function apartBy(mod, { tag, node, way, look }) {
+  const gap = HOLLOW.test(tag) ? gapOf({ node, site: siteOf(way, { unit: mod.unit }) }) : null
+  if (gap) return gap.isLine ? {} : { gap: true }
+  return look && isBoxed(look) ? { apart: true } : {}
 }
 /** How many pixels a size is, or its name where nobody knows that here. */
 const pixelsOf = (value, { sizes }) => (Number.isNaN(Number(value)) ? (sizes?.get(value) ?? value) : Number(value))
