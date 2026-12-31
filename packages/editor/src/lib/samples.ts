@@ -122,8 +122,16 @@ export const toldLike = (props: Record<string, unknown>) =>
 const LIVELY = /^(details|dialog|form|label|a|button|select|iframe|object|video|audio|canvas|picture)$|-/
 /** It takes no part in the layout. What it says of that would still be read by whoever looks for the boxes around something. */
 const BOXLESS = "display:contents!important;position:static!important;overflow:visible!important;transform:none!important"
+/** All that is around an element on its page, the outermost first. */
+export function outerOf(dom: Element | null): Element[] {
+  const outer: Element[] = []
+  for (let one = dom?.parentElement; one && !/^(body|html)$/.test(one.localName); one = one.parentElement) outer.unshift(one)
+  return outer
+}
+/** The tag of an element that can stand for this one and does nothing. */
+export const quietTag = ({ localName, namespaceURI, ownerDocument }: Element) => (LIVELY.test(localName) || namespaceURI !== ownerDocument.body.namespaceURI ? "div" : localName)
 /** Makes an element go by the names of another one, for the rules that name what is around a component. */
-function liken(dom: HTMLElement, to: Element) {
+export function liken(dom: HTMLElement, to: Element) {
   const names = [...to.attributes].filter(({ name }) => /^(class|id|dir|lang|data-(?!tsv|samples|cell|look).+)$/.test(name))
   for (const { name } of [...dom.attributes]) if (name !== "style" && !names.some((one) => one.name === name)) dom.removeAttribute(name)
   for (const { name, value } of names) if (dom.getAttribute(name) !== value) dom.setAttribute(name, value)
@@ -131,7 +139,7 @@ function liken(dom: HTMLElement, to: Element) {
   if (dom.getAttribute("style") !== style) dom.setAttribute("style", style)
 }
 /** The colour that something stands on. */
-function paperUnder(dom: Element | null, doc: Document): string {
+export function paperUnder(dom: Element | null, doc: Document): string {
   for (let at = dom?.parentElement ?? doc.body; at; at = at.parentElement!) {
     const { backgroundColor } = lookOf(at)
     if (!isClear(backgroundColor)) return backgroundColor
@@ -220,9 +228,8 @@ export function samplesOver(doc: Document, { React, createRoot }: Kit, say: Say 
   let wraps: HTMLElement[] = []
   /** Puts the samples among the same elements as the copy. */
   const settle = (dom: Element | null) => {
-    const outer: Element[] = []
-    for (let one = dom?.parentElement; one && one !== doc.body && one !== doc.documentElement; one = one.parentElement) outer.unshift(one)
-    const names = outer.map((one) => (LIVELY.test(one.localName) || one.namespaceURI !== doc.body.namespaceURI ? "div" : one.localName))
+    const outer = outerOf(dom)
+    const names = outer.map(quietTag)
     if (!holder.isConnected || names.join() !== wraps.map((one) => one.localName).join()) {
       wraps = names.map((name) => doc.createElement(name))
       ;[holder, ...wraps, at].reduce((outer, inner) => (outer.replaceChildren(inner), inner))

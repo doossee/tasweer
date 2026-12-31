@@ -49,7 +49,7 @@ import { RowButton } from "@/components/ui/row-button"
 import { Segmented, SegmentedItem } from "@/components/ui/segmented"
 import { Tooltip } from "@/components/ui/tooltip"
 import { addressOf, findRefusal, getPages, openInEditor, SITE, STAGE, type Around, type Changes, type CommitTarget, type ComponentInfo, type Edit, type EditInput, type ElementInfo, type Model, type Place, type Seam, type Skin, type Task, type Where, type Slot } from "@/lib/api"
-import { alike, copyAll, inOneBox, moveAll, nthIn, nthOf, outermost, removeAll, wrapAll } from "@/lib/blocks"
+import { alike, copyAll, inOneBox, moveAll, nameAll, nthIn, nthOf, outermost, removeAll, wrapAll } from "@/lib/blocks"
 import { CALLED } from "@/lib/called"
 import { hasRules } from "@/lib/cascade"
 import { wholeChart } from "@/lib/charts"
@@ -73,7 +73,7 @@ import { attend, CLOSED, hide, inSight, show as put, toggle, type Dock, type Tab
 import { CLOSED as SHUT, isForeign, isMade, isTaken, lineOf, useDesign, type At, type Open } from "@/lib/design"
 import { giveLook, takeLook, type Taken } from "@/lib/look"
 import { bestMatch, samples, type Match } from "@/lib/match"
-import { ASK, aroundAll, bearerOf, blockOf, buttonAround, chainOf, homeIn, homeOf, homesOf, isBox, isOpen, linesOf, neighbours, reachable, rectOf, shownBy, step, whyFixed, wholeOf, wordsOn, type Tree, type TreeNode } from "@/lib/tree"
+import { ASK, aroundAll, bearerOf, blockOf, buttonAround, chainOf, HOLDS_PAGES, holdsPages, homeIn, homeOf, homesOf, isBox, isOpen, linesOf, neighbours, reachable, rectOf, shownBy, step, whyFixed, wholeOf, wordsOn, type Tree, type TreeNode } from "@/lib/tree"
 import { fileName, holderOf, pictureIn, sourceOf, spotOf, usePhotos, type Goal, type Spot } from "@/lib/photos"
 import { askClipboard, canAsk, isOpen as isClipboardOpen, SVG } from "@/lib/pasted"
 import { keep, usePictures } from "@/lib/pictures"
@@ -786,11 +786,12 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     const beside = model.elements[asWhole(wholeChart(model, el).id)]
     return beside.list ? { after: beside.id } : null
   }
-  const putInto = async (place: Place, piece: Piece | Clip) => {
+  /** Without a `key` it is a copy of blocks as they are now, and what the clipboard has stays there. */
+  const putInto = async (place: Place, piece: Piece | Clip | (Pick<Clip, "ids" | "nth" | "name"> & { key: null })) => {
     if (!("key" in piece)) return actions.stage({ type: "insert", place, ...piece } as EditInput)
     const from = model.elements[piece.ids[0]]
     const turn = turns.current
-    const next = await send("paste", { place, clip: piece.key, name: piece.name, title: here(piece.name), page: where().page }, from && entrust(addressOf(place), `Поставь ${placeInWords(place)} такой же блок, как ${labelOf(model, from.id)} (${from.file}, строка ${from.line}), вместе с данными, которые ему нужны.`))
+    const next = await send("paste", { place, clip: piece.key ?? piece.ids, name: piece.name, title: here(piece.name), page: where().page }, from && entrust(addressOf(place), `Поставь ${placeInWords(place)} такой же блок, как ${labelOf(model, from.id)} (${from.file}, строка ${from.line}), вместе с данными, которые ему нужны.`))
     if (next?.select) follow(turn, nthOf(next, next.select, piece.nth))
     if (next?.left) say("Блок вставлен без условия, при котором он показывался: здесь его не проверить, поэтому блок виден всегда")
     return next
@@ -1022,6 +1023,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     locked(why, ask)
   }
   const takeAway = async () => {
+    if (blocks.some((el) => holdsPages(model, frame?.tree.byId.get(el.id)?.[0]))) return locked(HOLDS_PAGES, ASK.remove)
     const lines = chosen && blocks.length === 1 && linesOf(chosen).length ? times.length : 0
     const one = thing && target && !thing.own ? { edit: listEdit(thing, target.id, "remove", thing.index), name: gist(calledOf(thing.list.things[thing.index])) } : null
     if (!(await take(() => removeAll(model, blocks), ASK.remove)) || !lines) return
@@ -1530,7 +1532,12 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const together = (id: string) => picks.length > 1 && picks.includes(id)
   const movesOf = (id: string, place: Place) => moveAll(model, together(id) ? blocks : outermost(model, [id], asWhole), place)
   const moveBlock = (id: string, place: Place) => (together(id) ? doing.move(place) : actions.stage(movesOf(id, place)))
-  const tryMove = (id: string, place: Place) => findRefusal({ edit: movesOf(id, place) })
+  const copiesOf = (id: string) => (together(id) ? blocks : outermost(model, [id], asWhole))
+  const copyTo = (id: string, place: Place) => {
+    const all = copiesOf(id)
+    void putInto(place, { key: null, ids: all.map((el) => el.id), nth: nthIn(model, all.at(-1)!), name: nameAll(model, all) })
+  }
+  const tryMove = (id: string, place: Place, copies?: boolean) => findRefusal(copies ? { place, clip: copiesOf(id).map((el) => el.id) } : { edit: movesOf(id, place) })
   const locked = (message: string, ask: string) => say(message, false, { label: "Поручить Claude", run: () => askClaude(ask) })
   const tellHidden = (id: string) => frame!.tree.byId.has(id) && !isShown(frame!.tree, id) && seek([onSite(path)], { id })
   const isAmongSamples = () => Boolean(frame?.tree.samples)
@@ -2211,7 +2218,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                     }}
                     carried={piece}
                     onPut={putDown}
-                    onTry={(id, place) => (id ? tryMove(id, place) : tryPiece(place))}
+                    onTry={(id, place, copies) => (id ? tryMove(id, place, copies) : tryPiece(place))}
+                    onCopy={copyTo}
                     writing={device.id === barOn ? writing : null}
                     onWriting={() => setWriting(null)}
                     onNavigate={goTo}
