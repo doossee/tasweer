@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import './alias.js'
 
-const { acting, describeChange, given, goOn, nearestTo, spotAt, stepBy, stepFor, stepsOf, stepsWith, stronger, themeFor } = await import('../src/lib/properties.ts')
+const { acting, describeChange, given, goOn, nearestTo, spotAt, stepBy, stepFor, stepsOf, stepsWith, stronger, themeFor, toCome } = await import('../src/lib/properties.ts')
 const { propertyOf } = await import('tasweer/classes')
 
 test('a size of its own is told the closest step, and only when it is close', () => {
@@ -72,6 +72,15 @@ test('each gap of a row in an app may have a size of its own', () => {
   assert.deepEqual([stepBy('gap', 'gap-[8.h,16.h]', tall).name, said('8, 24', tall)], ['8, 16', 'gap-[8.h,24.h]'], 'a new size is counted in the same way')
   const mixed = stepBy('gap', 'gap-[8,16.h,24.r]', tall)
   assert.deepEqual([stepFor('gap', '8, 4, 24', tall, mixed).util, stepFor('gap', '8, 4', tall, mixed).util], ['gap-[8,4.h,24.r]', 'gap-[8.h,4.h]'], 'and what is said as it was stays what it is')
+})
+
+test('what was chosen last is waited for, while the code comes past what was chosen before', () => {
+  const said = (util) => util && stepBy('gap', util, app)
+  const left = (chosen, now) => toCome(chosen.map(said), said(now)).map((step) => step?.util ?? null)
+  assert.deepEqual([left(['gap-8', 'gap-4'], 'gap-8'), left(['gap-8', 'gap-4'], 'gap-4'), left(['gap-4'], 'gap-24')], [['gap-4'], [], []])
+  assert.deepEqual(left(['gap-8', 'gap-4', 'gap-8'], 'gap-8'), ['gap-4', 'gap-8'], 'there and back again: the first of them is not the last yet')
+  assert.deepEqual([left(['gap-8', null], 'gap-8'), left(['gap-8', null], null)], [[null], []], 'nothing is a choice too')
+  assert.deepEqual(left(['gap-[12px]', 'gap-4'], 'gap-Gaps.md'), ['gap-4'], 'the code has its own word for a size')
 })
 
 test('sizes go on one by one, and several of them all at once', () => {

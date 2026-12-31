@@ -269,6 +269,11 @@ function read(property: string, theme: Theme) {
 /** What there is to choose from. Two names of one size would be two equal lines. */
 export const stepsOf = (property: string, theme: Theme) => read(property, theme).list
 export const isSame = (a: Step | null, b: Step | null) => a?.util === b?.util || (a?.px !== undefined && a.px === b?.px && a.of === b.of)
+/** Of what was chosen one after another, that which the code does not have yet when it says `now`. Nothing, when that has not been chosen here at all. */
+export function toCome(chosen: (Step | null)[], now: Step | null) {
+  const at = chosen.findIndex((one) => isSame(one, now))
+  return at < 0 ? [] : chosen.slice(at + 1)
+}
 /** What is chosen now has its place in the list, even when the design system does not know it. */
 export const stepsWith = (steps: Step[], now: Step | null) => (!now || steps.some((s) => isSame(s, now)) ? steps : steps.toSpliced(steps.findLastIndex((s) => s.px !== undefined && s.px < (now.px ?? -1)) + 1, 0, now))
 
