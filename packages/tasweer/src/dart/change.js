@@ -375,11 +375,13 @@ function put(s, mod, edit, block) {
   beside(s, mod, edit, goal, before ? 'before' : 'after', block)
 }
 
-/** Something that nobody sees can stand for a widget that is gone, but not for one of a certain kind. */
-function checkGone(mod, way, node) {
+/** Something that nobody sees can stand for a widget that is gone, but not for one of a certain kind. A list that only says so itself can say another thing. */
+function checkGone(s, mod, way, node) {
   const up = above(way, node)
   const narrow = narrowAt([...up, node], placeIn(mod, up))
-  if (narrow && narrow.name !== 'SizedBox') throw new EditError(`Здесь в коде должен стоять ${narrow.name}, поэтому убрать его нельзя.`)
+  if (!narrow || narrow.name === 'SizedBox') return
+  if (narrow.word) widen(s, narrow)
+  else throw new EditError(`Здесь в коде должен стоять ${narrow.name}, поэтому убрать его нельзя.`)
 }
 /** With nothing in them these take all the room that they can get, unless they are told how large they are. */
 const FILLS = /^((Raw)?GestureDetector|InkWell|InkResponse|MouseRegion|Listener|Ink|ColoredBox|(Animated)?Container)$/
@@ -407,12 +409,13 @@ function takeOut(s, mod, element, isNear = false, as = undefined) {
   }
   if (listNode) {
     const node = placedIn(element)
+    checkGone(s, mod, way, node)
     return void s.overwrite(node === whole ? startOf(mod, whole) : node.start, node.end, (fixedBy(above(way, node)) ? '' : 'const ') + NOTHING)
   }
   const { attr, holder } = slot
   const needs = holder.told.find((t) => t.name === attr.name)?.required || isFilling(holder) || (attr.name === 'child' && isForeign(holder))
   if (attr.name && !needs) return remove(s, mod, rowOf(holder.node.args), attr)
-  checkGone(mod, way, attr.value)
+  checkGone(s, mod, way, attr.value)
   const word = fixedBy(above(way, attr)) ? '' : 'const '
   s.overwrite(attr.value.start, attr.value.end, word + (attr.name === 'sliver' ? 'SliverToBoxAdapter()' : NOTHING))
 }
@@ -500,7 +503,7 @@ function takeWay(s, mod, element, node) {
       return void s.remove(home.yes.start, home.no.start)
     }
   }
-  checkGone(mod, way, node)
+  checkGone(s, mod, way, node)
   s.overwrite(node.start, node.end, (fixedBy(above(way, node)) ? '' : 'const ') + NOTHING)
 }
 

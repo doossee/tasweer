@@ -77,9 +77,12 @@ test('у вещи, которую код берёт из списка по но�
   const tabs = classOf(`  final List<Tab> tabs = <Tab>[Tab(text: 'а'), Tab(text: 'б')];\n\n${BUILD(`    if (count > 0) tabs[1] = Tab(text: 'в');\n    return Column(children: [tabs[1], Text('г')]);`)}\n  int count = 0;`)
   await assert.rejects(edited(tabs, copy('Tab')), { message: 'Здесь в коде может стоять только Tab, поэтому рядом с ним ничего не поставить.' })
   for (const nth of [0, 2]) await assert.rejects(edited(tabs, wrap('Tab', nth, 'column')), { message: 'Здесь в коде может стоять только Tab, поэтому обернуть его нельзя.' })
+  // Nothing else can stand for one that is gone, and without it the others would have other numbers.
+  await assert.rejects(edited(tabs, remove('Tab')), { message: 'Здесь в коде должен стоять Tab, поэтому убрать его нельзя.' })
   // Where the list only says so itself, it can say another thing.
   const pages = classOf(`  int count = 0;\n\n${BUILD(`    return IndexedStack(index: count, children: <Text>[Text('а'), Text('б')]);`)}`)
   assert.equal(await shownBy(pages, copy('Text')), `IndexedStack(index: count, children: <Widget>[Column(mainAxisSize: MainAxisSize.min, children: [Text('а'), Text('а')]), Text('б')])`)
+  assert.equal(await shownBy(pages, remove('Text')), `IndexedStack(index: count, children: <Widget>[const SizedBox.shrink(), Text('б')])`)
 })
 
 test('виджет, у которого только спрашивают размер, не блок страницы', async () => {
