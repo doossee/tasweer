@@ -80,8 +80,8 @@ const codeOf = (thing, type) => {
   return codes.get(thing)
 }
 export const functionOf = (thing) => codeOf(thing, 'NamedFunction')
-/** A function that a class has for everybody, `Toast.show(…)`. */
-export const methodOf = (thing, name) => codeOf(thing, 'Class')?.list.find((line) => line.type === 'Method' && line.name === name && line.words.has('static')) ?? null
+/** A function that a class has for everybody, `Toast.show(…)`, or one that each of its things has. */
+export const methodOf = (thing, name, isShared = true) => codeOf(thing, 'Class')?.list.find((line) => line.type === 'Method' && line.name === name && line.words.has('static') === isShared) ?? null
 
 /** The code of Flutter itself. Newer apps take Material from a package of its own, which has its version in its name. */
 export const OF_FLUTTER = /\/(packages\/flutter|(material|cupertino)_ui(-[\w.+-]+)?)\/lib\//

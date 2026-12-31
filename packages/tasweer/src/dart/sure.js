@@ -6,21 +6,25 @@ import { madeBy } from './names.js'
 import { isSureAt } from './narrow.js'
 import { bare } from './values.js'
 
-/** What a condition asks about: of `user != null` it is `user`, and of `items.isNotEmpty` it is `items`. */
-function askedBy(mod, test, holds) {
+/** What a condition asks about: of `user != null` it is `user`, and of `items.isNotEmpty` it is `items`, though that tells nothing of a type. */
+function askedBy(mod, test, holds, isTyped) {
   const e = bare(test)
   if (!e) return []
-  if (e.type === 'Unary' && e.sign === '!') return askedBy(mod, e.value, !holds)
-  if (e.type === 'Binary' && e.sign === (holds ? '&&' : '||')) return [e.left, e.right].flatMap((part) => askedBy(mod, part, holds))
+  if (e.type === 'Unary' && e.sign === '!') return askedBy(mod, e.value, !holds, isTyped)
+  if (e.type === 'Binary' && e.sign === (holds ? '&&' : '||')) return [e.left, e.right].flatMap((part) => askedBy(mod, part, holds, isTyped))
   if (e.type === 'Binary' && e.sign === (holds ? '!=' : '==')) return [[e.left, e.right], [e.right, e.left]].flatMap(([one, other]) => (bare(other).type === 'Null' ? [mod.code.slice(one.start, one.end)] : []))
   if (e.type === 'Is' && holds) return [mod.code.slice(e.value.start, e.value.end)]
+  if (isTyped) return []
   return e.type === 'Member' && /^(isNotEmpty|has[A-Z]\w*)$/.test(e.name) === holds && /^(is(Not)?Empty|has[A-Z]\w*)$/.test(e.name) ? [mod.code.slice(e.value.start, e.value.end)] : []
 }
 const leaves = (line) => /^(Return|Leave)$/.test((line?.type === 'Block' ? line.list.at(-1) : line)?.type)
-/** Things that are there for sure at the end of the way: inside of `if (user != null) …`, and after `if (user == null) return …;`. */
-export function heldBy(mod, way) {
+/**
+ * Things that are there for sure at the end of the way: inside of `if (user != null) …`, and after `if (user == null) return …;`.
+ * @param {boolean} [isTyped] only those that Dart takes for another type then: one that may be missing is one that may not
+ */
+export function heldBy(mod, way, isTyped = false) {
   const found = new Set()
-  const add = (test, holds) => { for (const one of askedBy(mod, test, holds)) found.add(one.replace(/\s+/g, '')) }
+  const add = (test, holds) => { for (const one of askedBy(mod, test, holds, isTyped)) found.add(one.replace(/\s+/g, '')) }
   way.forEach((n, i) => {
     const next = way[i + 1]
     if (/^(Choice|If|IfElement)$/.test(n.type) && next && next !== n.test) add(n.test, next === n.yes)

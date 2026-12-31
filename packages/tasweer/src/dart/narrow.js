@@ -60,9 +60,27 @@ function toldTo(way, i, at) {
     const { params } = home?.list.find((line) => line.name === callee.name) ?? (far?.sort === 'function' && functionOf(far)) ?? {}
     return typed(mine(params?.list)?.of, far?.unit ?? at.scope)
   }
-  if (callee.type !== 'Member' || arg.name) return null
+  if (callee.type !== 'Member') return null
+  for (let thing = classOf(callee.value, { ...at, way: way.slice(0, i) }), n = 0; thing && n < 5; thing = at.libraries.parentOf(thing), n++) {
+    const method = methodOf(thing, callee.name, false)
+    if (method) return typed(mine(method.params.list)?.of, thing.unit)
+  }
+  if (arg.name) return null
   if (Object.hasOwn(ASKED, callee.name)) return { kind: { name: ASKED[callee.name], prefix: null, args: [], maybe: false }, unit: at.scope }
   return /^(add|insert)$/.test(callee.name) && callee.value.type === 'Name' ? listedIn(callee.value.name, { ...at, way: way.slice(0, i) }) : null
+}
+/** The class of a thing that the code around has a name for: `final _pages = PageController();` is a PageController. @returns {Thing | null} */
+function classOf(node, at, deep = 0) {
+  const e = bare(node)
+  const made = madeIn(e)
+  const name = e?.type === 'Name' ? e.name : e?.type === 'Member' && e.value.type === 'This' ? e.name : null
+  const type = made?.name ? made : name && kindOf(typeAround(name, at))
+  if (type) {
+    const thing = at.libraries.find(at.scope, type.name, type.prefix)
+    return thing?.sort === 'class' && (!made || thing.ways.has(made.way)) ? thing : null
+  }
+  const own = name && deep < 5 ? madeOnce(name, at) : null
+  return own ? classOf(own.node, { ...at, way: own.way }, deep + 1) : null
 }
 /** What a list of the code around holds: `tabs.add(Tab(…))` and `tabs[1] = Tab(…)`, where it was made as `<Tab>[]`. */
 function listedIn(name, at) {

@@ -173,6 +173,12 @@ test('чего может не быть, то в списке стоит под 
   // A builder tells no types, and may be handed no child.
   const built = (code) => page(`AnimatedBuilder(animation: null, builder: (context, child) => Center(child: ${code}), child: Icon(Icons.home))`)
   assert.match((await edited(built('child'), (at) => ({ type: 'insert', block: 'text', place: { into: at('Center', 1) } }), { files })).code(PAGE), /children: \[\s*if \(child != null\) child,\s*const Text\('Текст'\),/)
+  // Nor does one that a method of an own class takes, or of the class that this is made of.
+  const swipe = `import 'package:flutter/material.dart';\n\nclass Base {\n  Widget above({required Widget Function(double by, Widget? child) builder, Widget? child}) => builder(1, child);\n}\n\nclass Swipe extends Base {\n  Widget listen({required Widget Function(double by, Widget? child) builder, Widget? child}) => builder(1, child);\n}\n`
+  for (const way of ['listen', 'above']) {
+    const own = await edited(`Container(child: swipe.${way}(builder: (by, child) => Center(child: child), child: Icon(Icons.home)))`, (at) => ({ type: 'insert', block: 'text', place: { into: at('Center') } }), { files: { 'lib/swipe.dart': swipe }, imports: "import 'swipe.dart';", before: '    final swipe = Swipe();\n' })
+    assert.match(own.code(PAGE), /children: \[\s*if \(child != null\) Flexible\(child: child\),\s*const Text\('Текст'\),/, way)
+  }
   // So does a copy of it, which is one of two then.
   const either = '(item.badge != null ? item.badge : Icon(Icons.home)) ?? const SizedBox.shrink()'
   assert.equal(await shownBy(page('item.badge != null ? item.badge : Icon(Icons.home)'), copy('Icon'), { files }), `Column(children: [Center(child: Column(mainAxisSize: MainAxisSize.min, children: [${either}, ${either}])), Text('а')])`)
@@ -204,6 +210,18 @@ test('блок не уходит туда, где нет того, что он �
   await assert.rejects(edited(shelf, away(0), other), lacks('_title'))
   assert.match((await edited(shelf, away(1), other)).code('lib/other.dart'), /import 'trial\.dart';[^]*Text\('г'\), const Text\(Shelf\.word\)/)
   assert.match((await edited(shelf, move('Text', 0, (at) => ({ after: at('Text', 2) })))).code(PAGE), /Text\('в'\), Text\(Shelf\._title\)/)
+})
+
+test('блок не уходит из-под условия, которое говорит, что его данные есть', async () => {
+  const page = (made, asked, inner) => classOf(BUILD(`    final ${made};\n    if (${asked}) {\n      return Column(children: [${inner}]);\n    }\n    return Row(children: [Text('а')]);`))
+  const out = move('Center', 0, (at) => ({ into: at('Row') }))
+  const word = (inner) => edited(page('word = DateTime.now().hour > 9 ? \'б\' : null', 'word != null', `Center(child: Text(${inner}))`), out)
+  const lost = { message: 'Этот блок виден, только когда есть word, а здесь этого никто не проверяет.' }
+  for (const inner of ['word', "'${word.length}'"]) await assert.rejects(word(inner), lost)
+  // A string takes nothing for a word too, and a list without things is a list.
+  assert.match((await word("'$word'")).code(PAGE), /Row\(children: \[Text\('а'\), Center\(child: Text\('\$word'\)\)\]\)/)
+  const names = await edited(page('names = [Text(DateTime.now().toString())]', 'names.isNotEmpty', 'Center(child: Column(children: names))'), out)
+  assert.match(names.code(PAGE), /Row\(children: \[Text\('а'\), Center\(child: Column\(children: names\)\)\]\)/)
 })
 
 test('если уходит блок, который говорил, что значение есть, это говорит следующий', async () => {
