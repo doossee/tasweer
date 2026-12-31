@@ -608,11 +608,11 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       // One that is put together of others for some place is seen only there.
       if (!isHere && !isApart && frame && !isFlutter(model) && model.components[key].usages.length) return void actions.find(key)
       // It starts with the copy that was selected, and in it with what was pressed.
-      const near = chosen && copies.find((n) => chainOf(n).includes(chosen) || chainOf(chosen).includes(n))
-      const place = near ?? copies[0]
-      const within = (n: TreeNode) => (place ? chainOf(n).includes(place) : !chosen || chainOf(n).includes(chosen))
       const hit = dom && !isApart ? blockOf(frame?.tree, dom) : null
-      const pressed = lineOf(model, reachable(model, hit, key), hit)
+      const near = chosen ? copies.filter((n) => chainOf(n).includes(chosen) || chainOf(chosen).includes(n)) : []
+      const place = near.find((n) => chainOf(hit).includes(n)) ?? near[0] ?? copies[0]
+      const within = (n: TreeNode) => (place ? chainOf(n).includes(place) : !chosen || chainOf(n).includes(chosen))
+      const pressed = lineOf(model, reachable(model, hit, key), hit, true)
       const isPart = (n: TreeNode) => isTaken(model, frame!.tree, n, { key, block: null }, design.written)
       let first = isApart ? undefined : (own.find((n) => n === part) ?? (pressed && within(pressed) ? pressed : null) ?? own.find((n) => within(n) && isPart(n)) ?? own.find(within) ?? own[0])
       // A box that only holds a button is as large as that, and it is the button that is meant.

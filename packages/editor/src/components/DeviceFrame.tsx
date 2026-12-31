@@ -609,7 +609,10 @@ export function DeviceFrame(props: Props) {
     const isInside = chosen[0]?.doms.some((dom) => dom !== svg && svg.contains(dom))
     return ((iconIn([svg]) || (!isInside && draws(svg))) && nodeOf(svg)) || hit
   }
-  const aimedAt = (hit: TreeNode | null) => lineOf(model, (design.isOpen ? ownAt(model, hit, design.open) : null) ?? meant(model, tree!, wholeDrawing(hit), entered, chosen[0]), hit)
+  const aimedAt = (hit: TreeNode | null) => {
+    const own = design.isOpen ? ownAt(model, hit, design.open) : null
+    return lineOf(model, own ?? meant(model, tree!, wholeDrawing(hit), entered, chosen[0]), hit, own !== null)
+  }
   /** What a press there would select. */
   const under = (e: Pointer & Pick<MouseEvent, "metaKey" | "ctrlKey">) => {
     const hit = nodeAt(e)

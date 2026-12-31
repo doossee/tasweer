@@ -235,6 +235,13 @@ test('a part that a component has given its own id is no copy of it, and a compo
   assert.deepEqual(['reply', 'li', 'head'].map((id) => byId.get(id).map((n) => Boolean(n.of))), [[false, false], [false, false, false], [false]])
 })
 
+test('a copy that shows nothing is counted after those that are seen', () => {
+  const Count = () => {}
+  const { all, byId } = readTree(notesOf(['page', 'div', 'page', null, ...[null, 'first', null, 'second'].map((name, i) => [`${i}`, Count, 'count', null, ...(name ? [[name, 'b', 'b', 'count']] : [])])]))
+  // Whoever leaves the others out finds the same copy by its number. In the tree each stays in its place.
+  assert.deepEqual([byId.get('count'), all.filter(({ id }) => id === 'count')].map((copies) => copies.map(({ doms }) => doms[0]?.name ?? null)), [['first', 'second', null, null], [null, 'first', null, 'second']])
+})
+
 test('a component that hands all it is told on to another one stands on the page as both', () => {
   const [Send, Button, kept] = [() => {}, () => {}, {}]
   kept.type = Button

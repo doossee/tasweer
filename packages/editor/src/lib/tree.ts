@@ -67,6 +67,13 @@ function drawnApart(portal: Fiber, node: TreeNode | null): TreeNode[] {
   return drawing ? chainOf(node).filter(({ doms }) => doms.some((dom) => (dom as SVGElement).ownerSVGElement === drawing)) : []
 }
 
+/** A copy of a component may show nothing. Those that are seen come first, so the number of one is the same wherever the others are left out. */
+function seenFirst(tree: Tree): Tree {
+  const isBlank = ({ doms }: TreeNode) => Number(!doms.length)
+  for (const nodes of tree.byId.values()) if (nodes.some(isBlank)) nodes.sort((one, other) => isBlank(one) - isBlank(other))
+  return tree
+}
+
 /** @param model what the code says of the blocks, for a page that tells little of itself */
 export function readTree(doc: Document, model?: Model): Tree {
   const samples = samplesIn(doc)
@@ -124,7 +131,7 @@ export function readTree(doc: Document, model?: Model): Tree {
 
   if (samples) {
     walk(reactIn(samples), null, [])
-    return tree
+    return seenFirst(tree)
   }
   // An app may be the whole page.
   for (const at of [doc, ...doc.querySelectorAll('body, body > :not(astro-island)')]) walk(reactIn(at), null, [])
@@ -141,7 +148,7 @@ export function readTree(doc: Document, model?: Model): Tree {
   }
   const mirror = mirrorRoot(doc)
   if (mirror) plant(mirror, null)
-  return tree
+  return seenFirst(tree)
 }
 
 /** Whether some of the page has come from the server and still waits for its app to take it over: until then nothing is known of its blocks but how they look. */
@@ -172,6 +179,11 @@ export function blockOf(tree: Tree | undefined, dom: Node | null): TreeNode | nu
 export const lookOf = (dom: Element) => placedLook(dom, (dom.ownerDocument.defaultView ?? window).getComputedStyle(dom))
 /** Words straight in the element, not in the blocks that it holds. */
 export const speaks = (dom: Element) => [...dom.childNodes].some((node) => node.nodeType === 3 && Boolean(node.nodeValue!.trim()))
+/** How words look there. */
+export function typeOf(dom: Element) {
+  const { fontSize, fontWeight, color } = lookOf(dom)
+  return [fontSize, fontWeight, color].join()
+}
 
 /** A veil over the whole window, or a box as large as it that only holds another one. */
 const isVeil = (dom: Element, r: DOMRect) => {
