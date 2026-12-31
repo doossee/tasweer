@@ -1,6 +1,6 @@
 // Maps what is on screen to source ids by walking the tree of React inside a frame, or that of another framework in the same shape, or what stands for the widgets of Flutter.
 import type { ElementInfo, Model, Place } from './api'
-import { mirrorRoot, placedLook, smallName, widgetsAt } from './flutter'
+import { isTile, mirrorRoot, placedLook, smallName, widgetsAt } from './flutter'
 import { beyond, isDoorway, markedFiberOf, markedRoot, reactIn } from './marks'
 import { vueFiberOf, vueRoots } from './vue'
 
@@ -279,6 +279,7 @@ export function isFrame(model: Model, tree: Tree, node: TreeNode): boolean {
 /**
  * What a press on this node is about. The insides of a component are closed, but not those of one whose part is selected already, while the pointer
  * stays in it. A frame gives way to its own parts, and what lies beside the component that is open is the page again.
+ * A button of an app is pressed as a whole, and its words once it is selected, or something in it.
  */
 export function meant(model: Model, tree: Tree, hit: TreeNode | null, entered: string | null, selected: TreeNode | null = null): TreeNode | null {
   const chain = chainOf(hit)
@@ -294,7 +295,8 @@ export function meant(model: Model, tree: Tree, hit: TreeNode | null, entered: s
     if (nearer(node, inside) === node) break
     node = inside
   }
-  return node
+  const button = node && chain.find((n) => n.id === bearerOf(model, node.id))
+  return button && !isTile(model.elements[button.id]) && !chainOf(selected).includes(button) ? button : node
 }
 
 /** One level deeper than a component: the part of it that this node lies in. */
@@ -397,8 +399,8 @@ const fills = (n: TreeNode, { doms }: TreeNode) => {
 }
 /** What nobody would leave without this block: the words of a button in an app are a block of their own, and all that is done to its place is about the button. */
 export function bearerOf(model: Model, id: string): string {
-  const { core, grip } = model.elements[id]
-  return core ? bearerOf(model, grip!) : id
+  const el = model.elements[id]
+  return el?.core ? bearerOf(model, el.grip!) : id
 }
 /** What is pulled when a person takes this block on the page: by any of its words a button or a row of an app is taken, as long as it can leave its place. */
 export function pulledBy(model: Model, node: TreeNode): TreeNode {

@@ -15,7 +15,7 @@ const { listOf, propertiesOf, shownNow, stepBy, stepFor, stepsOf, themeFor } = a
 const { colorWords, propName, typeWords, valueName } = await import('../src/lib/names.ts')
 const { preview } = await import('../src/lib/preview.ts')
 const { decidesOn, withRoom } = await import('../src/lib/sides.ts')
-const { findDrops, homeIn, isBox, lookOf, pulledBy, readTree, wholeOf } = await import('../src/lib/tree.ts')
+const { findDrops, homeIn, isBox, lookOf, meant, pulledBy, readTree, wholeOf } = await import('../src/lib/tree.ts')
 const { choicesOf } = await import('../src/lib/variants.ts')
 const { linesOf, nameOf } = await import('../src/lib/words.ts')
 
@@ -203,6 +203,9 @@ test('a button and a row of a list go as a whole when they are taken by their wo
   const [block] = outermost(model, [words], whole)
   assert.deepEqual([block.id, block.picked, copyAll(model, [block])], [button, words, [{ type: 'duplicate', id: button, name: 'Кнопка' }]])
   assert.deepEqual(outermost(model, [words, button, title], whole).map(({ id }) => id), [row, button])
+  // A press is about the button first, and about its words once it is selected, or they are. The words of a row are one thing of several in it.
+  const [at, pressed] = [(id) => tree.byId.get(id)?.[0] ?? null, (id, selected) => meant(model, tree, at(id), null, at(selected)).id]
+  assert.deepEqual([pressed(words), pressed(words, card), pressed(words, button), pressed(words, words), pressed(button), pressed(title), pressed(plain)], [button, button, words, words, button, title, plain])
 })
 
 test('a widget floats only when the app says so', () => {

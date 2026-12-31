@@ -153,6 +153,8 @@ const WIDGETS: Record<string, string> = {
 }
 /** Whether it is a button that holds whatever it is given. One with a place for an icon has got one there. */
 export const isButton = ({ tag }: Pick<ElementInfo, 'tag'>) => WIDGETS[tag] === 'Кнопка' || tag === 'CupertinoButton.filled'
+/** A row of a list shows several things that are pressed by themselves, while a button is pressed as one. */
+export const isTile = ({ tag }: Pick<ElementInfo, 'tag'>) => /Tile$/.test(tag.split('.')[0])
 /** What the places in `ElementInfo.spots` are for goes by the class of a widget, whatever way it is made, and an icon of any set by `icon`. @param what a widget of the page, or a new one */
 export function smallName(what: object): string | null {
   if ('icon' in what && !('tag' in what)) return 'icon'

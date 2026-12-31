@@ -202,6 +202,8 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
   const setProp = (name: string, value: string | number | boolean | null) => void stage({ type: "prop", id, name, value })
   const style = useStyle(dom, model)
   const deaf = isDeaf(model, el)
+  /** The words of a button or a row in an app are blocks of their own, and are changed here too. */
+  const texts = [el, ...Object.values(model.elements).filter((one) => one.grip === id)].flatMap((one) => one.texts.map((t) => ({ ...t, id: one.id })))
   const isOwn = !instance || hasOwnLook(model, el)
   const wraps = block.moves && !isAfloat(dom)
 
@@ -295,13 +297,13 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
         </PanelSection>
       )}
 
-      {(el.texts.length > 0 || content.length > 0 || picture || icon) && (
+      {(texts.length > 0 || content.length > 0 || picture || icon) && (
         <PanelSection>
           <PanelTitle>Содержимое</PanelTitle>
           {picture && <PictureField model={model} tree={tree} dom={picture} onSwap={onSwap} onMove={onMove} onUnbend={onUnbend} onLighten={onLighten} onTake={onTake} />}
           {icon && <IconField model={model} id={id} doing={icon} onStage={(edit) => void stage(edit)} />}
-          {el.texts.map((t) => (
-            <TextField key={t.index} label="Текст" value={t.value} required onCommit={(v) => stage({ type: "text", id, index: t.index, value: v.trim() })} />
+          {texts.map((t) => (
+            <TextField key={`${t.id} ${t.index}`} label="Текст" value={t.value} required onCommit={(v) => stage({ type: "text", id: t.id, index: t.index, value: v.trim() })} />
           ))}
           <PropFields el={el} props={content} onChange={setProp} />
         </PanelSection>
