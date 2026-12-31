@@ -248,6 +248,11 @@ export class Project {
     return posix(path.relative(this.root, file))
   }
 
+  /** Whether the types of the code tell what its components can be told. */
+  get isTyped() {
+    return this.lang === 'jsx'
+  }
+
   /** Everything where the code is. When that is the whole project, what has been made of it and what the site gives out as it is stands there too, and is no code. */
   files() {
     if (path.relative(this.root, this.src)) return [...walk(this.src)]
@@ -910,7 +915,7 @@ export class Project {
       for (const c of mod.components.values()) {
         const root = mod.elements.get(c.root)
         const all = c.cva ? [{ local: c.cva, cva: mod.cvas.get(c.cva) }] : mod.sfc ? await this.looksBeside(mod, lives) : []
-        const told = (this.lang === 'jsx' && (await this.toldFrom(mod, c, treeOf))) || c
+        const told = (this.isTyped && (await this.toldFrom(mod, c, treeOf))) || c
         const looks = all.length ? looksOf(mod, c, all) : null
         // One that has no variants says nothing of what the props may say.
         const cva = !looks ? told.options : told.options && !Object.keys(looks.groups).length ? { ...told.options, base: plainCva(looks).base } : plainCva(looks)
@@ -960,7 +965,7 @@ export class Project {
       c.kind = c.system ? 'system' : !c.page && (c.usages.length > 1 || looped) ? 'reused' : 'single'
     }
     this.usages = new Map(Object.values(components).map(({ key, usages }) => [key, usages]))
-    if (this.lang === 'jsx') await this.findStill(lives, elements, components)
+    if (this.isTyped) await this.findStill(lives, elements, components)
     for (const el of Object.values(elements)) {
       const { cva, slot } = components[el.component] ?? {}
       if (el.props.asChild && !cva && !slot && LOOKLESS.test(el.tag)) el.bare = true
