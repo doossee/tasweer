@@ -32,7 +32,7 @@ const PROPS: Record<string, string> = {
   onClick: "Что делает нажатие", onPressed: "Что делает нажатие", onTap: "Что делает нажатие", onLongPress: "Что делает долгое нажатие", onChange: "Что делает изменение", onChanged: "Что делает изменение", onSubmit: "Что делает отправка", onSubmitted: "Что делает отправка",
   // Columns of tables are told these.
   sortable: "Можно сортировать", enableSorting: "Можно сортировать", filterable: "Можно фильтровать", enableHiding: "Можно скрыть", resizable: "Ширина меняется мышью", enableResizing: "Ширина меняется мышью",
-  hideBelow: "Скрыть", fixed: "Закрепить", ellipsis: "Обрезать длинное", headerAlign: "Выравнивание заголовка", minSize: "Ширина не меньше", maxSize: "Ширина не больше",
+  hideBelow: "Скрыть", tableLayout: "Ширина колонок", fixed: "Закрепить", ellipsis: "Обрезать длинное", headerAlign: "Выравнивание заголовка", minSize: "Ширина не меньше", maxSize: "Ширина не больше",
   // Widgets are told these.
   style: "Вид", textStyle: "Вид текста", decoration: "Вид", backgroundColor: "Фон", foregroundColor: "Цвет текста", borderRadius: "Скругление", elevation: "Высота тени", opacity: "Непрозрачность", alignment: "Выравнивание", textAlign: "Выравнивание",
   textColor: "Цвет текста", fillColor: "Заливка", borderColor: "Цвет рамки", borderWidth: "Толщина рамки", iconColor: "Цвет иконки", iconSize: "Размер иконки", buttonSize: "Размер кнопки", fontSize: "Размер текста", obscureText: "Скрывать буквы",
@@ -122,8 +122,10 @@ export const valueName = (value: string | number) => {
 }
 /** `hideBelow: "lg"` hides a thing on every screen that is narrower than a laptop. */
 const NARROWER: Record<string, string> = { sm: "На телефоне", md: "На маленьком планшете и меньше", lg: "На планшете и меньше", xl: "На ноутбуке и меньше" }
+/** Columns are as wide as what stands in them, or as they are told to be. */
+const LAID: Record<string, string> = { auto: "По содержимому", fixed: "Как задано" }
 /** The same where the setting says what is meant by it. */
-export const valueOf = (value: string | number, setting = "") => (/Below$/.test(setting) && NARROWER[value]) || valueName(value)
+export const valueOf = (value: string | number, setting = "") => (/Below$/.test(setting) && NARROWER[value]) || (setting === "tableLayout" && LAID[value]) || valueName(value)
 
 /** `Colors.grey.shade600` is a step of a hue, and `Colors.black87` a black that so much is seen of. */
 function stockWords(token: string): string | null {

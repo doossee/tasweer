@@ -2555,6 +2555,8 @@ const chartOf = (mod, tag) => {
   return mod.imports.find((i) => i.local === local)?.source === 'recharts' ? (/(Chart|Container)$/.test(part) ? 'whole' : 'part') : undefined
 }
 
+/** Classes that take away what a browser gives to a button. */
+const NO_BOX = /^(bg-transparent|border-0|p[xy]?-0)$/
 /** Thousands of elements share a few hundred sets of classes, and they are looked through after each edit. */
 const seen = new Map()
 const about = (classes) => {
@@ -2562,7 +2564,7 @@ const about = (classes) => {
   if (!known) {
     if (seen.size > 5000) seen.clear()
     const all = tokens(classes)
-    known = { keys: new Set(all.map(classKey)), coloured: all.filter((cls) => ['bg', 'color', 'borderColor'].includes(propertyOf(splitClass(cls).util))) }
+    known = { keys: new Set(all.map(classKey)), box: all.some((cls) => !NO_BOX.test(cls) && ['p', 'px', 'py', 'bg', 'borderWidth', 'h', 'size'].includes(propertyOf(cls))), coloured: all.filter((cls) => ['bg', 'color', 'borderColor'].includes(propertyOf(splitClass(cls).util))) }
     seen.set(classes, known)
   }
   return known
@@ -2579,12 +2581,13 @@ function findHandWritten(elements, components, canHold) {
     if (!el.owner || components[el.owner]?.system) continue
     // A system component has no place for a look that code changes.
     if (el.component || el.className?.parts?.some((part) => Array.isArray(part) && part.some((way) => way !== null))) continue
-    const { keys } = about(el.className?.classes ?? '')
+    const { keys, box } = about(el.className?.classes ?? '')
     const has = (...props) => props.some((p) => keys.has(`/${p}`))
     const isLink = el.tag === 'a' || /^(Router|Nuxt|Nav)?Link$/.test(el.tag)
     const clickable = el.dynamic.includes('onClick') || el.props.role === 'button'
     let name = null
-    if (el.tag === 'button') name = 'Button'
+    // One with a look of its own and no box is words to press, like a link, or goes around something that has a look.
+    if (el.tag === 'button') name = el.className && !box ? null : 'Button'
     else if (isLink && has('px', 'p') && has('bg', 'borderWidth')) name = 'Button'
     else if ((el.tag === 'div' || el.tag === 'span') && clickable && has('px', 'p')) name = 'Button'
     else if (el.tag === 'input' && !['checkbox', 'radio', 'file', 'range', 'hidden', 'color', 'submit'].includes(el.props.type)) name = 'Input'

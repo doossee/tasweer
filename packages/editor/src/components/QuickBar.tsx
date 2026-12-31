@@ -19,7 +19,7 @@ import type { Changes, Model, Slot } from "@/lib/api"
 import { useCut } from "@/lib/framing"
 import { squareOf } from "@/lib/icons"
 import { hasOwnLook, propsIn, quickOf, slotOf, wearerOf } from "@/lib/kinds"
-import type { Match } from "@/lib/match"
+import { isLike, type Match } from "@/lib/match"
 import { inCode, propName, valueName } from "@/lib/names"
 import type { Shown } from "@/lib/paints"
 import type { Look } from "@/lib/preview"
@@ -314,7 +314,7 @@ export function QuickBar({ model, id, dom, copies, width, match, made, part, thi
 
           {swap}
 
-          {custom && target && (
+          {custom && target && isLike(match) && (
             <Button variant="custom" size="sm" onClick={() => actions.swap(id, match)}>
               <Replace />
               Заменить на {target.name}
