@@ -103,11 +103,11 @@ test('приложение, которое просит начать снача�
 
 test('пока приложение на странице ещё запускается, новая правка его ждёт, но не вечно', async (t) => {
   const lab = await openShop(t)
-  /** A page of the app: it hears the news, and says when its app is there. */
+  /** A page of the app: it hears the news, and says when its app is there. An answer that nobody holds is thrown away some time, and its line is closed then. */
   const open = async (page) => {
     const line = new AbortController()
-    await fetch(`${lab.origin}/__tasweer/flutter/news?page=${page}`, { signal: line.signal })
-    return { close: () => line.abort(), isThere: (from = lab.origin) => fetch(`${lab.origin}/__tasweer/flutter/there?page=${page}`, { method: 'POST', headers: { origin: from } }) }
+    const news = await fetch(`${lab.origin}/__tasweer/flutter/news?page=${page}`, { signal: line.signal })
+    return { news, close: () => line.abort(), isThere: (from = lab.origin) => fetch(`${lab.origin}/__tasweer/flutter/there?page=${page}`, { method: 'POST', headers: { origin: from } }) }
   }
   const id = await lab.at('Text')
   const edit = (value) => lab.call('edit', { edit: { type: 'text', id, index: 0, value }, title: 'текст', page: '/' })
