@@ -44,7 +44,7 @@ import { codeAt, editsAt, fileOf, isCalledSo, moves, otherwise, relativeImport, 
 import { classesOf, EditError, missing, movable, present, sourceOf, unmarked } from './render.js'
 import { settingsOf, toldIn } from './settings.js'
 import { fileKey, keyIn, settle } from './settle.js'
-import { besideOld, isColor, isSameWay, rawFor, readSkin, saysColors, STYLES, valueAt } from './skin.js'
+import { besideOld, colorsNamed, isColor, isSameWay, isStyled, rawFor, readSkin, saysColors, saysForAll, valueAt, STYLES } from './skin.js'
 import { isPicture, names } from './sources.js'
 import { hasClasses, plainName, Selectors, takenIn } from './selectors.js'
 import { askedBy, constantsOf, routesIn, writtenOut } from './sitemap.js'
@@ -1291,7 +1291,22 @@ export class Project {
     if (this.options.colors) return Object.fromEntries(this.options.colors.map((c) => [c, this.palette[c] ?? `var(--${c})`]))
     const css = this.cssFile()
     const found = css ? [...readCss(css).matchAll(/--color-([a-z][\w-]*)\s*:\s*([^;}]+)/g)].map((m) => [m[1], m[2].trim()]) : []
-    return found.length ? Object.fromEntries(found) : this.palette
+    if (found.length) return Object.fromEntries(found)
+    return this.theme().mute ? colorsNamed(this.stylesForAll(), (file) => this.disk(file)) : this.palette
+  }
+
+  /** Those of these files that say something. One is looked through again only when it is another file. */
+  saying(files, says, key = '') {
+    return files.filter((file) => {
+      const { mtimeMs, size } = fs.statSync(path.join(this.root, file), { throwIfNoEntry: false }) ?? {}
+      const stamp = `${mtimeMs} ${size} ${key}`
+      if (this.looked.get(file)?.stamp !== stamp) this.looked.set(file, { stamp, says: says(file, this.disk(file)) })
+      return this.looked.get(file).says
+    })
+  }
+  /** The files that say in CSS how all of the site looks. The names in a CSS module are only there for its own blocks. */
+  stylesForAll() {
+    return [...this.filesLike(STYLES).filter((file) => !/\.module\.\w+$/.test(file)), ...this.saying(this.filesLike(/\.(vue|svelte|astro)$/), saysForAll)]
   }
 
   /** The colours of the whole site in each of its themes, and where the code says so. */
@@ -1299,20 +1314,13 @@ export class Project {
     const colors = this.colors()
     const main = this.cssFile()
     const says = saysColors(colors)
-    const key = Object.values(colors).join()
-    const homes = this.filesLike(CODE).filter((file) => {
-      // A file is looked through again only when it is another one.
-      const { mtimeMs, size } = fs.statSync(path.join(this.root, file), { throwIfNoEntry: false }) ?? {}
-      const stamp = `${mtimeMs} ${size} ${key}`
-      if (this.looked.get(file)?.stamp !== stamp) this.looked.set(file, { stamp, says: says(this.disk(file)) })
-      return this.looked.get(file).says
-    })
+    const homes = this.saying(this.filesLike(CODE), (_, code) => says(code), Object.values(colors).join())
     // The colours that a theme points at may stand in a file of their own.
     const near = homes.flatMap((file) => [...this.disk(file).matchAll(/\bfrom\s+["'](\.{1,2}\/[^"']+)["']/g)].flatMap(([, to]) => {
       const name = posix(path.join(path.dirname(file), to))
       return ['', '.ts', '.js', '.tsx', '.jsx', '/index.ts', '/index.js'].map((end) => name + end).find((one) => CODE.test(one) && this.exists(one)) ?? []
     }))
-    const files = [...new Set([...(main ? [this.rel(main)] : []), ...this.filesLike(STYLES), ...homes, ...near])]
+    const files = [...new Set([...(main ? [this.rel(main)] : []), ...this.stylesForAll(), ...homes, ...near])]
     const read = (text) => readSkin(colors, { files, text, stock: stockOf(this.root) })
     const old = read((file) => this.disk(file))
     if (this.showOriginal || !this.edits.some((e) => files.includes(e.file))) return old
@@ -2493,7 +2501,7 @@ export class Project {
       for (const spot of spots) {
         const was = this.toldAt(spot)
         // A theme that goes by the names of a palette cannot have a colour of its own.
-        const raw = !STYLES.test(spot.file) && isColor(value) && !isColor(was ?? '') ? rawFor(this.skin().raw, was, value) : null
+        const raw = !isStyled(spot.file) && isColor(value) && !isColor(was ?? '') ? rawFor(this.skin().raw, was, value) : null
         const next = raw?.name ?? value
         if (next === (was ?? '')) continue
         made.push(put(spot, { value: next, was, name, ...(theme && { theme }), ...(!made.length && last && { uid: last.uid, v: (last.v ?? 0) + 1 }) }))

@@ -34,6 +34,18 @@ test('a look for being pressed is not written where the one under the mouse is t
   assert.deepEqual(['hover', 'active'].map(goesTo).map(({ to, selector }) => [to, selector]), [['rule', '.tab:hover'], ['new', '.tab:active']])
 })
 
+test('a colour goes by the name that the site has for it, also with some of it see-through', () => {
+  const colorOf = (value) => {
+    const tab = dom('span.tab')
+    const page = pageOf(dom('body', [tab]), { '/app/src/tabs.css': `.tab { color: ${value} }` })
+    page.defaultView.getComputedStyle = () => ({ ...PLAIN, getPropertyValue: (name) => (name === 'color' ? 'rgb(1, 2, 3)' : '') })
+    const rules = [{ file: 'src/tabs.css', selector: '.tab', at: [], nth: 0, says: [] }]
+    return readPiece([tab], writtenOn(page, { rules, library: null }), { theme, colorValues: { accent: 'var(--accent)', brand: 'oklch(0.5 0.1 20)' }, reach: { tops: [tab], isOwn: () => true } }).slot.classes
+  }
+  const said = ['var(--accent)', 'var(--accent, #a3f)', 'color-mix(in srgb, var(--accent) 40%, transparent)', 'color-mix(in srgb, var(--other) 40%, transparent)', 'oklch(0.5 0.1 20 / 0.4)', 'var(--other)']
+  assert.deepEqual(said.map(colorOf), ['text-accent', 'text-accent', 'text-accent/40', 'text-[#010203]', 'text-brand/40', 'text-[#010203]'])
+})
+
 test('what is changed on all of the site is told in a few words', () => {
   const told = (common, usual = []) => commonIn({ common: new Set(common), usual })
   assert.deepEqual([told(['bg']), told(['px', 'py']), told(['radius', 'bg'], ['bg', 'radius'])], ['фон меняется', 'отступы внутри меняются', 'фон и скругление меняются'])

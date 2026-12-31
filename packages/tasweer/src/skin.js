@@ -1,10 +1,17 @@
 // The skin of a site: what stands behind the names of its colours, one set for each of its themes, and how round its corners are.
 // The code says so in custom properties of a stylesheet, or in objects of a file that makes such properties.
+import { propertyOf } from './classes.js'
 import { EditError } from './errors.js'
 import { nameFor, sameColor } from './hues.js'
-import { bare, children, parseSource } from './nodes.js'
+import { bare, children, isSfc, parseSource } from './nodes.js'
+import { sheetsIn } from './sheets.js'
 
 export const STYLES = /\.(css|scss|sass|less)$/
+/** Whether the colours of a file are in the words of CSS: it is a stylesheet, or a component with its own styles. */
+export const isStyled = (file) => STYLES.test(file) || isSfc(file)
+const ROOT = /^(:root|:host|html|body|\*|:where\((:root|html)\)|@(layer|theme|supports)\b.*)$/
+/** Rules like these are about everything on the site, and `:host` is about one component. */
+const isForAll = (scope) => scope.split(/\s*,\s*/).some((one) => ROOT.test(one) && one !== ':host')
 /** The same text without its comments, so that everything in it stays where it was. */
 const quiet = (css) => css.replace(/\/\*[^]*?\*\//g, (comment) => comment.replace(/[^\n]/g, ' '))
 
@@ -35,6 +42,19 @@ function inStyles(css) {
       if (sign === '}') blocks.pop()
     }
   }
+  return { all, from: new Map() }
+}
+
+/** What the styles in a component say of all of the site, `<style> :root { --accent: red }`. What they say of the component itself is not for others. */
+function inSheets(file, code) {
+  const isVue = file.endsWith('.vue')
+  const all = sheetsIn(file, code).filter(({ isLined, isOpen }) => !isLined && (isOpen || !isVue)).flatMap(({ css, start, isOpen }) =>
+    inStyles(css).all.flatMap((one) => {
+      const scopes = one.way.slice(0, -1)
+      const isAbout = (scope) => scope.startsWith('@') || /^:global\b/.test(scope) || (isForAll(scope) && (isOpen || /:root/.test(scope) || file.endsWith('.astro'))) || (isOpen && /dark|light|theme/i.test(scope))
+      return scopes.length && scopes.every(isAbout) ? [{ ...one, way: [...scopes.map((scope) => scope.replace(/^:global\((.*)\)$/, '$1')), one.way.at(-1)], start: one.start + start, end: one.end + start }] : []
+    })
+  )
   return { all, from: new Map() }
 }
 
@@ -72,7 +92,7 @@ export function valuesIn(file, code) {
   if (found) return found.values
   let values = { all: [], from: new Map() }
   try {
-    values = STYLES.test(file) ? inStyles(code) : inCode(file, code)
+    values = STYLES.test(file) ? inStyles(code) : isSfc(file) ? inSheets(file, code) : inCode(file, code)
   } catch {} // Somebody may be in the middle of changing it.
   known.set(file, [{ code, values }, ...versions].slice(0, KEPT))
   return values
@@ -141,10 +161,52 @@ export function saysColors(colors) {
   }
 }
 
-const ROOT = /^(:root|:host|html|body|\*|:where\((:root|html)\)|@(layer|theme|supports)\b.*)$/
+/** Whether a component says in its styles how the site looks: what its colours are, or those of its themes. */
+export const saysForAll = (file, code) => /<style\b[^]*--[\w-]+\s*:/.test(code) && valuesIn(file, code).all.length > 0
+const WORDS = new Set(`aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen transparent currentcolor`.split(' '))
+/** One call and nothing after it: the shadow `rgb(0 0 0 / 5%) 0 1px 2px` begins like a colour too. */
+const isPaintCall = (value) => {
+  if (!/^(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|light-dark)\(/i.test(value)) return false
+  let depth = 0
+  for (let i = 0; i < value.length; i++) if (value[i] === '(') depth++
+  else if (value[i] === ')' && !--depth) return i === value.length - 1
+  return false
+}
+/**
+ * The colours that the stylesheets of a site name themselves, `--accent: #aa3bff` for all of it, where no Tailwind has names for them. They go by the same words, and are said in CSS as `var(--accent)`.
+ * @param {string[]} files
+ * @param {(file: string) => string} text
+ * @returns {Record<string, string>}
+ */
+export function colorsNamed(files, text) {
+  const said = new Map()
+  /** What stands behind other ones, in whichever theme. */
+  const under = new Set()
+  for (const file of files) for (const { way, value } of valuesIn(file, text(file)).all) {
+    if (way.length > 1 && way.slice(0, -1).every(isForAll) && !said.has(way.at(-1))) said.set(way.at(-1), value)
+    for (const [, prop] of value.matchAll(/var\(\s*(--[\w-]+)/g)) under.add(prop)
+  }
+  const isOne = (value, left = 5) => {
+    const [, near] = value.match(/^var\(\s*(--[\w-]+)\s*(?:,[^]*)?\)$/) ?? []
+    return near ? left > 0 && said.has(near) && isOne(said.get(near), left - 1) : /^#([\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i.test(value) || WORDS.has(value.toLowerCase()) || isPaintCall(value)
+  }
+  const all = [...said].flatMap(([prop, value]) => (isOne(value) ? [prop] : []))
+  // Those that lead to others say what a colour is for, and these others only which one it is.
+  return Object.fromEntries([...all.filter((prop) => !under.has(prop)), ...all.filter((prop) => under.has(prop))].flatMap((prop) => {
+    const plain = prop.replace(/^--color-/, '--')
+    const name = (plain !== prop && all.includes(plain) ? prop : plain).slice(2)
+    // `text-base` is a size, whatever `--base` is.
+    const isColor = /^[a-z][\w-]*$/i.test(name) && propertyOf(`text-${name}`) === 'color' && propertyOf(`bg-${name}`) === 'bg' && propertyOf(`border-${name}`) === 'borderColor'
+    return isColor ? [[name, `var(${prop})`]] : []
+  }))
+}
+
 /** What a theme is called, by where it stands: `.dark`, `[data-theme="sea"]` or `const payTheme`. Nothing for the usual one. */
 function themeName(scopes) {
-  const text = scopes.flatMap((scope) => scope.split(/\s*,\s*/).filter((one) => !ROOT.test(one)).slice(0, 1)).join(' ')
+  const all = scopes.flatMap((scope) => scope.split(/\s*,\s*/).filter((one) => !ROOT.test(one)).slice(0, 1))
+  // What a block says for itself where the computer is a dark one is not the dark theme: `@media (prefers-color-scheme: dark) { .card { --back: #222 } }`.
+  const own = all.length > 1 ? all.filter((one) => !one.startsWith('@') && !/dark|light|theme|mode|scheme|system|auto|root|html|body|data-/i.test(one)) : []
+  const text = (own.length ? own : all).join(' ')
   if (/dark/i.test(text)) return 'dark'
   if (/light/i.test(text)) return 'light'
   return text.replace(/^html/, '').replace(/(data-)?(themes?|mode|scheme|colou?rs?|palette|tokens|vars|semantic)/gi, '').replace(/[^\p{L}\d]+/gu, ' ').trim().toLowerCase()
@@ -170,7 +232,7 @@ export function readSkin(colors, { files, text, stock = new Map() }) {
   const wanted = carriers(colors)
   const spots = files.flatMap((file) => {
     const { all, from } = valuesIn(file, text(file))
-    return all.map(({ way, value }) => ({ file, way, value, table: `${file}\n${way.slice(0, -1).join('\n')}`, isStyle: STYLES.test(file), from }))
+    return all.map(({ way, value }) => ({ file, way, value, table: `${file}\n${way.slice(0, -1).join('\n')}`, isStyle: isStyled(file), from }))
   })
   const tables = new Map()
   for (const spot of spots) tables.set(spot.table, (tables.get(spot.table) ?? new Map()).set(spot.way.at(-1), spot))

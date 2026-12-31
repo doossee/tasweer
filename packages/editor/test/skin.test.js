@@ -22,7 +22,7 @@ globalThis.MutationObserver = class {
 }
 globalThis.CSS = { supports: (_, value) => /^(#|rgb)/.test(value) }
 
-const { groundUnder, namedOn, paintSkin, shownOn, turnOf } = await import('../src/lib/skin.ts')
+const { groundUnder, namedOn, paintSkin, shownOn, toldOn, turnOf } = await import('../src/lib/skin.ts')
 const { linesOf } = await import('../src/lib/words.ts')
 
 class Style {
@@ -107,6 +107,18 @@ test('an edit of the skin is said in words, with its colours before and after', 
 test('colours of a page are those that its classes name', () => {
   const doc = { querySelectorAll: () => [{ classList: ['hover:bg-primary/90', 'text-muted-foreground', 'rounded-lg'] }] }
   assert.deepEqual([...namedOn(doc, ['background', 'primary', 'muted', 'muted-foreground', 'ring'])].sort(), ['background', 'muted-foreground', 'primary'])
+})
+
+test('where no classes say them, colours of a page are those that its rules and tags name', async () => {
+  const { dom, pageOf } = await import('./page.js')
+  const link = dom('a.link', [], 'border-color: var(--line)')
+  const page = pageOf(dom('html', [dom('body', [link])]), {
+    '/src/app.css': ':root { --text: var(--ink); --ink: #111; --line: #ddd } body { color: var(--text) } .link:hover::after { background: var(--accent-bg) } .gone { color: var(--danger) } .link { --near: var(--far) }',
+  })
+  page.querySelectorAll = (selector) => (selector === '[style*="var("]' ? [{ getAttribute: () => 'border-color: var(--line)' }] : [])
+  page.querySelector = (selector) => dom('main', [page.styleSheets && dom('body', [link])]).querySelector(selector.replaceAll(':where(*)', '')) ?? null
+  const colors = ['text', 'ink', 'line', 'accent-bg', 'danger', 'far'].map((name) => ({ name, prop: `--${name}` }))
+  assert.deepEqual([...toldOn(page, colors)].sort(), ['accent-bg', 'line', 'text'])
 })
 
 test('a colour for words knows what it stands on', () => {

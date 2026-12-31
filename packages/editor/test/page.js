@@ -35,6 +35,7 @@ const styleOf = (text, parentRule) => {
   return {
     parentRule,
     get length() { return lines.size },
+    get cssText() { return [...lines].map(([name, { value, priority }]) => `${name}: ${value}${priority && ' !important'};`).join(' ') },
     getPropertyValue: (name) => lines.get(name)?.value ?? '',
     getPropertyPriority: (name) => lines.get(name)?.priority ?? '',
     setProperty: (name, value, priority = '') => void lines.set(name, { value, priority }),

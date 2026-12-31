@@ -264,8 +264,11 @@ function colorIn(value: string, values: Record<string, string>): string | null {
   const [, prop] = said.match(/^var\(--color-([\w-]+)\)$/) ?? []
   if (prop && prop in values) return prop
   const names = Object.keys(values)
-  const whole = names.find((name) => plainColor(values[name]) === said)
+  const [, near] = said.match(/^var\((--[\w-]+),/) ?? []
+  const whole = names.find((name) => plainColor(values[name]) === (near ? `var(${near})` : said))
   if (whole) return whole
+  const [, mixed, part] = said.match(/^color-mix\(in srgb, (.+) ([\d.]+)%, transparent\)$/) ?? []
+  if (mixed) return colorIn(mixed, values)?.concat(`/${part}`) ?? null
   const [, base, share] = said.match(/^(.+?)\s*\/\s*([\d.]+%?)\)$/) ?? []
   const name = base && names.find((name) => plainColor(values[name]) === `${base})`)
   return name ? `${name}/${share.endsWith("%") ? share.slice(0, -1) : Math.round(Number(share) * 100)}` : null
