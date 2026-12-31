@@ -133,6 +133,13 @@ test('цвет темы не бывает значением по умолчан
   assert.equal(await change(two, { '/bg': 'bg-Colors.white' }), line(two, 'this.ink = Colors.red', 'this.ink = Colors.white'))
 })
 
+test('без значения по умолчанию остаётся только то, чего больше никто не ждёт', async () => {
+  const own = (first, child = `const Text('а')`) => component('this.tall = 180', { tall: 'double' }, `SizedBox(height: height, child: ${child})`, { first: `    ${first};\n` })
+  for (const first of ['final height = tall', 'final double? height = this.tall', 'final high = tall, height = high']) assert.equal(await change(own(first), { '/h': null }, 'SizedBox'), '- const Own({super.key, this.tall = 180});\n- final double tall;\n+ const Own({super.key, this.tall});\n+ final double? tall;', first)
+  // Each of these counts on a number: a type, another widget, a sum.
+  for (const [first, child] of [['final double height = tall'], ['final height = tall', 'Icon(Icons.add, size: height)'], ['final height = tall, half = height / 2']]) await refused(own(first, child), { '/h': null }, /Без этого виджет не работает/, 'SizedBox')
+})
+
 test('обычное значение бывает и в начале конструктора, и у метода', async () => {
   const flow = component('Color? accent, double? round', { accent: 'Color', round: 'double' }, 'Container(decoration: BoxDecoration(color: accent, borderRadius: BorderRadius.circular(round)))', { starts: ' : this.accent = accent ?? const Color(0xFF00FF00), this.round = round ?? 8.0' })
   const { classes, asks } = await look(flow)

@@ -649,6 +649,9 @@ export function canBeConst(node, at) {
   return false
 }
 
+/** The usual value of a setting stands where a component or a function says what it is told, and has to be known there before the app runs. */
+export const isUsual = (way) => way.some(({ type }) => type === 'Param' || type === 'Start')
+export const unready = () => new EditError('В этом месте кода может стоять только то, что известно ещё до запуска приложения, а это собирается на экране. Попросите Claude.')
 /**
  * Something at the end of the way is no longer made once for the whole app, so nothing around it can be. All else that was, stays so.
  * @param {import('magic-string').default} s
@@ -657,6 +660,7 @@ export function canBeConst(node, at) {
 export function unfix(s, mod, way) {
   const top = way.indexOf(fixedBy(way))
   if (top < 0) return
+  if (isUsual(way)) throw unready()
   if (way[top].type === 'Making' || way[top].type === 'Field') throw new EditError('Этот блок в коде один на всё приложение, и того, что решается на экране, в нём быть не может.')
   for (let i = top; i < way.length - 1; i++) {
     const node = way[i]

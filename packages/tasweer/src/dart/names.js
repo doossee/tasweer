@@ -134,6 +134,15 @@ export function references(node) {
   return found
 }
 
+/** The ways to all places that a name is used in, which something at the end of the way makes: a block, a class or a file. */
+export function* usedIn(name, way, isHome = true) {
+  const node = way.at(-1)
+  if (node.type === 'Name' && node.name === name) yield way
+  // Something nearer has the name for itself.
+  if (!isHome && madeBy(node).has(name)) return
+  for (const child of children(node)) yield* usedIn(name, [...way, child], false)
+}
+
 /** Names used in `node` and not made in it. */
 export const freeNames = (node) => [...new Set(references(node).map((r) => r.name))]
 
