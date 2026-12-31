@@ -6,8 +6,8 @@ import { MARKED } from './lex.js'
 import { freeNames, homeOf } from './names.js'
 import { narrowAt, widen } from './narrow.js'
 import { cut, indented, insert, remove, rowOf } from './rows.js'
-import { isMixed, isPicked, isTold, markOf, openIn, real, typeOf, usesOf } from './told.js'
-import { argOf, bare, canBeConst, colorIn, constAt, fixedBy, inWordsOf, isLiving, isSettled, madeIn, placesOf, saysConst, shareBy, shareIn, solid, unfix, valueOf, withShares } from './values.js'
+import { askersOf, isMixed, isPicked, isTold, markOf, openIn, real, reliedOn, typeOf } from './told.js'
+import { argOf, bare, canBeConst, colorIn, constAt, fixedBy, inWordsOf, isLiving, isSettled, isUsual, madeIn, placesOf, saysConst, shareBy, shareIn, solid, unfix, valueOf, withShares } from './values.js'
 
 export const elsewhere = () => new EditError('Это значение собирается в коде, здесь его не изменить. Попросите Claude.')
 export const apiece = () => new EditError('Это задаётся у каждой копии отдельно. Выберите копию и поменяйте у неё.')
@@ -104,9 +104,6 @@ const UNSAID = { width: '1', left: '0', top: '0', right: '0', bottom: '0', start
 /** What a widget holds is told last. */
 const HOLDS = /^(child|children|sliver|slivers|body|home)$/
 
-/** The usual value of a setting stands where a component or a function says what it is told, and has to be known there before the app runs. */
-const isUsual = (way) => way.some(({ type }) => type === 'Param' || type === 'Start')
-
 /** Writes into the code of one widget. One pen makes one change. */
 export class Pen {
   /** The places that it has written to, each with the text there. */
@@ -177,10 +174,10 @@ export class Pen {
   #loosen(node, text) {
     const { told, asker } = markOf(node)
     const type = told && typeOf(told)
-    const isOnly = Boolean(type) && usesOf(told, this.mod.ast) === 1
+    const asks = type ? askersOf(told, this.mod.ast) : []
     if (text === null) {
-      if (!type?.maybe && !isOnly) throw needed()
-    } else if (!isOnly || !this.#isKnownAt(asker, text)) throw settled()
+      if (!type?.maybe && asks.reduce((n, ask) => n + reliedOn(ask), 0) !== 1) throw needed()
+    } else if (asks.length !== 1 || !this.#isKnownAt(asker, text)) throw settled()
     if (!type.maybe) this.s.appendLeft(type.end, '?')
     this.s.remove(told.param.at.end, told.param.value.end)
     if (text === null) return

@@ -77,9 +77,12 @@ test('у вещи, которую код берёт из списка по но�
   const tabs = classOf(`  final List<Tab> tabs = <Tab>[Tab(text: 'а'), Tab(text: 'б')];\n\n${BUILD(`    if (count > 0) tabs[1] = Tab(text: 'в');\n    return Column(children: [tabs[1], Text('г')]);`)}\n  int count = 0;`)
   await assert.rejects(edited(tabs, copy('Tab')), { message: 'Здесь в коде может стоять только Tab, поэтому рядом с ним ничего не поставить.' })
   for (const nth of [0, 2]) await assert.rejects(edited(tabs, wrap('Tab', nth, 'column')), { message: 'Здесь в коде может стоять только Tab, поэтому обернуть его нельзя.' })
+  // Nothing else can stand for one that is gone, and without it the others would have other numbers.
+  await assert.rejects(edited(tabs, remove('Tab')), { message: 'Здесь в коде должен стоять Tab, поэтому убрать его нельзя.' })
   // Where the list only says so itself, it can say another thing.
   const pages = classOf(`  int count = 0;\n\n${BUILD(`    return IndexedStack(index: count, children: <Text>[Text('а'), Text('б')]);`)}`)
   assert.equal(await shownBy(pages, copy('Text')), `IndexedStack(index: count, children: <Widget>[Column(mainAxisSize: MainAxisSize.min, children: [Text('а'), Text('а')]), Text('б')])`)
+  assert.equal(await shownBy(pages, remove('Text')), `IndexedStack(index: count, children: <Widget>[const SizedBox.shrink(), Text('б')])`)
 })
 
 test('виджет, у которого только спрашивают размер, не блок страницы', async () => {
@@ -287,6 +290,17 @@ test('что считают до запуска, то не может быть �
   // `const` leaves the row, because the section cannot stand in it with that.
   assert.equal(await shownBy(page, move('Section', 0, (at) => ({ after: at('Text') }))), `Column(children: [Center(child: Row(children: [const Text('а'), Section(children: const [Text('б')])]))])`)
   assert.equal(await shownBy(`Column(children: [const Center(child: Row(children: [Text('а')])), Section(header: const Text('б'))])`, move('Section', 0, (at) => ({ after: at('Text') }))), `Column(children: [const Center(child: Row(children: [Text('а'), Section(header: Text('б'))]))])`)
+})
+
+test('значение по умолчанию остаётся известным до запуска и с обёрткой', async () => {
+  const loader = (empty, badges = "const [Text('в')]") => `import 'package:flutter/material.dart';\n\nclass Loader extends StatelessWidget {\n  const Loader({super.key, this.empty = ${empty}, this.badges = ${badges}});\n  final Widget empty;\n  final List<Widget> badges;\n\n  @override\n  Widget build(BuildContext context) => Column(children: [empty, ...badges]);\n}\n`
+  const put = async (code, makes) => (await edited(code, makes)).code(PAGE)
+  // Nothing around it says `const` there, so it has to say that itself.
+  assert.equal(await put(loader("const Text('а')"), wrap('Text', 0, 'column')), loader("const Column(mainAxisSize: MainAxisSize.min, spacing: AppSpacing.md, children: [Text('а')])").replace("material.dart';\n", "material.dart';\n\nimport 'theme/colors.dart';\n"))
+  assert.equal(await put(loader("const Center(child: Text('а'))"), remove('Text')), loader('const Center()'))
+  assert.equal(await put(loader('const Center()'), copy('Text')), loader('const Center()', "const [Text('в'), Text('в')]"))
+  // A box is made by the app each time anew.
+  for (const nth of [0, 1]) await assert.rejects(put(loader("const Text('а')"), wrap('Text', nth, 'box')), { message: /^В этом месте кода может стоять только то, что известно ещё до запуска приложения/ })
 })
 
 test('строка постоянна, только пока в ней слова и числа', async () => {

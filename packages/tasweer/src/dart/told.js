@@ -1,7 +1,7 @@
 // What the look of a component is when a copy of it says nothing: `radius` in its code is then the 12 of `this.radius = 12`, and `color ?? Colors.red` is red.
 // Its look is read that way, and a change of it goes to that place, so each copy can still be told another one.
 import { children } from '../nodes.js'
-import { askedAs, madeBy } from './names.js'
+import { askedAs, madeBy, usedIn } from './names.js'
 import { argOf, bare, madeOnce, UNITS } from './values.js'
 
 /**
@@ -115,19 +115,27 @@ export function typeOf({ param, home }) {
   const type = field && !param.of ? field.of : home.type !== 'Class' || param.field ? param.of : null
   return type?.type === 'Type' && (type.maybe || !field || field.list.length === 1) ? type : null
 }
-/** In how many places the code asks for something that is told. @param {Told} told @param {object} file */
-export function usesOf({ param, home }, file) {
+/** Where the code asks for something that is told. @param {Told} told @param {object} file @returns {object[][]} the ways to these places */
+export function askersOf({ param, home }, file) {
   const { name } = param
-  let uses = 0
-  const visit = (node, isState) => {
+  const found = []
+  const visit = (way, isState) => {
+    const node = way.at(-1)
     // What fills it does not ask for it.
     if (node.type === 'Constructor' || node.type === 'Params') return
-    if (node.type === 'Name' ? node.name === name && !isState : node.type === 'Member' && node.name === name && (node.value.type === 'This' ? !isState : bare(node.value).name === 'widget')) uses++
-    for (const child of children(node)) visit(child, isState)
+    if (node.type === 'Name' ? node.name === name && !isState : node.type === 'Member' && node.name === name && (node.value.type === 'This' ? !isState : bare(node.value).name === 'widget')) found.push(way)
+    for (const child of children(node)) visit([...way, child], isState)
   }
-  visit(home, false)
-  if (home.type === 'Class') for (const line of file.list) if (line.type === 'Class' && line.parent?.args?.list[0]?.name === home.name) visit(line, true)
-  return uses
+  visit([home], false)
+  if (home.type === 'Class') for (const line of file.list) if (line.type === 'Class' && line.parent?.args?.list[0]?.name === home.name) visit([line], true)
+  return found
+}
+/** In how many places the code counts on what stands at the end of a way. With `final height = widget.height;` it does so wherever it says `height`, and where it names the type of that as well. */
+export function reliedOn(way) {
+  const [home, making, made] = way.slice(-4)
+  if (made?.type !== 'Made') return 1
+  if (making.type !== 'Making' || (making.of && !making.of.maybe)) return Infinity
+  return [...usedIn(made.name, way.slice(0, way.indexOf(home) + 1))].reduce((n, use) => n + reliedOn(use), 0)
 }
 
 // --- A widget without what it is told ---------------------------------------------------------------------------------------------

@@ -2,7 +2,7 @@ import type { Changes, Edit, ElementInfo, Model, Session, SkinPlace } from "@/li
 import { chartName, settingsOfPart } from "@/lib/charts"
 import { isFlutter, mean, readyName, widgetName } from "@/lib/flutter"
 import { isLarge } from "@/lib/icons"
-import { colorWords, cornerName, paintName, propName, rawName, valueOf } from "@/lib/names"
+import { colorWords, cornerName, paintName, propName, rawName, valueName, valueOf } from "@/lib/names"
 import { changedBy, describeChange } from "@/lib/properties"
 import { TONGUES } from "@/lib/tongues"
 import { blockOf as blockAt, chainOf, firstWords, homesOf, isFrame, type Tree, type TreeNode } from "@/lib/tree"
@@ -62,6 +62,23 @@ const CALLED: Record<string, string> = {
   skeleton: "загрузка", slider: "ползунок", spinner: "загрузка", stat: "показатель", status: "состояние", switch: "переключатель", table: "таблица", tabs: "вкладки", tag: "метка", textarea: "поле текст", toast: "сообщение", tooltip: "подсказка",
 }
 export const calledOf = (name: string) => name.split(/(?=[A-Z])/).flatMap((part) => CALLED[part.toLowerCase()] ?? []).join(" ")
+/** What a component is, by how its name ends. */
+const KINDS: Record<string, string> = {
+  Button: "Кнопка", IconButton: "Кнопка с иконкой", Actions: "Кнопки", Link: "Ссылка", Links: "Ссылки", Badge: "Метка", Badges: "Метки", Tag: "Метка", Tags: "Метки", Chip: "Метка", Chips: "Метки", Pill: "Метка", Dot: "Точка", Icon: "Иконка", Icons: "Иконки", Logo: "Логотип", Avatar: "Фото", Image: "Картинка", Picture: "Картинка", Gallery: "Картинки",
+  Alert: "Сообщение", Banner: "Сообщение", Notice: "Сообщение", Toast: "Сообщение", Note: "Примечание", Hint: "Подсказка", Tip: "Подсказка", Tooltip: "Подсказка", Empty: "Пустой список", Spinner: "Загрузка", Loader: "Загрузка", Skeleton: "Загрузка", Progress: "Прогресс", ProgressBar: "Прогресс",
+  Modal: "Окно", Dialog: "Окно", Confirm: "Окно с вопросом", ConfirmModal: "Окно с вопросом", ConfirmDialog: "Окно с вопросом", Drawer: "Боковое окно", Sheet: "Боковое окно", Popover: "Всплывающее окно", Dropdown: "Меню", Menu: "Меню", ActionMenu: "Меню действий", Nav: "Меню", Navigation: "Меню", Navbar: "Меню", Sidebar: "Боковое меню", Breadcrumb: "Путь", Breadcrumbs: "Путь",
+  Input: "Поле", InputField: "Поле", Field: "Поле", Fields: "Поля", Textarea: "Поле", Select: "Поле со списком", SelectField: "Поле со списком", SelectDrawer: "Поле со списком", Combobox: "Поле со списком", Picker: "Выбор", DatePicker: "Выбор даты", RangePicker: "Выбор дат", Search: "Поиск", SearchRow: "Поиск", SearchField: "Поиск", Filter: "Фильтр", Filters: "Фильтры", FilterPanel: "Фильтры", FilterBar: "Фильтры", FilterRow: "Фильтры", Form: "Форма", Checkbox: "Галочка", Radio: "Выбор одного", Switch: "Переключатель", Switcher: "Переключатель", Toggle: "Переключатель", Slider: "Ползунок", Option: "Вариант", Upload: "Загрузка файла",
+  Table: "Таблица", Row: "Строка", Rows: "Строки", Cell: "Ячейка", List: "Список", Item: "Пункт", Items: "Пункты", Card: "Карточка", Cards: "Карточки", Tile: "Карточка", Stat: "Показатель", Chart: "График", Map: "Карта", Calendar: "Календарь", Pagination: "Номера страниц", Tabs: "Вкладки", Tab: "Вкладка", Steps: "Шаги", Stepper: "Шаги", Accordion: "Раскрывающийся блок", Collapse: "Раскрывающийся блок",
+  Heading: "Заголовок", Title: "Заголовок", Label: "Подпись", Text: "Текст", Header: "Шапка", Head: "Шапка", Footer: "Нижняя часть", Toolbar: "Ряд кнопок", Divider: "Линия", Separator: "Линия", Section: "Раздел", Panel: "Панель", Layout: "Вид страницы", Shell: "Рамка страницы", Editor: "Редактор",
+}
+export function nounOf(name: string): string | null {
+  const parts = name.split(/(?=[A-Z])/)
+  for (let i = 0; i < parts.length; i++) {
+    const end = parts.slice(i).join("")
+    if (Object.hasOwn(KINDS, end)) return KINDS[end]
+  }
+  return null
+}
 
 let page: Tree | undefined
 /** A block as it stands on the page, the copy that is picked before others. */
@@ -246,6 +263,7 @@ function describe(model: Model, e: Edit): string {
     case "literal":
       return `Текст: ${quote(e.value)}`
     case "paint":
+      if (e.at) return `${propName(e.name)}${e.at.length ? ` для «${e.at.join(", ")}»` : ""}: ${valueName(e.text!)}`
       return `${paintName(e.name)}: ${e.said ? lowered(colorWords(e.said)) : e.text}`
     case "locale":
       return `Текст: ${quote(e.value)}`

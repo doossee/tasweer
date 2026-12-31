@@ -32,7 +32,7 @@ import { copyOf, inSteps, pieceOf } from './steps.js'
 import { unsure } from './sure.js'
 import { tint } from './tint.js'
 import { counted, countsOf, habitOf, sizedAs } from './units.js'
-import { argOf, bare, canBeConst, constAt, constsIn, contextAt, fixedBy, fixPoints, isCounted, madeIn, placesOf, saysConst, unfix, valueOf } from './values.js'
+import { argOf, bare, canBeConst, constAt, constsIn, contextAt, fixedBy, fixPoints, isCounted, isUsual, madeIn, placesOf, saysConst, unfix, unready, valueOf } from './values.js'
 import { ways } from './ways.js'
 
 /**
@@ -375,11 +375,13 @@ function put(s, mod, edit, block) {
   beside(s, mod, edit, goal, before ? 'before' : 'after', block)
 }
 
-/** Something that nobody sees can stand for a widget that is gone, but not for one of a certain kind. */
-function checkGone(mod, way, node) {
+/** Something that nobody sees can stand for a widget that is gone, but not for one of a certain kind. A list that only says so itself can say another thing. */
+function checkGone(s, mod, way, node) {
   const up = above(way, node)
   const narrow = narrowAt([...up, node], placeIn(mod, up))
-  if (narrow && narrow.name !== 'SizedBox') throw new EditError(`Здесь в коде должен стоять ${narrow.name}, поэтому убрать его нельзя.`)
+  if (!narrow || narrow.name === 'SizedBox') return
+  if (narrow.word) widen(s, narrow)
+  else throw new EditError(`Здесь в коде должен стоять ${narrow.name}, поэтому убрать его нельзя.`)
 }
 /** With nothing in them these take all the room that they can get, unless they are told how large they are. */
 const FILLS = /^((Raw)?GestureDetector|InkWell|InkResponse|MouseRegion|Listener|Ink|ColoredBox|(Animated)?Container)$/
@@ -407,12 +409,13 @@ function takeOut(s, mod, element, isNear = false, as = undefined) {
   }
   if (listNode) {
     const node = placedIn(element)
+    checkGone(s, mod, way, node)
     return void s.overwrite(node === whole ? startOf(mod, whole) : node.start, node.end, (fixedBy(above(way, node)) ? '' : 'const ') + NOTHING)
   }
   const { attr, holder } = slot
   const needs = holder.told.find((t) => t.name === attr.name)?.required || isFilling(holder) || (attr.name === 'child' && isForeign(holder))
   if (attr.name && !needs) return remove(s, mod, rowOf(holder.node.args), attr)
-  checkGone(mod, way, attr.value)
+  checkGone(s, mod, way, attr.value)
   const word = fixedBy(above(way, attr)) ? '' : 'const '
   s.overwrite(attr.value.start, attr.value.end, word + (attr.name === 'sliver' ? 'SliverToBoxAdapter()' : NOTHING))
 }
@@ -500,7 +503,7 @@ function takeWay(s, mod, element, node) {
       return void s.remove(home.yes.start, home.no.start)
     }
   }
-  checkGone(mod, way, node)
+  checkGone(s, mod, way, node)
   s.overwrite(node.start, node.end, (fixedBy(above(way, node)) ? '' : 'const ') + NOTHING)
 }
 
@@ -722,6 +725,9 @@ const change = {
     if (kind === 'Container' && !isAlone) throw new EditError('В блок с отступами кладут что-то одно. Сначала соберите эти блоки в ряд или в колонку.')
     if (!isAlone && own.some((el) => el.around.some((call) => madeIn(call).name === 'Positioned'))) throw new EditError('Эти блоки стоят поверх других, каждый на своём месте. В ряд их не собрать.')
     const parent = holderOf(mod, first)?.tag ?? null
+    // Nothing around the usual value of a setting says `const` for it, so the new one has to say that itself.
+    const isBase = isUsual(up) && !fixedBy(up)
+    if (isBase && kind === 'Container') throw unready()
     // What takes the room that is left takes it in the row that it stands in, so the new one has to do it for them.
     const isWide = !isAlone && own.some((el) => el.around.length)
     const wrapped = inSteps(mod, (s) => {
@@ -729,6 +735,7 @@ const change = {
       const from = isAlone ? items[0].start : startOf(mod, items[0])
       const end = items.at(-1).end
       const code = new MagicString(mod.code)
+      if (isBase) for (const item of items) sayConst(code, mod, item, false, true)
       if (kind === 'Container') {
         // It is the only one of them that cannot be made once for the whole app.
         const up = above(first.way, first.node)
@@ -749,7 +756,7 @@ const change = {
       const text = kind === 'Container' ? (isShort ? `${name}(child: ${inside})` : `${name}(\n  child: ${indented(inside, '  ')},\n)`)
         : isShort ? `${name}(mainAxisSize: MainAxisSize.min, children: [${inside}])` : listed(name, ['mainAxisSize: MainAxisSize.min,'], list)
       const outer = isWide ? (text.includes('\n') ? `Expanded(\n  child: ${indented(text, '  ')},\n)` : `Expanded(child: ${text})`) : text
-      s.overwrite(from, end, indented(outer, indentAt(mod.code, from)))
+      s.overwrite(from, end, (isBase ? 'const ' : '') + indented(outer, indentAt(mod.code, from)))
     })
     // A file that only says which page is where knows no rows yet.
     return inSteps(withImports(mod, wrapped), (s, now) => {

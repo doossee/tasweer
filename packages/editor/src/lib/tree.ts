@@ -60,6 +60,15 @@ export function* comesFrom(dom: Element): Generator<string> {
     }
 }
 
+/** What a block of the page is told there, and what all that it stands in is told, the nearest first. */
+export function* toldFrom(dom: Element): Generator<Record<string, unknown>> {
+  for (let fiber = fiberOf(dom); fiber; fiber = fiber.return ?? undefined)
+    for (const maker of makersOf(fiber).toReversed()) {
+      const props = isRemote(maker) ? maker.props : maker.memoizedProps
+      if (props) yield props
+    }
+}
+
 const isWithin = (node: TreeNode | null, outer: TreeNode): boolean => node === outer || Boolean(node && isWithin(node.parent, outer))
 const isRemote = (maker: Fiber | Remote): maker is Remote => maker.tag === undefined
 /** The component that has made it. */

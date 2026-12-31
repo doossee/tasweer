@@ -52,7 +52,7 @@ export function isCommand(file, listed = []) {
 }
 
 /** Whether a package.json asks for a package. */
-const usesIn = (at) => {
+export const usesIn = (at) => {
   const { dependencies, devDependencies } = readJson(path.join(at, 'package.json')) ?? {}
   return (name) => Boolean(dependencies?.[name] ?? devDependencies?.[name])
 }

@@ -3,7 +3,7 @@
 // carries its id as an attribute while it is a draft.
 import { applyPatch } from 'diff'
 import MagicString from 'magic-string'
-import { dropImports as dropDartImports } from './dart/imports.js'
+import { dropImports as dropDartImports, partsOf } from './dart/imports.js'
 import { openGate } from './gate.js'
 import { setHead } from './head.js'
 import { changeIconIn } from './icons.js'
@@ -131,8 +131,25 @@ export function fold(mod, edits) {
   return { draft, drafts, failed }
 }
 
+/** What each file was asked for last. Most calls repeat it, and to read the code anew takes time. */
+const asked = new Map()
+/** So much text is not kept: a file of translations may be long, and there is one for each edit. */
+const HEAVY = 4e6
+
 /** Drafts of a file that is not a component: styles, translations, plain code. `codes` are what it was after each edit. */
 export function foldText(file, before, edits) {
+  const json = JSON.stringify(edits)
+  const last = asked.get(file)
+  if (last?.before !== before || last.json !== json) {
+    const { failed, ...found } = foldAnew(file, before, edits)
+    const known = { before, json, found, failed: edits.map((edit) => failed.has(edit)) }
+    if ((before?.length ?? 0) * edits.length < HEAVY) asked.set(file, known)
+    else asked.delete(file)
+    return { ...found, failed }
+  }
+  return { ...last.found, failed: new Set(edits.filter((_, i) => last.failed[i])) }
+}
+function foldAnew(file, before, edits) {
   const failed = new Set()
   const codes = []
   let code = before
@@ -155,9 +172,11 @@ const outputs = new WeakMap()
 /** What goes into the file. */
 export function output(mod, draft) {
   const known = outputs.get(draft)
-  if (known?.mod === mod) return known.code
+  // A file of Dart may have parts, and which of its imports are needed depends on them too.
+  const parts = mod.dart ? partsOf(mod).map(({ code }) => code) : []
+  if (known?.mod === mod && known.parts.join() === parts.join()) return known.code
   const code = written(mod, draft)
-  outputs.set(draft, { mod, code })
+  outputs.set(draft, { mod, parts, code })
   return code
 }
 

@@ -199,7 +199,7 @@ export class FlutterProject extends Project {
 
   /** The parser asks what is known of the project that it reads for. */
   introduce() {
-    knowProject({ libraries: this.libraries, root: this.root, name: this.name, way: this.takes.way, homes: (name) => this.home(name), uriOf: (file) => this.uriOf(this.rel(file)), addressOf: (set) => this.addressOfSet(set), isSliver: (thing) => this.isSliver(thing), counts: () => this.counts(), fields: () => this.fields(), copiesOf: (thing, unit) => this.copiesOf(thing, unit), wide: () => this.wide() })
+    knowProject({ libraries: this.libraries, root: this.root, name: this.name, way: this.takes.way, homes: (name) => this.home(name), uriOf: (file) => this.uriOf(this.rel(file)), addressOf: (set) => this.addressOfSet(set), isSliver: (thing) => this.isSliver(thing), counts: () => this.counts(), fields: () => this.fields(), copiesOf: (thing, unit) => this.copiesOf(thing, unit), wide: () => this.wide(), nowIn: (unit) => this.nowIn(this.rel(unit.path)) })
   }
   parse(rel, code) {
     this.introduce()
@@ -210,6 +210,10 @@ export class FlutterProject extends Project {
     const mod = Object.assign(parseModule(rel, code), { rev, version })
     this.cache.set(rel, mod)
     return mod
+  }
+
+  nowIn(file) {
+    return this.isModule(file) ? this.live(this.read(file)) : null
   }
 
   /** What the app may count its sizes in, beside pixels. An older package does not have all of them. */
@@ -454,6 +458,9 @@ export class FlutterProject extends Project {
       if (fresh) throw new EditError(`Код не знает, что подставить вместо {${fresh}}. Попросите Claude.`)
     }
     return super.stagePhrase(edit)
+  }
+  get isTyped() {
+    return false
   }
   phrases(read = (rel) => this.text(rel)) {
     return readLocales(this.root, read, PLATFORMS, this.spoken())

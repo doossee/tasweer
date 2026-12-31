@@ -6,6 +6,7 @@ import { children } from '../nodes.js'
 import { written } from './lex.js'
 import { librariesNow } from './module.js'
 import { askedOf, freeNames } from './names.js'
+import { treeOf } from './uses.js'
 import { isTaken } from './values.js'
 
 /** Dart itself comes first, then packages, and the files next door last. The usual rules for its code ask for that. */
@@ -198,6 +199,11 @@ export function isUsedInside(libraries, file, code) {
   return false
 }
 
+/** The files that are parts of this one, as the drafts make them. They have no imports of their own, and get all that they need by those here. */
+export function partsOf({ unit }) {
+  const { libraries, nowIn } = librariesNow()
+  return unit.parts.length ? libraries.libraryOf(unit).slice(1).map((part) => nowIn?.(part) ?? { ast: treeOf(part), code: part.code }) : []
+}
 /** Names that a file takes from others, and those that whole libraries go by in it. */
 function takenIn({ ast, unit }) {
   const names = new Set(freeNames(ast))
@@ -209,7 +215,11 @@ function takenIn({ ast, unit }) {
 /** Removes the lines that the drafts have left without use. Those that were already unused stay. */
 export function dropImports(s, mod, before) {
   const { libraries } = librariesNow()
+  const parts = partsOf(mod)
+  // Nobody can tell what a file needs that cannot be read.
+  if (parts.some(({ ast }) => !ast)) return
   const [was, now] = [before, mod].map(takenIn)
+  for (const { ast } of parts) for (const name of takenIn({ ast, unit: mod.unit })) now.add(name)
   const [had, has] = [before, mod].map((one) => new Set(askedOf(one.ast).keys()))
   if ([...was].every((name) => now.has(name)) && [...had].every((name) => has.has(name)) && mod.importNodes.length === before.importNodes.length) return
   const old = new Set(before.importNodes.map(uriOf))
@@ -218,7 +228,7 @@ export function dropImports(s, mod, before) {
     const file = libraries.fileOf(line, mod.unit.path)
     const gives = (names) => (line.as ? names.has(line.as) : [...names].some((name) => libraries.gives({ path: mod.unit.path, imports: [line] }, name)))
     const isNew = !old.has(uriOf(node))
-    if (gives(now) || !file || isUsedInside(libraries, file, mod.code)) continue
+    if (gives(now) || !file || [mod, ...parts].some(({ code }) => isUsedInside(libraries, file, code))) continue
     if (!isNew && !gives(was) && !isUsedInside(libraries, file, before.code)) continue
     // Another line may give the same names, and then this one was not needed before either.
     takeLine(s, mod, node)

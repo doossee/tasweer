@@ -1,8 +1,7 @@
 // What a place in the code asks for. Most of them take any widget, but a menu takes only its items, `showSnackBar` a bar, and what `Tab build()` gives has to be a tab.
 import { EditError } from '../errors.js'
-import { children } from '../nodes.js'
 import { functionOf, kindOf, methodOf } from './libraries.js'
-import { madeBy } from './names.js'
+import { madeBy, usedIn } from './names.js'
 import { bare, madeIn, madeOnce, placesOf, typeAround } from './values.js'
 
 /**
@@ -126,14 +125,6 @@ function givenBy(way, i, at) {
   return asked?.kind.makes ? open({ kind: { ...asked.kind, makes: false, maybe: Boolean(asked.kind.gives) }, unit: asked.unit }) : null
 }
 
-/** The ways to all places that a name is used in, which a line of a block or of a class makes. */
-function* usesOf(name, way, isHome = true) {
-  const node = way.at(-1)
-  if (node.type === 'Name' && node.name === name) yield way
-  // Something nearer has the name for itself.
-  if (!isHome && madeBy(node).has(name)) return
-  for (const child of children(node)) yield* usesOf(name, [...way, child], false)
-}
 /** `final bar = AppBar(…);` tells no type, and neither does `final items = [PopupMenuItem(…)];`: then it is what the places ask for that the name is used in. */
 function askedOf(way, i, at) {
   const { deep = 0 } = at
@@ -141,7 +132,7 @@ function askedOf(way, i, at) {
   const isList = bare(way[i]).type === 'List'
   if (deep > 2 || !(made?.name || isList)) return null
   const inner = { ...at, deep: deep + 1 }
-  for (const use of usesOf(way[i - 1].name, way.slice(0, i - 2))) {
+  for (const use of usedIn(way[i - 1].name, way.slice(0, i - 2))) {
     // What is asked of the thing itself, `bar.preferredSize`, only its own class has for sure.
     if (isList && use.at(-2).type === 'Member') continue
     const asked = use.at(-2).type === 'Member' ? { kind: { name: made.name, prefix: made.prefix, args: [], maybe: false }, unit: at.scope } : plain(kindAt(use, use.length - 1, inner), inner)
