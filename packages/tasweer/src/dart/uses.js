@@ -200,7 +200,7 @@ function* goals(way, scan, at, names = [], seen = new Set()) {
     const { node, up } = one
     const outer = up.node
     switch (outer.type) {
-      case 'Brackets': case 'Sure': case 'As': case 'Const': case 'Maybe': case 'Args': case 'Function': case 'Gives': case 'Return': case 'Block': case 'Labeled': case 'CaseLines': case 'SwitchLine': case 'Try': case 'Catch': case 'For': case 'While': continue
+      case 'Brackets': case 'Sure': case 'As': case 'Const': case 'Maybe': case 'Args': case 'Function': case 'Gives': case 'Return': case 'Block': case 'Labeled': case 'Try': case 'Catch': continue
       case 'Arg':
         arg = outer
         continue
@@ -212,10 +212,13 @@ function* goals(way, scan, at, names = [], seen = new Set()) {
       case 'Choice': case 'IfElement': case 'If':
         if (outer.test === node) return
         continue
-      case 'Case':
+      case 'Case': case 'For': case 'While':
         if (outer.body !== node) return
         continue
-      case 'Switch':
+      case 'CaseLines':
+        if (!outer.list.includes(node)) return
+        continue
+      case 'Switch': case 'SwitchLine':
         if (outer.value === node) return
         continue
       case 'Member':

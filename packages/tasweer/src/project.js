@@ -30,7 +30,7 @@ import { asked } from './packages.js'
 import { pascal } from './sfc.js'
 import { isSfc, looksOf, ownKeys, parseModule, parseSource, propsType, readExports, toldTo, typeTable } from './parse.js'
 import { hasMarkup, isMarkup } from './react.js'
-import { doesAnswer, functionOf, handsOwn, hooksIn, reach } from './reach.js'
+import { checkGuards, doesAnswer, functionOf, handsOwn, hooksIn, reach } from './reach.js'
 import { freeNames, madeBy, topNames } from './names.js'
 import { openersOf } from './openers.js'
 import { outcomesOf } from './outcomes.js'
@@ -1318,6 +1318,7 @@ export class Project {
   async carry(input, mod, mods) {
     const live = this.live(mod)
     const ready = await this.packed(live, input.id, input.place, mods)
+    checkGuards(live, live.elements.get(input.id), this.live(mods.get(fileOf(addressOf(input.place)))), input.place)
     const pair = newId()
     // What is changed in it here later has not gone there, so it has to stay then.
     const was = sourceOf(live, live.elements.get(input.id).whole)
@@ -1368,25 +1369,35 @@ export class Project {
     return { code, ...(live.sfc && { lang: live.sfc.lang }), needs, ...(hooks.length && { hooks }) }
   }
 
-  /** Remember blocks as they are now. They can be put elsewhere even when they are gone from here by then. */
-  copy(ids, clip) {
+  /** Blocks as they are now. */
+  asNow(ids) {
     const { mods } = this.scan()
-    const blocks = ids.map((id) => {
+    return ids.map((id) => {
       const mod = mods.get(fileOf(id))
       const live = mod && this.live(mod)
       if (!live?.elements.has(id)) throw missing(id)
       return { id, live }
     })
-    this.clip = { id: clip, blocks }
   }
 
-  /** Put the copied blocks into a place, in the order they had. `left` is a condition that could not be taken along: nobody knows there what it asks about. */
+  /** Remember blocks. They can be put elsewhere even when they are gone from here by then. */
+  copy(ids, clip) {
+    this.clip = { id: clip, blocks: this.asNow(ids) }
+  }
+
+  /**
+   * Put copied blocks into a place, in the order they had. `left` is a condition that could not be taken along: nobody knows there what it asks about.
+   * @param {string | string[]} clip those that were copied before under this name, or the ids of some that are there now
+   */
   async paste(place, clip, name) {
-    if (!this.clip || this.clip.id !== clip) throw new EditError('Скопированного блока уже нет. Скопируйте его ещё раз.')
+    const blocks = Array.isArray(clip) ? this.asNow(clip) : this.clip?.id === clip ? this.clip.blocks : null
+    if (!blocks) throw new EditError('Скопированного блока уже нет. Скопируйте его ещё раз.')
     const files = []
     let select = null
     let left
-    for (const { id, live } of this.clip.blocks) {
+    /** Each next one stands after the one before it, which nobody knew when they were copied: what is known in this place is asked of the first. */
+    let goal = place
+    for (const { id, live } of blocks) {
       const { mods } = this.scan()
       const { whole } = live.elements.get(id) ?? {}
       const asks = whole?.expression ?? (whole?.test ? whole : undefined)
@@ -1396,10 +1407,10 @@ export class Project {
         left = live.code.slice(start, end)
         return this.packed(live, id, place, mods, true)
       })
-      const born = await this.stage({ type: 'insert', place, ...ready, name, from: live.file, of: id })
+      const born = await this.stage({ type: 'insert', place: goal, ...ready, name, from: live.file, of: id })
       files.push(...born.files)
       select = born.select ?? select
-      if (born.select && !place.into) place = { after: born.select }
+      if (born.select && !place.into) goal = { after: born.select }
     }
     return { files: [...new Set(files)], select, left }
   }
@@ -2081,7 +2092,7 @@ export class Project {
   /**
    * A thing of a list goes to another place in it, gets a copy, goes away, or is told something else, like how wide it is. Doing the same again goes on with the same edit.
    * @param {{ file: string, path: string, index: number, was: string, act: 'move' | 'copy' | 'remove' | 'set', to?: number, into?: string, key?: string, value?: string | number | boolean | null, said?: string, name: string, id?: string }} input
-   *   `was` is what the code says of it, `into` the way to another list that it goes to, `key` and `value` what it is told, null when nothing any more, `said` the words it is called by on the page, and `id` the element that shows the list
+   *   `to` is its place, and a copy without one comes right after it. `was` is what the code says of it, `into` the way to another list that it goes to, `key` and `value` what it is told, null when nothing any more, `said` the words it is called by on the page, and `id` the element that shows the list
    */
   stageList({ file, path: way, index, was, act, to, into = way, key, value, said, name, id }) {
     this.writable(file)
@@ -2098,7 +2109,7 @@ export class Project {
     const isHome = into === from.path
     try {
       const copied = act === 'copy' ? this.copyWords(thingAt(file, draft.code, { path: way, index, was }), said, pair) : null
-      const goal = act === 'move' ? { to, ...(!isHome && { into: placeIn(file, draft.code, into, to) }) } : act === 'set' && { key, value }
+      const goal = act === 'set' ? { key, value } : to !== undefined && { to, ...(!isHome && { into: placeIn(file, draft.code, into, to) }) }
       const edit = { type: 'list', uid: newId(), file, rev: mod?.rev ?? '', ...from, was: again?.was ?? was, act, ...goal, ...(copied?.files.length && { keys: copied.keys, pair }), name, ...(id && { id }), ...(again && { uid: again.uid, v: (again.v ?? 0) + 1 }) }
       if (mod) {
         this.sources[mod.rev] = mod.code
@@ -2282,7 +2293,7 @@ export class Project {
   /** Fill in what the server knows and the editor does not. */
   async prepare(edit, live, mods) {
     // The first import of a page gives it a script, and that is to be one like those of the other files.
-    if (live.sfc && !live.sfc.setup && this.isTyped(mods)) edit.typed = live.sfc.typed = true
+    if (live.sfc && !live.sfc.setup && this.hasTypes(mods)) edit.typed = live.sfc.typed = true
     if (edit.type === 'text') edit.was = live.elements.get(edit.id)?.texts.find((t) => t.index === edit.index)?.value
     const styled = edit.type === 'class' && live.elements.get(edit.target)
     if (styled && !styled.hasClassName) {
@@ -2359,7 +2370,7 @@ export class Project {
   }
 
   /** Whether most components of Vue or Svelte here are written in TypeScript. */
-  isTyped(mods) {
+  hasTypes(mods) {
     const scripted = [...mods.values()].filter(({ sfc }) => sfc?.setup ?? sfc?.plain)
     return scripted.filter((mod) => isTyped(mod)).length * 2 > scripted.length
   }

@@ -62,12 +62,12 @@ test('хук, без которого блоку не обойтись, появ
 })
 
 test('данные самого компонента остаются в нём', () => {
-  assert.throws(() => move('today', { into: id('bare') }), /данные \(today\)/)
-  assert.throws(() => move('title', { into: id('bare') }), /данные \(title\)/)
-  assert.throws(() => move('cell', { after: id('phrase') }), /данные \(row\)/)
+  assert.throws(() => move('today', { into: id('bare') }), /данные, которых здесь нет/)
+  assert.throws(() => move('title', { into: id('bare') }), /данные, которых здесь нет/)
+  assert.throws(() => move('cell', { after: id('phrase') }), /данные, которых здесь нет/)
   // There "t" is something else, and here a hook has nowhere to stand.
-  assert.throws(() => move('phrase', { into: id('other') }), /данные \(t\)/)
-  assert.throws(() => move('phrase', { into: id('arrow') }), /данные \(t\)/)
+  assert.throws(() => move('phrase', { into: id('other') }), /данные, которых здесь нет/)
+  assert.throws(() => move('phrase', { into: id('arrow') }), /данные, которых здесь нет/)
 })
 
 test('внутри своего компонента блок ходит свободно', () => {
@@ -120,14 +120,14 @@ const idIn = (name) => [...scopes.elements.values()].find((el) => el.props.id ==
 const carry = (what, place) => apply(scopes, { type: 'move', id: idIn(what), place })
 
 test('имя живёт там, где его завели, и не путается с именем браузера', () => {
-  assert.throws(() => carry('label', { after: idIn('end') }), /данные \(label\)/)
-  assert.throws(() => carry('doc', { after: idIn('end') }), /данные \(document\)/)
+  assert.throws(() => carry('label', { after: idIn('end') }), /данные, которых здесь нет/)
+  assert.throws(() => carry('doc', { after: idIn('end') }), /данные, которых здесь нет/)
   assert.throws(() => carry('date', { after: idIn('card') }), /именем format названо другое/)
 })
 
 test('блок не встаёт раньше, чем появляются его данные', () => {
-  assert.throws(() => carry('total', { after: idIn('out') }), /данные \(total\)/)
-  assert.throws(() => carry('total', { after: idIn('early') }), /данные \(total\)/)
+  assert.throws(() => carry('total', { after: idIn('out') }), /данные, которых здесь нет/)
+  assert.throws(() => carry('total', { after: idIn('early') }), /данные, которых здесь нет/)
   // By the time a cell is drawn, everything below it is there.
   assert.match(carry('total', { after: idIn('cellar') }), /<u id="cellar">0<\/u><b id="total">/)
 })

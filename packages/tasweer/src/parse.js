@@ -2,6 +2,7 @@
 import { isDart, parseDart } from './dart/module.js'
 import { classIn, lookOf, lookOfBoth, lookOfList, lookOfTag } from './looks.js'
 import { langOf } from './dialect.js'
+import { madeBy } from './names.js'
 import { bare, children, isSfc, parseSource } from './nodes.js'
 
 export { bare, children, isSfc, parseSource }
@@ -147,7 +148,29 @@ const isLooks = ({ callee, arguments: [first] }) => callee.name === 'cva' || (ca
 /** All of a look in one object: `tv({ base: "…", variants: {…} })`. */
 const isWhole = (node) => node?.type === 'ObjectExpression' && node.properties.some((p) => /^(base|variants)$/.test(p.key?.name))
 /** Context of an element that has no siblings to change places with. */
-const ALONE = { parent: null, list: null, slot: null, unit: -1, unitNode: null }
+const ALONE = { parent: null, list: null, slot: null, unit: -1, unitNode: null, seat: null, isSite: false }
+
+/** Where a router keeps its pages: `{ path: '/', element: <Page /> }`, `<Route component={Page}>`. */
+const PAGE = /^((error|pending|notFound|hydrateFallback)?(element|component)|layout)$/i
+const isRoute = (tag) => /Route$/.test(tag)
+/** Packages that show a page of the site by its address. */
+export const ROUTERS = /^(react-router(-dom)?|@tanstack\/react-router|wouter|@remix-run\/react)$/
+/** The place where those pages come: `<Outlet />`, `<RouterView />`, or `<slot />` in the frame that a framework puts around them. */
+const showsPages = (tag, { file, sfc, imports }) =>
+  sfc
+    ? /^(router-?(view|outlet)|nuxt-?page)$/i.test(tag) || (tag === 'slot' && /(^|\/)(layouts\/|\+layout\.)/.test(file))
+    : /^(Routes|Switch|Outlet|\w*Router(Provider)?)$/.test(tag) && imports.some(({ local, source }) => local === tag && ROUTERS.test(source))
+const isFunction = ({ type }) => type.includes('Function')
+/** The function that something is, also one that is handed on by a call: `memo(() => …)`. */
+const functionOf = (node) => (node?.type === 'CallExpression' ? node.arguments : [node]).find((one) => one && isFunction(one)) ?? null
+/** What the code makes in one place and shows in another: `actions = <Button />`, `render: () => <Badge />`. A name that the whole file has may be the site itself. */
+const handedOn = (node, way) =>
+  /^Assignment(Expression|Pattern)$/.test(node.type) ? node.right
+  : node.type === 'ObjectProperty' ? node.value
+  : node.type === 'VariableDeclarator' ? (way.some(isFunction) ? node.init : null)
+  : node.type === 'ReturnStatement' ? node.argument
+  : node.type === 'ArrowFunctionExpression' ? node.body
+  : null
 
 /** @param {boolean} [draft] every known element carries a mark, so one without it is new */
 export function parseModule(file, code, draft = false) {
@@ -219,6 +242,20 @@ export function parseModule(file, code, draft = false) {
   const values = new Map()
   const asked = (value) => phraseKeys(value.type === 'JSXExpressionContainer' && value.expression.type === 'Identifier' ? values.get(value.expression.name) : value)
 
+  /** Functions that give no place to a block: what comes from a component is the component itself, and what comes from a loop is one of many. */
+  const bases = new Set()
+  /** The expression that is a place for one block, with what decides between several. */
+  const seatIn = (node, way) => {
+    if (mod.sfc || (node.type === 'ObjectProperty' && bases.has(node.value))) return null
+    const from = /^(Return|Arrow)/.test(node.type) && way.findLast(({ type }) => /Function|Method/.test(type))
+    return from && (from.type === 'ClassMethod' || bases.has(from)) ? null : handedOn(node, way)
+  }
+
+  /** Without this block and all that it stands in no page of the site would be shown. */
+  const holdPages = (block) => {
+    for (let at = block; at; at = mod.elements.get(at.parent)) at.pages = true
+  }
+
   const visitElement = (node, ctx) => {
     const open = node.openingElement
     const tag = tagName(open.name)
@@ -261,9 +298,12 @@ export function parseModule(file, code, draft = false) {
     }
     if (looks.length) className = own.lookOf(looks, here, id)
     const units = unitsOf(node)
-    const whole = wholeOf(ctx, node)
-    const slot = whole && ctx.slot
-    const row = ctx.list ?? slot?.attr
+    // A component that comes from outside, `(Page) => (props) => <Page {...props} />`, is not the one to be taken away here.
+    const seat = ctx.seat && leadsTo(ctx.seat, node) && !ctx.way.some((one) => isFunction(one) && madeBy(one).has(tag.split('.')[0])) ? ctx.seat : null
+    const whole = !seat ? wholeOf(ctx, node) : seat === node ? node : { type: 'JSXExpressionContainer', start: seat.start, end: seat.end, loc: seat.loc, expression: seat, isBare: true }
+    const slot = seat ? { seat } : whole && ctx.slot
+    const row = seat ?? ctx.list ?? slot?.attr
+    const isPage = Boolean(slot?.isPage || (ctx.parent && isRoute(ctx.parent.tag)))
     const element = {
       id, tag, file,
       line: node.loc.start.line,
@@ -271,10 +311,12 @@ export function parseModule(file, code, draft = false) {
       parent: ctx.parent?.id ?? null,
       // Blocks that can change places share a `list`; `unit` is the place in it. What an attribute shows, `actions={<Button />}`, is a list of one.
       // All that a template holds may begin where its first block does, `<header>…</header><main>…</main>`, and is another list than what is in that one.
-      list: row ? `${file}:${row.start}${row.type === 'JSXFragment' ? ':all' : ''}` : null,
-      unit: ctx.unit,
+      list: row ? `${file}:${row.start}${seat ? ':one' : row.type === 'JSXFragment' ? ':all' : ''}` : null,
+      unit: seat ? 0 : ctx.unit,
       direct: ctx.unitNode === node,
-      moves: Boolean(row && whole && !node.slot),
+      moves: Boolean(row && whole && !node.slot && !isPage),
+      ...(slot && { alone: true }),
+      ...(isPage && { page: true }),
       loop: ctx.loop,
       props, dynamic, phrases, className, hasClassName,
       units: units.length,
@@ -284,11 +326,12 @@ export function parseModule(file, code, draft = false) {
       dynamicText: node.children.some((c) => c.type === 'JSXExpressionContainer' && c.expression.type !== 'StringLiteral' && givesText(c.expression)) || Boolean(node.says),
       marked: mod.sfc ? !node.unmarked : !UNMARKED.has(tag.split('.').at(-1)),
       node, mark,
-      listNode: ctx.list,
-      unitNode: ctx.unitNode,
+      listNode: seat ? null : ctx.list,
+      unitNode: seat ?? ctx.unitNode,
       whole, slot,
     }
     mod.elements.set(id, element)
+    if (ctx.isSite || showsPages(tag, mod)) holdPages(element)
     if (ctx.owner) {
       const component = mod.components.get(ctx.owner)
       component.root ??= id
@@ -297,14 +340,23 @@ export function parseModule(file, code, draft = false) {
       if (isOwn && !(component.shown.at(-1)?.node.end > node.start)) component.shown.push(element)
     }
     // Attributes hold their own trees (icons, route elements): no shared parent with children.
-    for (const attr of open.attributes) visit(attr, { ...ctx, ...ALONE, ...(attr.value && { slot: { attr, holder: element }, unit: 0, unitNode: attr.value }) })
+    for (const attr of open.attributes) {
+      const isPage = isRoute(tag) || (attr.type === 'JSXAttribute' && PAGE.test(tagName(attr.name)))
+      if (isPage && attr.value?.expression) bases.add(attr.value.expression)
+      visit(attr, { ...ctx, ...ALONE, ...(attr.value && { slot: { attr, holder: element, isPage }, unit: 0, unitNode: attr.value }) })
+    }
     // `<template v-if>` is not on the page, and what is in it stands in the block around. The same goes for `<svelte:boundary>`.
     visitChildren(node, { ...ctx, parent: ((mod.sfc && tag === 'template') || node.passes) && ctx.parent ? ctx.parent : element })
   }
 
   const visitChildren = (node, ctx) => {
     const units = unitsOf(node)
-    for (const child of node.children) visit(child, { ...ctx, list: node, slot: null, unit: units.indexOf(child), unitNode: child })
+    // `render(<StrictMode><App /></StrictMode>)`: around the site there are only blocks that nobody sees.
+    const leads = ctx.isSite && !/^[a-z]/.test(ctx.parent?.tag ?? '')
+    for (const child of node.children) {
+      const isSite = leads && (units.length === 1 || child.openingElement?.name.name === 'App')
+      visit(child, { ...ctx, list: node, slot: null, seat: null, unit: units.indexOf(child), unitNode: child, isSite })
+    }
   }
 
   const visit = (node, ctx) => {
@@ -315,24 +367,36 @@ export function parseModule(file, code, draft = false) {
       mod.names.add(node.id.name)
       values.set(node.id.name, node.init)
       if (node.init?.type === 'CallExpression' && isLooks(node.init)) readCva(node.id.name, node.init)
-      const init = node.init?.type === 'CallExpression' ? node.init.arguments.find((a) => /Function/.test(a.type)) : node.init
-      if (/^[A-Z]/.test(node.id.name) && init && /Function/.test(init.type)) next = enter(node.id.name, init, ctx)
+      const init = functionOf(node.init)
+      if (/^[A-Z]/.test(node.id.name) && init) next = enter(node.id.name, init, ctx)
     }
     if (node.type === 'FunctionDeclaration' && node.id) {
       mod.names.add(node.id.name)
       if (/^[A-Z]/.test(node.id.name)) next = enter(node.id.name, node, next)
     }
+    if (node.type === 'ExportDefaultDeclaration') bases.add(functionOf(node.declaration))
+    if (node.type === 'ObjectProperty' && PAGE.test(node.key.name ?? node.key.value)) bases.add(node.value)
+    // A function that another one gives makes components: `(Page) => (props) => <Frame><Page {...props} /></Frame>`.
+    if (/^(Return|Arrow)/.test(node.type)) bases.add(functionOf(node.argument ?? node.body))
     if (node.type === 'CallExpression') {
       const called = node.callee.property?.name ?? node.callee.name ?? node.callee.type
-      if (['map', 'flatMap', 'from'].includes(node.callee.property?.name)) next = { ...next, loop: true }
+      if (['map', 'flatMap', 'from'].includes(node.callee.property?.name)) {
+        next = { ...next, loop: true }
+        for (const one of node.arguments) bases.add(one)
+      }
+      if (!next.owner && /^(render|hydrateRoot)$/.test(called)) next = { ...next, isSite: true }
       // Code that is read later may do anything.
       if (next.owner && /^(use[A-Z]|Import$)/.test(called)) mod.components.get(next.owner).hooks.add(called)
     }
+    if (node.type === 'RenderExpression' && node.argument.callee?.name === 'children' && /\+layout\.svelte$/.test(file)) holdPages(ctx.parent)
     if (mod.sfc && node.type === 'CallExpression' && node.callee.type === 'Identifier') mod.calls.set(node.callee.name, [...(mod.calls.get(node.callee.name) ?? []), node.arguments[0]])
+    const seat = seatIn(node, next.way)
+    if (seat) next = { ...next, seat }
     for (const child of children(node)) visit(child, next)
   }
 
   const enter = (name, node, ctx) => {
+    bases.add(node)
     if (ctx.owner) return ctx
     mod.components.set(name, { name, fn: node, root: null, shown: [], hooks: new Set(), line: node.loc.start.line, start: node.start, end: node.end })
     return { ...ctx, owner: name, ...ALONE, loop: false }

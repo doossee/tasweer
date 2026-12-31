@@ -174,7 +174,7 @@ export function reach(from, node, to, place) {
   }
   // `Shelf._title` is known in no other file, though the class before it is.
   if (!isHome) missing.push(...[...askedOf(node).keys()].filter((name) => name.startsWith('_')))
-  if (missing.length) throw new EditError(`Этот блок показывает данные (${[...new Set(missing)].join(', ')}), а здесь их нет.`)
+  if (missing.length) throw new EditError('Этот блок показывает данные, которых здесь нет.')
 
   const code = from.code.slice(node.start, node.end).replace(/\s+/g, '')
   const around = here.slice(0, here.indexOf(node) < 0 ? here.length : here.indexOf(node) + 1)

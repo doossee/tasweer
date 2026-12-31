@@ -116,7 +116,7 @@ test('moves that would break the code are refused', () => {
   assert.throws(() => run(move('i', { before: el('h1').id })), EditError)
   const local = parseModule('t.tsx', 'const A = ({ a }) => <p><b>{a}</b></p>\nconst B = () => <i><u>1</u></i>\n')
   const [, b, i, u] = [...local.elements.keys()]
-  assert.throws(() => render(local, [{ type: 'move', id: b, place: { into: i } }]), /данные \(a\)/)
+  assert.throws(() => render(local, [{ type: 'move', id: b, place: { into: i } }]), /данные, которых здесь нет/)
   assert.match(render(local, [{ type: 'move', id: u, place: { after: b } }]).code, /\{a\}<\/b><u>1<\/u><\/p>/)
   assert.throws(() => run({ type: 'remove', id: el('main').id }), EditError)
 })
@@ -517,7 +517,7 @@ test('a place is tried without a trace', async () => {
   const id = (tag) => Object.values(elements).find((e) => e.tag === tag).id
   const tried = (tag, place) => p.refusal(() => p.stageAll([{ type: 'move', id: id(tag), name: tag, place }]))
   assert.equal(await tried('h1', { after: id('p') }), null)
-  assert.match(await tried('p', { after: id('h1') }), /данные \(name\)/)
+  assert.match(await tried('p', { after: id('h1') }), /данные, которых здесь нет/)
   assert.deepEqual([p.edits, p.past], [[], []])
   await stage(p, { type: 'text', id: id('h1'), index: 0, value: 'Hi' })
   // The file changes meanwhile: the edit still finds its way there.
@@ -576,6 +576,20 @@ export function Side() {
   await paste({ after: id('Button') }, 'one')
   assert.match(await out('src/Home.tsx'), /const \{ t \} = useWords\(\)\n {2}return \(\n {4}<main>\n {6}<Button>Go<\/Button>\n {6}<h1>\{t\("hello"\)\}<\/h1>\n {6}<Button>/)
   await assert.rejects(paste({ into: id('aside') }, 'other'), /уже нет/)
+  // Pulled off the page as they are now, they leave alone what was copied before.
+  await paste({ before: id('p') }, [id('Button')])
+  assert.match(await out('src/parts/Side.tsx'), /<aside>\n {6}<Button>Go<\/Button>\n {6}<p>x/)
+  const again = await paste({ after: id('p') }, 'one')
+  assert.equal((await p.model()).elements[again].tag, 'Button')
+  await assert.rejects(paste({ into: id('aside') }, ['src/Home.tsx:1:1']))
+})
+
+test('several blocks that show data of their component go together to another place in it', async () => {
+  const { p } = project({ 'src/Sums.tsx': 'export function Sums({ sums }) {\n  return (\n    <ul>\n      <li>First</li>\n      <b>{sums.all}</b>\n      <i>{sums.paid}</i>\n    </ul>\n  )\n}\n' })
+  const { elements } = await p.model()
+  const id = (tag) => Object.values(elements).find((e) => e.tag === tag).id
+  await p.track(() => p.paste({ before: id('li') }, [id('b'), id('i')], 'copy'))
+  assert.match((await p.output())[0].after, /<ul>\n {6}<b>\{sums\.all\}<\/b>\n {6}<i>\{sums\.paid\}<\/i>\n {6}<li>/)
 })
 
 test('rewritten code keeps the ids of what stayed', async () => {
@@ -1221,7 +1235,7 @@ test('рядом с единственной кнопкой в свойстве 
   const id = (tag) => [...mod.elements.values()].find((e) => e.tag === tag).id
   const edit = (type, tag, more) => render(mod, [{ type, id: id(tag), name: 'x', ...more }]).code
   const moves = (tag) => mod.elements.get(id(tag)).moves
-  assert.deepEqual(['Button', 'Link', 'Sun', 'Moon', 'i', 'b', 'u', 'Shell'].map(moves), [true, true, true, true, false, true, true, false])
+  assert.deepEqual(['Button', 'Link', 'Sun', 'Moon', 'i', 'b', 'u', 'Shell'].map(moves), [true, true, true, true, true, true, true, false])
   const text = '<Button>\n  Old\n</Button>'
   assert.match(edit('insert', 'p', { place: { after: id('Button') }, code: text, needs: [] }), /title="Hi"\n {6}actions=\{\n {8}<>\n {10}<Button>New<\/Button>\n {10}<Button>\n {12}Old\n {10}<\/Button>\n {8}<\/>\n {6}\}\n {6}extra/)
   assert.match(edit('move', 'p', { place: { before: id('Link') } }), /extra=\{\n {8}<>\n {10}<p>End<\/p>\n {10}\{can && <Link>More<\/Link>\}\n {8}<\/>\n {6}\}\n[^]*>\n {6}<Row/)
@@ -1233,6 +1247,107 @@ test('рядом с единственной кнопкой в свойстве 
   assert.match(edit('wrap', 'Button', { classes: 'flex' }), /actions=\{<div className="flex"><Button>New<\/Button><\/div>\}/)
   assert.equal(edit('move', 'Button', { place: { after: id('Button') } }), mod.code)
   assert.throws(() => edit('move', 'u', { place: { after: id('p') } }), /r/)
+})
+
+test('блок, который код делает в одном месте, а показывает в другом, можно убрать, скопировать и поставить рядом ещё один', () => {
+  const mod = parseModule('a.tsx', `const link = (row) => <Link to={row.id} />
+
+export function A({ rows, can }) {
+  let actions = null
+  if (can) actions = <Button>New</Button>
+  const icon = <Sun />
+  const columns = [
+    { title: "On", render: (row) => (row.on ? <On /> : <Off row={row} />) },
+    {
+      title: "Name",
+      render: (row) => (
+        <b>
+          {row.name}
+        </b>
+      ),
+    },
+    { title: "End", render(row) { return <i>{row.end}</i> } },
+  ]
+  return (
+    <Shell actions={actions} icon={icon} tabs={[{ key: "a", children: <p>One</p> }]}>
+      <h1>Hi</h1>
+      <Table columns={columns} />
+      {rows.map((row) => <Item key={row.id} />)}
+    </Shell>
+  )
+}`)
+  const id = (tag) => [...mod.elements.values()].find((e) => e.tag === tag).id
+  const edit = (type, tag, more) => render(mod, [{ type, id: id(tag), name: 'x', ...more }]).code
+  const about = (tag) => ['moves', 'alone'].map((name) => Boolean(mod.elements.get(id(tag))[name]))
+  for (const tag of ['Link', 'Button', 'Sun', 'On', 'Off', 'b', 'i', 'p']) assert.deepEqual(about(tag), [true, true], tag)
+  assert.deepEqual([about('Shell'), about('h1'), about('Item')], [[false, false], [true, false], [false, false]])
+  assert.notEqual(mod.elements.get(id('b')).list, mod.elements.get(id('i')).list)
+
+  assert.match(edit('remove', 'Button'), /if \(can\) actions = null\n/)
+  assert.match(edit('remove', 'Off'), /render: \(row\) => \(row\.on \? <On \/> : null\) \}/)
+  assert.match(edit('remove', 'b'), /title: "Name",\n {6}render: \(row\) => null,\n/)
+  assert.match(edit('remove', 'i'), /render\(row\) \{ return null \}/)
+  assert.match(edit('remove', 'p'), /children: null \}/)
+  assert.match(edit('remove', 'Link'), /^const link = \(row\) => null\n/)
+
+  assert.match(edit('duplicate', 'Sun'), /const icon = \(\n {4}<>\n {6}<Sun \/>\n {6}<Sun \/>\n {4}<\/>\n {2}\)\n/)
+  assert.match(edit('duplicate', 'b'), /render: \(row\) => \(\n {8}<>\n( {10}<b>\n {12}\{row\.name\}\n {10}<\/b>\n){2} {8}<\/>\n {6}\),/)
+  // What decides between two blocks is a part of both of them.
+  assert.match(edit('duplicate', 'On'), /<>\n( {8}\{row\.on \? <On \/> : <Off row=\{row\} \/>\}\n){2} {6}<\/>/)
+  assert.match(edit('insert', 'h1', { place: { before: id('Button') }, code: '<u />', needs: [] }), /actions = \(\n {4}<>\n {6}<u \/>\n {6}<Button>New<\/Button>\n {4}<\/>\n {2}\)\n/)
+  assert.match(edit('move', 'h1', { place: { after: id('p') } }), /children: \(\n {6}<>\n {8}<p>One<\/p>\n {8}<h1>Hi<\/h1>\n {6}<\/>\n {4}\) \}/)
+
+  assert.match(edit('move', 'Sun', { place: { before: id('h1') } }), /const icon = null\n[^]*\n {6}<Sun \/>\n {6}<h1>/)
+  // Whoever may not see it here would see it there.
+  assert.throws(() => edit('move', 'Button', { place: { before: id('h1') } }), /виден не всегда/)
+  assert.throws(() => edit('move', 'b', { place: { before: id('h1') } }), /данные, которых здесь нет/)
+})
+
+test('страницу сайта, основу компонента и строку списка со своего места не убрать', () => {
+  const mod = parseModule('a.tsx', `const routes = [{ path: "/", element: <Home /> }, { path: "/b", Component: () => <Second /> }, { errorElement: <Oops /> }]
+const site = <Site />
+const withFrame = (Page) => (props) => <Frame><Page {...props} /></Frame>
+const show = (Page) => { return <Page /> }
+
+export class Old extends Component {
+  render() {
+    return <old-one />
+  }
+}
+
+export const Inner = memo(() => <inner-one />)
+
+export default (props) => <main>
+  <Route path="/c" element={<Third />} render={() => <Fourth />} />
+  <Route path="/d"><Fifth /></Route>
+  <Switcher element={<Sixth />} aside={<Seventh />} />
+</main>`)
+  const about = Object.fromEntries([...mod.elements.values()].map((e) => [e.tag, [e.moves, Boolean(e.page)]]))
+  assert.deepEqual(about, {
+    Home: [false, false], Second: [false, false], Oops: [false, false], Site: [false, false], Frame: [false, false], Page: [false, false],
+    'old-one': [false, false], 'inner-one': [false, false], main: [false, false], Route: [true, false],
+    Third: [false, true], Fourth: [false, false], Fifth: [false, true], Switcher: [true, false], Sixth: [false, true], Seventh: [true, false],
+  })
+})
+
+test('известно, в чём открываются страницы сайта и что держит весь сайт', () => {
+  const held = (file, code) => [...parseModule(file, code).elements.values()].filter((e) => e.pages).map((e) => e.tag).join(' ')
+  const routes = (from) => `import { Outlet, Route, Routes } from "${from}"
+const App = () => <div><Top /><section><Routes><Route path="/" element={<Home />} /></Routes></section><Bottom /></div>`
+  assert.equal(held('App.tsx', routes('react-router')), 'div section Routes')
+  // The same name of another package is a block like any other.
+  assert.equal(held('App.tsx', routes('./ours')), '')
+  assert.equal(held('Shell.tsx', `import { Outlet } from "react-router"\nexport const Shell = () => <Layout><Menu /><main>{ready && <Outlet />}</main></Layout>`), 'Layout main Outlet')
+
+  assert.equal(held('main.tsx', 'createRoot(at).render(<StrictMode><Theme><App /></Theme></StrictMode>)'), 'StrictMode Theme App')
+  assert.equal(held('main.tsx', 'hydrateRoot(at, <StrictMode><App /><Toaster /></StrictMode>)'), 'StrictMode App')
+  // Where the page is written right there, only what holds it all has to stay.
+  assert.equal(held('main.tsx', 'createRoot(at).render(<main><Hero /></main>)'), 'main')
+  assert.equal(held('card.tsx', 'const Card = () => { modal.render(<p>Готово</p>); return <i /> }'), '')
+
+  assert.equal(held('App.vue', '<template><div><Top /><main><RouterView /></main></div></template>'), 'div main RouterView')
+  assert.equal(held('src/layouts/default.vue', '<template><div><slot /></div></template>'), 'div slot')
+  assert.equal(held('src/Card.vue', '<template><div><slot /></div></template>'), '')
 })
 
 test('в другом файле блок сохраняет всё, что значили его имена', async () => {
@@ -1356,7 +1471,7 @@ test('условие остаётся на месте, когда на друг�
   assert.equal((await p.track(() => p.paste({ before: id('h1') }, 'one', 'copy'))).left, undefined)
   assert.match(await out('src/Home.tsx'), /<main>\n {6}\{admin && <Button>Go<\/Button>\}\n {6}<h1>/)
   // A move never opens to everyone what only some may see.
-  await assert.rejects(stage(p, { type: 'move', id: id('Button'), place: { after: id('p') } }), /admin/)
+  await assert.rejects(stage(p, { type: 'move', id: id('Button'), place: { after: id('p') } }), /данные, которых здесь нет/)
 })
 
 test('состояние остаётся в своём компоненте, а общее для всех есть и в другом', async () => {

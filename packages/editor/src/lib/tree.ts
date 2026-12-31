@@ -1,6 +1,7 @@
 // Maps what is on screen to source ids by walking the tree of React inside a frame, or that of another framework in the same shape, or what stands for the widgets of Flutter.
 import type { ElementInfo, Model, Place } from './api'
-import { isTile, mirrorRoot, placedLook, smallName, widgetsAt } from './flutter'
+import { CALLED } from './called'
+import { isFlutter, isTile, mirrorRoot, placedLook, smallName, widgetsAt } from './flutter'
 import { beyond, isDoorway, markedFiberOf, markedRoot, reactIn } from './marks'
 import { vueFiberOf, vueRoots } from './vue'
 
@@ -503,8 +504,13 @@ export function whyFixed(els: ElementInfo[]): string | null {
   const el = els.find((e) => !e.moves)
   if (!el) return null
   if (el.loop) return 'Этот блок повторяется из списка данных: сколько их и в каком порядке, решают данные. А вид меняется сразу у всех.'
-  return el.list ? 'Этот блок код собирает вместе с соседними, и отдельно его не взять. А вид у него меняется как обычно.' : 'Это основа страницы или компонента, на ней держится всё внутри. Выберите блок внутри неё.'
+  return el.list && !el.page ? 'Этот блок код собирает вместе с соседними, и отдельно его не взять. А вид у него меняется как обычно.' : 'Это основа страницы или компонента, на ней держится всё внутри. Выберите блок внутри неё.'
 }
+
+export const HOLDS_PAGES = `В этом блоке открываются страницы ${CALLED.of}, и без него их не будет. Удалить можно то, что стоит на самой странице.`
+/** Whether all pages of the site would be gone with this block, also when a component in it shows them. */
+export const holdsPages = (model: Model, node: TreeNode | undefined): boolean =>
+  Boolean(node) && (Boolean(model.elements[node!.id]?.pages) || node!.children.some((n) => holdsPages(model, n)))
 
 const fills = (n: TreeNode, { doms }: TreeNode) => {
   // What a menu has opened over the page hangs elsewhere in the document and is not a part of the place.
@@ -531,11 +537,14 @@ export function wholeOf(model: Model, tree: Tree | undefined, id: string, entere
   let whole = bearerOf(model, id)
   const node = tree?.byId.get(whole)?.[0]
   if (!node?.doms.length) return whole
-  for (let n = node.parent; n && fills(n, node); n = n.parent) {
+  for (let n = node.parent; n && fills(n, node) && !model.elements[whole].page; n = n.parent) {
     const el = model.elements[n.id]
     if (!el?.list || !isOpenNode(model, n, entered)) continue
-    // A page has no neighbours where the router shows it, and must not be taken out of there.
-    if (el.owner === model.elements[whole].owner || neighbours(model, el).length > 1) whole = el.id
+    const { owner } = model.elements[whole]
+    // What shows a page shows all the others as well: with one of them they would all be gone.
+    if (el.owner !== owner && (el.page || isPlaceOfPage(model, n))) break
+    const isAmong = neighbours(model, el).length > 1 || (el.parent !== null && model.elements[el.parent].units > 1)
+    if (el.owner === owner || isAmong || (el.alone && el.component === owner && !isFlutter(model))) whole = el.id
   }
   return whole
 }
@@ -632,6 +641,11 @@ export function wordsOn(doc: Document): string[] {
 /** `own`: among the blocks it stands with already. */
 export type Drop = { place: Place | null; line: Rect; into: boolean; own?: boolean }
 
+/** Whether a block stands in a line with one of the others, and not over or under them. */
+const isBeside = (r: Rect, others: Rect[]) => others.some((s) => s !== r && Math.min(s.bottom, r.bottom) - Math.max(s.top, r.top) > Math.min(s.bottom - s.top, r.bottom - r.top) / 2)
+/** In the first or the last quarter of it. */
+const isAtEnd = (r: Rect, x: number, y: number, inRow: boolean) => (inRow ? Math.min(x - r.left, r.right - x) < (r.right - r.left) / 4 : Math.min(y - r.top, r.bottom - y) < (r.bottom - r.top) / 4)
+
 const EDGE = 10
 /** At an edge of a box. One at the end of the window is not an edge: there is nowhere to point at behind it. */
 function near(r: Rect, x: number, y: number, { clientWidth, clientHeight }: Element) {
@@ -674,7 +688,8 @@ function insideOf(model: Model, tree: Tree, box: TreeNode, entered: string | nul
       // The bar over a page has room for something small, and is not what is meant by the page.
       else if (alone && spots) continue
       else if (alone && isBox(model, n)) pages.push(n)
-      else if (row) list(n)
+      // A cell of a table is no place to stop at on the way over it: what is put there would be in all of its rows.
+      else if (row && !(alone && node.children.some((c) => c !== n && c.id === n.id))) list(n)
       else if (isBox(model, n)) pages.push(n)
     }
   }
@@ -701,7 +716,11 @@ function goesSideways(dom: Element | undefined) {
 export function findDrops(model: Model, tree: Tree, entered: string | null, node: TreeNode | null, over: TreeNode | null, x: number, y: number, fresh: object | null = null): Drop[] {
   const el = node && model.elements[node.id]
   const own = node && chainOf(over).find((n) => n.id === node.id)
-  const path = chainOf(own ?? over).filter((n) => model.elements[n.id] && isOpen(model, model.elements[n.id].owner, entered))
+  const around = chainOf(own ?? over).filter((n) => model.elements[n.id] && isOpen(model, model.elements[n.id].owner, entered))
+  // Blocks of one row change places more often than one goes into another, so each gives way to the row long before its edge.
+  const row = el?.list ? blocksOf(model, tree, el.list, holderOf(model, node!)) : []
+  const peer = row.find(({ id, rect }) => id !== node!.id && around.some((n) => n.id === id) && isAtEnd(rect, x, y, isBeside(rect, row.map((s) => s.rect))))
+  const path = peer ? around.slice(around.findIndex((n) => n.id === peer.id) + 1) : around
   const what = smallName(el ?? fresh ?? {})
   const size = node && rectOf([node])
   // A bar over a page is a box for what is not taller than it.
@@ -745,7 +764,7 @@ export function findDrops(model: Model, tree: Tree, entered: string | null, node
     const r = target.rect
     const { list, apart } = model.elements[target.id]
     const own = Boolean(el?.list) && list === el!.list
-    const inRow = apart && !own ? false : blocks.length === 1 ? goesSideways(target.dom) : blocks.some((s) => s !== target && Math.min(s.rect.bottom, r.bottom) - Math.max(s.rect.top, r.top) > Math.min(s.rect.bottom - s.rect.top, r.bottom - r.top) / 2)
+    const inRow = apart && !own ? false : blocks.length === 1 ? goesSideways(target.dom) : isBeside(r, blocks.map((s) => s.rect))
     const after = inRow ? x > (r.left + r.right) / 2 : y > (r.top + r.bottom) / 2
     const line = inRow
       ? { left: after ? r.right + 2 : r.left - 4, right: after ? r.right + 4 : r.left - 2, top: r.top, bottom: r.bottom }

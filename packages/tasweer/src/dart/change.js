@@ -28,6 +28,7 @@ import { reach } from './reach.js'
 import { KIND, kindsOf, tellWithin, turn, withinOf } from './ready.js'
 import { mainOf, sideBy, siteOf } from './room.js'
 import { insert, isTall, indented, noteOf, remove, rowOf, startOf } from './rows.js'
+import { isLoose } from './spacing.js'
 import { spotFor } from './spots.js'
 import { withRoom } from './stand.js'
 import { copyOf, inSteps, pieceOf } from './steps.js'
@@ -63,7 +64,7 @@ function need(mod, id) {
 /** The block has a place of its own among other blocks. */
 function movable(mod, id) {
   const element = need(mod, id)
-  if (!element.list) throw new EditError('Это основа страницы или компонента, отдельно её не взять.')
+  if (!element.list || element.page) throw new EditError('Это основа страницы или компонента, отдельно её не взять.')
   if (!element.whole) throw new EditError(element.loop ? 'Этот блок повторяется из списка в коде.' : 'Этот блок собирается в коде, отдельно его не взять.')
   return element
 }
@@ -75,8 +76,12 @@ const mainBy = (tag) => (tag === 'Row' ? 'x' : 'y')
 const isSliver = ({ tag, thing }) => tag.startsWith('Sliver') || Boolean(thing.parent && librariesNow().isSliver?.(thing))
 
 const holderOf = (mod, { parent }) => (parent ? mod.elements.get(parent) : null)
-/** What a thing in a file does when it only keeps others apart. */
-const gapAt = (mod, node, way, abroad) => gapOf({ node, site: siteOf(way, { unit: mod.unit, abroad }) })
+/** What a thing in a file does when it only keeps others apart. Who moves a `Spacer` means that alone too, and not the room beside it. */
+function gapAt(mod, node, way, abroad) {
+  const site = siteOf(way, { unit: mod.unit, abroad })
+  return gapOf({ node, site }) ?? (isLoose(node, site) ? SPRING : null)
+}
+const SPRING = { size: NaN, unit: null, isLine: false, isPicked: false, from: [] }
 
 /** What says how a block stands among others has a meaning only for some of them: `Expanded` in a row, `Positioned` in a stack. */
 function fitsThere(call, from, to) {
@@ -444,7 +449,7 @@ const HOLLOW = /^((Sliver|Animated)?Padding|Center|(Animated)?Align|(Sliver)?Saf
 function withHolders(mod, element) {
   const { slot, listNode } = element
   const { attr, holder } = slot ?? {}
-  if (listNode || !holder || holder.thing.unit.path.startsWith(`${librariesNow().root}/`) || !holder.list || !holder.whole) return element
+  if (listNode || !holder || holder.thing.unit.path.startsWith(`${librariesNow().root}/`) || !holder.list || !holder.whole || holder.page) return element
   const [tag] = holder.tag.split('.')
   const isNeeded = holder.told.find((t) => t.name === attr.name)?.required
   const isAll = attr.name === 'child' ? isNeeded || HOLLOW.test(tag) : isNeeded && (/^(IconButton|\w*Chip)$/.test(tag))
@@ -455,7 +460,7 @@ function withHolders(mod, element) {
 const ACTS = /^(GestureDetector|InkWell|InkResponse|Tooltip|MouseRegion|Listener|Semantics|Hero|Dismissible)$/
 function withActs(element) {
   const { attr, holder } = element.slot ?? {}
-  return !element.listNode && attr?.name === 'child' && ACTS.test(holder.tag) && holder.list && holder.whole ? withActs(holder) : element
+  return !element.listNode && attr?.name === 'child' && ACTS.test(holder.tag) && holder.list && holder.whole && !holder.page ? withActs(holder) : element
 }
 
 /** A part of a page that scrolls may only hold a box, and that box can stand in something else like any other block. */

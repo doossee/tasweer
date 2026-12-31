@@ -26,8 +26,8 @@ export type PageView = {
   dropsAt(at: Point): Drop[]
   /** The nearest place between the pieces of a long text, when the point is in one. */
   seamAt(at: Point): { line: Rect; seam: Seam } | null
-  /** Returns whether anything has moved. */
-  scrollAt(at: Point, dx: number, dy: number): boolean | undefined
+  /** Returns whether anything has moved. Where nothing can under the first point, it is what is `behind` that does. */
+  scrollAt(at: Point, dx: number, dy: number, behind?: Point): boolean | undefined
   /** Whether a file can take the place of this drawing. */
   draws(svg: Element): boolean
 }
@@ -123,7 +123,8 @@ export function PictureAim({ view, pictures, files, busy, onTry, onPut, onAsk, o
     if (!by) now.current.since = 0
     else now.current.since ||= performance.now()
     const moves = by && performance.now() - now.current.since > STAY
-    if ((moves && scrollAt(point({ clientX: at.clientX, clientY: Math.max(top + 1, Math.min(bottom - 1, at.clientY)) }), 0, by / shown)) || waiting) aim(at)
+    const near = (y: number) => point({ clientX: at.clientX, clientY: y })
+    if ((moves && scrollAt(near(Math.max(top + 1, Math.min(bottom - 1, at.clientY))), 0, by / shown, near((top + bottom) / 2))) || waiting) aim(at)
   }
   const cancel = useRef(onCancel)
   cancel.current = onCancel
