@@ -823,6 +823,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   }
   const putDown = async (place: Place | null) => {
     setCarried(null)
+    setPulled(null)
     // Refused there, it looks for another place.
     if (place && !(await putInto(place, piece!))) setCarried(piece)
   }
