@@ -148,11 +148,18 @@ const isLooks = ({ callee, arguments: [first] }) => callee.name === 'cva' || (ca
 /** All of a look in one object: `tv({ base: "…", variants: {…} })`. */
 const isWhole = (node) => node?.type === 'ObjectExpression' && node.properties.some((p) => /^(base|variants)$/.test(p.key?.name))
 /** Context of an element that has no siblings to change places with. */
-const ALONE = { parent: null, list: null, slot: null, unit: -1, unitNode: null, seat: null }
+const ALONE = { parent: null, list: null, slot: null, unit: -1, unitNode: null, seat: null, isSite: false }
 
 /** Where a router keeps its pages: `{ path: '/', element: <Page /> }`, `<Route component={Page}>`. */
 const PAGE = /^((error|pending|notFound|hydrateFallback)?(element|component)|layout)$/i
 const isRoute = (tag) => /Route$/.test(tag)
+/** Packages that show a page of the site by its address. */
+export const ROUTERS = /^(react-router(-dom)?|@tanstack\/react-router|wouter|@remix-run\/react)$/
+/** The place where those pages come: `<Outlet />`, `<RouterView />`, or `<slot />` in the frame that a framework puts around them. */
+const showsPages = (tag, { file, sfc, imports }) =>
+  sfc
+    ? /^(router-?(view|outlet)|nuxt-?page)$/i.test(tag) || (tag === 'slot' && /(^|\/)(layouts\/|\+layout\.)/.test(file))
+    : /^(Routes|Switch|Outlet|\w*Router(Provider)?)$/.test(tag) && imports.some(({ local, source }) => local === tag && ROUTERS.test(source))
 const isFunction = ({ type }) => type.includes('Function')
 /** The function that something is, also one that is handed on by a call: `memo(() => …)`. */
 const functionOf = (node) => (node?.type === 'CallExpression' ? node.arguments : [node]).find((one) => one && isFunction(one)) ?? null
@@ -244,6 +251,11 @@ export function parseModule(file, code, draft = false) {
     return from && (from.type === 'ClassMethod' || bases.has(from)) ? null : handedOn(node, way)
   }
 
+  /** Without this block and all that it stands in no page of the site would be shown. */
+  const holdPages = (block) => {
+    for (let at = block; at; at = mod.elements.get(at.parent)) at.pages = true
+  }
+
   const visitElement = (node, ctx) => {
     const open = node.openingElement
     const tag = tagName(open.name)
@@ -319,6 +331,7 @@ export function parseModule(file, code, draft = false) {
       whole, slot,
     }
     mod.elements.set(id, element)
+    if (ctx.isSite || showsPages(tag, mod)) holdPages(element)
     if (ctx.owner) {
       const component = mod.components.get(ctx.owner)
       component.root ??= id
@@ -338,7 +351,12 @@ export function parseModule(file, code, draft = false) {
 
   const visitChildren = (node, ctx) => {
     const units = unitsOf(node)
-    for (const child of node.children) visit(child, { ...ctx, list: node, slot: null, seat: null, unit: units.indexOf(child), unitNode: child })
+    // `render(<StrictMode><App /></StrictMode>)`: around the site there are only blocks that nobody sees.
+    const leads = ctx.isSite && !/^[a-z]/.test(ctx.parent?.tag ?? '')
+    for (const child of node.children) {
+      const isSite = leads && (units.length === 1 || child.openingElement?.name.name === 'App')
+      visit(child, { ...ctx, list: node, slot: null, seat: null, unit: units.indexOf(child), unitNode: child, isSite })
+    }
   }
 
   const visit = (node, ctx) => {
@@ -366,9 +384,11 @@ export function parseModule(file, code, draft = false) {
         next = { ...next, loop: true }
         for (const one of node.arguments) bases.add(one)
       }
+      if (!next.owner && /^(render|hydrateRoot)$/.test(called)) next = { ...next, isSite: true }
       // Code that is read later may do anything.
       if (next.owner && /^(use[A-Z]|Import$)/.test(called)) mod.components.get(next.owner).hooks.add(called)
     }
+    if (node.type === 'RenderExpression' && node.argument.callee?.name === 'children' && /\+layout\.svelte$/.test(file)) holdPages(ctx.parent)
     if (mod.sfc && node.type === 'CallExpression' && node.callee.type === 'Identifier') mod.calls.set(node.callee.name, [...(mod.calls.get(node.callee.name) ?? []), node.arguments[0]])
     const seat = seatIn(node, next.way)
     if (seat) next = { ...next, seat }

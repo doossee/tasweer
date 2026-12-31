@@ -1,9 +1,8 @@
 // Where the pages of an app begin: its router, or the first markup under the providers. The stage of a component is the
 // app itself with that component in this place, so themes, languages and data are around it just as they are on the site.
 import path from 'node:path'
-import { children, tagName, unitsOf } from './parse.js'
+import { children, ROUTERS, tagName, unitsOf } from './parse.js'
 
-const ROUTERS = /^(react-router(-dom)?|@tanstack\/react-router|wouter|@remix-run\/react)$/
 const PAGES = /^(Routes|Switch|Route|Outlet)$/
 const FAR = 24
 

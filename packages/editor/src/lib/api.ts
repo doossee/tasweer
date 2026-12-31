@@ -131,6 +131,8 @@ export type ElementInfo = {
   alone?: boolean
   /** A router shows it: it is a page of the site, and is not to be taken from there. */
   page?: true
+  /** The pages of the site are shown in it, whichever of them is open, or it is all of the site: without it nothing would be left. */
+  pages?: true
   /** It stands in a list, and what is put beside it goes into its own place there: a cell of a table. */
   apart?: true
   /** What a widget that Flutter has ready can be told. For those of the project `ComponentInfo` has that. */

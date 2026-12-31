@@ -498,6 +498,11 @@ export function whyFixed(els: ElementInfo[]): string | null {
   return el.list && !el.page ? 'Этот блок код собирает вместе с соседними, и отдельно его не взять. А вид у него меняется как обычно.' : 'Это основа страницы или компонента, на ней держится всё внутри. Выберите блок внутри неё.'
 }
 
+export const HOLDS_PAGES = 'В этом блоке открываются страницы сайта, и без него их не будет. Удалить можно то, что стоит на самой странице.'
+/** Whether all pages of the site would be gone with this block, also when a component in it shows them. */
+export const holdsPages = (model: Model, node: TreeNode | undefined): boolean =>
+  Boolean(node) && (Boolean(model.elements[node!.id]?.pages) || node!.children.some((n) => holdsPages(model, n)))
+
 const fills = (n: TreeNode, { doms }: TreeNode) => {
   // What a menu has opened over the page hangs elsewhere in the document and is not a part of the place.
   const own = n.doms.filter((d) => d.parentNode === doms[0]?.parentNode)

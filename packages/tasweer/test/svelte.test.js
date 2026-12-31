@@ -217,3 +217,10 @@ test('файл Svelte сравнивается по блокам', () => {
   assert.ok(root)
   assert.ok(JSON.stringify(kinds(root)))
 })
+
+test('рамка, в которую SvelteKit ставит страницы, остаётся на месте', () => {
+  const held = (file, inside) => [...parseModule(file, `<Top />\n<div><main>${inside}</main></div>`).elements.values()].filter((e) => e.pages).map((e) => e.tag).join(' ')
+  assert.equal(held('src/routes/+layout.svelte', '{@render children()}'), 'div main')
+  assert.equal(held('src/routes/+layout.svelte', '<slot />'), 'div main slot')
+  assert.equal(held('src/lib/Card.svelte', '{@render children()}'), '')
+})

@@ -1330,6 +1330,26 @@ export default (props) => <main>
   })
 })
 
+test('известно, в чём открываются страницы сайта и что держит весь сайт', () => {
+  const held = (file, code) => [...parseModule(file, code).elements.values()].filter((e) => e.pages).map((e) => e.tag).join(' ')
+  const routes = (from) => `import { Outlet, Route, Routes } from "${from}"
+const App = () => <div><Top /><section><Routes><Route path="/" element={<Home />} /></Routes></section><Bottom /></div>`
+  assert.equal(held('App.tsx', routes('react-router')), 'div section Routes')
+  // The same name of another package is a block like any other.
+  assert.equal(held('App.tsx', routes('./ours')), '')
+  assert.equal(held('Shell.tsx', `import { Outlet } from "react-router"\nexport const Shell = () => <Layout><Menu /><main>{ready && <Outlet />}</main></Layout>`), 'Layout main Outlet')
+
+  assert.equal(held('main.tsx', 'createRoot(at).render(<StrictMode><Theme><App /></Theme></StrictMode>)'), 'StrictMode Theme App')
+  assert.equal(held('main.tsx', 'hydrateRoot(at, <StrictMode><App /><Toaster /></StrictMode>)'), 'StrictMode App')
+  // Where the page is written right there, only what holds it all has to stay.
+  assert.equal(held('main.tsx', 'createRoot(at).render(<main><Hero /></main>)'), 'main')
+  assert.equal(held('card.tsx', 'const Card = () => { modal.render(<p>Готово</p>); return <i /> }'), '')
+
+  assert.equal(held('App.vue', '<template><div><Top /><main><RouterView /></main></div></template>'), 'div main RouterView')
+  assert.equal(held('src/layouts/default.vue', '<template><div><slot /></div></template>'), 'div slot')
+  assert.equal(held('src/Card.vue', '<template><div><slot /></div></template>'), '')
+})
+
 test('в другом файле блок сохраняет всё, что значили его имена', async () => {
   const { p } = project({
     'src/Home.tsx': `import * as React from "react"

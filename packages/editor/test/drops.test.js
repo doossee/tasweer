@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import './alias.js'
 
-const { findDrops, whyFixed, wholeOf } = await import('../src/lib/tree.ts')
+const { findDrops, holdsPages, whyFixed, wholeOf } = await import('../src/lib/tree.ts')
 
 const ownerDocument = { documentElement: { clientWidth: 1000, clientHeight: 800 }, defaultView: { getComputedStyle: () => ({ position: 'static', display: 'block' }) } }
 /** A page of blocks `[id, [left, top, right, bottom], ...children]`, written as they stand. */
@@ -72,6 +72,14 @@ test('a page is not taken away with what shows all the pages of the site, and sa
   assert.deepEqual(['main', '<Page>', 'h1', 'Routes'].map(whole), ['main', '<Page>', 'h1', 'Routes'])
   assert.match(whyFixed([model.elements['<Page>']]), /Это основа страницы/)
   assert.match(whyFixed([model.elements.main]), /Это основа страницы/)
+})
+
+test('what the pages of the site are shown in does not go, also when a component in it shows them', () => {
+  const { model, tree } = nested(['<App>', { component: 'App' }, ['frame', { owner: 'App' },
+    ['header', { owner: 'App' }],
+    ['<Tools>', { owner: 'App', component: 'Tools' }, ['Outlet', { owner: 'Tools', pages: true }, ['main', { owner: 'Page' }]]]]])
+  const held = ['<App>', 'frame', '<Tools>', 'Outlet', 'header', 'main', 'gone'].filter((id) => holdsPages(model, tree.byId.get(id)?.[0]))
+  assert.deepEqual(held, ['<App>', 'frame', '<Tools>', 'Outlet'])
 })
 
 test('a component that is used once goes together with its root, also from a place that it has for itself and from beside what only the code knows', () => {

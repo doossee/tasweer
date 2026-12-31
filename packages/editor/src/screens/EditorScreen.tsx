@@ -73,7 +73,7 @@ import { attend, CLOSED, hide, inSight, show as put, toggle, type Dock, type Tab
 import { CLOSED as SHUT, isForeign, isMade, isTaken, lineOf, useDesign, type At, type Open } from "@/lib/design"
 import { giveLook, takeLook, type Taken } from "@/lib/look"
 import { bestMatch, samples, type Match } from "@/lib/match"
-import { ASK, aroundAll, bearerOf, blockOf, buttonAround, chainOf, homeIn, homeOf, homesOf, isBox, isOpen, linesOf, neighbours, reachable, rectOf, shownBy, step, whyFixed, wholeOf, wordsOn, type Tree, type TreeNode } from "@/lib/tree"
+import { ASK, aroundAll, bearerOf, blockOf, buttonAround, chainOf, HOLDS_PAGES, holdsPages, homeIn, homeOf, homesOf, isBox, isOpen, linesOf, neighbours, reachable, rectOf, shownBy, step, whyFixed, wholeOf, wordsOn, type Tree, type TreeNode } from "@/lib/tree"
 import { fileName, holderOf, pictureIn, sourceOf, spotOf, usePhotos, type Goal, type Spot } from "@/lib/photos"
 import { askClipboard, canAsk, isOpen as isClipboardOpen, SVG } from "@/lib/pasted"
 import { keep, usePictures } from "@/lib/pictures"
@@ -1023,6 +1023,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     locked(why, ask)
   }
   const takeAway = async () => {
+    if (blocks.some((el) => holdsPages(model, frame?.tree.byId.get(el.id)?.[0]))) return locked(HOLDS_PAGES, ASK.remove)
     const lines = chosen && blocks.length === 1 && linesOf(chosen).length ? times.length : 0
     const one = thing && target && !thing.own ? { edit: listEdit(thing, target.id, "remove", thing.index), name: gist(calledOf(thing.list.things[thing.index])) } : null
     if (!(await take(() => removeAll(model, blocks), ASK.remove)) || !lines) return
