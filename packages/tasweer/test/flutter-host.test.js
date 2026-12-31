@@ -104,9 +104,10 @@ test('приложение, которое просит начать снача�
 
 test('пока приложение на странице ещё запускается, новая правка его ждёт, но не вечно', async (t) => {
   const lab = await openShop(t)
-  /** A page of the app: it hears the news, and says when its app is there. An answer that nobody holds is thrown away some time, and its line is closed then. */
+  /** A page of the app: it hears the news, and says when its app is there. */
   const open = async (page) => {
     const line = new AbortController()
+    // A line that nobody holds is closed as soon as Node tidies up, and that would be a page that has gone.
     const news = await fetch(`${lab.origin}/__tasweer/flutter/news?page=${page}`, { signal: line.signal })
     return { news, close: () => line.abort(), isThere: (from = lab.origin) => fetch(`${lab.origin}/__tasweer/flutter/there?page=${page}`, { method: 'POST', headers: { origin: from } }) }
   }
