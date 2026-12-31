@@ -292,6 +292,9 @@ export function parseModule(file, code, draft = false) {
     if (ctx.owner) {
       const component = mod.components.get(ctx.owner)
       component.root ??= id
+      // What stands in no other block of it. What a function in it makes, `render={(row) => <Row {...props} />}`, others show.
+      const isOwn = ctx.way.findLast(({ type }) => type.includes('Function')) === component.fn
+      if (isOwn && !(component.shown.at(-1)?.node.end > node.start)) component.shown.push(element)
     }
     // Attributes hold their own trees (icons, route elements): no shared parent with children.
     for (const attr of open.attributes) visit(attr, { ...ctx, ...ALONE, ...(attr.value && { slot: { attr, holder: element }, unit: 0, unitNode: attr.value }) })
@@ -326,7 +329,7 @@ export function parseModule(file, code, draft = false) {
 
   const enter = (name, node, ctx) => {
     if (ctx.owner) return ctx
-    mod.components.set(name, { name, fn: node, root: null, line: node.loc.start.line, start: node.start, end: node.end })
+    mod.components.set(name, { name, fn: node, root: null, shown: [], line: node.loc.start.line, start: node.start, end: node.end })
     return { ...ctx, owner: name, ...ALONE, loop: false }
   }
 
@@ -343,6 +346,7 @@ export function parseModule(file, code, draft = false) {
     component.asChild = /\basChild\b/.test(body)
     component.takesClass = takesClass(component.fn.params?.[0], body)
     component.takesChildren = takesChildren(component, mod)
+    component.hands = handsOn(component)
     component.needs = requiredIn(component, types).map((m) => m.key.name)
     component.stubs = stubsOf(component, types)
     if (mod.sfc) OWN[langOf(mod)].about(component, mod)
@@ -441,6 +445,23 @@ function takesClass(param, body) {
   if (!pattern) return false
   if (pattern.type !== 'ObjectPattern') return /\bclassName\b|\{\s*\.\.\./.test(body)
   return pattern.properties.some((p) => p.type === 'RestElement' || p.key?.name === 'className')
+}
+
+/**
+ * The block that a component starts with and hands all that it is told on to, `<Button size="lg" {...props}>`: the page then takes that one for
+ * the copy itself. Null when there is none, or when it is one of several.
+ */
+function handsOn(component) {
+  const names = new Set()
+  const take = (pattern) => {
+    const all = pattern?.type === 'ObjectPattern' ? pattern.properties.find((p) => p.type === 'RestElement')?.argument : pattern
+    if (all?.type === 'Identifier') names.add(all.name)
+  }
+  take(patternOf(component))
+  // `const { label, ...rest } = props`
+  for (const { declarations = [] } of component.fn.body.body ?? []) for (const { id, init } of declarations) if (names.has(init?.name)) take(id)
+  const all = component.shown.filter(({ node }) => node.openingElement.attributes.some(({ type, argument }) => type === 'JSXSpreadAttribute' && names.has(argument.name)))
+  return all.length === 1 ? all[0].id : null
 }
 
 /** Elements that hold no markup of their own. */

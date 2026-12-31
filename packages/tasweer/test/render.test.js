@@ -1067,6 +1067,24 @@ export function Pick({ options }: P) { return <ul className="p-2">{options}</ul>
   assert.equal(template('Calendar', calendar).code, '<Calendar />')
 })
 
+test('известно, какому блоку компонент отдаёт всё, что ему сказано', () => {
+  const tagOf = (body, said = '{ label, ...props }') => {
+    const mod = parseModule('a.tsx', `export const One = (${said}) => { ${body} }`)
+    return mod.elements.get(mod.components.get('One').hands)?.tag ?? null
+  }
+  assert.equal(tagOf('return <Button size="lg" {...props}>{label}</Button>'), 'Button')
+  assert.equal(tagOf('return <Button {...props} />', 'props: Props'), 'Button')
+  assert.equal(tagOf('const { label, ...rest } = props\n  return <Button {...rest}>{label}</Button>', 'props'), 'Button')
+  assert.equal(tagOf('return on ? <Button {...props} /> : <i />'), 'Button')
+  assert.equal(tagOf('return <><Modal {...props} /><Toast /></>'), 'Modal')
+  // Which of them it is, only the page knows. What stands inside, or what others show, is not the copy itself.
+  assert.equal(tagOf('return on ? <Button {...props} /> : <Link {...props} />'), null)
+  assert.equal(tagOf('return <div><Modal {...props} /></div>'), null)
+  assert.equal(tagOf('return <Card extra={<><Row {...props} /></>} />'), null)
+  assert.equal(tagOf('return <Table render={(row) => <Row row={row} {...props} />} />'), null)
+  assert.equal(tagOf('return <Button {...ICON} />'), null)
+})
+
 test('блок не уезжает из условия, от которого зависят его данные', () => {
   const mod = parseModule('a.tsx', `export function A({ user, open }) {
   return (

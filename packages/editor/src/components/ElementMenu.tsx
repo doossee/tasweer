@@ -5,9 +5,9 @@ import type { Doing } from "@/components/Selection"
 import { MenuItem, MenuLine, MenuSub, MenuSubContent, MenuSubTrigger } from "@/components/ui/menu"
 import { openInEditor, type Model } from "@/lib/api"
 import { canWrap, type Block } from "@/lib/blocks"
+import { lookHome } from "@/lib/design"
 import { isFlutter } from "@/lib/flutter"
 import { nameKeys } from "@/lib/keys"
-import { propsIn } from "@/lib/kinds"
 import { nameOfThing, stepsOf, type Thing, type ThingDoing } from "@/lib/things"
 import type { TreeNode } from "@/lib/tree"
 import { isComponent, labelOf, nameOf } from "@/lib/words"
@@ -53,6 +53,7 @@ export function ElementMenu({ model, blocks, outside, alike, thing, onThing, cli
       </>
     )
   const instance = one && isComponent(model, el) ? model.components[el.component!] : null
+  const home = instance && lookHome(model, el.id)
   const ask = (
     <MenuItem key="ask" command="claude" onSelect={doing.ask}>
       Спросить Claude
@@ -164,8 +165,8 @@ export function ElementMenu({ model, blocks, outside, alike, thing, onThing, cli
         </MenuSub>
       ),
       instance && (
-        <MenuItem key="open" onSelect={() => actions.open(instance.key, { look: propsIn(el) })}>
-          Изменить вид {instance.name}
+        <MenuItem key="open" onSelect={() => actions.open(home!.key, { look: home!.look })}>
+          Изменить вид {home!.name}
         </MenuItem>
       ),
       one && (

@@ -885,6 +885,7 @@ export class Project {
           takesChildren: c.takesChildren,
           props: c.props,
           ...(Object.keys(c.stubs ?? {}).length > 0 && { stubs: c.stubs }),
+          ...(c.hands && { hands: c.hands }),
           ...(c.page && { page: true }),
         }
       }
