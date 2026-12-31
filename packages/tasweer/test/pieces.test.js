@@ -131,3 +131,15 @@ test('what the theme has no words for goes to the stylesheet', async () => {
   await plain.stage({ '/bg': { css: { 'background-color': '' }, color: '[#112233]', ways: [token('trackBg')] } })
   assert.deepEqual(plain.lines('src/theme.ts'), ['export const theme = { token: { colorPrimary: "#fc0" }, components: { Segmented: { trackBg: "#112233" } } } // antd'])
 })
+
+test('the theme of the site is told from one that is only for a corner of it', async () => {
+  const corner = `import { ConfigProvider } from "antd"\nexport const Corner = () => <ConfigProvider theme={{ token: { colorPrimary: "red" } }}><p>Кофе</p></ConfigProvider>\n`
+  const { project } = await projectWith({ 'src/Corner.tsx': corner })
+  assert.equal(sheetsOf(project).library.file, 'src/theme.ts')
+  // With two that say as much nobody can tell which is meant, and a new look goes to the stylesheet.
+  const two = await projectWith({ 'src/other.ts': THEME })
+  assert.equal(sheetsOf(two.project).library.file, null)
+  const made = { to: 'new', selector: '.ant-segmented' }
+  await two.stage({ '/bg': { css: { 'background-color': '' }, color: 'card', ways: [token('trackBg'), made] } })
+  assert.deepEqual(two.lines('src/styles.css'), ['.ant-segmented {', 'background-color: rgb(var(--card));'])
+})

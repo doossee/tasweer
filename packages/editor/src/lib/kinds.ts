@@ -51,15 +51,11 @@ export const rootOf = (model: Model, component: ComponentInfo) => Object.values(
 /** The file of the component has classes that say how it looks. */
 export const hasClasses = ({ slot, cva }: ComponentInfo) => Boolean(slot || cva?.base || Object.values(cva?.groups ?? {}).some((values) => Object.values(values).some(Boolean)))
 
-/** The file of the component has no classes to change its look by. `why` says so to the person, and `ask` is the beginning of a request to Claude. */
+/** The file of the component has no classes to change its look by, and where that comes from is only seen on a page. `why` says so to the person, and `ask` is the beginning of a request to Claude. */
 export function fixedLook(model: Model, component: ComponentInfo): { why: string; ask: string } | null {
-  const { name, system, cva } = component
+  const { name, system, usages } = component
   if (isFlutter(model) || !system || hasClasses(component)) return null
-  const root = rootOf(model, component)
-  // Variants without classes go on to a component from outside of the project. `Comp` of shadcn is a tag in a variable, and parts of Radix have no look.
-  return cva?.typed && root && !root.component && /^(?!Comp|Slot)[A-Z]\w*$/.test(root.tag)
-    ? { why: `Цвет, скругление и форму ${name} задаёт тема библиотеки, одна на весь сайт.`, ask: `Измени в теме библиотеки вид ${name}: ` }
-    : { why: `Вид ${name} собирается в коде, здесь его не изменить.`, ask: `Измени вид ${name}: ` }
+  return { why: usages.length ? `Вид ${name} меняется прямо на странице, где он стоит.` : `${name} пока нигде не стоит. Поставьте его на страницу, и там меняется любая его часть.`, ask: `Измени вид ${name}: ` }
 }
 
 /** Words straight in the element, not in the blocks that it holds. */

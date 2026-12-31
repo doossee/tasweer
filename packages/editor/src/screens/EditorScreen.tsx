@@ -68,7 +68,7 @@ import { attend, CLOSED, hide, inSight, show as put, toggle, type Dock, type Tab
 import { CLOSED as SHUT, isForeign, isMade, useDesign, type At, type Open } from "@/lib/design"
 import { giveLook, takeLook, type Taken } from "@/lib/look"
 import { bestMatch, samples, type Match } from "@/lib/match"
-import { aroundAll, blockOf, chainOf, homeIn, homeOf, homesOf, isBox, isOpen, neighbours, rectOf, shownBy, step, whyFixed, wholeOf, wordsOn, type Tree, type TreeNode } from "@/lib/tree"
+import { ASK, aroundAll, blockOf, chainOf, homeIn, homeOf, homesOf, isBox, isOpen, neighbours, rectOf, shownBy, step, whyFixed, wholeOf, wordsOn, type Tree, type TreeNode } from "@/lib/tree"
 import { fileName, holderOf, pictureIn, sourceOf, spotOf, usePhotos, type Goal, type Spot } from "@/lib/photos"
 import { askClipboard, canAsk, isOpen as isClipboardOpen, SVG } from "@/lib/pasted"
 import { keep, usePictures } from "@/lib/pictures"
@@ -522,8 +522,10 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     picks.flatMap((id) => {
       const el = model.elements[id]
       const wayOf = (dom: Element | undefined) => el.className?.parts && String(slotOf(model, el, dom)?.picked)
-      const way = wayOf(domOf(id))
-      return everywhere([id]).filter((dom) => wayOf(dom) === way).map((dom) => ({ dom, own: Object.keys(slotOf(model, el, dom)?.own ?? {}) }))
+      const pressed = domOf(id)
+      const way = wayOf(pressed)
+      // The page is asked about the first one, and another copy may have a state of its own.
+      return everywhere([id]).filter((dom) => wayOf(dom) === way).toSorted((a, b) => Number(b === pressed) - Number(a === pressed)).map((dom) => ({ dom, own: Object.keys(slotOf(model, el, dom)?.own ?? {}) }))
     })
   const isHere = (id: string) => !frame || frame.tree.byId.has(id)
   const actions: Actions = {
@@ -841,17 +843,17 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   }
   const [look, setTaken] = useState<Taken | null>(null)
   /** A block that cannot be taken from its place says why. */
-  const take = (edits: () => EditInput[]) => {
+  const take = (edits: () => EditInput[], ask: string) => {
     const why = whyFixed(blocks)
-    if (why) locked(why)
+    if (why) locked(why, ask)
     else actions.stage(edits())
   }
   const doing = {
     wrap: (direction: Around) => void actions.stage(wrapAll(model, blocks, direction)),
-    duplicate: () => take(() => copyAll(model, blocks)),
-    remove: () => take(() => removeAll(model, blocks)),
+    duplicate: () => take(() => copyAll(model, blocks), ASK.copy),
+    remove: () => take(() => removeAll(model, blocks), ASK.remove),
     move(place: Place) {
-      if (!blocks.some((el) => el.id === addressOf(place))) take(() => moveAll(model, blocks, place))
+      if (!blocks.some((el) => el.id === addressOf(place))) take(() => moveAll(model, blocks, place), ASK.move)
     },
     copyLook() {
       if (!target) return
@@ -1034,7 +1036,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     }
     const why = whyFixed(blocks) ?? (inOneBox(blocks) ? null : "Эти блоки стоят в разных местах, вместе их переставляют мышью.")
     if (why) {
-      locked(why)
+      locked(why, ASK.move)
       return true
     }
     const row = neighbours(model, blocks[0])
@@ -1334,13 +1336,13 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const movesOf = (id: string, place: Place) => moveAll(model, together(id) ? blocks : outermost(model, [id], asWhole), place)
   const moveBlock = (id: string, place: Place) => (together(id) ? doing.move(place) : actions.stage(movesOf(id, place)))
   const tryMove = (id: string, place: Place) => findRefusal({ edit: movesOf(id, place) })
-  const locked = (message: string, open?: (() => void) | null) => say(message, false, [{ label: "Поручить Claude", run: () => askClaude() }, ...(open ? [{ label: "Открыть компонент", run: open }] : [])])
+  const locked = (message: string, ask: string) => say(message, false, { label: "Поручить Claude", run: () => askClaude(ask) })
   const tellHidden = (id: string) => frame!.tree.byId.get(id)?.every(({ doms }) => !doms.length) && sayHidden("Этого блока")
   const latestMove = useRef({ moveBlock, tryMove, locked, tellHidden })
   latestMove.current = { moveBlock, tryMove, locked, tellHidden }
   const moveLayer = useCallback((id: string, place: Place) => void latestMove.current.moveBlock(id, place), [])
   const tryLayer = useCallback((id: string, place: Place) => latestMove.current.tryMove(id, place), [])
-  const sayLocked = useCallback((message: string) => latestMove.current.locked(message), [])
+  const sayLocked = useCallback((message: string, ask: string) => latestMove.current.locked(message, ask), [])
 
   const onReady = useCallback((device: string, doc: Document, tree: Tree, texts: boolean) => setFrames((f) => (!texts && f[device]?.tree === tree && f[device].doc === doc ? f : { ...f, [device]: { doc, tree } })), [])
   const reload = () => {

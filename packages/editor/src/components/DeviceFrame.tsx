@@ -34,7 +34,7 @@ import { usePointed } from "@/lib/pointed"
 import { hasMenu, isPressable, leaveOpen, pressAt } from "@/lib/press"
 import { seamAt, textAround } from "@/lib/seams"
 import { seenAt } from "@/lib/seen"
-import { besides, blockOf, chainOf, findDrops, homeOf, isAsleep, isOpen, isProse, line, lookOf, meant, partAt, readTree, rectOf, sameTree, sentFrom, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
+import { ASK, besides, blockOf, chainOf, findDrops, homeOf, isAsleep, isOpen, isProse, line, lookOf, meant, partAt, readTree, rectOf, sameTree, sentFrom, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
 import { carry, judge, pullOf } from "@/lib/drag"
 import { gapAt, itemOf, placeAt, rectOfThing, type Thing, type ThingDoing } from "@/lib/things"
 import { isOn, partsOf, rangeOf, saidBy, typeOver, wordsAt, type Part, type Words } from "@/lib/typing"
@@ -111,7 +111,8 @@ type Props = {
   /** `texts`: words on the page have changed too. */
   onReady(device: string, doc: Document, tree: Tree, texts: boolean): void
   /** `open`: the component that it is about can be opened. */
-  onLocked(message: string, open?: (() => void) | null): void
+  /** Something cannot be done here. `ask` is how a request about it to Claude begins. */
+  onLocked(message: string, ask: string): void
   /** What was asked for can be done in the properties of this element. */
   onFields(id: string, message: string): void
   /** Words were double-clicked while the site is in use. After `write` they are written as soon as the site is edited. */
@@ -171,6 +172,8 @@ type Source = { title: string; note: string; file: string; write(): void }
 const QUIET = "tasweer-quiet"
 /** So often a page that still waits for its app is looked at again. It takes about a minute, and any change on the page begins it anew. */
 const TRIES = 20
+/** So much of a text is said again in a request about it. */
+const SAID = 40
 
 /** Marks of git in the code tell nothing to whoever looks at the site, and what to do about them is said over the page. A page that stumbles because it was asked to has nothing wrong with it. */
 const hush = (d: Document, { stuck }: Git) => {
@@ -709,7 +712,7 @@ export function DeviceFrame(props: Props) {
       const why = !d.thing && whyFixed([model.elements[whole]])
       if (why) {
         drag.current = null
-        props.onLocked(why)
+        props.onLocked(why, ASK.move)
         return
       }
       d.whole = chainOf(d.node).find((n) => n.id === whole)!
@@ -918,7 +921,7 @@ export function DeviceFrame(props: Props) {
     if (parts) return props.onFields(parts.id, 'Этот текст собирается из частей, все они в панели справа')
     // What the words look like can be changed all the same.
     open ? open() : part && pick(part)
-    props.onLocked('Этот текст приходит из данных. Измените его там, где он задан.')
+    props.onLocked('Этих слов нет в коде: они приходят из данных. А их вид меняется как обычно.', `${ASK.text} «${value.length > SAID ? `${value.slice(0, SAID).trimEnd()}…` : value}»: `)
   }
 
   // The question goes away together with the selection it was about.

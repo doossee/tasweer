@@ -346,17 +346,29 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
     const dom = whose(property)
     const [[, name]] = lines(property)
     const line = written.cascade.said(dom, name)
-    const by = line?.rule && line.dom === dom ? [line.by.text, ...written.cascade.trail(line).flatMap(({ said }) => (said?.dom === dom && said.rule ? said.by.text : []))] : []
+    const isOwn = line?.dom === dom
+    const by = line?.rule && isOwn ? [line.by.text, ...written.cascade.trail(line).flatMap(({ said }) => (said?.dom === dom && said.rule ? said.by.text : []))] : []
     const words = written.wordsFor(dom, by)
     const all = words ? [...dom.ownerDocument.querySelectorAll<HTMLElement>(words)] : [dom]
-    return within ? all.filter((one) => within.some((top) => top.contains(one))) : all
+    // A tab that is selected is one of the tabs, but another line gives it its colour. Those that stand alike have theirs from the same one.
+    const kinds = new Map<string, boolean>()
+    const isAlike = (one: HTMLElement) => {
+      const kind = [one, one.parentElement].map((at) => at && [at.className, at.matches(":first-child"), at.matches(":last-child"), at.getAttribute("style")]).join()
+      if (!kinds.has(kind)) {
+        const its = written.cascade.said(one, name)
+        kinds.set(kind, its?.rule === line?.rule && (its?.dom === one) === isOwn)
+      }
+      return kinds.get(kind)!
+    }
+    return all.filter((one) => one === dom || ((!within || within.some((top) => top.contains(one))) && isAlike(one)))
   }
   /** A look to try on the page: each line of it with the element that it is for. */
   const tryOn = (look: Look, within: Element[] | null) => {
     const propertyBy = (name: string) => CAN.find((property) => PROPERTIES[property].css?.includes(name)) ?? "opacity"
     const lines = Object.keys(look).map((name) => ({ name: name === "height" && isAtLeast ? "minHeight" : name, value: look[name], doms: new Set(alikeBy(name === "height" ? "h" : propertyBy(name), within)) }))
     const shown = Object.fromEntries(lines.map(({ name, value }) => [name, value]))
-    return { doms: [...new Set(lines.flatMap(({ doms }) => [...doms]))], look: shown, keeps: (dom: Element, name: string) => !lines.some((line) => line.name === name && line.doms.has(dom as HTMLElement)) }
+    // The page is asked about the first of them, and that is the one that was pressed.
+    return { doms: [...new Set([...piece, ...lines.flatMap(({ doms }) => [...doms])])], look: shown, keeps: (dom: Element, name: string) => !lines.some((line) => line.name === name && line.doms.has(dom as HTMLElement)) }
   }
 
   return { piece, box, slot, style, usual, only, quick, editOf, tryOn, whose, alikeBy, isEmpty: !tokens(slot.classes).length }

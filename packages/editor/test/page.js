@@ -1,0 +1,105 @@
+// A page as far as a stylesheet needs one: elements with tags, classes and places, and sheets with the rules that a browser would make of them.
+
+const NAME = String.raw`(?:\\.|[\w-])+`
+const PART = new RegExp(String.raw`\.(?<cls>${NAME})|:where\((?<where>[^)]*)\)|:not\((?<not>[^)]*)\)|:(?<state>[\w-]+)|(?<tag>\*|${NAME})`, 'g')
+
+/** Whether one element fits a selector without spaces in it. */
+const isOne = (dom, selector) =>
+  [...selector.matchAll(PART)].every(({ groups: { cls, where, not, state, tag } }) => {
+    if (cls) return dom.classList.contains(cls.replace(/\\(.)/g, '$1'))
+    if (where !== undefined) return where.split(',').some((one) => dom.matches(one.trim()))
+    if (not !== undefined) return !dom.matches(not)
+    if (state) return state === 'first-child' ? dom.parentElement?.children[0] === dom : state === 'last-child' ? dom.parentElement?.children.at(-1) === dom : state === 'root' && !dom.parentElement
+    return tag === '*' || tag === dom.localName
+  })
+function fits(dom, selector) {
+  const parts = selector.trim().replace(/\s*>\s*/g, ' > ').split(/\s+(?![^(]*\))/)
+  const find = (at, i) => {
+    if (!at || !isOne(at, parts[i])) return false
+    if (i === 0) return true
+    if (parts[i - 1] === '>') return find(at.parentElement, i - 2)
+    for (let up = at.parentElement; up; up = up.parentElement) if (find(up, i - 1)) return true
+    return false
+  }
+  return find(dom, parts.length - 1)
+}
+
+/** A line like `padding: 4px 8px !important` as the browser keeps it. */
+const styleOf = (text, parentRule) => {
+  const lines = new Map(text.split(';').filter((line) => line.trim()).map((line) => {
+    const at = line.indexOf(':')
+    const value = line.slice(at + 1).trim()
+    return [line.slice(0, at).trim(), { value: value.replace(/\s*!important$/, ''), priority: value.endsWith('!important') ? 'important' : '' }]
+  }))
+  return {
+    parentRule,
+    get length() { return lines.size },
+    getPropertyValue: (name) => lines.get(name)?.value ?? '',
+    getPropertyPriority: (name) => lines.get(name)?.priority ?? '',
+    setProperty: (name, value, priority = '') => void lines.set(name, { value, priority }),
+    removeProperty: (name) => void lines.delete(name),
+    [Symbol.iterator]: () => lines.keys(),
+  }
+}
+
+class CSSStyleRule {
+  constructor(selectorText, text, sheet) {
+    Object.assign(this, { selectorText, parentStyleSheet: sheet })
+    this.style = styleOf(text, this)
+  }
+}
+class CSSMediaRule { constructor(conditionText, cssRules) { Object.assign(this, { conditionText, cssRules }) } }
+class CSSLayerBlockRule { constructor(name, cssRules) { Object.assign(this, { name, cssRules }) } }
+
+/** Reads `.a { … } @media (…) { … } @layer base { … }`. */
+function rulesIn(text, sheet) {
+  const rules = []
+  for (let i = 0; i < text.length; ) {
+    const open = text.indexOf('{', i)
+    if (open < 0) break
+    let end = open + 1
+    for (let depth = 1; depth; end++) depth += text[end] === '{' ? 1 : text[end] === '}' ? -1 : 0
+    const [head, body] = [text.slice(i, open).trim(), text.slice(open + 1, end - 1)]
+    const [, media] = head.match(/^@media (.*)$/) ?? []
+    const [, layer] = head.match(/^@layer (.*)$/) ?? []
+    rules.push(media ? new CSSMediaRule(media, rulesIn(body, sheet)) : layer ? new CSSLayerBlockRule(layer, rulesIn(body, sheet)) : new CSSStyleRule(head, body.trim(), sheet))
+    i = end
+  }
+  return rules
+}
+
+/** `dom('div.card', [ … ], 'color: red')`: an element with its classes, what is in it, and its own style. */
+export function dom(what, children = [], style = '') {
+  const [localName, ...classes] = what.split('.')
+  const one = {
+    localName, children, parentElement: null, dataset: {}, isConnected: true,
+    className: classes.join(' '),
+    classList: Object.assign([...classes], { contains: (name) => classes.includes(name) }),
+    style: styleOf(style),
+    getAttribute: () => null,
+    matches: (selector) => fits(one, selector),
+    contains: (other) => { for (let at = other; at; at = at.parentElement) if (at === one) return true; return false },
+  }
+  for (const child of children) child.parentElement = one
+  return one
+}
+
+/** The page with these sheets, each with the file that it comes from. */
+export function pageOf(root, sheets, width = 1200) {
+  const defaultView = { matchMedia: (query) => ({ matches: (query.match(/min-width: (\d+)px/)?.[1] ?? 0) <= width }), CSS: { supports: () => true } }
+  const styleSheets = Object.entries(sheets).map(([file, text]) => {
+    const sheet = { disabled: false, media: { mediaText: '' }, ownerNode: { getAttribute: () => file } }
+    return Object.assign(sheet, { cssRules: rulesIn(text, sheet) })
+  })
+  const doc = { defaultView, styleSheets, adoptedStyleSheets: [] }
+  const visit = (one) => { one.ownerDocument = doc; one.children.forEach(visit) }
+  visit(root)
+  return doc
+}
+
+// The parts of a browser that a selector is asked with.
+globalThis.CSSStyleSheet = class {
+  insertRule(text) { this.cssRules = [{ selectorText: text.replace(/\s*\{\}$/, '') }] }
+  deleteRule() {}
+}
+globalThis.CSS = { escape: (name) => name.replace(/[^\w-]/g, '\\$&') }
