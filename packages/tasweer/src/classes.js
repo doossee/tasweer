@@ -1,7 +1,7 @@
 // Neutral vocabulary for utility classes. Shared by the server and the editor UI.
 // This is the only file that knows how Tailwind names things.
 
-/** Split "md:hover:bg-primary" into { mod: "md:hover", util: "bg-primary" }. */
+/** Split "md:hover:bg-primary" into { mod: "md:hover", util: "bg-primary" }. A `strong` one wins over all that are not: "!mb-0", or "mb-0!" since Tailwind 4. */
 export function splitClass(cls) {
   let depth = 0
   let cut = -1
@@ -10,7 +10,14 @@ export function splitClass(cls) {
     else if (cls[i] === ']' || cls[i] === ')') depth--
     else if (cls[i] === ':' && depth === 0) cut = i
   }
-  return cut < 0 ? { mod: '', util: cls } : { mod: cls.slice(0, cut), util: cls.slice(cut + 1) }
+  const util = cls.slice(cut + 1)
+  const strong = /^!.|.!$/.test(util)
+  return { mod: cls.slice(0, Math.max(cut, 0)), util: strong ? util.replace(/^!|!$/, '') : util, strong }
+}
+/** The same class as one that wins. @param {boolean} [isLast] the sign stands behind it */
+export function strongly(cls, isLast = false) {
+  const { mod, util, strong } = splitClass(cls)
+  return strong ? cls : `${mod && `${mod}:`}${isLast ? `${util}!` : `!${util}`}`
 }
 
 const SIDES = ['t', 'r', 'b', 'l']
@@ -174,6 +181,14 @@ const PART_OF = Object.fromEntries([
 ])
 /** What a key is about as a whole: "md/px" and "md/pt" are both about "md/p". */
 export const kinOf = (key) => key?.replace(/\w+$/, (property) => PART_OF[property] ?? property)
+/** The sides that `px`, `my` or `p` are about. */
+const SIDES_OF = { x: 'lr', y: 'tb', '': 'trbl' }
+/** Whether two properties set something in common: `px` and `pl` do, `px` and `pt` do not. */
+function isShared(one, other) {
+  if (kinOf(one) !== kinOf(other)) return false
+  const [a, b] = [one, other].map((property) => property.match(/^[pm]([xytrbl]?)$/)?.[1]).map((side) => SIDES_OF[side] ?? side)
+  return a && b ? [...a].some((side) => b.includes(side)) : one === other || PART_OF[one] === other || PART_OF[other] === one
+}
 
 /** "primary/90" and "primary/[0.04]" are the token "primary" with some transparency. */
 export const colorName = (value) => value.replace(/\/(\d+(\.\d+)?|\[[\d.]+%?\])$/, '')
@@ -187,16 +202,27 @@ export const tokens = (classes) => classes.split(/\s+/).filter(Boolean)
 export function changeClasses(classes, changes) {
   const list = tokens(classes)
   let free = -1
-  // The last class of a kind is the one that wins after tailwind-merge.
-  const find = (key) => list.findLastIndex((cls) => classKey(cls) === key)
+  // Of several classes of a kind it is a strong one that wins, and then, after tailwind-merge, the last.
+  const find = (key, isStrong = true) => {
+    const at = list.findLastIndex((cls) => classKey(cls) === key && (!isStrong || splitClass(cls).strong))
+    return at < 0 && isStrong ? find(key, false) : at
+  }
+  /** Those that nothing can take the place of without being as strong. */
+  const strong = list.filter((cls) => splitClass(cls).strong && classKey(cls))
+  const asStrong = (key, next) => {
+    const [mod, property] = [key.slice(0, key.lastIndexOf('/')), key.slice(key.lastIndexOf('/') + 1)]
+    const rival = strong.find((cls) => isShared(classKey(cls).replace(/^.*\//, ''), property) && splitClass(cls).mod.split(':').every((one) => !one || mod.split(':').includes(one)))
+    return rival ? strongly(next, rival.endsWith('!')) : next
+  }
   for (const [key, next] of Object.entries(changes)) {
     const at = next ? -1 : find(key)
     if (at < 0) continue
     list.splice(at, 1)
     if (at < free || free < 0) free = at
   }
-  for (const [key, next] of Object.entries(changes)) {
-    if (!next) continue
+  for (const [key, change] of Object.entries(changes)) {
+    if (!change) continue
+    const next = asStrong(key, change)
     const at = find(key)
     if (at >= 0) list[at] = next
     // What takes the place of something else stands there too.

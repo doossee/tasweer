@@ -3,6 +3,7 @@ import type * as ReactOf from "react"
 import type { Root } from "react-dom/client"
 
 import { SITE, type ComponentInfo } from "@/lib/api"
+import { isClear } from "@/lib/colors"
 import { reactIn } from "@/lib/marks"
 import { sectionsOf, type Look } from "@/lib/stage"
 import { HOST_TAGS, lookOf, PORTAL, type Fiber } from "@/lib/tree"
@@ -104,7 +105,7 @@ function liken(dom: HTMLElement, to: Element) {
 function paperUnder(dom: Element | null, doc: Document): string {
   for (let at = dom?.parentElement ?? doc.body; at; at = at.parentElement!) {
     const { backgroundColor } = lookOf(at)
-    if (!/^transparent$|, 0\)$/.test(backgroundColor)) return backgroundColor
+    if (!isClear(backgroundColor)) return backgroundColor
   }
   return "#fff"
 }

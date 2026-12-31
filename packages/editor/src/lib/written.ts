@@ -69,6 +69,8 @@ type Goal = {
   tops: Element[]
   /** Whether a class is there only for this component. */
   isOwn(name: string): boolean
+  /** Rules that only this copy of the component goes by. The place is found as if they were not there, so that it is a place for all the others. */
+  but?: PageRule[]
 }
 
 export type Written = ReturnType<typeof writtenOn>
@@ -141,14 +143,15 @@ export function writtenOn(doc: Document, { rules, library }: Sheets) {
   const isPrecise = ({ by }: Said) => by.weight >= 1000 && !/^\W*(html|:root|body)?[.[][\w-]*(light|dark|theme)[\w-]*\]?$/.test(by.text)
 
   type Named = ReturnType<typeof tokensOf>[number]
-  /** Gives a name of the theme other values for a moment, and tells what the element has with them. What it has only in a state is held up for that long, and nothing around it may take its time to change. */
-  function trying<T>({ variable, at }: Pick<Named, "variable" | "at">, { dom, names, state }: Pick<Goal, "dom" | "names" | "state">, test: (tryOut: (text: string) => string[], look: CSSStyleDeclaration) => T): T {
-    const held = (state ? names : []).map((name) => [name, dom.style.getPropertyValue(name), dom.style.getPropertyPriority(name)])
+  /** Gives a name of the theme other values for a moment, and tells what the element has with them. What it has only in a state, or without the rules of `but`, is held up for that long, and nothing around it may take its time to change. */
+  function trying<T>({ variable, at }: Pick<Named, "variable" | "at">, { dom, names, state, but = [] }: Pick<Goal, "dom" | "names" | "state" | "but">, test: (tryOut: (text: string) => string[], look: CSSStyleDeclaration) => T): T {
+    const upheld = state || but.length ? names : []
+    const held = upheld.map((name) => [name, dom.style.getPropertyValue(name), dom.style.getPropertyPriority(name)])
     const slow: { style: CSSStyleDeclaration; had: string; how: string }[] = []
     for (let one: HTMLElement | null = dom; one; one = one === at ? null : one.parentElement) slow.push({ style: one.style, had: one.style.transition, how: one.style.getPropertyPriority("transition") })
     const had = at.style.getPropertyValue(variable)
     const look = win.getComputedStyle(dom)
-    const lines = state ? names.map((name) => cascade.said(dom, name, state)) : []
+    const lines = upheld.map((name) => cascade.said(dom, name, state, but))
     for (const { style } of slow) style.setProperty("transition", "none", "important")
     for (const line of lines) if (line) dom.style.setProperty(line.name, line.value, "important")
     try {
@@ -157,28 +160,33 @@ export function writtenOn(doc: Document, { rules, library }: Sheets) {
       had ? at.style.setProperty(variable, had) : at.style.removeProperty(variable)
       for (const line of lines) if (line) dom.style.removeProperty(line.name)
       for (const [name, value, priority] of held) value ? dom.style.setProperty(name, value, priority) : dom.style.removeProperty(name)
+      // The page has to know that it is as it was before anything may take its time again. Otherwise it glides back from what was tried.
+      for (const name of names) look.getPropertyValue(name)
       for (const { style, had, how } of slow) had ? style.setProperty("transition", had, how) : style.removeProperty("transition")
     }
   }
   /** Whether the look of an element changes with a name of the theme: a line may go by several of them, of which each says something else. */
-  const moves = (one: Named, dom: HTMLElement, name: string, state: string) =>
-    trying(one, { dom, names: [name], state }, (tryOut) => {
+  const moves = (one: Named, dom: HTMLElement, name: string, state: string, but?: PageRule[]) =>
+    trying(one, { dom, names: [name], state, but }, (tryOut) => {
       const [now] = tryOut(one.value)
       const size = one.value.match(/^(-?[\d.]+)(px)?$/)
       return tryOut(size ? `${Number(size[1]) + 1}${size[2] ?? ""}` : "rgb(1, 2, 3)")[0] !== now
     })
 
   /** What the project says of it by itself: a rule of its own, or a name in the theme. */
-  const saidBy = (dom: HTMLElement, name: string, tops: Element[], state = "") => {
-    const line = cascade.said(dom, name, state)
+  const saidBy = (dom: HTMLElement, name: string, tops: Element[], state = "", but?: PageRule[]) => {
+    const line = cascade.said(dom, name, state, but)
     if (!line || !isForState(line, state)) return null
     const source = sourceOf(line.rule)
     if (source) return isPrecise(line) && isInside(line.dom, tops) ? { line, source, theme: null } : null
     const tokens = tokensOf(line, state)
-    const token = tokens.length > 1 ? tokens.find((one) => moves(one, dom, name, state)) : tokens[0]
+    const token = tokens.length > 1 ? tokens.find((one) => moves(one, dom, name, state, but)) : tokens[0]
     const theme = token && (library!.said.findLast((one) => one.token === token.token && one.component === token.component) ?? library!.said.find((one) => one.token === token.token && one.component === ""))
     return theme ? { line, source: null, theme } : null
   }
+
+  /** What an element would have without some of its rules, which is what the others like it have. */
+  const without = (dom: HTMLElement, names: string[], but: PageRule[]) => trying({ variable: "--tasweer-none", at: dom }, { dom, names, state: "", but }, (_, look) => names.map((name) => look.getPropertyValue(name)))
 
   /** Tries on the page what a name of the theme has to be for that. Null when it does not decide it. */
   const solve = (one: Named, goal: Goal): { px: number } | { text: string | number } | object | null => {
@@ -211,7 +219,7 @@ export function writtenOn(doc: Document, { rules, library }: Sheets) {
   let theirs: Set<string> | null = null
   const sheetOf = ({ style }: PageRule) => style.parentRule?.parentStyleSheet
   /** Classes such as `gap-2`, which a tool has made from what the code asks for, stand in a sheet of their own kind. They tell nothing of what an element is. */
-  const isUtility = ({ file, selector }: PageRule) => !file.includes("/node_modules/") && /^\.[^\s:.>+~[]+$/.test(selector) && Boolean(propertyOf(classesIn(selector)[0]))
+  const isUtility = ({ file, selector }: PageRule) => !file.includes("/node_modules/") && /^\.[^\s:.>+~[]+$/.test(selector) && Boolean(propertyOf(splitClass(classesIn(selector)[0]).util))
   const libraryClasses = () => {
     if (!theirs) {
       const made = new Set(cascade.rules.filter((rule) => !sourceOf(rule) && isUtility(rule)).map(sheetOf))
@@ -228,8 +236,8 @@ export function writtenOn(doc: Document, { rules, library }: Sheets) {
   }
 
   /** A selector for a new rule that is about this part and wins over what there is now. */
-  const selectorFor = ({ dom, names, state, tops }: Goal, winner: Said | null, anchor: string | null): string | null => {
-    const by = winner?.rule && winner.dom === dom ? [winner.by.text, ...names.flatMap((name) => { const line = cascade.said(dom, name, state); return line ? cascade.trail(line, state).flatMap(({ said }) => (said?.dom === dom && said.rule ? said.by.text : [])) : [] })] : []
+  const selectorFor = ({ dom, names, state, tops, but }: Goal, winner: Said | null, anchor: string | null): string | null => {
+    const by = winner?.rule && winner.dom === dom ? [winner.by.text, ...names.flatMap((name) => { const line = cascade.said(dom, name, state, but); return line ? cascade.trail(line, state).flatMap(({ said }) => (said?.dom === dom && said.rule ? said.by.text : [])) : [] })] : []
     const around: Element[] = []
     for (let at = dom.parentElement; at && isInside(at, tops); at = at.parentElement) around.push(at)
     const own = wordsFor(dom, by)
@@ -265,8 +273,8 @@ export function writtenOn(doc: Document, { rules, library }: Sheets) {
 
   /** The places that could say it, the best one first: where it is said now, then a rule for this component alone, then the theme, and a rule for the part wherever it stands. */
   const waysTo = (goal: Goal): Way[] => {
-    const { dom, names, state, tops, isOwn } = goal
-    const winner = strongest(names.map((name) => cascade.said(dom, name, state)))
+    const { dom, names, state, tops, isOwn, but } = goal
+    const winner = strongest(names.map((name) => cascade.said(dom, name, state, but)))
     // What stands in the `style` of the element itself wins over everything.
     if (winner && !winner.rule && winner.dom === dom) return []
     const now = winner && sourceOf(winner.rule) && isPrecise(winner) && isInside(winner.dom, tops) ? sourceOf(winner.rule)! : null
@@ -289,7 +297,7 @@ export function writtenOn(doc: Document, { rules, library }: Sheets) {
     }
     const byName: Way[] = (winner && library?.file && isForState(winner, state) ? tokensOf(winner, state) : []).flatMap((token) => {
       // One that the look goes by at all times is not only about the state.
-      const isAlways = state !== "" && moves(token, dom, names[0], "")
+      const isAlways = state !== "" && moves(token, dom, names[0], "", but)
       const found = token.component && !isAlways && solve(token, goal)
       return found ? [{ to: "library" as const, component: token.component!, token: token.token, ...found }] : []
     })
@@ -302,5 +310,5 @@ export function writtenOn(doc: Document, { rules, library }: Sheets) {
     return ways.filter((way, i) => ways.findIndex((other) => JSON.stringify(other) === JSON.stringify(way)) === i)
   }
 
-  return { cascade, sourceOf, componentAt, componentOf, nameOf, theirName, wordsFor, saidBy, waysTo, anchorFor, prefix, own }
+  return { cascade, sourceOf, componentAt, componentOf, nameOf, theirName, wordsFor, saidBy, without, waysTo, anchorFor, isUtility, prefix, own }
 }

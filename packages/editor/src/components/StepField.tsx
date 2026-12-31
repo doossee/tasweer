@@ -60,8 +60,9 @@ export function StepField({ label, title, step, steps, shown = "", find, kept, i
     setTyped(null)
     const same = isSame(chosen, step)
     setAhead(same ? null : chosen)
-    if (same) onPreview?.(null)
-    else onChange(chosen?.util ?? null)
+    // What was typed has not been on the page yet.
+    onPreview?.(same ? null : chosen)
+    if (!same) onChange(chosen?.util ?? null)
   }
   // Left in the middle of it, the field still keeps what was chosen.
   const last = useRef(commit)

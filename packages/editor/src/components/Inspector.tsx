@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react"
 import { ArrowDown, ArrowUp, Columns2, Copy, ExternalLink, Paintbrush, Plus, Replace, Rows2, Square, Trash2 } from "lucide-react"
 
 import type { Send } from "@/App"
-import { ClassFields } from "@/components/ClassFields"
+import { ClassFields, KEPT, OwnNote } from "@/components/ClassFields"
 import { Field, TextField } from "@/components/Field"
 import { IconField } from "@/components/IconField"
 import type { IconDoing } from "@/components/IconSwap"
@@ -24,7 +24,8 @@ import { openInEditor, type ComponentInfo, type EditInput, type ElementInfo, typ
 import type { Block } from "@/lib/blocks"
 import { CALLED } from "@/lib/called"
 import { isInChart, toldFor } from "@/lib/charts"
-import { lookHome } from "@/lib/design"
+import { isKept } from "@/lib/copies"
+import { lookHome, type Design } from "@/lib/design"
 import { isFlutter } from "@/lib/flutter"
 import { useKeyName } from "@/lib/keys"
 import { settledIn } from "@/lib/icons"
@@ -34,6 +35,7 @@ import { inCode, propName, valueName } from "@/lib/names"
 import { paintsIn, type Shown } from "@/lib/paints"
 import type { Within } from "@/lib/grips"
 import type { Look } from "@/lib/preview"
+import { splitKey, worksOn } from "@/lib/properties"
 import { useStyle } from "@/lib/style"
 import { nextTo, type Tree, type TreeNode } from "@/lib/tree"
 import type { ThingDoing, Things } from "@/lib/things"
@@ -61,6 +63,8 @@ export type Actions = {
   show(id: string): void
   /** Opens the chat about what is selected, with these words to go on from. */
   ask(text: string): void
+  /** Has the copy that is looked at look like the others again, where it says a part of its look itself. */
+  likeOthers(): void
 }
 
 export function SourceLink({ file, line }: { file: string; line: number }) {
@@ -346,6 +350,7 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
             onChange={([given]) => stage({ type: "class", ...given })}
             onAsk={actions.ask}
             onCopy={onCopy}
+            onReset={actions.likeOthers}
           />
         </PanelSection>
       )}
@@ -441,20 +446,41 @@ type ComponentProps = {
   look: Record<string, string>
   actions: Actions
   /** It is seen where it stands, and its parts are pressed there. */
-  onSite: boolean
+  onSite: Pick<Design, "dress" | "decider" | "width"> | null
+  /** Shows a line of one of its places on the page while it is being chosen. */
+  onPreview?(slot: Slot, key: string, look: Look | null): void
   /** The list of what it is made of. */
   parts?: ReactNode
 }
 
-export function ComponentInspector({ model, component, look, actions, onSite, parts }: ComponentProps) {
+export function ComponentInspector({ model, component, look, actions, onSite, onPreview, parts }: ComponentProps) {
   const { cva } = component
+  const own = onSite?.dress?.own ?? {}
   const usages = component.usages.map((id) => model.elements[id])
   const files = new Set(usages.map((u) => u.file)).size
   const using = (group: string, value: string) => usages.filter((u) => String(u.props[group] ?? cva!.defaults[group]) === value).length
   const base = cva?.base ?? component.slot
   const fixed = fixedLook(model, component)
+  /** The copy on the screen may have it from somewhere else, and then a change here is seen on others. */
+  const whyNot = (slot: Slot, key: string) => {
+    const { condition, property } = splitKey(key)
+    if (!onSite?.dress || !worksOn(condition, onSite.width, model.theme)) return null
+    if (isKept(own, property)) return KEPT
+    const by = onSite.decider(property)?.target
+    return by === slot.target || by === base?.target ? null : "задаёт вариант"
+  }
   const fields = (slot: Slot) => (
-    <ClassFields key={slot.target} slot={slot} theme={model.theme} colors={model.colors} resolveColor={actions.resolveColor} always={slot === base ? ["radius"] : undefined} onChange={(changes) => actions.stage({ type: "class", target: slot.target, changes })} />
+    <ClassFields
+      key={slot.target}
+      slot={slot}
+      theme={model.theme}
+      colors={model.colors}
+      resolveColor={actions.resolveColor}
+      always={slot === base ? ["radius"] : undefined}
+      whyNot={(key) => whyNot(slot, key)}
+      onPreview={onPreview && ((key, look) => onPreview(slot, key, look))}
+      onChange={(changes) => actions.stage({ type: "class", target: slot.target, changes })}
+    />
   )
   return (
     <>
@@ -471,6 +497,11 @@ export function ComponentInspector({ model, component, look, actions, onSite, pa
       {fixed && onSite && (
         <PanelSection>
           <PanelNote>Нажмите на любую часть {component.name}, и здесь появятся её цвет, размер, отступы и скругление.</PanelNote>
+        </PanelSection>
+      )}
+      {Object.keys(own).length > 0 && (
+        <PanelSection>
+          <OwnNote own={own} slot={base ?? {}} onReset={actions.likeOthers} />
         </PanelSection>
       )}
       {parts}

@@ -2,7 +2,7 @@ import { Fragment, useState, type ReactNode } from "react"
 import { ArrowDownToLine, ArrowLeftToLine, ArrowRightToLine, ArrowUpToLine, Maximize2, Minimize2, Plus, UnfoldHorizontal, UnfoldVertical, type LucideIcon } from "lucide-react"
 import { propertyOf, splitClass, tokens } from "tasweer/classes"
 
-import { ClassControl, OffScale, WhenSelect } from "@/components/ClassFields"
+import { ClassControl, KEPT, OffScale, OwnNote, WhenSelect } from "@/components/ClassFields"
 import { Field } from "@/components/Field"
 import { StepField } from "@/components/StepField"
 import { Button } from "@/components/ui/button"
@@ -10,6 +10,7 @@ import { PanelNote, PanelTitle } from "@/components/ui/panel"
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { RowButton } from "@/components/ui/row-button"
 import type { Changes, Slot, Theme } from "@/lib/api"
+import { isKept, type Own } from "@/lib/copies"
 import type { Look } from "@/lib/preview"
 import { acting, chainTo, conditionFor, conditionLabel, given, GROUPS, limitOf, listOf, PROPERTIES, propertiesOf, shownNow, stepBy, stepFor, stepsOf, themeFor, unitIn, worksOn, type Acting, type Group } from "@/lib/properties"
 import { ALL, codesOf, decidesOn, isBox, sideChanges, type Box, type Side } from "@/lib/sides"
@@ -32,8 +33,6 @@ const CSS = { t: "Top", b: "Bottom", l: "Left", r: "Right" }
 
 /** What differs from one selected element to another. */
 const MIXED = "разные"
-/** The component says nothing of it, and the copy that is seen does. */
-const KEPT = "своё у копии"
 
 /** Words inside a line have no size of their own. */
 const sizeOf = ({ width, height }: CSSStyleDeclaration) => {
@@ -66,6 +65,8 @@ type Props = {
   onAsk(text: string): void
   /** Goes to the copy of the component, where it is told what the code of the component only asks for. */
   onCopy?: (() => void) | null
+  /** Has the copy of the component look like the others again, where it says a part of this look itself. */
+  onReset?(): void
 }
 
 const ICONS: Record<string, (style: CSSStyleDeclaration) => string> = {
@@ -76,7 +77,7 @@ const ICONS: Record<string, (style: CSSStyleDeclaration) => string> = {
 }
 
 /** The look of an element, property by property, in groups. What is set stands there, and the rest is one press away. */
-export function StyleFields({ title, slots, theme, colors, resolveColor, width, style, usual, only, whens, onPreview, onChange, onAsk, onCopy }: Props) {
+export function StyleFields({ title, slots, theme, colors, resolveColor, width, style, usual, only, whens, onPreview, onChange, onAsk, onCopy, onReset }: Props) {
   /** Null is the usual view: what works on this screen. Otherwise only what is given for one condition. */
   const [when, setWhen] = useState<string | null>(null)
   const [adding, setAdding] = useState<string[]>([])
@@ -111,7 +112,7 @@ export function StyleFields({ title, slots, theme, colors, resolveColor, width, 
   /** One line says of a whole frame that the code decides about it. */
   const isSaid = (property: string) => /^border([TRBL]|Color)$/.test(property) && elsewhere(property) && elsewhere("borderWidth")
   const varied = listOf(slots.flatMap(variesIn), slots[0])
-  const own = listOf(slots.flatMap((slot) => Object.keys(slot.own ?? {})), slots[0])
+  const own: Own = Object.assign({}, ...slots.map((slot) => slot.own))
   const isAsked = (property: string) => slots.every((slot) => slot.busy?.includes(property) && slot.asks?.[property])
 
   const row = (property: string): ReactNode => {
@@ -132,7 +133,7 @@ export function StyleFields({ title, slots, theme, colors, resolveColor, width, 
     const faint = !at && !differ && style && def.icons ? ICONS[property]?.(style) : undefined
     const own = themeFor(theme, property, at?.util, slots[0])
     /** The page shows here what the copy says itself, and not what the component has. */
-    const isKept = slots.some((slot) => slot.own?.[property])
+    const keeps = slots.some((slot) => isKept(slot.own, property))
     return (
       <Fragment key={property}>
         <Field label={def.label} note={note}>
@@ -142,11 +143,11 @@ export function StyleFields({ title, slots, theme, colors, resolveColor, width, 
             fresh={adding.includes(property)}
             kept={slots.some(({ classes }) => (find(classes, property)?.condition ?? placeOf(classes, property)) !== placeOf(classes, property))}
             faint={faint}
-            shown={differ ? MIXED : isKept ? KEPT : when === null ? shownNow(property, style, own) : undefined}
+            shown={differ ? MIXED : keeps ? KEPT : when === null ? shownNow(property, style, own) : undefined}
             theme={own}
             colors={colors}
             resolveColor={resolveColor}
-            now={def.color && style && !differ && !isKept && (when === null || !at) ? style[def.css![0] as "color"] : undefined}
+            now={def.color && style && !differ && !keeps && (when === null || !at) ? style[def.css![0] as "color"] : undefined}
             onPreview={(look) => onPreview(look)}
             onChange={set}
           />
@@ -224,11 +225,7 @@ export function StyleFields({ title, slots, theme, colors, resolveColor, width, 
           От состояния зависит: {varied}. Изменится то, что сейчас на экране.
         </PanelNote>
       )}
-      {own && (
-        <PanelNote data-own="" className="-mt-1">
-          У этой копии своё: {own}. Здесь меняется общее, оно видно на остальных.
-        </PanelNote>
-      )}
+      <OwnNote own={own} slot={slots[0]} className="-mt-1" onReset={onReset} />
       {limit && <PanelNote className="-mt-1">Правки коснутся только экранов до {limit[1]} px.</PanelNote>}
       <div className="flex flex-col gap-1.5">{parts.filter(shows).map(group)}</div>
       {rest.length > 0 && (
@@ -291,9 +288,9 @@ function SpaceFields({ box, slots, theme, style, fresh, find, placeOf, onPreview
   /** The code decides about this side, or each copy of the component. */
   const isBusy = (code: Side) => slots.some((slot) => slot.busy?.includes(box + code))
   const isAsked = (code: Side) => slots.every((slot) => slot.busy?.includes(box + code) && slot.asks?.[box + code])
-  const isKept = (code: Side) => slots.some((slot) => slot.own?.[box + code])
+  const keeps = (code: Side) => slots.some((slot) => isKept(slot.own, box + code))
   /** Why there is no size to show. These fields are too narrow for words. */
-  const whyNot = (code: Side) => (mixed(code) ? MIXED : !step(code) && isKept(code) ? KEPT : null)
+  const whyNot = (code: Side) => (mixed(code) ? MIXED : !step(code) && keeps(code) ? KEPT : null)
   /** Two sides that nothing here sets may differ by themselves. */
   const differ = (one: Side, other: Side) => !isTaken(one) && !isTaken(other) && (isBusy(one) !== isBusy(other) || step(one)?.name !== step(other)?.name || (!step(one) && !mixed(one) && !mixed(other) && now(one) !== now(other)))
   const uneven = differ("l", "r") || differ("t", "b")

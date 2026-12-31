@@ -73,7 +73,7 @@ function fromCss(root, css) {
   }
   const unit = sized(all.get('--spacing') ?? '0.25rem', all)
   const spacing = { ...Object.fromEntries(SPACE.map((n) => [n, n * unit])), px: 1, ...family('spacing') }
-  return { any: true, max: true, pair: true, spacing, ...Object.fromEntries(Object.entries(FAMILIES).map(([kind, prefix]) => [kind, family(prefix)])) }
+  return { any: true, max: true, pair: true, signLast: true, spacing, ...Object.fromEntries(Object.entries(FAMILIES).map(([kind, prefix]) => [kind, family(prefix)])) }
 }
 
 function fromConfig({ require, config }, css) {
@@ -89,6 +89,7 @@ function fromConfig({ require, config }, css) {
     max: require('tailwindcss/package.json').version.split('.')[1] > 1 && widths.every((w) => typeof w === 'string') && new Set(widths.map((w) => w.replace(/[\d.]/g, ''))).size === 1,
     // "size-4" came with 3.4.
     pair: Boolean(theme.size),
+    signLast: false,
     spacing: own('spacing'),
     text: own('fontSize'),
     radius: own('borderRadius'),
@@ -104,7 +105,7 @@ function fromConfig({ require, config }, css) {
 
 /**
  * @param {string} css the stylesheet that brings Tailwind in
- * @returns {{ any: boolean, max: boolean, pair: boolean } & Record<string, Record<string, number | string>>} steps by kind, a number is pixels or a plain number; `any`: every number is a step of spacing; `max`: there are classes for screens up to a width; `pair`: one class for a width and a height
+ * @returns {{ any: boolean, max: boolean, pair: boolean, signLast: boolean } & Record<string, Record<string, number | string>>} steps by kind, a number is pixels or a plain number; `any`: every number is a step of spacing; `max`: there are classes for screens up to a width; `pair`: one class for a width and a height; `signLast`: a class that wins over all others is `mb-0!`, and not `!mb-0`
  */
 export function themeOf(root, css) {
   let theme

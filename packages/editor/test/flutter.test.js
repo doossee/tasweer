@@ -4,6 +4,7 @@ import { plainDisputes } from '../../tasweer/src/disputes.js'
 import { settle } from '../../tasweer/src/settle.js'
 import { PAGE, pageWith, shop } from '../../tasweer/test/flutter.js'
 import './alias.js'
+import { inline } from './page.js'
 
 const { copyAll, moveAll, outermost, wrapAll } = await import('../src/lib/blocks.ts')
 const { copyAround, isAbout, saidBy } = await import('../src/lib/copies.ts')
@@ -293,7 +294,7 @@ test('the look that a copy says itself is told apart from that of the component'
   const elements = Object.fromEntries([box, inside('words'), copy('round', KNOB, { radius: 10, pad: 4 }), copy('red', KNOB, {}, ['tone']), copy('plain', KNOB), copy('card', CARD, { radius: 2 })].map((el) => [el.id, el]))
   const { root } = page([['page'], '', [['round', 'box'], '', [['words'], '']], [['red'], '', [['box'], '']], [['card', 'plain', 'box'], '']])
   const [round, red, plain] = root.children[0].children
-  const around = (id, dom) => copyAround({ elements }, elements[id], dom)?.id ?? null
+  const around = (id, dom) => copyAround({ ...model, elements }, elements[id], dom)?.id ?? null
   // A copy and the first widget in it are one element of the page, or the copy is further out.
   assert.deepEqual([around('box', round), around('words', round.children[0]), around('box', red.children[0]), around('box', plain)], ['round', 'round', 'red', 'plain'])
   assert.deepEqual([around('box', undefined), around('box', root.children[0]), around('round', round)], [null, null, null])
@@ -305,7 +306,7 @@ test('the look that a copy says itself is told apart from that of the component'
 
 test('a look that is tried on in a component is not for the copies that have their own', () => {
   assert.deepEqual([['radius', 'borderTopLeftRadius'], ['radius', 'borderTopWidth'], ['borderWidth', 'borderTopWidth'], ['borderColor', 'borderLeftColor'], ['bg', 'backgroundColor'], ['bg', 'color']].map(([property, name]) => isAbout([property], name)), [true, false, true, true, true, false])
-  const doms = [{ id: 'own' }, { id: 'other' }].map((one) => ({ ...one, style: { backgroundColor: '', color: 'red' } }))
+  const doms = [{ id: 'own' }, { id: 'other' }].map((one) => ({ ...one, style: inline({ backgroundColor: '', color: 'red' }) }))
   const looks = () => doms.map(({ style }) => [style.backgroundColor, style.color])
   const keeps = (dom, name) => dom.id === 'own' && isAbout(['bg'], name)
   preview(doms, { backgroundColor: 'blue', color: 'white' }, keeps)
@@ -340,7 +341,7 @@ test('a side that an icon in a field takes for itself is not offered', () => {
 test('one side of a room that nobody has told goes to the code with the others', () => {
   const here = (classes, platform = 'flutter') => ({ platform, elements: { a: { className: { classes } } } })
   const look = { paddingTop: '20px', paddingRight: '12px', paddingBottom: '12.004px', paddingLeft: '12px', marginTop: '0px', marginRight: '0px', marginBottom: '0px', marginLeft: '8px' }
-  const dom = Object.assign(stand(['a'], look), { style: {} })
+  const dom = Object.assign(stand(['a'], look), { style: inline() })
   const room = (classes, changes, platform) => withRoom(here(classes, platform), { type: 'class', target: 'a', changes }, () => dom).room
   const p = { t: 20, r: 12, b: 12, l: 12 }
   assert.deepEqual(room('', { '/pl': 'pl-32' }), { p })

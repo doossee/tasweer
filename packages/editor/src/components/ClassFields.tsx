@@ -11,10 +11,13 @@ import { Popover, PopoverTrigger } from "@/components/ui/popover"
 import { Segmented, SegmentedItem } from "@/components/ui/segmented"
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select"
 import type { Changes, Slot, Theme } from "@/lib/api"
+import type { Own } from "@/lib/copies"
 import type { Look } from "@/lib/preview"
-import { addable, conditionLabel, nearestTo, PROPERTIES, propertiesOf, splitKey, stepBy, stepFor, stepsOf, stepsWith, themeFor, type Step } from "@/lib/properties"
+import { addable, conditionLabel, listOf, nearestTo, PROPERTIES, propertiesOf, splitKey, stepBy, stepFor, stepsOf, stepsWith, themeFor, type Step } from "@/lib/properties"
 import { cn } from "@/lib/utils"
 
+/** The component says one thing of it, and the copy that is looked at another. */
+export const KEPT = "своё у копии"
 const HERE = "на этом экране"
 const ALWAYS = "всегда"
 
@@ -49,13 +52,18 @@ export function ClassControl({ property, util, shown, faint, now, fresh, kept, n
   const title = def.label + (note ? ` ${note}` : "")
   const paint = (css?: string) => onPreview?.(css && def.css ? Object.fromEntries(def.css.map((name) => [name, css])) : null)
   const show = onPreview && ((step: Step | null) => paint(step?.css))
+  /** The page shows it at once, and not only when the code has it. */
+  const choose = (util: string) => {
+    paint(def.icons?.[util]?.[2])
+    onChange(util)
+  }
   if (def.color)
     return (
       <ColorField label={def.label} fresh={fresh} title={look === "bare" ? title : undefined} look={look} ink={property === "color"} value={util.replace(/^[a-z]+-/, "")} now={now} shown={shown} kept={kept} colors={colors} resolveColor={resolveColor} onPreview={onPreview && ((c) => paint(c ? resolveColor(c) : undefined))} onChange={(c) => onChange(c && `${def.color}-${c}`)} />
     )
   if (def.icons)
     return (
-      <Segmented aria-label={def.label} value={util || faint || ""} data-faint={(!util && faint) || undefined} className="data-faint:*:data-[state=on]:bg-transparent" onValueChange={onChange}>
+      <Segmented aria-label={def.label} value={util || faint || ""} data-faint={(!util && faint) || undefined} className="data-faint:*:data-[state=on]:bg-transparent" onValueChange={choose}>
         {Object.entries(def.icons).map(([value, [Icon, name]]) => (
           <SegmentedItem key={value} value={value} aria-label={name} title={name} className={look === "bare" ? "h-6 px-1.5" : "px-0"}>
             <Icon />
@@ -111,6 +119,22 @@ export function OffScale({ property, util, theme, side, onPick }: { property: st
   )
 }
 
+/** Said where a component is changed that the copy on the screen looks different from: some of the changes are seen on the others only. */
+export function OwnNote({ own, slot, className, onReset }: { own: Own; slot: Pick<Slot, "can" | "busy">; className?: string; onReset?(): void }) {
+  const properties = Object.keys(own)
+  if (!properties.length) return null
+  return (
+    <PanelNote data-own="" className={className}>
+      У этой копии своё: {listOf(properties, slot)}. Здесь меняется общее, оно видно на остальных.{" "}
+      {onReset && (
+        <button type="button" className="rounded-sm underline decoration-border underline-offset-4 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" onClick={onReset}>
+          Сделать как в компоненте
+        </button>
+      )}
+    </PanelNote>
+  )
+}
+
 /** For which screens and states of the element its classes are looked at. */
 export function WhenSelect({ theme, value, whens = addable(theme), others, usual = HERE, onChange }: { theme: Theme; value: string | null; /** Those that can be chosen, where not all of them can. */ whens?: string[]; /** Conditions that have classes already, with the number of them. */ others?: Map<string, number>; usual?: string; onChange(value: string | null): void }) {
   const list = [...new Set([...whens, ...(others?.keys() ?? [])])]
@@ -139,11 +163,14 @@ type Props = {
   resolveColor(token: string): string
   /** Shown even when there is no class for them yet. */
   always?: string[]
+  /** Why a change of one line would not be seen on what is looked at. */
+  whyNot?(key: string): string | null
+  onPreview?(key: string, look: Look | null): void
   onChange(changes: Changes): void
 }
 
 /** The classes of a component's part, one line for each of them with its condition. */
-export function ClassFields({ slot, theme, colors, resolveColor, always = [], onChange }: Props) {
+export function ClassFields({ slot, theme, colors, resolveColor, always = [], whyNot, onPreview, onChange }: Props) {
   const [adding, setAdding] = useState<string | null>(null)
   const [when, setWhen] = useState("")
 
@@ -169,8 +196,8 @@ export function ClassFields({ slot, theme, colors, resolveColor, always = [], on
         const stray = def.color && util && !isToken(util.replace(/^[a-z]+-/, ""), colors)
         return (
           <Fragment key={key}>
-            <Field label={def.label} note={stray ? <span className="text-custom">не из дизайн-системы</span> : conditionLabel(condition, theme)}>
-              <ClassControl property={property} util={util} fresh={key === adding} theme={themeFor(theme, property, util, slot)} colors={colors} resolveColor={resolveColor} onChange={set} />
+            <Field label={def.label} note={stray ? <span className="text-custom">не из дизайн-системы</span> : (whyNot?.(key) ?? conditionLabel(condition, theme))}>
+              <ClassControl property={property} util={util} fresh={key === adding} theme={themeFor(theme, property, util, slot)} colors={colors} resolveColor={resolveColor} onPreview={onPreview && ((look) => onPreview(key, look))} onChange={set} />
             </Field>
             <OffScale property={property} util={util} theme={theme} onPick={set} />
           </Fragment>

@@ -7,10 +7,10 @@ const { slotFor, slotsFor, variantsOn, wearers } = await import('../src/lib/dres
 const { hasClasses } = await import('../src/lib/kinds.ts')
 const { homeOfPiece, linesOf, nameOf } = await import('../src/lib/words.ts')
 
-const theme = { platform: 'web', spacing: '0.25rem', colors: {}, radius: {}, text: {}, shadow: {}, screens: {} }
+const theme = { platform: 'web', on: true, spacing: '0.25rem', colors: {}, radius: {}, text: {}, shadow: {}, screens: {} }
 const element = (id, given) => ({ id, tag: 'div', owner: null, component: null, icon: null, phrases: [], className: null, hasClassName: false, props: {}, dynamic: [], ...given })
 const modelOf = (elements, components = {}) => ({ platform: 'web', theme, components, elements: Object.fromEntries(elements.map((el) => [el.id, el])) })
-const dom = (classes = '') => ({ localName: 'div', classList: Object.assign(classes.split(' '), { contains: (name) => classes.split(' ').includes(name) }) })
+const dom = (classes = '') => ({ localName: 'div', closest: () => null, getAttribute: () => classes, classList: Object.assign(classes.split(' '), { contains: (name) => classes.split(' ').includes(name) }) })
 /** Blocks one in the other, from the outside in. */
 const chain = (...all) => all.reduce((parent, [id, ...doms]) => ({ id, doms, parent }), null)
 const treeOf = (...nodes) => ({ all: nodes, byDom: new Map(nodes.flatMap((node) => node.doms.map((one) => [one, node]))) })
@@ -188,11 +188,19 @@ test('each thing of a copy is changed where the code says it for that copy', () 
 })
 
 test('only those copies change with it that have it from the same place', () => {
-  const [one, large, own] = [dom(), dom(), dom()]
-  const model = modelOf([element('a', { component: button.key }), element('b', { component: button.key, props: { size: 'lg' } }), element('c', { component: button.key, className: { target: 'c', classes: 'rounded-full' } })], { [button.key]: button })
-  const tree = treeOf({ id: 'a', doms: [one] }, { id: 'b', doms: [large] }, { id: 'c', doms: [own] })
-  const on = (target, property) => wearers(model, tree, button, target, property, 1200)
-  assert.deepEqual([on(button.cva.base, 'radius'), on(button.cva.groups.size.lg, 'radius'), on(button.cva.base, 'weight').length], [[one], [large], 3])
+  const doms = { one: dom(), large: dom(), own: dom('rounded-full pl-2'), lost: dom() }
+  const copy = (id, given) => element(id, { component: button.key, ...given })
+  const own = { target: 'c', classes: 'rounded-full pl-2' }
+  // The last one is told its classes too, but its component does nothing with them.
+  const model = modelOf([copy('one'), copy('large', { props: { size: 'lg' } }), copy('own', { className: own }), copy('lost', { className: own })], { [button.key]: button })
+  const tree = treeOf(...Object.entries(doms).map(([id, one]) => ({ id, doms: [one] })))
+  const on = (target, property) => wearers(model, tree, button, target, property, 1200).map((one) => Object.keys(doms).find((id) => doms[id] === one)).join(' ')
+  const { base, groups: { size, variant } } = button.cva
+  assert.deepEqual([on(base, 'radius'), on(size.lg, 'radius'), on(base, 'weight')], ['one lost', 'large', 'one large own lost'])
+  // One side of its own leaves the other to the component.
+  assert.deepEqual([on(size.md, 'pl'), on(size.md, 'px')], ['one lost', 'one own lost'])
+  // What no variant says anything about yet is seen on all that are in it.
+  assert.deepEqual([on(size.lg, 'shadow'), on(variant.solid, 'px'), on(variant.solid, 'shadow')], ['large', '', 'one large own lost'])
 })
 
 test('a sample has the look that it was made to show, whatever its copy on the page says', () => {

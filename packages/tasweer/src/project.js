@@ -1085,8 +1085,8 @@ export class Project {
       }
       // The component stage shows the hover state without a mouse, so it needs these unprefixed.
       for (const cls of needed) {
-        const { mod: condition, util } = splitClass(cls)
-        if (/(^|:)hover$/.test(condition)) out.add(util)
+        const { mod: condition } = splitClass(cls)
+        if (/(^|:)hover$/.test(condition)) out.add(cls.slice(condition.length + 1))
       }
     }
     return [...out]
@@ -2322,11 +2322,11 @@ export class Project {
     return { component: name, imported, importPath, resolved }
   }
 
-  /** Run a change to the drafts and remember the state before it. */
-  async track(change) {
+  /** Run a change to the drafts and remember the state before it. One that `goesOn` only says the last step in another way, and is taken back together with it. */
+  async track(change, goesOn = false) {
     const before = structuredClone(this.edits)
     const result = await change()
-    if (JSON.stringify(before) !== JSON.stringify(this.edits)) this.remember({ edits: before })
+    if (JSON.stringify(before) !== JSON.stringify(this.edits) && !(goesOn && this.past.length)) this.remember({ edits: before })
     return result
   }
 
@@ -2581,7 +2581,7 @@ const about = (classes) => {
   if (!known) {
     if (seen.size > 5000) seen.clear()
     const all = tokens(classes)
-    known = { keys: new Set(all.map(classKey)), box: all.some((cls) => !NO_BOX.test(cls) && ['p', 'px', 'py', 'bg', 'borderWidth', 'h', 'size'].includes(propertyOf(cls))), coloured: all.filter((cls) => ['bg', 'color', 'borderColor'].includes(propertyOf(splitClass(cls).util))) }
+    known = { keys: new Set(all.map(classKey)), box: all.map(splitClass).some(({ mod, util }) => !mod && !NO_BOX.test(util) && ['p', 'px', 'py', 'bg', 'borderWidth', 'h', 'size'].includes(propertyOf(util))), coloured: all.filter((cls) => ['bg', 'color', 'borderColor'].includes(propertyOf(splitClass(cls).util))) }
     seen.set(classes, known)
   }
   return known

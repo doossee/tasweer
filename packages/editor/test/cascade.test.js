@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import './alias.js'
 import { dom, pageOf } from './page.js'
 
-const { cascadeOn, nested, posed, split, variablesIn, weigh } = await import('../src/lib/cascade.ts')
+const { cascadeOn, hasRules, nested, posed, split, variablesIn, weigh } = await import('../src/lib/cascade.ts')
 const { variableOf, writtenOn } = await import('../src/lib/written.ts')
 
 test('a selector weighs as much as in the browser', () => {
@@ -50,6 +50,12 @@ test('the line that wins is found the way the browser finds it', () => {
 
 const rule = (selector, more = {}) => ({ file: 'src/tabs.css', selector, at: [], nth: 0, ...more })
 
+test('a class is on the page once a rule for it is, and not for one that only begins like it', () => {
+  const doc = pageOf(dom('main'), { 'a.css': String.raw`.mt-2\.5 { margin-top: 10px } @media (min-width: 640px) { .sm\:p-2:hover { padding: 8px } } .\!mb-0 { margin-bottom: 0 }` })
+  assert.deepEqual([['mt-2.5'], ['mt-2'], ['sm:p-2'], ['p-2'], ['mb-0'], ['mb-0', '!mb-0']].map((names) => hasRules(doc, [names])), [true, false, true, false, false, true])
+  assert.deepEqual([hasRules(doc, [['mt-2.5'], ['sm:p-2']]), hasRules(doc, [['mt-2.5'], ['p-2']]), hasRules(doc, [])], [true, false, true])
+})
+
 test('a new look goes where the old one is written, and otherwise into a rule for this part alone', () => {
   const { on, off, list, root } = tabs()
   const css = '.tabs .tab { color: gray } .tabs .on { color: black }'
@@ -72,13 +78,15 @@ test('a name of the theme is found also where the look goes over into another on
   const tab = dom('div.ant-tabs-tab.ant-tabs-tab-active', [words], 'transition: color 1s')
   const tabs = dom('div.ant-tabs', [tab])
   const doc = pageOf(dom('body', [tabs]), { '/node_modules/antd/tabs.css': '.ant-tabs { --ant-color-primary: blue; --ant-tabs-item-selected-color: black } .ant-tabs-tab-active { color: var(--ant-tabs-item-selected-color) }' })
-  // As in a browser: what is in a transition still has the look from before.
-  doc.defaultView.getComputedStyle = () => ({ getPropertyValue: () => ([words, tab].every((one) => one.style.getPropertyValue('transition') === 'none') && tabs.style.getPropertyValue('--ant-tabs-item-selected-color')) || 'black' })
+  // As in a browser: what is in a transition still has the look from before, and it goes over from the one that was asked about last.
+  let last
+  const isStill = () => [words, tab].every((one) => one.style.getPropertyValue('transition') === 'none')
+  doc.defaultView.getComputedStyle = () => ({ getPropertyValue: () => ((last = (isStill() && tabs.style.getPropertyValue('--ant-tabs-item-selected-color')) || 'black'), last) })
   for (const one of [words, tab, tabs]) Object.defineProperty(one.style, 'transition', { get: () => one.style.getPropertyValue('transition') })
   const library = { name: 'antd', file: 'src/theme.ts', global: ['colorPrimary'], components: { Tabs: ['itemSelectedColor'] }, said: [] }
   const ways = writtenOn(doc, { rules: [], library }).waysTo({ dom: words, names: ['color'], state: '', want: { color: true }, tops: [tabs], isOwn: () => false })
   assert.deepEqual(ways[0], { to: 'library', component: 'Tabs', token: 'itemSelectedColor' })
-  assert.deepEqual([words, tab, tabs].map((one) => [...one.style]), [[], ['transition'], []], 'the page is left as it was')
+  assert.deepEqual([[words, tab, tabs].map((one) => [...one.style]), last], [[[], ['transition'], []], 'black'], 'the page is left as it was')
   assert.equal(tab.style.transition, 'color 1s')
 })
 
