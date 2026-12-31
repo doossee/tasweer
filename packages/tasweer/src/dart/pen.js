@@ -348,7 +348,8 @@ export class Pen {
     const { s, mod } = this
     const indent = indentAt(mod.code, outer.start)
     const notes = mod.notes.filter(({ s: start, e }) => start > outer.start && e < outer.end && (e <= call.start || start >= call.end)).map(({ s: start, e }) => `${mod.code.slice(start, e)}\n${indent}`)
-    const text = `${notes.join('')}${outer.word === 'const' && !call.word ? 'const ' : ''}${indented(cut(mod, call), indent)}`
+    const isConst = outer.word === 'const' && !call.word && (call.type === 'Call' || call.type === 'List')
+    const text = `${notes.join('')}${isConst ? 'const ' : ''}${indented(cut(mod, call), indent)}`
     s.overwrite(outer.start, outer.end, text)
   }
   /** Takes a value away, with what was there only for it. `none` is what says the same where there has to be one. */

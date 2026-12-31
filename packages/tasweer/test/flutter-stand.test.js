@@ -69,6 +69,13 @@ test('смена направления забирает доли там, где
   assert.equal(await shownBy(inList(search), dress('Row', { '/direction': 'flex-col' })), inList(`Column(children: [TextField(), Text('искать')])`))
   assert.equal(await shownBy(inList(search), [dress('Row', { '/direction': 'flex-col' }), dress('Column', { '/direction': 'flex-row' })]), inList(search))
   assert.equal(await shownBy(inList(`Row(children: [Text('а'), Spacer(), Text('б')])`), dress('Row', { '/direction': 'flex-col' })), inList(`Column(children: [Text('а'), Text('б')])`))
+  // What a share holds may be no block for the editor: a function, a choice, a constant. It stays all the same.
+  const held = ['_top()', 'isOpen ? widget.child : null', 'kLine', "const Text('б')", 'Text(name)']
+  for (const [n, one] of held.entries()) {
+    const plain = one.replace(/ \? (.+) : null/, ' ? $1 : const SizedBox()')
+    assert.equal(await shownBy(inList(`Row(children: [Text('а'), ${n % 2 ? 'Flexible' : 'Expanded'}(child: ${plain}), Text('в')])`), dress('Row', { '/direction': 'flex-col' })), inList(`Column(children: [Text('а'), ${plain}, Text('в')])`), one)
+  }
+  assert.equal(await shownBy(inList(`Row(children: [Text('а'), const Expanded(child: kLine), const Expanded(child: Text('б'))])`), dress('Row', { '/direction': 'flex-col' })), inList(`Column(children: [Text('а'), kLine, const Text('б')])`))
   assert.equal(await shownBy(inBody(`Column(children: [Text('а'), Expanded(child: ListView(children: [Text('б')]))])`), dress('Column', { '/direction': 'flex-row' })), inBody(`Row(children: [Text('а'), Expanded(child: ListView(children: [Text('б')]))])`))
   // A page has no end for the height of a row, so it is as high as what stands in it.
   assert.equal(await shownBy(inList(`Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [Text('а'), Text('б')])`), dress('Column', { '/direction': 'flex-row' })), inList(`Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('а'), Text('б')])`))
