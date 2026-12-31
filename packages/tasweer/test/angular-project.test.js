@@ -482,6 +482,14 @@ export class Home {}
   assert.deepEqual(await site.changes(), {})
 })
 
+test('блок из списка один на другую страницу не переходит, и причина названа', async (t) => {
+  const site = await shop(t, { 'src/app/home.html': '<main>\n  <h1>Чай</h1>\n  @for (one of items; track one) {\n    <b>{{ one }}</b>\n  }\n  @for (one of items; track one) {\n    <i>и</i>\n  }\n</main>\n' })
+  const move = (tag) => site.edit({ type: 'move', id: site.id('src/app/home.html', tag), place: { after: site.id('src/app/about.ts', 'p') } })
+  await assert.rejects(move('b'), /данные, которых в этом месте нет: one/)
+  await assert.rejects(move('i'), /повторяется из списка/)
+  assert.equal(site.project.edits.length, 0)
+})
+
 /** The same with modules: what one of them gives may be of another package, and may be kept by the module itself. */
 const KITS = {
   ...PACKS,

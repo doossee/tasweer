@@ -1519,11 +1519,11 @@ export class Project {
   /** Move a block to another file: gone from one, born in the other, together with what it imports. */
   async carry(input, mod, mods, along) {
     const live = this.live(mod)
-    movable(live, input.id)
     const ready = await this.packed(live, input.id, input.place, mods, { along })
+    const { whole } = movable(live, input.id)
     const pair = newId()
     // What is changed in it here later has not gone there, so it has to stay then.
-    const was = sourceOf(live, live.elements.get(input.id).whole)
+    const was = sourceOf(live, whole)
     const gone = await this.stage({ type: 'remove', id: input.id, name: input.name, pair, was, to: fileOf(addressOf(input.place)) })
     const born = await this.stage({ type: 'insert', place: input.place, ...ready, name: input.name, pair, from: mod.file }, along)
     return { files: [...gone.files, ...born.files], select: born.select }
