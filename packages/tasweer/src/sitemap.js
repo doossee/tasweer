@@ -9,6 +9,10 @@ const GONE = /^(Navigate|[Rr]edirect|redirectTo)$/
 const LOST = /(not[-_]?found|404|error)[^/]*$/i
 
 const nameOf = (node) => node?.name ?? node?.value
+function* elementsIn(node) {
+  if (node.type === 'JSXElement') yield node
+  for (const child of children(node)) yield* elementsIn(child)
+}
 const propOf = (node, name) => node.properties.find((p) => p.type === 'ObjectProperty' && !p.computed && nameOf(p.key) === name)?.value
 const attributeOf = (node, name) => {
   const value = node.openingElement.attributes.find((a) => a.type === 'JSXAttribute' && a.name.name === name)?.value
@@ -94,7 +98,16 @@ export function routesIn(file, code, named = () => null) {
 
   const found = []
   const used = new Set()
-  const leaves = (node) => GONE.test(nameOf(node) ?? '') || [...children(node)].some((child) => !isRoute(child) && leaves(child))
+  /** Components of the file that show nothing and only lead to another page. */
+  const leading = new Set()
+  for (const node of ast.program.body) {
+    const d = node.declaration ?? node
+    for (const [id, made] of d.type === 'FunctionDeclaration' ? [[d.id, d]] : (d.declarations ?? []).map(({ id, init }) => [id, init])) {
+      const shown = /Function/.test(made?.type) ? [...elementsIn(made)] : []
+      if (shown.length && shown.every((one) => GONE.test(nameOf(one.openingElement.name)))) leading.add(nameOf(id))
+    }
+  }
+  const leaves = (node) => GONE.test(nameOf(node) ?? '') || leading.has(nameOf(node)) || [...children(node)].some((child) => !isRoute(child) && leaves(child))
   const add = (path, own, around, isPart) => found.push({ path, own: [...own].filter(Boolean), around, ...(isPart && { isPart }) })
   const at = (node) => (node.type === 'Identifier' && constants.get(node.name)) || node
   /** Another file has the pages below an address: `loadChildren: () => import('./admin.routes')`, or a list that comes from there. */

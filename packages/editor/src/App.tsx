@@ -18,6 +18,7 @@ import { EditorScreen } from "@/screens/EditorScreen"
 export type Send = (name: string, body?: object, act?: ToastAct) => Promise<Model | null>
 type Toast = { text: string; bad?: boolean; reload?: boolean; /** What can be done about it right away. */ act?: ToastAct | ToastAct[] }
 export type ToastAct = { label: string; run(): void }
+/** No words take back what was said last. */
 export type Say = (text: string, bad?: boolean, act?: ToastAct | ToastAct[]) => void
 
 /** Milliseconds for each letter of a message, with some time to notice it. */
@@ -44,7 +45,7 @@ export function App() {
   const [failed, setFailed] = useState<string | null>(null)
   const [toast, setToast] = useState<Toast | null>(null)
 
-  const say: Say = useCallback((text, bad = false, act) => setToast({ text, bad, act }), [])
+  const say: Say = useCallback((text, bad = false, act) => setToast(text ? { text, bad, act } : null), [])
   useEffect(() => {
     if (!toast || toast.reload) return
     const timer = setTimeout(() => setToast(null), Math.max(toast.bad || toast.act ? 8000 : 4000, toast.text.length * READING))

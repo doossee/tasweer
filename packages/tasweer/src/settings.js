@@ -1,6 +1,6 @@
 // What a thing of a list can be told, like how wide a column is: by the type that the code gives the list, or else by what its neighbours are told.
 import { bare, children } from './nodes.js'
-import { toldBy } from './parse.js'
+import { SAME_PROPS, toldBy, typeAbove } from './parse.js'
 
 const choice = (name, ...values) => ({ name, kind: 'choice', values, optional: true, fallback: null })
 const number = (name) => ({ name, kind: 'number', optional: true, fallback: null })
@@ -22,8 +22,8 @@ const LIBRARIES = {
 /** What only the code tells things by. */
 const INNER = /(Key|Id|Index|Field|Path)$|^(path|field|accessor|scope|permission|slug|code)$/
 
-const nameOf = (node) => node?.name?.name ?? node?.name ?? node?.right?.name ?? node?.value ?? null
-const typeIn = (node) => node?.typeAnnotation?.typeAnnotation
+export const nameOf = (node) => node?.name?.name ?? node?.name ?? node?.right?.name ?? node?.value ?? null
+export const typeIn = (node) => node?.typeAnnotation?.typeAnnotation
 const isFunction = (node) => /Function/.test(node?.type)
 
 /** What a file says of types, components and constants, and where it takes the others from. */
@@ -33,6 +33,7 @@ export function homeOf({ file, ast }) {
   const home = { file, ast, types: new Map(), made: new Map(), values: new Map(), from: new Map(), passed: new Map(), stars: [] }
   for (const line of ast.program.body) {
     const d = line.declaration ?? line
+    if (d.type === 'TSEnumDeclaration') home.values.set(d.id.name, { node: d })
     if (/^TS(TypeAlias|Interface)Declaration$/.test(d.type)) home.types.set(d.id.name, { node: d.typeAnnotation ?? { type: 'TSTypeLiteral', members: d.body.body, above: d.extends ?? [] }, params: (d.typeParameters?.params ?? []).map(nameOf) })
     if (d.type === 'FunctionDeclaration' && d.id) {
       home.made.set(d.id.name, { fn: d })
@@ -52,6 +53,48 @@ export function homeOf({ file, ast }) {
   }
   homes.set(ast, home)
   return home
+}
+
+/**
+ * Types that the props of a component speak of, by their names, wherever they are. A name that stands for one thing here and for another there says nothing.
+ * One that has no name and is a list of values all the same, like `Ticket['status']`, goes by its node.
+ * @param {{ file: string, ast: object }} mod
+ * @param {object} props the type of the props
+ * @param {Parameters<typeof finder>[0]} read
+ * @returns {Promise<{ types: Map<string | object, object>, far: Map<string, object> } | null>} `far` has the trees of the other files. Null when the file itself tells as much
+ */
+export async function typesFor({ file, ast }, props, read) {
+  const [types, far] = [new Map(), new Map()]
+  const find = finder(async (source, from) => {
+    const found = await read(source, from)
+    if (found?.ast) far.set(found.file, found.ast)
+    return found
+  })
+  const { valuesOf } = reader(find)
+  const gather = async (node, home, isProps, deep = 0) => {
+    const each = async (nodes, isProps) => {
+      for (const one of nodes) await gather(one, home, isProps, deep + 1)
+    }
+    if (!node || deep > DEEP) return
+    if (/^TS(Union|Intersection)Type$/.test(node.type)) return each(node.types, isProps)
+    if (node.type === 'TSIndexedAccessType' || node.operator === 'keyof') {
+      const values = await valuesOf({ node, home })
+      return void (values && types.set(node, { type: 'TSUnionType', types: values.map((value) => ({ type: 'TSLiteralType', literal: { type: typeof value === 'string' ? 'StringLiteral' : 'NumericLiteral', value } })) }))
+    }
+    if (/^TS(ParenthesizedType|TypeOperator)$/.test(node.type)) return each([node.typeAnnotation], isProps)
+    // What the things of the props have in them is no setting.
+    if (node.type === 'TSTypeLiteral') return isProps && (await each((node.above ?? []).map(typeAbove), true), each(node.members.map(typeIn), false))
+    if (node.type !== 'TSTypeReference') return
+    const name = nameOf(node.typeName)
+    if (SAME_PROPS.test(name)) return each((node.typeParameters ?? node.typeArguments)?.params.slice(0, 1) ?? [], isProps)
+    const found = await find('types', name, home)
+    if (!found?.node) return
+    if (types.has(name)) return void (types.get(name) !== found.node && types.set(name, null))
+    types.set(name, found.node)
+    await gather(found.node, found.home, isProps, deep + 1)
+  }
+  await gather(props, homeOf({ file, ast }), true)
+  return far.size || [...types.keys()].some((key) => typeof key === 'object') ? { types, far } : null
 }
 
 const DEEP = 8
@@ -84,12 +127,12 @@ export function finder(read) {
 }
 
 /** Types as they are when all names in them are looked up. One is `{ node, home, binds }`, with what stands for the names in its brackets, or `{ library, name }`. */
-function reader(find) {
+export function reader(find) {
   async function open(type, deep = 0) {
     if (!type?.node || deep > DEEP) return type?.library ? type : null
     const { node, home, binds } = type
     const as = (node) => open({ node, home, binds }, deep + 1)
-    if (/^TS(Parenthesized|Optional|Rest)Type$|^TSTypeOperator$/.test(node.type)) return as(node.typeAnnotation)
+    if (/^TS(Parenthesized|Optional|Rest)Type$|^TSTypeOperator$/.test(node.type) && node.operator !== 'keyof') return as(node.typeAnnotation)
     if (node.type === 'TSUnionType') {
       const some = node.types.filter((t) => !/^TS(Undefined|Null)Keyword$/.test(t.type))
       return some.length === 1 ? as(some[0]) : type
@@ -117,7 +160,7 @@ function reader(find) {
     const all = (nodes) => Promise.all(nodes.map((node) => membersOf({ node, home, binds }, deep + 1)))
     if (/^TS(Intersection|Union)Type$/.test(node.type)) return (await all(node.types)).flat()
     if (node.type !== 'TSTypeLiteral') return []
-    const above = await all((node.above ?? []).map((x) => ({ type: 'TSTypeReference', typeName: x.expression, typeParameters: x.typeParameters })))
+    const above = await all((node.above ?? []).map(typeAbove))
     return [...node.members.map((m) => ({ m, home, binds })), ...above.flat()]
   }
   async function memberOf(type, name) {
@@ -135,7 +178,38 @@ function reader(find) {
     const one = of?.node.type === 'TSTupleType' && of.node.elementTypes[index]
     return one ? { ...of, node: one.type === 'TSNamedTupleMember' ? one.elementType : one } : null
   }
-  return { open, membersOf, memberOf, elementOf }
+  /** The values that a type allows, where it names them all: `Ticket['status']`, `(typeof TABS)[number]` and `keyof typeof TONES` do that too. */
+  async function valuesOf(type, deep = 0) {
+    if (!type?.node || deep > DEEP) return null
+    const { node, home, binds } = type
+    const all = async (nodes) => {
+      const found = await Promise.all(nodes.map((node) => valuesOf({ node, home, binds }, deep + 1)))
+      return found.length && !found.includes(null) ? found.flat() : null
+    }
+    if (node.type === 'TSLiteralType') return ['string', 'number'].includes(typeof node.literal.value) ? [node.literal.value] : null
+    if (node.type === 'TSUnionType') return all(node.types.filter((t) => !/^TS(Undefined|Null)Keyword$/.test(t.type)))
+    if (node.type === 'TSParenthesizedType') return all([node.typeAnnotation])
+    if (node.operator === 'keyof') {
+      const value = await valueOf({ ...type, node: node.typeAnnotation })
+      const names = value ? value.type === 'ObjectExpression' && value.properties.map((p) => (p.type === 'ObjectProperty' && !p.computed ? nameOf(p.key) : null)) : (await membersOf({ ...type, node: node.typeAnnotation })).map(({ m }) => nameOf(m.key))
+      return names?.length && !names.includes(null) ? names : null
+    }
+    const listed = node.type === 'TSIndexedAccessType' && (await valueOf({ ...type, node: node.objectType }))
+    if (listed) {
+      const nodes = listed.type === 'ArrayExpression' ? listed.elements : listed.type === 'ObjectExpression' ? listed.properties.map((p) => p.value) : []
+      const values = nodes.map((one) => bare(one)?.value)
+      return values.length && values.every((value) => ['string', 'number'].includes(typeof value)) ? values : null
+    }
+    const of = /^TS(TypeReference|IndexedAccessType)$/.test(node.type) ? await open(type) : null
+    return of?.node && of.node !== node ? valuesOf(of, deep + 1) : null
+  }
+  /** What stands in the code behind `typeof LIST`. Null for any other type. */
+  async function valueOf({ node, home }) {
+    if (node.type === 'TSParenthesizedType') return valueOf({ node: node.typeAnnotation, home })
+    const found = node.type === 'TSTypeQuery' && (await find('values', nameOf(node.exprName), home))
+    return found?.node ? bare(found.node) : null
+  }
+  return { open, membersOf, memberOf, elementOf, valuesOf, valueOf }
 }
 
 /** The nodes from a file down to one of them. */

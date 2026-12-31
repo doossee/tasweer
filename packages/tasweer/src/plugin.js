@@ -2,6 +2,7 @@
 // A framework may stand around Vite. Then its own server answers for the pages, and Vite only for what they are made of.
 import fs from 'node:fs'
 import path from 'node:path'
+import { usesIn } from './checks.js'
 import { writtenIn } from './config.js'
 import { openDesk } from './desk.js'
 import { preview } from './draft.js'
@@ -207,7 +208,7 @@ export default function tasweer(given = {}, chosen = false, site = null) {
         const { project, options } = desk
         if (id === `\0${PAGE}`) return pageModule(config.base, { taken: site?.taken, isTold: Boolean(site?.redraw) })
         if (id === `\0${KEEP}`) return keepModule
-        if (id === `\0${SAMPLES}`) return project.lang === 'jsx' && !site ? samplesModule(await project.model(), { fileAt }) : ''
+        if (id === `\0${SAMPLES}`) return project.lang === 'jsx' && !site ? samplesModule(await project.model(), { fileAt, uses: usesIn(project.root) }) : ''
         if (id.startsWith(`\0${STAGE}`)) {
           if (site?.staged) return site.staged(await project.model())
           const inside = id.endsWith(INSIDE)

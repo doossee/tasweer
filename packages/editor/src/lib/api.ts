@@ -175,6 +175,8 @@ export type ComponentInfo = {
   props: Prop[]
   /** What stands in a sample for the data that it cannot do without. */
   stubs?: Record<string, unknown>
+  /** It is put together in the project, and only shows what it is told: a sample of it can stand on any page. */
+  still?: boolean
   /** The block that it starts with and hands all that it is told on to. */
   hands?: string
   /** Those deeper in it that it hands all on to as well. */
@@ -304,6 +306,8 @@ export type NamedColor = { name: string; value: string | null; code?: string; te
 export type NamedColors = { name: string; file: string; way: string[]; colors: NamedColor[] }
 /** A colour that a tag may have. `at` is what a part of the page has it by: its number, or what its data says. It is said once for so many `uses`, or in another file that is `shared` with others. */
 export type PaintColor = { places: PaintPlace[]; value: string | null; called?: string; set?: number; at?: string; uses?: number; shared?: true }
+/** A value that the code may choose for a setting, and where it stands. `at` is what the code tells the case by, like a status. For `uses` and `shared` see `PaintColor`. */
+export type Outcome = PaintPlace & { value: string; at: string[]; uses?: number; shared?: true }
 /** A gradient has several colours at once, and `part` tells them apart. */
 export type Paint = { name: string; part?: number; colors: PaintColor[] }
 
@@ -323,8 +327,8 @@ export type EditInput =
   | { type: 'literal'; file: string; index: number; was: string; value: string; id?: string }
   /** A thing of a list of the code. `was` is what the code says of it, and `said` what the page calls it. */
   | { type: 'list'; file: string; path: string; index: number; was: string; act: 'move' | 'copy' | 'remove' | 'set'; to?: number; /** The way to another list that it goes to. */ into?: string; /** What it is told, or null when nothing of this any more. */ key?: string; value?: Setting; said: string; name: string; id?: string }
-  /** Another colour where the code says one by itself: a name that it has for it, or a `text`. `name` is the attribute, `by` the block that shows it, `said` what the new one is called, and `also` are other places with the same colour, like the stops of a gradient. */
-  | (PaintPlace & { type: 'paint'; name: string; by: string; said?: string; also?: PaintPlace[]; code?: string; text?: string })
+  /** Another colour where the code says one by itself: a name that it has for it, or a `text`. The same goes for any setting that the code chooses, and then `at` is the case that it is chosen for. `name` is the attribute, `by` the block that shows it, `said` what the new one is called, and `also` are other places with the same colour, like the stops of a gradient. */
+  | (PaintPlace & { type: 'paint'; name: string; by: string; said?: string; also?: PaintPlace[]; code?: string; text?: string; at?: string[] })
   | { type: 'wrap'; id: string; last?: string; direction: Around; name: string }
   | { type: 'insert'; place: Place; componentKey: string; block?: undefined; from?: undefined }
   | { type: 'insert'; place: Place; block: Block; componentKey?: undefined; from?: undefined }
@@ -650,10 +654,30 @@ type ListThing = { name: string; was: string; line: number; named?: true; props?
 export const findLists = (query: { groups: { items: string[][]; at: number | null }[]; files: string[]; page: string[]; beside?: { file: string; path: string } }) => call<{ lists: ThingList[] }>('lists', query)
 /** Colours that the code gives to a tag by themselves and not in classes, and the names that may stand in their place. */
 export const findPaints = (query: { id: string }) => call<{ paints: Paint[]; sets: NamedColors[] }>('paints', query)
+/** What settings of a block may come to that the code chooses for it by what the data says. */
+export const findOutcomes = (query: { id: string; names: string[] }) => call<{ outcomes: Record<string, Outcome[]> }>('outcomes', query)
+/** A press that does nothing else but open something: the handler of a block, with what it has to be told. One that is `given` something is told what has been pressed, a row of a table. */
+export type Opener = { id: string; name: string; args?: unknown[]; given?: true }
+/** What brings a block to the page that is not there, among what is `seen` on it. One that is not `closed` waits for data and not for a press. */
+export const findOpeners = (query: { id: string; seen: string[] }) => call<{ openers: Opener[]; closed: boolean }>('openers', query)
+/**
+ * What something has to be like, by its type. All things of a `list` and a `set` are of one shape, a `row` has its own for each place and a `thing` for each name,
+ * and `call` is a function that gives one back. `one` is a certain value, `words` a function that has the words for a phrase, `block` whatever can be drawn, and
+ * `drawing` what draws an icon.
+ */
+export type Shape =
+  | { is: 'text' | 'number' | 'flag' | 'date' | 'words' | 'block' | 'drawing' | 'map' }
+  | { is: 'one'; value: string | number | boolean | null }
+  | { is: 'list' | 'set' | 'call'; of: Shape | null }
+  | { is: 'row'; of: (Shape | null)[] }
+  | { is: 'thing'; of: Shapes }
+export type Shapes = Record<string, Shape & { optional?: boolean }>
+/** What a component can be told, by the types of its props. */
+export const findShapes = (key: string) => call<{ shapes: Shapes }>('shapes', { key })
 /** Addresses that the site's router knows: "/tenants/:id" among them. With a file, only of the pages that it is seen on, the closest first, and `all` of them beside. */
 export const getPages = (file?: string) => call<{ pages: string[]; all: string[] }>('pages', { file })
-/** Where the code of the site says something. The pages closest to that place come first. */
-export type Hit = { text: string; pages: string[]; files: string[] }
+/** Where the code of the site says something. The pages closest to that place come first, and `ids` are the blocks that say it. */
+export type Hit = { text: string; pages: string[]; files: string[]; ids: string[] }
 export const searchSite = (query: { text: string; page: string[] }) => call<{ found: Hit[] }>('search', query)
 export const openProject = (folder: string) => call<{ url: string }>('project-open', { folder })
 export const forgetProject = (root: string) => call<{ projects: OtherProject[] }>('project-forget', { root })

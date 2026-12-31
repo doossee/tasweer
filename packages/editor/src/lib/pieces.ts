@@ -47,6 +47,14 @@ const isSeen = (dom: Element) => {
   return width > 1 && height > 1 && visibility !== "hidden" && opacity !== "0"
 }
 
+/** Over what has been chosen from a list lies a field to type in. With nothing in it nobody sees it. */
+function isBlank(dom: Element) {
+  if (!dom.matches("input, textarea")) return false
+  const { type, value, placeholder } = dom as HTMLInputElement
+  // An empty field for a date shows how one is written.
+  return /^(text|search|textarea)$/.test(type) && !value && !placeholder && !hasFrame(lookOf(dom))
+}
+
 /** Blocks that hold many of a kind. None of those is the same thing as the whole. */
 const HOLDS = /^(table|thead|tbody|tfoot|tr|ul|ol|dl)$/
 /** What is in one of these belongs to it: a press on the words of a button is one on the button. */
@@ -91,7 +99,7 @@ export const inside = (piece: Piece, ground: Ground): Piece[] => [...(piece.at(-
 /** What a press there means: with `deep` the smallest thing, otherwise the button, the field or the cell that it is in. */
 export function pieceAt(dom: Element, ground: Ground, deep = false): Piece {
   let from: Element | null = dom
-  while (from && isWithin(from, ground) && !ground.isIn(from)) from = from.parentElement
+  while (from && isWithin(from, ground) && (!ground.isIn(from) || (isBlank(from) && !ground.tops.includes(from)))) from = from.parentElement
   if (!isWithin(from, ground)) return []
   const at = pieceOf(from, ground)
   if (deep || !at.length) return at
@@ -165,7 +173,9 @@ export function nameOf(piece: Piece, written: Pick<Written, "prefix" | "nameOf" 
     const word = [written.nameOf(dom), written.theirName(dom)].flatMap((cls) => (cls && wordFor(parted(cls, written.prefix))) || [])[0]
     return word ?? ROLES[dom.getAttribute("role") ?? ""] ?? TAGS[dom.localName] ?? null
   }
-  const name = piece.map(by).find((one) => one !== null) ?? (piece.some(speaks) ? "Текст" : piece.at(-1)?.querySelector("svg") ? "Значок" : PART)
+  // What only holds a window in its place is not what is seen of it.
+  const seen = piece.length > 1 ? piece.filter((dom) => hasFrame(lookOf(dom))) : []
+  const name = [...seen, ...piece].map(by).find((one) => one !== null) ?? (piece.some(speaks) ? "Текст" : piece.at(-1)?.querySelector("svg") ? "Значок" : PART)
   const classes = piece.flatMap((dom) => [...dom.classList].flatMap((cls) => parted(cls, written.prefix).at(-1) ?? []))
   const said = Object.keys(STATES).find((state) => classes.includes(state) || piece.some((dom) => dom.getAttribute(`aria-${state}`) === "true" || dom.dataset.state === state))
   const state = !said ? "" : / /.test(STATES[said]) ? STATES[said] : STATES[said] + ENDINGS.find(([end]) => end.test(name))![1]
@@ -180,7 +190,12 @@ export function kindsIn(ground: Ground, written: Written, most = 14): Piece[] {
   const found = new Map<string, Piece>()
   let left = MANY
   const visit = (dom: Element) => {
-    if (found.size >= most || left-- < 0 || !isHtml(dom) || !ground.isIn(dom) || !isSeen(dom)) return
+    if (found.size >= most || left-- < 0 || !isHtml(dom) || !ground.isIn(dom) || (isBlank(dom) && !ground.tops.includes(dom))) return
+    if (!isSeen(dom)) {
+      // What holds a window has no size itself, and all that is in it lies over the page.
+      if (ground.tops.includes(dom) && lookOf(dom).overflow === "visible") for (const child of dom.children) visit(child)
+      return
+    }
     const piece = pieceOf(dom, ground)
     const called = nameOf(piece, written)
     if (!found.has(fullName(called)) && called.name !== PART) found.set(fullName(called), piece)

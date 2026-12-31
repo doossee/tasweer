@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { parse } from '@babel/parser'
-import { readExports, typesIn } from './parse.js'
+import { readExports, typeTable } from './parse.js'
 import { resolver } from './resolve.js'
 
 const KIND = /^(Component|Directive|Pipe|NgModule)$/
@@ -302,7 +302,7 @@ export class Selectors {
     const read = [...codes].map(([file, code]) => [file, readFile(file, code)])
     for (const [file, { rev, all, imports, ast }] of read) {
       for (const made of all) {
-        const one = { ...made, rev, imports, types: () => typesIn(ast) }
+        const one = { ...made, rev, imports, types: () => typeTable(ast) }
         this.classes.set(`${file}#${made.name}`, one)
         if (made.template) {
           this.templates.set(made.template, [...(this.templates.get(made.template) ?? []), one])

@@ -95,7 +95,7 @@ export function dresserOf(model: Model, node: TreeNode, hit: TreeNode | null = n
 export function lookHome(model: Model, id: string) {
   const node = nodeOn(id)
   const { key, node: copy } = node ? dresserOf(model, node, pressedOn()) : { key: model.elements[id].component!, node: null }
-  return { key, name: model.components[key].name, look: propsIn(copy ? toldAt(model, copy) : model.elements[id]) }
+  return { key, name: model.components[key].name, look: propsIn(copy ? toldAt(model, copy) : model.elements[id]), node: copy }
 }
 
 /** The same for what is open. A copy of another component that stands in it is changed as one everywhere. */
