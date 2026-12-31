@@ -175,6 +175,15 @@ const jointOf = (file, rev, { rest }) => (rest ? [{ type: 'patch', uid: newId(),
 const kindOfTag = (file) => (isMarkup(file) ? 'jsx' : true)
 /** Something of React that answers to what a person does, or that its parts know each other by. */
 const [ANSWERS, TOGETHER] = [/\buse(State|Reducer|Effect|Ref)\s*\(|\bon[A-Z]\w*\s*[=:]|["'](@radix-ui\/|radix-ui|@base-ui)/, /\b(create|use)Context\b|["'](@radix-ui\/|radix-ui|@base-ui|@headlessui|@ark-ui)/]
+/** A library that leaves all looks to others comes in parts that know each other: its `Select.Item` is nothing outside of a `Select.Root`. */
+const IN_PARTS = /^(@radix-ui\/|radix-ui$|@base-ui|@headlessui\/|@ark-ui\/)/
+const isPart = (mod, name, above = []) =>
+  [...mod.elements.values()].some(({ owner, parent, tag }) => {
+    if (owner !== name || parent) return false
+    const [of, part] = tag.split('.')
+    if (part) return !/^(Root|Provider)$/.test(part) && IN_PARTS.test(mod.imports.find(({ local }) => local === of)?.source ?? '')
+    return mod.components.has(of) && ![name, ...above].includes(of) && isPart(mod, of, [name, ...above])
+  })
 /** A component of React for a page of Astro. The page has no more of it than what it looks like, unless it is told to start it. */
 function alive(name, { code, parts }, { code: its }) {
   if (parts.length > 1 && TOGETHER.test(its)) throw new EditError(`${name} состоит из нескольких частей React, а на странице Astro они друг о друге не знают. Соберите его в отдельном файле .tsx и вставьте сюда целиком.`)
@@ -1619,13 +1628,14 @@ export class Project {
     return { lists: await Promise.all(lists.map(told)) }
   }
 
-  /** What components have to be told, by their types. Null for one whose types say nothing of that. */
+  /** What components have to be told, by their types, or null for one whose types say nothing of that. `parts` are those that are nothing without the whole. */
   async findShapes({ keys }) {
-    const trees = new Map()
-    const treeOf = (file) => {
-      if (!trees.has(file)) trees.set(file, (file && this.readable(file)?.ast) || null)
-      return trees.get(file)
+    const mods = new Map()
+    const modOf = (file) => {
+      if (!mods.has(file)) mods.set(file, (file && this.readable(file)) || null)
+      return mods.get(file)
     }
+    const treeOf = (file) => modOf(file)?.ast ?? null
     const read = async (source, from) => {
       const file = await this.resolveFile(source, from)
       const ast = treeOf(file)
@@ -1636,7 +1646,11 @@ export class Project {
       const ast = /\.[jt]sx?$/.test(file) ? treeOf(file) : null
       return [key, ast && (await shapesOf({ file, ast, name }, read))]
     })
-    return { shapes: Object.fromEntries(await Promise.all(found)) }
+    const parts = keys.filter((key) => {
+      const [file, name] = key.split('#')
+      return modOf(file)?.elements && isPart(modOf(file), name)
+    })
+    return { shapes: Object.fromEntries(await Promise.all(found)), parts }
   }
 
   /** What a file takes something from, as it is with the edits. */

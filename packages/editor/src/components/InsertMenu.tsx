@@ -177,7 +177,7 @@ export function InsertMenu({ model, doc, owner, where, small, open, onOpenChange
               </PopoverClose>
             ))}
           </div>
-          {others.length > 0 && <PanelNote className="px-2 py-1.5">Без настоящих данных не поставить. Нажмите, чтобы увидеть, где он стоит, и скопируйте его оттуда:</PanelNote>}
+          {others.length > 0 && <PanelNote className="px-2 py-1.5">Сами по себе ничего не покажут: им нужны настоящие данные или блок вокруг. Нажмите, чтобы увидеть, где компонент стоит, и скопируйте его оттуда:</PanelNote>}
           {others.map(row)}
         </PopoverContent>
       )}

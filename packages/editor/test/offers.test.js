@@ -18,17 +18,17 @@ test('a block can be offered for a page, and what lies over the page or holds ot
 
 test('data are made up for what only shows them, and the others wait for real ones', async (t) => {
   const asked = []
-  const shapes = { StatCard: { label: text }, Chart: { rows: { is: 'other' } }, Seats: { label: text }, Mark: {}, Legacy: null }
+  const shapes = { StatCard: { label: text }, Chart: { rows: { is: 'other' } }, Seats: { label: text }, Mark: {}, Legacy: null, MenuItem: {} }
   globalThis.fetch = async (url, { body }) => {
     const { keys } = JSON.parse(body)
     asked.push(...keys)
-    return Response.json({ shapes: Object.fromEntries(keys.map((key) => [key, shapes[key.split('#')[1]]])) })
+    return Response.json({ shapes: Object.fromEntries(keys.map((key) => [key, shapes[key.split('#')[1]]])), parts: keys.filter((key) => /Item$/.test(key)) })
   }
   t.after(() => void delete globalThis.fetch)
-  const model = of(component('Button'), component('StatCard'), component('Chart'), component('Seats', { system: false }), component('Mark', { system: false, still: true }), component('Legacy'), component('InfoDialog'))
+  const model = of(component('Button'), component('StatCard'), component('Chart'), component('Seats', { system: false }), component('Mark', { system: false, still: true }), component('Legacy'), component('MenuItem'), component('InfoDialog'))
   const offers = await findOffers(model)
-  assert.deepEqual(offers.map(({ name, shapes }) => [name, shapes]), [['StatCard', { label: text }], ['Chart', null], ['Seats', null], ['Mark', {}], ['Legacy', null]])
-  assert.deepEqual(asked.map((key) => key.split('#')[1]), ['StatCard', 'Chart', 'Seats', 'Mark', 'Legacy'], 'nothing is asked about the rest')
+  assert.deepEqual(offers.map(({ name, shapes }) => [name, shapes]), [['StatCard', { label: text }], ['Chart', null], ['Seats', null], ['Mark', {}], ['Legacy', null], ['MenuItem', null]])
+  assert.deepEqual(asked.map((key) => key.split('#')[1]), ['StatCard', 'Chart', 'Seats', 'Mark', 'Legacy', 'MenuItem'], 'nothing is asked about the rest')
   assert.deepEqual((await findOffers(model, 'src/ui.tsx#InfoDialog')).map(({ name }) => name), ['InfoDialog'], 'one can be asked about by itself')
 })
 

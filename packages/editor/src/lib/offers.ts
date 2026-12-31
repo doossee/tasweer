@@ -6,7 +6,7 @@ import { toldOf, type Seen } from "@/lib/asis"
 import { canWrite, madeUpAll } from "@/lib/madeup"
 import { firstSeen } from "@/lib/samples"
 
-/** `shapes` are what it has to be told, null when only real data can do that. */
+/** `shapes` are what it has to be told, null when only real data can do that, or when it is a part that is nothing by itself. */
 export type Offer = Insertable & { shapes?: Shapes | null }
 
 /** They show themselves over the page, or only hold others. */
@@ -19,11 +19,11 @@ export const canOffer = (model: Model, c: ComponentInfo) => isReady(model, c) ||
 export async function findOffers(model: Model, only?: string): Promise<Offer[]> {
   const all = Object.values(model.components).filter((c) => (only ? c.key === only : canOffer(model, c)) && !isReady(model, c))
   if (!all.length) return []
-  const { shapes } = await findShapes(all.map(({ key }) => key))
+  const { shapes, parts } = await findShapes(all.map(({ key }) => key))
   return all.map(({ key, name, system, still, usages }) => {
     const told = shapes[key]
     // One that gets data by itself would ask for something that is not there, or needs what is only around its own place.
-    return { key, name, system, uses: usages.length, shapes: (system || still) && told && canWrite(told) ? told : null }
+    return { key, name, system, uses: usages.length, shapes: (system || still) && told && canWrite(told) && !parts.includes(key) ? told : null }
   })
 }
 

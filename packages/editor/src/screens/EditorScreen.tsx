@@ -1024,7 +1024,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     const made = frame && shapes && (await madeFor(frame.doc, component, shapes))
     if (isPulled && isLeft.current) return
     if (made) return (isPulled ? setCarried : put)({ componentKey: key, ...made })
-    say(`${component.name} без настоящих данных ничего не показывает. Скопируйте его там, где он стоит, и вставьте куда нужно`, false, component.usages.length ? { label: "Показать, где он стоит", run: () => void showCopy(key) } : undefined)
+    say(`${component.name} сам по себе ничего не показывает: ему нужны настоящие данные или блок вокруг. Скопируйте его там, где он стоит, и вставьте куда нужно`, false, component.usages.length ? { label: "Показать, где он стоит", run: () => void showCopy(key) } : undefined)
   }
   /** Selects a block of the site that is this component, on its page. */
   const showCopy = (key: string) => {

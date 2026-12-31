@@ -125,3 +125,18 @@ export function Plain({ title }) { return <h2>{title}</h2> }` } })
   assert.deepEqual(named, { one: { is: 'record', of: { name: text } }, lost: { is: 'other' } })
   assert.deepEqual([bare, plain], [{}, null], 'nothing is needed, and nothing is said of what is')
 })
+
+test('what is a part of something that a library draws is known to be nothing by itself', async (t) => {
+  const site = await open('', { files: { ...FILES, 'src/parts/select.tsx': `import { Select as Primitive } from 'radix-ui'
+import { Form } from 'antd'
+export const Select = (props) => <Primitive.Root {...props} />
+export const SelectItem = (props) => <Primitive.Item {...props}><b>{props.children}</b></Primitive.Item>
+const Over = (props) => <Primitive.Portal {...props} />
+export const SelectList = (props) => <Over><div>{props.children}</div></Over>
+export const Label = (props) => <label><SelectItem />{props.children}</label>
+export const Field = (props) => <Form.Item {...props} />
+export const Loop = (props) => <Loop {...props} />` } })
+  t.after(() => site.close())
+  const { parts } = await site.call('shapes', { keys: ['Select', 'SelectItem', 'SelectList', 'Label', 'Field', 'Loop'].map((name) => `src/parts/select.tsx#${name}`) })
+  assert.deepEqual(parts.map((key) => key.split('#')[1]), ['SelectItem', 'SelectList'])
+})

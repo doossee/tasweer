@@ -682,8 +682,8 @@ export type Shape =
   | { is: 'row'; of: (Shape | null)[] }
   | { is: 'thing'; of: Shapes }
 export type Shapes = Record<string, Shape & { optional?: boolean }>
-/** What components can be told, by the types of their props. Null for one whose types say nothing of that. */
-export const findShapes = (keys: string[]) => call<{ shapes: Record<string, Shapes | null> }>('shapes', { keys })
+/** What components can be told, by the types of their props, or null for one whose types say nothing of that. `parts` are those that are nothing without the whole: an item of a menu. */
+export const findShapes = (keys: string[]) => call<{ shapes: Record<string, Shapes | null>; parts: string[] }>('shapes', { keys })
 /** Addresses that the site's router knows: "/tenants/:id" among them. With a file, only of the pages that it is seen on, the closest first, and `all` of them beside. */
 export const getPages = (file?: string) => call<{ pages: string[]; all: string[] }>('pages', { file })
 /** Where the code of the site says something. The pages closest to that place come first, and `ids` are the blocks that say it. */
