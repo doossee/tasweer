@@ -6,7 +6,10 @@ import { behindIt, mainOf, sizesOf, siteOf, widgetOf } from './room.js'
 import { argOf, bare, madeIn, numberOf, placesOf, textOf } from './values.js'
 import { ways } from './ways.js'
 
-/** @typedef {{ size: number, isLine: boolean }} Gap how many pixels it takes, NaN where only the app knows that, and whether a line is drawn there */
+/**
+ * How many pixels it takes, NaN where only the app knows that, and whether a line is drawn there. It `isPicked` when the app has one of several sizes for it, and `from` are other files that say what it is.
+ * @typedef {{ size: number, isLine: boolean, isPicked: boolean, from: import('./libraries.js').Unit[] }} Gap
+ */
 
 /** So many names may lead from one to another. */
 const DEEP = 12
@@ -26,8 +29,8 @@ function pixelsIn(node, site) {
 
 /** A line is as thin as this, and takes so much room when nobody says how much. */
 const [THIN, USUAL] = [2, 16]
-const room = (size) => (size === null || size === Infinity ? null : { size, isLine: false })
-const line = (size) => ({ size: size ?? USUAL, isLine: true })
+const room = (size) => (size === null || size === Infinity ? null : { size, isLine: false, isPicked: false, from: [] })
+const line = (size) => ({ size: size ?? USUAL, isLine: true, isPicked: false, from: [] })
 /** Widgets that keep others apart when there is nothing in them. `told` are the names of all that such a one is told, `size` is what one of them says, and `along` how long it is in its row. */
 const KEEPS = {
   SizedBox: ({ how, told, size, along }) => (how === 'square' ? room(size('dimension')) : how === 'shrink' || !told.length ? room(0) : how ? null : room(along())),
@@ -48,11 +51,16 @@ export function gapOf({ node, site }, axis = null, deep = 0) {
   if (deep > DEEP) return null
   const e = bare(node)
   const of = (one) => gapOf({ node: one, site }, axis, deep + 1)
-  const both = (gaps, sizeOf) => (gaps.length && gaps.every(Boolean) ? { size: sizeOf(gaps.map((gap) => gap.size)), isLine: gaps.some((gap) => gap.isLine) } : null)
   const most = (sizes) => Math.max(...sizes)
+  /** Several that stand there one after another, or one of them at a time. */
+  const all = (gaps, isAtOnce, from = []) => {
+    if (!gaps.length || !gaps.every(Boolean)) return null
+    const sizes = gaps.map((gap) => gap.size)
+    return { size: isAtOnce ? sizes.reduce((sum, size) => sum + size) : most(sizes), isLine: gaps.some((gap) => gap.isLine), isPicked: gaps.some((gap) => gap.isPicked) || (!isAtOnce && new Set(sizes).size > 1), from: [...from, ...gaps.flatMap((gap) => gap.from)] }
+  }
   switch (e?.type) {
-    case 'IfElement': case 'Choice': case 'Maybe': return both(ways(e).map(of), most)
-    case 'Spread': return bare(e.value).type === 'List' ? both(bare(e.value).list.map(of), (sizes) => sizes.reduce((sum, size) => sum + size)) : null
+    case 'IfElement': case 'Choice': case 'Maybe': return all(ways(e).map(of), false)
+    case 'Spread': return bare(e.value).type === 'List' ? all(bare(e.value).list.map(of), true) : null
     case 'Name': case 'Member': case 'Call': break
     default: return null
   }
@@ -68,7 +76,7 @@ export function gapOf({ node, site }, axis = null, deep = 0) {
     return KEEPS[widget.name]({ how: widget.how, told: e.args.list.flatMap((arg) => (arg.name === 'key' ? [] : [arg.name])), size, along, first: () => (placesOf(e)[0] ? pixelsIn(placesOf(e)[0].value, site) : null) })
   }
   const behind = behindIt({ node: e, site })
-  if (behind) return both(behind.map((value) => gapOf(value, axis, deep + 1)), most)
+  if (behind) return all(behind.map((value) => gapOf(value, axis, deep + 1)), false, behind.map((value) => value.site.unit))
   // What gives a widget for a number is a room of that size: `16.verticalSpace`.
   return !widget && e.type !== 'Name' && countIn(e) !== null ? room(countIn(e)) : null
 }

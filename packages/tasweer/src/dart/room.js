@@ -57,7 +57,15 @@ function follow(go, instead) {
 
 /** @returns {Site} the code that has a node of a file in it, with `way` from the file down to that */
 export function siteOf(way, { unit, abroad }) {
-  return { unit, scan: way[1] ? scanOf(way[1]) : null, told: NONE, abroad }
+  // Most of what is asked needs no names, and a long class has many of them.
+  return {
+    unit,
+    get scan() {
+      return way[1] ? scanOf(way[1]) : null
+    },
+    told: NONE,
+    abroad,
+  }
 }
 const placed = new WeakMap()
 /** By which name the code there knows something. */

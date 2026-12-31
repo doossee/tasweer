@@ -54,7 +54,7 @@ test('промежуток, который список раскладывает
     assert.equal(found, classes, widget)
     assert.ok(can.includes('gap'), widget)
   }
-  assert.ok(!(await look(`ListView(children: [Text('а'), Text('б')])`, 'ListView')).can.includes('gap'), 'прокручиваемый список сам промежутков не знает')
+  assert.ok(!(await look(`ListView(children: [Text('а')])`, 'ListView')).can.includes('gap'), 'у одного блока соседей нет')
 })
 
 test('то, что держит промежуток, само блоком не считается, а страница знает, чей он', async () => {

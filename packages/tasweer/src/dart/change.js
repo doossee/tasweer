@@ -598,12 +598,14 @@ const change = {
     const { className } = need(mod, edit.target)
     let left = className ? counted(className.classes, edit.changes, unitsIn(mod)) : edit.changes
     const room = roomOf(edit)
+    let boxes = 0
+    const born = () => bornId(mod.file, edit.uid, 2000 + boxes++)
     for (let n = 0; Object.keys(left).length; n++) {
       const element = need(now, edit.target)
       if (!element.look) throw new EditError(`Вид ${element.tag} меняется только внутри него. Откройте его или оберните в ряд.`)
       if (n > 40) throw new EditError('С этой правкой код уже не прочитать, поэтому она не сделана.')
       const s = new MagicString(now.code)
-      left = redress(s, now, { ...element.look, room, asks: element.className.asks }, element.way, left)
+      left = redress(s, now, { ...element.look, room, asks: element.className.asks, born }, element.way, left)
       const code = s.toString()
       if (code !== now.code) now = parseDart(mod.file, code, true)
     }

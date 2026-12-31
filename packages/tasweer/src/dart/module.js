@@ -272,6 +272,8 @@ export function parseDart(file, code, draft = false) {
         ...seen(), tag: kind, parts: worn?.parts, told: new Set(told.map((t) => t.name)), needs: new Set([...told.filter((t) => t.required).map((t) => t.name), ...byPlace.flatMap((t, i) => (t.required ? i : [])), ...(worn?.needs ?? [])]), cover: element.cover,
         inFlex, isAcross: holder === 'Row' || [up?.direction, up?.scrollDirection].includes('horizontal'), isFixed: Boolean(fixedBy(way)), hasScheme: Boolean(contextAt(way) && thingOf('Theme', null)),
         at: { code, scope: unit, libraries, way, abroad }, sizes: mod.sizes, colors: mod.colors, fields,
+        // What keeps its blocks apart may have its code in other files.
+        reads: (units) => units.forEach((other) => other === unit || mod.readFrom.set(other, other.code)),
       }
       const { classes, can, busy } = lookOf(element.look)
       element.className = { target: id, classes, parts: [{ classes }], can, busy }

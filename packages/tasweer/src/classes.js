@@ -98,8 +98,21 @@ export function countOf(util) {
   const [, n, unit = ''] = util?.match(COUNTED) ?? []
   return n === undefined ? null : { n: Number(n), unit }
 }
+/** Several sizes one after another, `gap-[8,16,8]`, for something that has one for each of its parts. */
+const LISTED = /^(-?[a-z]+(?:-[a-z]+)*-)\[([^\],]+(?:,[^\],]+)+)\]$/
+/**
+ * Each of the sizes that a class says, in words of its own.
+ * @param {string | null | undefined} util
+ * @returns {string[] | null} null for a class that says only one
+ */
+export function sizesOf(util) {
+  const [, prefix, list] = util?.match(LISTED) ?? []
+  return list ? list.split(',').map((size) => prefix + size) : null
+}
 /** The same size counted in something else, where nothing says yet what it is counted in. Nothing is nothing in any of them. */
 export function inUnit(util, unit) {
+  const [, prefix] = util?.match(LISTED) ?? []
+  if (prefix) return `${prefix}[${sizesOf(util).map((one) => inUnit(one, unit).slice(prefix.length)).join(',')}]`
   const count = countOf(util)
   return unit && count?.n && !count.unit ? `${util}.${unit}` : util
 }
@@ -126,8 +139,8 @@ export function sizeKind(property, classes = '') {
  * @returns {string}
  */
 export function unitFor(property, now, units, classes = '') {
-  const count = countOf(now)
-  return count?.n ? count.unit : (units?.[sizeKind(property, classes)] ?? '')
+  const count = (sizesOf(now) ?? [now]).map(countOf).find((one) => one?.n)
+  return count ? count.unit : (units?.[sizeKind(property, classes)] ?? '')
 }
 
 /** Which visual property a class controls, or null when the editor does not handle it. */

@@ -135,7 +135,7 @@ export class Pen {
     this.#done.set(start, text)
   }
   /** Whether a piece of code is known before the app runs. */
-  #isOnce(text) {
+  isOnce(text) {
     const { code, node } = valueOf(text)
     return Boolean(node) && isSettled(text, this.at) && canBeConst(node, { ...this.at, code, way: this.at.way.filter(({ type }) => type === 'File' || type === 'Class') })
   }
@@ -144,7 +144,7 @@ export class Pen {
     if (isUsual(way)) {
       // A shade of a colour is no constant by its name, but one by its number.
       const shade = isOwn(written.text) && /^\w+\.\w+\.shade\d+$/.test(written.text) ? solid(written.text, this.at) : null
-      const once = written.isConst ? written.text : [written.text, ...sameAs(written.text), ...(shade ? [colorIn(`[${shade}]`, this.at).text] : [])].find((text) => this.#isOnce(text))
+      const once = written.isConst ? written.text : [written.text, ...sameAs(written.text), ...(shade ? [colorIn(`[${shade}]`, this.at).text] : [])].find((text) => this.isOnce(text))
       return once === undefined ? this.#loosen(node, written.text) : this.#over(real(node), this.worded({ text: once, isConst: true }, above))
     }
     if (!written.isConst) unfix(this.s, this.mod, way)
@@ -192,7 +192,7 @@ export class Pen {
       const next = valueOf(text)
       // It may be only the beginning of something: `style?` in `style?.copyWith(…)`.
       const parts = next.node?.end === next.code.length - 1 ? changedIn(code, node, next.code, next.node, written.isConst) : null
-      if (parts) return parts.forEach((part) => this.#write(part.node, { text: part.text, isConst: written.isConst || this.#isOnce(part.text) }, this.wayTo(part.node)))
+      if (parts) return parts.forEach((part) => this.#write(part.node, { text: part.text, isConst: written.isConst || this.isOnce(part.text) }, this.wayTo(part.node)))
     }
     if (isPart && !value.isWhole) return this.#mend(node, written.text)
     this.#write(node, { ...written, text: allLikeThat(code.slice(node.start, node.end), written.text) }, way)
@@ -212,7 +212,7 @@ export class Pen {
     const steps = is.call.args.list.flatMap((arg, i) => {
       const own = arg.name ? argOf(was.call, arg.name) : places[i]
       const said = next.code.slice(arg.value.start, arg.value.end)
-      const written = { text: said, isConst: this.#isOnce(said) }
+      const written = { text: said, isConst: this.isOnce(said) }
       if (!own) return [() => this.add(was.call, arg.name ?? '', written)]
       return changedIn(this.mod.code, own.value, next.code, arg.value, written.isConst)?.length === 0 ? [] : [() => this.swap(own.value, written)]
     })

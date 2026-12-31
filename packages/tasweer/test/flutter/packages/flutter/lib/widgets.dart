@@ -418,6 +418,7 @@ class GridView extends StatelessWidget {
 class ListView extends StatelessWidget {
   ListView({super.key, this.scrollDirection = Axis.vertical, this.physics, this.shrinkWrap = false, this.padding, this.children = const <Widget>[]});
   ListView.builder({super.key, this.scrollDirection = Axis.vertical, this.physics, this.shrinkWrap = false, this.padding, required Widget Function(BuildContext context, int index) itemBuilder, int? itemCount});
+  ListView.separated({super.key, this.scrollDirection = Axis.vertical, this.physics, this.shrinkWrap = false, this.padding, required Widget Function(BuildContext context, int index) itemBuilder, required Widget Function(BuildContext context, int index) separatorBuilder, required int itemCount});
   final Axis scrollDirection;
   final ScrollPhysics? physics;
   final bool shrinkWrap;

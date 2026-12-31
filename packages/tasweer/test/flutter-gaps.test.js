@@ -8,6 +8,8 @@ process.env.TASWEER_OFFLINE = '1'
 const NAMES = `import 'package:flutter/material.dart';
 
 const gapH8 = SizedBox(height: 8);
+const gapH20 = SizedBox(height: 20);
+const gapW20 = SizedBox(width: 20);
 Widget verticalSpace(double height) => SizedBox(height: height);
 class Gaps {
   static const v24 = SizedBox(height: 24);
@@ -64,6 +66,19 @@ const moveAll = (word, last, side, to, nth) => (at) => ({ ...move(word, side, to
 const without = (word, nth) => (at) => ({ type: 'remove', id: at(word, nth) })
 const copy = (word, last) => (at) => ({ type: 'duplicate', id: at(word), ...(last && { last: at(last) }) })
 const fresh = (side, to, nth) => (at) => ({ type: 'insert', block: 'text', place: { [side]: at(to, nth) } })
+
+const elementOf = (tag) => [...lab.project.live(lab.project.read(PAGE)).elements.values()].find((el) => el.tag === tag)
+/** How far the look of a row says that its blocks are apart. */
+function gapOf(tag = 'Column') {
+  const { classes, can, busy } = elementOf(tag).className
+  return classes.match(/(?<=(?:^| )gap-)\S+/)?.[0] ?? (can.includes('gap') ? 'нет' : busy.includes('gap') ? 'решает код' : 'нельзя')
+}
+const gap = (size, tag = 'Column') => () => ({ type: 'class', target: elementOf(tag).id, changes: { '/gap': size === null ? null : `gap-${size}` } })
+/** The children of a row in a component that knows `isOpen` and `cards`, after an edit of them. */
+async function childrenOf(list, make, before = '    final isOpen = DateTime.now().hour > 9;\n    final cards = [Text(DateTime.now().toString())];\n') {
+  const code = (await edited(`Column(children: [${list}])`, make, { before })).code(PAGE)
+  return code.slice(code.indexOf('Column(children: [') + 18, code.lastIndexOf('])')).replace(/\s+/g, ' ').trim()
+}
 
 test('блок уходит вместе с промежутком, который был только у него, и остальные стоят, как стояли', async () => {
   await all('а 8 б 16 в', [[without('а'), 'б 16 в'], [without('б'), 'а 16 в'], [without('в'), 'а 8 б'], [[without('а'), without('в')], 'б']])
@@ -205,4 +220,99 @@ test('у блоков, собранных вместе, промежуток м�
   // Nothing kept them apart, or it cannot do it there.
   assert.equal(await wrapped('а б 16 в', 'row'), `Column(children: [${inside('Row', `Text('а'), Text('б')`, 'spacing: AppSpacing.md, ')}, SizedBox(height: 16), Text('в')])`)
   assert.equal(await wrapped('а gapH8 б 16 в', 'row'), `Column(children: [${inside('Row', `Text('а'), Text('б')`, 'spacing: AppSpacing.md, ')}, SizedBox(height: 16), Text('в')])`)
+})
+
+test('промежуток в виде колонки — это пустые блоки между её блоками', async () => {
+  for (const [list, said, tag] of [
+    ['а 8 б 8 в', '8'], ['а 8 б 16 в', '[8,16]'], ['а 8 б в', '[8,0]'], ['а 8 8 б', '16'],
+    // The room at its ends keeps nothing apart.
+    ['20 а 8 б 40', '8'], ['20 а б 40', '0'], ['20 а 40', 'нельзя'], ['а б', 'нет'],
+    // Beside a line, and beside room that is as large as it can be, there is one only where the code has it.
+    ['а — б 8 в', '8'], ['а 8 — 8 б 16 в', '[8,8,16]'], ['а 8 Spacer() б в', '[8,0]'],
+    ['а gapH8 б Gaps.v24 в Room(32) г 40.tall д verticalSpace(16) е Gaps.of(48) ж', '[8,24,32,40,16,48]'],
+    ['а SizedBox(height:_DateTime.now().hour*2.0) б 8 в', 'решает код'], ['а (DateTime.now().hour>9?gapH8:gapH20) б', 'решает код'],
+    // What is as high as that keeps nothing apart that stands side by side.
+    ['а 8 б', 'нет', 'Row'], ['а SizedBox(width:_8) б', '8', 'Row'],
+    ['а б', 'нет', 'ListView'], ['а 8 б', '8', 'ListView'], ['а', 'нельзя', 'ListView'],
+  ]) {
+    await row(list, [], { tag })
+    assert.equal(gapOf(tag), said, `${tag ?? 'Column'}: ${list}`)
+  }
+  // A row that says it itself needs no boxes.
+  await row('а 8 б', [], { tag: 'Column' })
+  lab.put(PAGE, pageWith(`Column(spacing: 4, children: [Text('а'), SizedBox(height: 8), Text('б')])`))
+  assert.equal(gapOf(), '4')
+})
+
+test('другой промежуток меняет сами пустые блоки: у всех один или у каждого свой', async () => {
+  await all('а 8 б 16 в', [
+    [gap('12'), 'а 12 б 12 в'], [gap('[8,12]'), 'а 8 б 12 в'], [gap('[16,8]'), 'а 16 б 8 в'], [gap('AppSpacing.md'), 'а SizedBox(height:_AppSpacing.md) б SizedBox(height:_AppSpacing.md) в'],
+    [gap(null), 'а б в'], [gap('0'), 'а б в'], [gap('[0,8]'), 'а б 8 в'], [[gap('12'), gap(null)], 'а б в'], [[gap(null), gap('12')], 'а 12 б 12 в'],
+  ])
+  // Where there is none yet it is put in, and of several one is enough.
+  await all('20 а 8 б в 40', [[gap('12'), '20 а 12 б 12 в 40'], [gap('[8,4]'), '20 а 8 б 4 в 40'], [gap(null), '20 а б в 40']])
+  await all('а 8 8 б 16 в', [[gap('12'), 'а 12 б 12 в'], [gap('[16,4]'), 'а 8 8 б 4 в']])
+  await all('а 8 — 8 б в', [[gap('12'), 'а 12 — 12 б 12 в'], [gap(null), 'а — б в']])
+  assert.equal(await row('а б', gap('12', 'ListView'), { tag: 'ListView' }), 'а 12 б')
+  assert.equal(await row('а б', gap('12')), 'а б')
+  assert.match(lab.code(PAGE), /Column\(spacing: 12, children:/)
+  assert.equal(await row('а SizedBox(width:_8) б в', gap('12', 'Row'), { tag: 'Row' }), 'а SizedBox(width:_12) б SizedBox(width:_12) в')
+  await assert.rejects(row('а 8 б 16 в', gap('[1,2,3]')), /Промежутков между блоками здесь 2, а размеров задано 3/)
+  await assert.rejects(row('а SizedBox(height:_DateTime.now().hour*2.0) б', gap('12')), /собирается в коде/)
+  // Of new boxes none is taken for what has been chosen.
+  await row('а б в', gap('12', 'ListView'), { tag: 'ListView' })
+  assert.deepEqual(things('ListView').filter(({ word }) => word === '12').map(({ id }) => id.match(/:(\d+)$/)[1]), ['2000', '2001'])
+})
+
+test('промежуток, у которого есть имя, меняется на соседний по имени, а новый делается как те, что уже есть', async () => {
+  await all('а gapH8 б в', [[gap('20'), 'а gapH20 б gapH20 в'], [gap('24'), 'а 24 б 24 в'], [gap('8'), 'а gapH8 б gapH8 в'], [gap('[20,8]'), 'а gapH20 б gapH8 в']])
+  await all('а verticalSpace(8) б в', [[gap('20'), 'а verticalSpace(20) б verticalSpace(20) в']])
+  await all('а Room(8) б в', [[gap('20'), 'а Room(20) б Room(20) в']])
+  await all('а 8.tall б в', [[gap('20'), 'а 20.tall б 20.tall в'], [gap('13.5'), 'а SizedBox(height:_13.5) б SizedBox(height:_13.5) в']])
+  await all('а Gaps.of(8) б gapH8 в', [[gap('20'), 'а Gaps.of(20) б gapH20 в']])
+})
+
+test('промежуток возле блока, которого может не быть, остаётся верным и с ним, и без него', async () => {
+  const set = (size) => (at) => ({ type: 'class', target: at('Column'), changes: { '/gap': size && `gap-${size}` } })
+  const [А, Б, В] = ['а', 'б', 'в'].map((word) => `const Text('${word}')`)
+  const box = (n) => `const SizedBox(height: ${n})`
+  for (const [list, size, after] of [
+    [`${А}, if (isOpen) ${Б}, ${box(8)}, ${В}`, '12', `${А}, if (isOpen) ...[${box(12)}, ${Б}], ${box(12)}, ${В}`],
+    [`${А}, ${box(8)}, if (isOpen) ${Б}, ${В}`, '12', `${А}, ${box(12)}, if (isOpen) ...[${Б}, ${box(12)}], ${В}`],
+    [`if (isOpen) ${Б}, ${А}, ${box(8)}, ${В}`, '12', `if (isOpen) ...[${Б}, ${box(12)}], ${А}, ${box(12)}, ${В}`],
+    [`${А}, if (isOpen) ...[${box(8)}, ${Б}], ${В}`, '12', `${А}, if (isOpen) ...[${box(12)}, ${Б}], ${box(12)}, ${В}`],
+    [`${А}, if (isOpen) ...[${box(8)}, ${Б}], ${В}`, null, `${А}, if (isOpen) ...[${Б}], ${В}`],
+    [`${А}, if (isOpen) ${box(8)}, if (isOpen) ${Б}, ${box(8)}, ${В}`, null, `${А}, if (isOpen) ${Б}, ${В}`],
+    [`${А}, if (isOpen) ...[${box(8)}], ${В}`, null, `${А}, ${В}`],
+    // One of two is always there, so one box is enough for both.
+    [`${А}, if (isOpen) ...[${Б}] else ...cards, ${box(8)}, ${В}`, '12', `${А}, ${box(12)}, if (isOpen) ...[${Б}] else ...cards, ${box(12)}, ${В}`],
+    [`${А}, if (isOpen) ...[${Б}] else ...cards, ${box(8)}, ${В}`, '[0,4,8]', `${А}, if (isOpen) ...[${Б}] else ...[${box(4)}, ...cards], ${box(8)}, ${В}`],
+    [`${А}, ...(isOpen ? cards : []), ${box(8)}, ${В}`, '12', `${А}, ...(isOpen ? [${box(12)}, ...cards] : []), ${box(12)}, ${В}`],
+    [`${А}, ${box(8)}, for (final card in cards) ...[card, ${box(8)}], ${В}`, '12', `${А}, ${box(12)}, for (final card in cards) ...[card, ${box(12)}], ${В}`],
+  ]) assert.equal(await childrenOf(list, set(size)), after, `${list} → ${size}`)
+})
+
+test('промежутки пишутся так, как написал бы человек', async () => {
+  const set = (tag, size) => (at) => ({ type: 'class', target: at(tag), changes: { '/gap': size && `gap-${size}` } })
+  const made = async (code, tag, size, more) => {
+    const page = (await edited(code, set(tag, size), more)).code(PAGE)
+    return page.slice(page.indexOf('return ') + 7, page.lastIndexOf(';\n  }\n}'))
+  }
+  const tall = (...lines) => `Column(\n      children: [\n${lines.map((line) => `        ${line}\n`).join('')}      ],\n    )`
+  const before = '    final isOpen = DateTime.now().hour > 9;\n'
+  assert.equal(
+    await made(tall(`const Text('а'),`, 'const SizedBox(height: 8), // small', '// The second one.', `const Text('б'),`, 'if (isOpen)', '  const Text(', `    'в',`, '  ),', `const Text('г'),`), 'Column', '12', { before }),
+    tall(`const Text('а'),`, 'const SizedBox(height: 12), // small', '// The second one.', `const Text('б'),`, 'const SizedBox(height: 12),', 'if (isOpen) ...[', '  const Text(', `    'в',`, '  ),', '  const SizedBox(height: 12),', '],', `const Text('г'),`),
+  )
+  // A list that is made once for the whole app stays so.
+  assert.equal(await made(`ListView(children: const [Text('а'), Text('б')])`, 'ListView', '12'), `ListView(children: const [Text('а'), SizedBox(height: 12), Text('б')])`)
+  assert.equal(await made(`const Column(children: [Text('а'), SizedBox(height: 8), Text('б')])`, 'Column', null), `const Column(children: [Text('а'), Text('б')])`)
+  assert.equal(await made(`ListView(scrollDirection: Axis.horizontal, children: [Text('а'), Text('б')])`, 'ListView', '12'), `ListView(scrollDirection: Axis.horizontal, children: [Text('а'), const SizedBox(width: 12), Text('б')])`)
+  // What is made once for all of the boxes is changed there.
+  const shared = `Builder(builder: (context) {\n      const space = SizedBox(height: 8);\n      return Column(children: [const Text('а'), space, const Text('б'), space, const Text('в')]);\n    })`
+  assert.equal(await made(shared, 'Column', '12'), shared.replace('8', '12'))
+  assert.equal(await made(shared, 'Column', '[8,12]'), shared.replace(`'б'), space`, `'б'), const SizedBox(height: 12)`))
+  // A list may put it between all of its things itself, and there has to be something.
+  const separated = (n) => `ListView.separated(itemCount: 3, itemBuilder: (context, index) => Text('$index'), separatorBuilder: (context, index) => const SizedBox(height: ${n}))`
+  assert.deepEqual([await made(separated(8), 'ListView.separated', '12'), await made(separated(8), 'ListView.separated', null)], [separated(12), separated(0)])
 })

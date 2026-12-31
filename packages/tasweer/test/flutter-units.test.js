@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
-import { countOf, inUnit, propertyOf, unitFor } from '../src/classes.js'
+import { countOf, inUnit, propertyOf, sizesOf, unitFor } from '../src/classes.js'
 import { SCREEN } from '../src/flutter/project.js'
 import { Shadow } from '../src/flutter/shadow.js'
 import { pageWith, shop } from './flutter.js'
@@ -39,6 +39,11 @@ test('за числом в классе стоит то, в чём оно пос
   assert.deepEqual([unitFor('gap', null, units, 'flex flex-row'), unitFor('gap', null, units, 'flex flex-col')], ['w', 'h'])
   // One that stands there already says it itself, and nothing says nothing.
   assert.deepEqual([unitFor('px', 'px-8', units), unitFor('px', 'px-8.r', units), unitFor('px', 'px-0', units)], ['', 'r', 'w'])
+  // Several one after another say it for each of them.
+  assert.deepEqual([sizesOf('gap-[8,12.h,AppSizes.md]'), sizesOf('gap-[13.3px]'), sizesOf('gap-8'), sizesOf(null)], [['gap-8', 'gap-12.h', 'gap-AppSizes.md'], null, null, null])
+  assert.deepEqual(['gap-[8,0,12.r,AppSizes.md]', 'gap-[13.3px]'].map((one) => inUnit(one, 'h')), ['gap-[8.h,0,12.r,AppSizes.md]', 'gap-[13.3px]'])
+  assert.deepEqual([unitFor('gap', 'gap-[0,8.r]', units), unitFor('gap', 'gap-[0,8]', units), unitFor('gap', 'gap-[0,AppSizes.md]', units)], ['r', '', 'h'])
+  assert.equal(propertyOf('gap-[8.h,16.h]'), 'gap')
 })
 
 test('размеры, которые растут вместе с экраном, читаются с тем, в чём они посчитаны', async () => {
@@ -69,6 +74,10 @@ test('новый размер считают в том же, что и преж�
     [`Column(children: [Gap(16.h), Text('а')])`, { '/h': 'h-24' }, `Column(children: [Gap(24.h), Text('а')])`, { tag: 'Gap' }],
     // A file that counts in pixels goes on with them.
     [`Column(children: [const Gap(16), Text('а')])`, { '/h': 'h-24' }, `Column(children: [const Gap(24), Text('а')])`, { tag: 'Gap' }],
+    // What keeps the blocks of a row apart, and one more of the same kind.
+    [`Column(children: [Text('а'), Gap(16.h), Text('б'), Text('в')])`, { '/gap': 'gap-24' }, `Column(children: [Text('а'), Gap(24.h), Text('б'), Gap(24.h), Text('в')])`],
+    [`Column(children: [Text('а'), SizedBox(height: 16.h), Text('б'), SizedBox(height: 8.h), Text('в')])`, { '/gap': 'gap-[16,24]' }, `Column(children: [Text('а'), SizedBox(height: 16.h), Text('б'), SizedBox(height: 24.h), Text('в')])`],
+    [`Column(children: [Text('а'), 16.verticalSpace, Text('б'), Text('в')])`, { '/gap': 'gap-24' }, `Column(children: [Text('а'), 24.verticalSpace, Text('б'), 24.verticalSpace, Text('в')])`],
   ]) assert.equal(await dressed(widget, changes, more), after, `${widget} ${JSON.stringify(changes)}`)
   await assert.rejects(dressed(`Column(children: [Gap(16.h), Text('а')])`, { '/h': null }, { tag: 'Gap' }), /Без этого виджет не работает/)
 })
@@ -79,6 +88,7 @@ test('размер, который приложение считает само,
     [`const Text('а')`, { '/fontSize': 'text-20.sp' }, `Text('а', style: TextStyle(fontSize: 20.sp))`],
     [`Container(padding: EdgeInsets.all(8.w))`, { '/p': 'p-[12px]' }, `Container(padding: const EdgeInsets.all(12))`],
     [`Column(children: [const Gap(16), Text('а')])`, { '/h': 'h-24.h' }, `Column(children: [Gap(24.h), Text('а')])`, { tag: 'Gap' }],
+    [`Column(children: const [Text('а'), SizedBox(height: 8), Text('б'), SizedBox(height: 8), Text('в'), Text('г')])`, { '/gap': 'gap-[12.h,8,16.h]' }, `Column(children: [const Text('а'), SizedBox(height: 12.h), const Text('б'), const SizedBox(height: 8), const Text('в'), SizedBox(height: 16.h), const Text('г')])`],
   ]) assert.equal(await dressed(widget, changes, more), after)
 })
 
