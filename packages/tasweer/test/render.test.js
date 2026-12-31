@@ -461,6 +461,23 @@ test('components are inserted with their parts, or not offered at all', async ()
   assert.match(after, /import \{ Card, CardContent \} from "\.\/components\/ui\/card"\n\nexport/)
 })
 
+test('в папке страницы рядом с ней лежат и другие компоненты: они ставятся сами по себе', async () => {
+  const one = (text) => `<template>\n  <div class="p-2">${text}</div>\n</template>\n`
+  const { p } = project({
+    'package.json': '{ "dependencies": { "vue": "^3.5.0" } }',
+    'src/App.vue': '<template>\n  <main>\n    <h1>Чай</h1>\n  </main>\n</template>\n',
+    'src/users/Users.vue': `<script setup>\nimport Avatar from './Avatar.vue'\n</script>\n\n<template>\n  <ul>\n    <Avatar />\n    <Avatar />\n  </ul>\n</template>\n`, 'src/users/Avatar.vue': one('Лицо'),
+    'src/components/ui/card/Card.vue': one('<slot />'), 'src/components/ui/card/CardTitle.vue': one('<slot />'), 'src/components/ui/card/CardContent.vue': one('<slot />'),
+  })
+  const { insertable, elements } = await p.model()
+  assert.deepEqual(insertable.map((c) => c.name).sort(), ['Avatar', 'Card'])
+  const h1 = Object.values(elements).find((e) => e.tag === 'h1').id
+  await stage(p, { type: 'insert', componentKey: 'src/users/Avatar.vue#Avatar', place: { after: h1 } })
+  await stage(p, { type: 'insert', componentKey: 'src/components/ui/card/Card.vue#Card', place: { after: h1 } })
+  const [{ after }] = await p.output()
+  assert.match(after, /<Card>\n {6}<CardTitle>Заголовок<\/CardTitle>\n {6}<CardContent>Текст<\/CardContent>\n {4}<\/Card>\n {4}<Avatar \/>/)
+})
+
 test('a dialog comes with its trigger and content', async () => {
   const { p } = project(files)
   const h1 = Object.values((await p.model()).elements).find((e) => e.tag === 'h1').id

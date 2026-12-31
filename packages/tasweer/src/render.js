@@ -1,6 +1,6 @@
 // Applies one edit to a module. Drafts are a list of edits applied one after another (draft.js).
 import MagicString from 'magic-string'
-import { writtenAs } from './angularfile.js'
+import { keyIn, writtenAs } from './angularfile.js'
 import { become, rename } from './become.js'
 import { changeClasses, classKey, layoutClasses, tokens } from './classes.js'
 import { applyDart } from './dart/change.js'
@@ -255,7 +255,7 @@ const change = {
   prop(s, mod, edit) {
     const element = need(mod.elements, edit.id)
     // Without what it is known by, `<button appButton>`, it would be no component any more.
-    const own = edit.value === null && langOf(mod) === 'angular' && element.node.isComponent && writtenAs(element.tag, element.node.said)?.attrs.find(([name]) => name === edit.name)
+    const own = edit.value === null && langOf(mod) === 'angular' && element.node.isComponent && writtenAs(keyIn(mod, element.tag), element.node.said)?.attrs.find(([name]) => name === edit.name)
     const attr = own && !own[1] && attrNode(element, edit.name)
     if (attr) s.overwrite(attr.start, attr.end, edit.name)
     else setAttr(s, mod, element, edit.name, own ? own[1] : edit.value)
@@ -370,7 +370,7 @@ const change = {
       s.prependRight(element.node.start, `<${local}${attrs}>`)
       s.appendLeft(element.node.end, `</${local}>`)
     } else {
-      if (langOf(mod) === 'angular') become(s, mod, element, edit.component, props.map(([name]) => name))
+      if (langOf(mod) === 'angular') become(s, mod, element, edit.componentKey ?? edit.component, props.map(([name]) => name))
       else rename(s, element, local)
       // A real button is focusable by itself: drop the props that imitated one.
       if ((langOf(mod) === 'angular' ? plainName(edit.component) : edit.component) === 'Button' && element.tag !== 'button') for (const p of ['role', 'tabIndex']) if (attrNode(element, p)) setAttr(s, mod, element, p, null)

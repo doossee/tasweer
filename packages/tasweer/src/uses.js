@@ -3,16 +3,26 @@ import { tags } from './angularfile.js'
 import { EditError } from './errors.js'
 import { addImports, used } from './imports.js'
 import { indentAt, lineStart } from './layout.js'
-import { classesIn, plainName, said } from './selectors.js'
+import { classesIn, keyOf, plainName, said } from './selectors.js'
 
 const { compare } = new Intl.Collator('en', { caseFirst: 'upper', numeric: true })
-const keyOf = ({ file, source, name }) => `${file ?? source}#${name}`
 
 /** Why a template does not get something: the module of that keeps it to itself, or nobody can tell which module the class of the template belongs to. */
 function lackOf({ file, name }, wanted, known) {
   if (wanted) return `По коду не видно, к какому модулю относится ${plainName(name)}, поэтому ${plainName(wanted.name)} сюда не подключить. Попросите Claude.`
   const module = known.takerOf(known.classes.get(`${file}#${name}`))
   return module ? `${plainName(name)} есть только внутри модуля ${module.name}: другим страницам модуль его не отдаёт. Попросите Claude.` : `По коду не видно, какой модуль отдаёт ${plainName(name)}. Попросите Claude.`
+}
+
+/** A tag that two components would fill, of all that the class of the template takes. Angular makes no page of that. */
+function doubleIn({ code }, { helps }, reached) {
+  const filled = new Set()
+  for (const { at, one } of helps) {
+    if (one.kind !== 'Component' || !reached.has(keyOf(one))) continue
+    if (filled.has(at)) return code.slice(at).match(/^<([\w-]+)/)?.[1] ?? one.name
+    filled.add(at)
+  }
+  return null
 }
 
 /**
@@ -53,9 +63,16 @@ export function asksOf(mod, before) {
           continue
         }
         const [home, local] = way.split('#')
-        add.push({ component: local, imported: local, importPath: home === taker.file ? null : known.pathTo(way, taker.file) })
+        const from = home === taker.file ? { imported: local, importPath: null } : known.pathTo(way, taker.file)
+        if (!from) {
+          lacks.push(`${plainName(local)} есть только в своём файле: другим он его не отдаёт. Попросите Claude.`)
+          continue
+        }
+        add.push({ component: local, ...from })
         known.comesWith(way, reached)
       }
+      const twice = add.length ? doubleIn(mod, fn, reached) : null
+      if (twice) lacks.push(`Тег <${twice}> здесь уже занят другим компонентом, и вдвоём Angular их на одной странице не соберёт.`)
       // A module may take them for its other components.
       const drop = taker === by ? taker.uses.filter((local) => gone.includes(known.keyOf(taker.file, local))) : []
       return add.length || drop.length || lacks.length ? [{ file: (taker ?? by).file, owner: (taker ?? by).name, add, drop, ...(lacks.length && { lacks }) }] : []
@@ -89,6 +106,14 @@ export function bringing(helps, { start, end }, mod, owner) {
   const brings = [...all.values()].filter(({ by }) => by)
   const takes = [...new Set(brings.flatMap(({ key, by }) => [by, key]))].filter((key) => known.taken.has(key)).map((key) => ({ source: key.split('#')[0], imported: key.split('#')[1] }))
   return { ...(brings.length && { brings }), ...(takes.length && { takes }) }
+}
+
+/** The same for components that come new, by their keys: others may have the same name or the same tag. */
+export function bringingNew(keys) {
+  const known = tags()
+  const all = keys.map((key) => known.classBy(key)).filter(Boolean)
+  const wayOf = (giver) => giver && keyOf(giver)
+  return all.length ? { brings: all.map((one) => ({ key: keyOf(one), by: wayOf(known.giverOf(one)) })) } : {}
 }
 
 /** The settings of a class of the file: what stands in `@Component({ … })`. */

@@ -6,7 +6,7 @@ import path from 'node:path'
 import { parseExpression } from '@babel/parser'
 import { topNames } from './names.js'
 import { Places } from './places.js'
-import { classesIn, hasClasses, hostOf, paramsOf, readCode, readSelector, said, Selectors, textOf, usualTag } from './selectors.js'
+import { classesIn, hasClasses, hostOf, keyOf, paramsOf, readCode, readSelector, said, Selectors, textOf, usualTag } from './selectors.js'
 import { attrName, camel, hidden, pascal } from './sfc.js'
 
 /** The compiler of the project knows best what its templates may say, so it is the one that is asked. */
@@ -27,8 +27,10 @@ let known = null
 export const knowTags = (found) => void (known = found)
 /** What is known of them. */
 export const tags = () => (known ??= new Selectors(''))
-/** How a component is written in a template, on such a tag. Null for one that nobody knows. */
+/** How a component is written in a template, on such a tag. Null for one that nobody knows. It goes by its key where that is known: another one may have the same name. */
 export const writtenAs = (name, tag) => tags().written(name, tag)
+/** The key of what a tag of a template stands for. */
+export const keyIn = ({ sfc }, name) => (sfc.uses.has(name) ? keyOf(sfc.uses.get(name)) : name)
 
 const isTemplate = (file) => /\.html?$/i.test(file ?? '')
 /** Whether a file is one for this reader: a template, or code with classes of Angular in it. Other projects may have both, and those are none of its business. */
@@ -142,14 +144,14 @@ function withPipes(node, pipes) {
 }
 
 class Markup extends Places {
-  /** @param {{ flat?: boolean, near?: string[] }} how `near` are the names that the class of the template takes */
-  constructor(code, { flat = false, near = [] } = {}) {
+  /** @param {{ flat?: boolean, near?: () => Set<string>, used?: Map<string, import('./selectors.js').Known> }} how `near` tells what the class of the template takes, by its keys */
+  constructor(code, { flat = false, near = undefined, used = new Map() } = {}) {
     super(code)
     Object.assign(this, { flat, near })
     /** Where code stands between quotes, and which ones: a string in it needs others. */
     this.quoted = []
-    /** Classes that the tags stand for, by their names. */
-    this.used = new Map()
+    /** Classes that the tags of the file stand for, by the names that they go by in the tree. */
+    this.used = used
     /**
      * Everything that the template may have from its class, with the place that shows it: components, directives and pipes. `isTag` is what a tag stands for.
      * @type {{ at: number, one: import('./selectors.js').Known, isTag?: boolean }[]}
@@ -224,8 +226,14 @@ class Markup extends Places {
     const around = star ? tags().meant({ tag: 'ng-template', attrs: new Map(this.toldBy(star).filter(({ isName }) => !isName).map(({ key }) => [key, ''])), classes: [] }, this.near) : []
     const one = all.find(({ kind, file, name }) => kind === 'Component' || (file && tags().classes.get(`${file}#${name}`).isDressed)) ?? null
     for (const each of [...all, ...around]) this.helps.push({ at, one: each, isTag: each === one })
-    if (one) this.used.set(one.name, one)
-    return one
+    return one && { name: this.calledHere(one), key: keyOf(one) }
+  }
+  /** What a class goes by in this file: its own name, but for the second one of that name, such as the Card of a package beside that of the project. */
+  calledHere(one) {
+    let name = one.name
+    for (let i = 2; this.used.has(name) && keyOf(this.used.get(name)) !== keyOf(one); i++) name = one.name + i
+    this.used.set(name, one)
+    return name
   }
 
   /** The value of an attribute between its quotes: words, or words with values among them. */
@@ -301,7 +309,7 @@ class Markup extends Places {
     }
     const lets = node.attrs.filter(({ name }) => name.startsWith('let-'))
     hidden(made, {
-      ...(meant && { known: tags().waysOf(meant.name).flatMap(({ attrs }) => attrs.map(([name]) => name)) }),
+      ...(meant && { known: tags().waysOf(meant.key).flatMap(({ attrs }) => attrs.map(([name]) => name)) }),
       isComponent, unmarked: UNMARKED.test(tag), passes: PASSES.test(tag), said: tag,
       says: node.attrs.some(({ name }) => /^\[(innerHTML|innerText|textContent)\]$/.test(name)),
       ...(lets.length && { params: lets.map(({ name }) => id(name.slice(4))) }),
@@ -560,7 +568,7 @@ class Markup extends Places {
 }
 
 /** The names that a template takes from elsewhere: all classes that its tags stand for, as an import of them would have it. `meant` tells that nobody has written it. */
-const importsOf = (used, file) => [...used.values()].map(({ name, file: home, source }) => ({ local: name, imported: name, source: source ?? path.posix.relative(path.posix.dirname(file), home).replace(/^(?!\.\.?\/)/, './').replace(/\.[cm]?ts$/, ''), typeOnly: false, meant: true }))
+const importsOf = (used, file) => [...used].map(([local, { name, file: home, source }]) => ({ local, imported: name, source: source ?? path.posix.relative(path.posix.dirname(file), home).replace(/^(?!\.\.?\/)/, './').replace(/\.[cm]?ts$/, ''), typeOnly: false, meant: true }))
 
 /** The value of a member as the page has it: `computed(() => …)` is what the function gives. */
 const settled = (value) => (value?.type === 'CallExpression' && /^(computed|linkedSignal)$/.test(value.callee.name) && /Function/.test(value.arguments[0]?.type) ? value.arguments[0] : value)
@@ -638,8 +646,14 @@ function templateOf({ meta }) {
   return node && textOf(node) !== null ? { start: node.start + 1, end: node.end - 1 } : null
 }
 
+/** What the class of a template has taken, and what the drafts have brought into it before any class takes that. Only few tags ask for it. */
+function nearTo(by, brought) {
+  let all = null
+  return () => (all ??= new Set([...(by ? tags().reaches(by) : []), ...brought]))
+}
+
 /** Code with classes of Angular in it. Each class that shows something is a function here. */
-function parseClasses(code, file, flat) {
+function parseClasses(code, file, flat, brought) {
   const ast = readCode(code)
   const all = classesIn(ast).filter(({ kind }) => /^(Component|Directive)$/.test(kind))
   const used = new Map()
@@ -650,7 +664,7 @@ function parseClasses(code, file, flat) {
     const at = templateOf(one)
     const isDressed = hostOf(one).some(({ name }) => /^\[?(class|className|ngClass)(\]|\.|$)/.test(name))
     if (!at && !isDressed) continue
-    const markup = new Markup(code, { flat, near: tags().classes.get(`${file}#${one.name}`)?.uses })
+    const markup = new Markup(code, { flat, used, near: nearTo(tags().classes.get(`${file}#${one.name}`), brought) })
     const part = at && { open: at.start, close: at.end, nodes: markup.nodes(at.start, at.end, true) }
     if (at) strings.push({ ...at, quote: code[at.start - 1] })
     if (flat) {
@@ -662,8 +676,7 @@ function parseClasses(code, file, flat) {
     for (const member of one.node.body.body) plain(member)
     const shown = shownBy(one, markup, part, isDressed)
     const body = hidden({ type: 'BlockStatement', body: [...one.node.body.body.map(lineOf), { type: 'ReturnStatement', argument: shown, start: shown.start, end: shown.end, loc: shown.loc }], directives: [], ...place }, { sfc: true })
-    made.set(one.node, hidden({ type: 'FunctionDeclaration', id: one.node.id, body, leadingComments: one.line.leadingComments, ...place }, { params, kind: one.kind, settings: one.meta, whole: one.node, uses: markup.used, helps: markup.helps }))
-    for (const [name, two] of markup.used) used.set(name, two)
+    made.set(one.node, hidden({ type: 'FunctionDeclaration', id: one.node.id, body, leadingComments: one.line.leadingComments, ...place }, { params, kind: one.kind, settings: one.meta, whole: one.node, helps: markup.helps }))
     quoted.push(...markup.quoted)
   }
   if (flat || !made.size) return ast
@@ -676,9 +689,9 @@ function replaceValue(object, name, value) {
 }
 
 /** A template in a file of its own. What its class takes from outside is known from there. */
-function parseTemplate(code, file, flat) {
+function parseTemplate(code, file, flat, brought) {
   const by = tags().of(file)
-  const markup = new Markup(code, { flat, near: by?.uses })
+  const markup = new Markup(code, { flat, near: nearTo(by, brought) })
   const nodes = markup.nodes(code.startsWith('\uFEFF') ? 1 : 0, code.length, false)
   const all = markup.at(0, code.length)
   const fileOf = (body) => ({ type: 'File', program: { type: 'Program', sourceType: 'module', directives: [], body, ...all }, comments: [], ...all })
@@ -694,12 +707,13 @@ function parseTemplate(code, file, flat) {
   const name = by?.name ?? nameOfTemplate(file)
   // What its class has is known here, and nowhere else.
   const body = hidden({ type: 'BlockStatement', body: [{ type: 'ReturnStatement', argument: shown, start: from, end: to, loc: markup.at(from, to).loc }], directives: [], ...all }, { sfc: true, made: by?.members ?? [] })
-  const fn = hidden({ type: 'FunctionDeclaration', id: id(name), body, ...all }, { params: by?.params ?? [], kind: 'Component', uses: markup.used, helps: markup.helps })
+  const fn = hidden({ type: 'FunctionDeclaration', id: id(name), body, ...all }, { params: by?.params ?? [], kind: 'Component', helps: markup.helps })
   return hidden(fileOf([fn]), { types: by?.types(), sfc: { lang: 'angular', name, options: null, uses: markup.used, quoted: markup.quoted, strings: [], setup: null, plain: null, template: { start: from, end: to }, head: 0, importEnd: null, by, imports: importsOf(markup.used, file) } })
 }
 
 /**
  * @param {boolean} [flat] only what stands in the file, one after another, for a comparison of two versions
+ * @param {string[]} [brought] keys of what has come into its templates before any class takes it
  * @returns {object} the file as a tree of Babel. `sfc` tells where its parts are. A file of code without anything to show has none
  */
-export const parseAngular = (code, file, flat = false) => (isTemplate(file) ? parseTemplate : parseClasses)(code, file, flat)
+export const parseAngular = (code, file, flat = false, brought = []) => (isTemplate(file) ? parseTemplate : parseClasses)(code, file, flat, brought)

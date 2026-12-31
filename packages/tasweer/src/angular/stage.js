@@ -1,6 +1,7 @@
 // Components of Angular on their own. They stand on a page that begins like all others of the site, but where the site would show itself it shows
 // them: so they get all that the site gives to its components, and nothing of the site itself is run.
 import path from 'node:path'
+import { keyOf } from '../selectors.js'
 import { shownIn } from '../stage.js'
 
 /** Files that only the page has. The first one is for every page, and the other one comes when somebody wants to see components. */
@@ -159,7 +160,7 @@ export class Stage {
     const { selectors } = project
     const components = shownIn(await project.model()).flatMap(({ key, name, file, exportedAs }) => {
       const made = selectors.classOf(file, name)
-      const written = made && selectors.written(name)
+      const written = made && selectors.written(keyOf(made))
       if (!written || this.left.has(made.file)) return []
       return [{ key, name: exportedAs, file: made.file, way: path.posix.relative(home, made.file).replace(/^(?!\.\.?\/)/, './').replace(/\.[cm]?ts$/, ''), ...written }]
     })

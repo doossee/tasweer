@@ -11,6 +11,7 @@ import { Project } from '../src/project.js'
 import { IconBook } from '../src/iconbook.js'
 import { findIcon } from '../src/icons.js'
 import { resolver } from '../src/resolve.js'
+import { settle } from '../src/settle.js'
 import { temp } from './site.js'
 
 const COMPILER = path.dirname(createRequire(import.meta.url).resolve('@angular/compiler/package.json'))
@@ -140,6 +141,19 @@ test('карточка встаёт вместе с заголовком и те
   }
 })
 
+test('рядом со страницей в её папке лежат и другие компоненты: они ставятся сами по себе', async (t) => {
+  const site = await shop(t, {
+    'src/app/app.ts': made('App', 'app-root', '<main><h1>Чай</h1></main>'),
+    'src/app/users/users.component.ts': made('UsersComponent', 'app-users', '<h2>Люди</h2>'),
+    'src/app/users/avatar.component.ts': made('AvatarComponent', 'app-avatar', '<i>Лицо</i>'),
+    'src/app/menu.ts': made('Menu', 'app-menu', '<nav>Меню</nav>'),
+  })
+  assert.deepEqual(site.model().insertable.map(({ name }) => name).toSorted(), ['BadgeComponent'])
+  const at = { after: site.id('src/app/app.ts', 'h1') }
+  for (const [file, name] of [['users/avatar.component', 'AvatarComponent'], ['menu', 'Menu']]) await site.edit({ type: 'insert', componentKey: `src/app/${file}.ts#${name}`, name, place: at })
+  assert.equal(pageOf((await site.changes())['src/app/app.ts']).at(-1), "+ @Component({ selector: 'app-root', imports: [AvatarComponent, Menu], template: '<main><h1>Чай</h1><app-menu /><app-avatar /></main>' })")
+})
+
 test('у шаблона внутри кода всё это происходит в одном файле', async (t) => {
   const site = await shop(t)
   await site.edit({ ...BADGE, place: { after: site.id('src/app/about.ts', 'h1') } })
@@ -236,7 +250,7 @@ test('в проекте на модулях компонент подключа�
     'src/app/app.module.ts': ['- imports: [BrowserModule],', "+ import { BadgeComponent } from './ui/badge.component';", '+ imports: [BrowserModule, BadgeComponent],'],
   })
   await site.edit({ type: 'insert', componentKey: 'src/app/shared/tag.component.ts#TagComponent', name: 'Tag', place: { after: site.id('src/app/app.component.html', 'h1') } })
-  assert.deepEqual((await site.changes())['src/app/app.module.ts'].at(-1), '+ imports: [BrowserModule, SharedModule, BadgeComponent],')
+  assert.deepEqual((await site.changes())['src/app/app.module.ts'].at(-1), '+ imports: [BrowserModule, BadgeComponent, SharedModule],')
 })
 test('то, что модули держат в списках, находится, а чего модуль не отдаёт, на другую страницу не встаёт', async (t) => {
   const TAG = { type: 'insert', componentKey: 'src/app/shared/tag.component.ts#TagComponent', name: 'Tag' }
@@ -466,6 +480,170 @@ export class Home {}
   // Back, one by one.
   while (site.project.edits.length) site.project.unstage(site.project.edits.at(-1).uid)
   assert.deepEqual(await site.changes(), {})
+})
+
+/** The same with modules: what one of them gives may be of another package, and may be kept by the module itself. */
+const KITS = {
+  ...PACKS,
+  ...pack('router', `declare class RouterLink { static ɵdir: i0.ɵɵDirectiveDeclaration<RouterLink, "[routerLink]", never, {}, {}, never, never, true, never>; }
+declare class RouterModule { static ɵmod: i0.ɵɵNgModuleDeclaration<RouterModule, never, [typeof RouterLink], [typeof RouterLink]>; }
+export { RouterLink, RouterModule };
+`),
+  ...pack('platform-browser', `import * as i0 from '@angular/core';
+import * as i1 from '@angular/common';
+declare class BrowserModule { static ɵmod: i0.ɵɵNgModuleDeclaration<BrowserModule, never, never, [typeof i1.CommonModule, typeof i0.ApplicationModule]>; }
+export { BrowserModule };
+`),
+  ...pack('forms', `declare class ɵNgNoValidate { static ɵdir: i0.ɵɵDirectiveDeclaration<ɵNgNoValidate, "form:not([ngNoForm])", never, {}, {}, never, never, false, never>; }
+declare class NgModel { static ɵdir: i0.ɵɵDirectiveDeclaration<NgModel, "[ngModel]:not([formControl])", ["ngModel"], {}, {}, never, never, false, never>; }
+declare class ɵInner { static ɵmod: i0.ɵɵNgModuleDeclaration<ɵInner, [typeof ɵNgNoValidate], never, [typeof ɵNgNoValidate]>; }
+declare class FormsModule { static ɵmod: i0.ɵɵNgModuleDeclaration<FormsModule, [typeof NgModel], never, [typeof ɵInner, typeof NgModel]>; }
+export { FormsModule, NgModel };
+`),
+}
+test('из общих модулей сайта блок берёт только то, что ему нужно: сам модуль пакета', async (t) => {
+  const files = {
+    ...KITS, ...MODULES,
+    'src/app/app.routes.module.ts': `import { NgModule } from '@angular/core';
+import { RouterModule } from '@angular/router';
+
+@NgModule({ imports: [RouterModule.forRoot([])], exports: [RouterModule] })
+export class AppRoutesModule {}
+`,
+    'src/app/app.module.ts': MODULES['src/app/app.module.ts'].replace('imports: [BrowserModule]', 'imports: [BrowserModule, AppRoutesModule, FormsModule]').replace("import { NgModule } from '@angular/core';\n", "import { NgModule } from '@angular/core';\nimport { FormsModule } from '@angular/forms';\n").replace("import { AppComponent } from './app.component';\n", "import { AppComponent } from './app.component';\nimport { AppRoutesModule } from './app.routes.module';\n"),
+    'src/app/app.component.html': '<main>\n  <h1>Чай</h1>\n  <a routerLink="/tea">Чай</a>\n  <b *ngIf="true">Новое</b>\n  <form><input name="q" [ngModel]="1" /></form>\n</main>\n',
+  }
+  const site = await shop(t, files)
+  const carry = async (tag) => {
+    site.project.copy([site.id('src/app/app.component.html', tag)], 'c1')
+    await site.project.track(() => site.project.paste({ after: site.id('src/app/about.ts', 'p') }, 'c1', 'Блок'))
+    const added = pageOf((await site.changes())['src/app/about.ts'])
+    site.project.unstage(site.project.edits.at(-1).uid)
+    return added.filter((line) => /import/.test(line))
+  }
+  assert.deepEqual(await carry('a'), ["+ import { RouterModule } from '@angular/router';", '+ imports: [RouterModule],'])
+  assert.deepEqual(await carry('b'), ["+ import { CommonModule } from '@angular/common';", '+ imports: [CommonModule],'])
+  assert.deepEqual(await carry('form'), ["+ import { FormsModule } from '@angular/forms';", '+ imports: [FormsModule],'])
+
+  // A module with the routes of the whole site is there once. What only that one gives stays with it.
+  const once = 'src/app/once.component.ts'
+  const alone = await shop(t, {
+    ...files,
+    [once]: made('OnceComponent', 'app-once', '<b>Один раз</b>', { how: 'standalone: false, ' }),
+    'src/app/app.routes.module.ts': files['src/app/app.routes.module.ts'].replace('exports: [RouterModule]', 'declarations: [OnceComponent], exports: [RouterModule, OnceComponent]').replace("'@angular/router';\n", "'@angular/router';\nimport { OnceComponent } from './once.component';\n"),
+  })
+  await assert.rejects(alone.edit({ type: 'insert', componentKey: `${once}#OnceComponent`, name: 'Once', place: { after: alone.id('src/app/about.ts', 'p') } }), /По коду не видно, какой модуль отдаёт Once|есть только внутри модуля AppRoutesModule/)
+})
+
+test('страницу сохранили в редакторе кода: всё, что принёс с собой блок, у неё остаётся', async (t) => {
+  const about = SHOP['src/app/about.ts']
+  const site = await shop(t, {
+    ...PACKS,
+    'src/app/home.ts': SHOP['src/app/home.ts'].replace("import { Card } from './ui/card';", "import { RouterLink } from '@angular/router';").replace('[Card]', '[RouterLink]'),
+    'src/app/home.html': '<main>\n  <a routerLink="/tea">Чай</a>\n</main>\n',
+  })
+  site.project.copy([site.id('src/app/home.html', 'a')], 'c1')
+  await site.project.track(() => site.project.paste({ after: site.id('src/app/about.ts', 'p') }, 'c1', 'Ссылка'))
+  const mine = ["+ import { RouterLink } from '@angular/router';", '+ imports: [RouterLink],', '+ <a routerLink="/tea">Чай</a>']
+  assert.deepEqual((await site.changes())['src/app/about.ts'], mine)
+  await site.outside({ 'src/app/about.ts': about.replace('About {}', 'About {\n  readonly year = 1998;\n}') })
+  assert.deepEqual((await site.changes())['src/app/about.ts'], mine)
+  // Somebody takes one of the same package by hand meanwhile.
+  await site.outside({ 'src/app/about.ts': about.replace("import { Component } from '@angular/core';", "import { Component } from '@angular/core';\nimport { Card } from './ui/card';").replace("'app-about',", "'app-about',\n  imports: [Card],").replace('<h1>О нас</h1>', '<h1>О нас</h1><app-card title="Улун" />') })
+  const both = (await site.changes())['src/app/about.ts']
+  assert.ok(both.includes('+ imports: [Card, RouterLink],'), both.join('\n'))
+  assert.equal(both.filter((line) => line.includes('import {')).length, 1)
+})
+
+test('две стороны подключили к странице разное: остаётся и то и другое', () => {
+  const page = (names, template) => made('Page', 'app-page', template, { uses: names.map((name) => [name, `./${name.toLowerCase()}`]) })
+  const listOf = (code) => code.match(/imports: (\[[^\]]*\])/)?.[1]
+  for (const [base, mine, theirs, both] of [
+    [[], ['Badge'], ['Card'], '[Card, Badge]'],
+    [['Tea'], ['Tea', 'Badge'], ['Tea', 'Card'], '[Tea, Badge, Card]'],
+    [['Tea', 'Milk'], ['Milk', 'Badge'], ['Tea', 'Milk', 'Card'], '[Milk, Badge, Card]'],
+    [[], ['Badge'], ['Badge'], '[Badge]'],
+  ]) {
+    const { text, disputes } = settle('src/app/page.ts', { base: page(base, '<h1>Чай</h1>'), mine: page(mine, '<h1>Чай</h1><app-badge />'), theirs: page(theirs, '<h1>Чай</h1>') })
+    assert.deepEqual([disputes, listOf(text)], [[], both])
+    for (const name of both.slice(1, -1).split(', ')) assert.equal(text.split(`import { ${name} } from './${name.toLowerCase()}'`).length, 2)
+    assert.match(text, /<app-badge \/>/)
+  }
+})
+
+/** A page or a part of one in a file of its own. */
+const made = (name, tag, template, { uses = [], how = '' } = {}) => `import { Component } from '@angular/core';\n${uses.map(([one, from]) => `import { ${one} } from '${from}';\n`).join('')}\n@Component({ selector: '${tag}', ${how}${uses.length ? `imports: [${uses.map(([one]) => one).join(', ')}], ` : ''}template: '${template}' })\nexport class ${name} {}\n`
+const pageOf = (lines) => lines.filter((line) => /^\+/.test(line))
+test('компоненты с одним именем и с одним тегом не путаются', async (t) => {
+  const [ADMIN, SHOW] = ['src/app/admin/header.ts', 'src/app/show/header.ts']
+  const site = await shop(t, {
+    [ADMIN]: made('Header', 'admin-header', '<b>Свои</b>'),
+    [SHOW]: made('Header', 'show-header', '<b>Гости</b>'),
+    'src/app/first.ts': made('First', 'app-first', '<h1>Первая</h1>'),
+    'src/app/second.ts': made('Second', 'app-second', '<h1>Вторая</h1>'),
+  })
+  await site.edit({ type: 'insert', componentKey: `${SHOW}#Header`, name: 'Header', place: { after: site.id('src/app/first.ts', 'h1') } })
+  await site.edit({ type: 'replace', id: site.id('src/app/second.ts', 'h1'), componentKey: `${SHOW}#Header`, component: 'Header', props: {}, name: 'h1' })
+  const changes = await site.changes()
+  assert.deepEqual(pageOf(changes['src/app/first.ts']), ["+ import { Header } from './show/header';", "+ @Component({ selector: 'app-first', imports: [Header], template: '<h1>Первая</h1><show-header />' })"])
+  assert.deepEqual(pageOf(changes['src/app/second.ts']), ["+ import { Header } from './show/header';", "+ @Component({ selector: 'app-second', imports: [Header], template: '<show-header>Вторая</show-header>' })"])
+
+  // Both of them on one page: each is still the one it is.
+  await site.edit({ type: 'insert', componentKey: `${ADMIN}#Header`, name: 'Header', place: { after: site.id('src/app/first.ts', 'Header') } })
+  const both = Object.values(site.model().elements).filter((e) => e.file === 'src/app/first.ts').map(({ component }) => component)
+  assert.deepEqual(both, [null, `${SHOW}#Header`, `${ADMIN}#Header`])
+  assert.deepEqual(pageOf((await site.changes())['src/app/first.ts']), [
+    "+ import { Header as UiHeader } from './admin/header';", "+ import { Header } from './show/header';", "+ @Component({ selector: 'app-first', imports: [Header, UiHeader], template: '<h1>Первая</h1><show-header /><admin-header />' })",
+  ])
+
+  // One tag for two: which of them it is tells the class of the page, and both at once are not to be.
+  const [OLD, NEW] = ['src/app/old/button.ts', 'src/app/ui/button.ts']
+  const twins = await shop(t, {
+    [OLD]: made('OldButton', 'app-button', '<button>Старая</button>'),
+    [NEW]: made('Button', 'app-button', '<button>Новая</button>'),
+    'src/app/first.ts': made('First', 'app-first', '<h1>Первая</h1><app-button />', { uses: [['Button', './ui/button']] }),
+    'src/app/second.ts': made('Second', 'app-second', '<h1>Вторая</h1>'),
+    'src/app/third.ts': made('Third', 'app-third', '<h1>Третья</h1><app-button />', { uses: [['OldButton', './old/button']] }),
+  })
+  assert.deepEqual(['first', 'third'].map((name) => Object.values(twins.model().elements).find((e) => e.file === `src/app/${name}.ts` && e.component).component), [`${NEW}#Button`, `${OLD}#OldButton`])
+  await twins.edit({ type: 'insert', componentKey: `${NEW}#Button`, name: 'Button', place: { after: twins.id('src/app/second.ts', 'h1') } })
+  assert.deepEqual(pageOf((await twins.changes())['src/app/second.ts']), ["+ import { Button } from './ui/button';", "+ @Component({ selector: 'app-second', imports: [Button], template: '<h1>Вторая</h1><app-button />' })"])
+  await assert.rejects(twins.edit({ type: 'insert', componentKey: `${OLD}#OldButton`, name: 'Button', place: { after: twins.id('src/app/first.ts', 'h1') } }), { message: 'Тег <app-button> здесь уже занят другим компонентом, и вдвоём Angular их на одной странице не соберёт.' })
+  await twins.edit({ type: 'move', id: twins.id('src/app/third.ts', 'OldButton'), name: 'Button', place: { after: twins.id('src/app/about.ts', 'p') } })
+  assert.ok((await twins.changes())['src/app/about.ts'].includes("+ import { OldButton } from './old/button';"))
+})
+
+test('страница, которую зовут как компонент, получает его, а не саму себя', async (t) => {
+  const site = await shop(t, { 'src/app/page.ts': made('BadgeComponent', 'app-page', '<h1>Значки</h1>') })
+  await site.edit({ ...BADGE, place: { after: site.id('src/app/page.ts', 'h1') } })
+  assert.deepEqual(pageOf((await site.changes())['src/app/page.ts']), ["+ import { BadgeComponent as UiBadgeComponent } from './ui/badge.component';", "+ @Component({ selector: 'app-page', imports: [UiBadgeComponent], template: '<h1>Значки</h1><app-badge>Текст</app-badge>' })"])
+})
+
+test('компонент подключается так, как его отдаёт файл: по умолчанию, под именем или никак', async (t) => {
+  const site = await shop(t, {
+    'src/app/ui/note.ts': made('Note', 'app-note', '<i>Заметка</i>').replace('export class', 'export default class'),
+    'src/app/rows.ts': `${made('Rows', 'app-rows', '<p>Строки</p><app-row />', { how: 'imports: [Row], ' })}\n@Component({ selector: 'app-row', template: '<i>Строка</i>' })\nclass Row {}\n`,
+  })
+  await site.edit({ type: 'insert', componentKey: 'src/app/ui/note.ts#Note', name: 'Note', place: { after: site.id('src/app/about.ts', 'p') } })
+  assert.equal((await site.changes())['src/app/about.ts'][0], "+ import Note from './ui/note';")
+  site.project.copy([site.id('src/app/rows.ts', 'Row')], 'c1')
+  await assert.rejects(site.project.track(() => site.project.paste({ after: site.id('src/app/about.ts', 'h1') }, 'c1', 'Строка')), { message: 'Row есть только в своём файле: другим он его не отдаёт. Попросите Claude.' })
+})
+
+test('сосед по папке не подключается через общий index, в котором стоит и он сам', async (t) => {
+  const page = (name, at) => ({ [`src/app/${name.toLowerCase()}.ts`]: made(name, `app-${name.toLowerCase()}`, '<h1>Чай</h1><app-note />', { uses: [['Note', at]] }) })
+  const site = await shop(t, {
+    'src/app/ui/note.ts': made('Note', 'app-note', '<i>Заметка</i>'),
+    'src/app/ui/panel.ts': made('Panel', 'app-panel', '<h2>Панель</h2>'),
+    'src/app/ui/index.ts': "export * from './panel';\nexport * from './note';\n",
+    ...page('One', './ui'),
+    ...page('Two', './ui'),
+  })
+  const note = { type: 'insert', componentKey: 'src/app/ui/note.ts#Note', name: 'Note' }
+  await site.edit({ ...note, place: { after: site.id('src/app/ui/panel.ts', 'h2') } })
+  await site.edit({ ...note, place: { after: site.id('src/app/about.ts', 'p') } })
+  const changes = await site.changes()
+  assert.deepEqual(['src/app/ui/panel.ts', 'src/app/about.ts'].map((file) => pageOf(changes[file])[0]), ["+ import { Note } from './note';", "+ import { Note } from './ui';"])
 })
 
 test('фильтр уходит из imports вместе с последним, кто им пользуется', async (t) => {

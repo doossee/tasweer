@@ -23,7 +23,7 @@ export const quotedIn = (value, quote = '"') => quote + (quote === '"' ? value.r
  * @property {(name: string, code: string, isComponent?: Kind) => string} bound the same for a value that is code: `src={photo}`
  * @property {(code: string) => string} code code for a place in an attribute
  * @property {(value: string) => string} words words between tags
- * @property {(jsx: string, theirs?: Set<string>) => string} markup markup that was made for React. `theirs` are names of components in it that are of React themselves
+ * @property {(jsx: string, theirs?: Set<string>, keys?: Map<string, string>) => string} markup markup that was made for React. `theirs` are names of components in it that are of React themselves, and `keys` tell for a template of Angular which component a name is
  * @property {(name: string, given?: string[]) => { tag: string, text: string, ends: boolean }} [tag] how the tag of a component is written where it is not its name: all that it begins with, but for the attributes that stand in it already, and whether it needs an end of its own when there is nothing in it
  */
 
@@ -200,15 +200,15 @@ const angular = {
   },
   code: betweenQuotes,
   words: (value) => noSigns(value.replace(/&/g, '&amp;').replace(/</g, '&lt;')),
-  tag(name, given = []) {
+  tag(name, given = [], keys = new Map()) {
     if (!/^[A-Z]/.test(name)) return { tag: name, text: name, ends: !/-|^(svg|area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr)$/.test(name) }
-    const { tag = name, attrs: all = [], classes = [] } = writtenAs(name) ?? {}
+    const { tag = name, attrs: all = [], classes = [] } = writtenAs(keys.get(name) ?? name) ?? {}
     // It may be known by something that it also takes: `<button appButton="primary">`.
     const attrs = all.filter(([key]) => !given.includes(key))
     // Only a tag that the browser does not know may end right away.
     return { tag, text: [tag, ...attrs.map(([key, value]) => (value ? `${key}=${quotedIn(value)}` : key)), ...(classes.length ? [`class="${classes.join(' ')}"`] : [])].join(' '), ends: !/-|^(area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr)$/.test(tag) }
   },
-  markup: (jsx) => rewritten(jsx, angular, { spread: (code) => `[ngClass]="${betweenQuotes(code)}"`, value: (code) => `{{ ${code} }}`, plain: noSigns }),
+  markup: (jsx, _, keys) => rewritten(jsx, { ...angular, tag: (name, given) => angular.tag(name, given, keys) }, { spread: (code) => `[ngClass]="${betweenQuotes(code)}"`, value: (code) => `{{ ${code} }}`, plain: noSigns }),
 }
 
 export const dialects = { jsx, vue, svelte, astro, angular }

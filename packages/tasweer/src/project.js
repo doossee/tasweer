@@ -45,7 +45,7 @@ import { askedBy, constantsOf, routesIn, writtenOut } from './sitemap.js'
 import { template } from './templates.js'
 import { misplacedIn, readAs } from './sveltefile.js'
 import { stockOf, themeOf } from './theme.js'
-import { asksOf, bringing, helpsIn } from './uses.js'
+import { asksOf, bringing, bringingNew, helpsIn } from './uses.js'
 
 export const hash = (text) => createHash('sha1').update(text).digest('hex').slice(0, 12)
 export const newId = () => randomBytes(4).toString('hex')
@@ -777,9 +777,9 @@ export class Project {
     const name = tag.split('.')[0]
     if (!/^[A-Z]/.test(name)) return null
     if (langOf(mod) === 'angular' && mod.sfc.uses.has(name)) {
-      const { file } = mod.sfc.uses.get(name)
-      const key = file && this.selectors.homeOf(file, name)
-      return key && mods.get(key.split('#')[0])?.components.has(name) ? key : null
+      const { file, name: own } = mod.sfc.uses.get(name)
+      const key = file && this.selectors.homeOf(file, own)
+      return key && mods.get(key.split('#')[0])?.components.has(own) ? key : null
     }
     const isOwn = !mod.sfc || !mod.imports.some((i) => i.local === name && !i.typeOnly)
     if ((isOwn && mod.components.has(name)) || (any && [...mod.exports.values()].includes(name) && !mod.imports.some((i) => i.local === name))) return `${mod.file}#${name}`
@@ -1154,14 +1154,14 @@ export class Project {
     return all
   }
 
-  /** Parts that only work together stand in one file in React, and in one folder in Vue and Svelte. `home` tells where each of them is. */
+  /** Parts that only work together stand in one file in React, and in one folder in Vue and Svelte. `home` tells where each of them is. A folder may be that of a page as well, and what else is in it then stands by itself. */
   familyOf(mod, mods) {
     if (!mod.sfc) return mod
     const dir = path.posix.dirname(mod.file)
     if (langOf(mod) === 'angular') return this.partsOf(mod, mods, dir)
     const all = [...mods.values()].filter((o) => o.sfc && path.posix.dirname(o.file) === dir)
-    const isFamily = all.some((o) => o.sfc.name.toLowerCase() === path.posix.basename(dir).replace(/-/g, '').toLowerCase())
-    const parts = isFamily ? all : [mod]
+    const root = all.find((o) => o.sfc.name.toLowerCase() === path.posix.basename(dir).replace(/-/g, '').toLowerCase())?.sfc.name
+    const parts = root && mod.sfc.name.startsWith(root) ? all.filter((o) => o.sfc.name.startsWith(root)) : [mod]
     return { ...mod, exports: new Map(parts.map((o) => [o.sfc.name, o.sfc.name])), components: new Map(parts.map((o) => [o.sfc.name, o.components.get(o.sfc.name)])), home: new Map(parts.map((o) => [o.sfc.name, o.file])) }
   }
 
@@ -1171,10 +1171,12 @@ export class Project {
     const all = [...mods.values()].filter((o) => langOf(o) === 'angular' && path.posix.dirname(o.file) === dir).flatMap((o) => [...o.exports.values()].filter((name) => o.components.has(name) && this.isWhole(o.file, name)).map((name) => ({ name, component: o.components.get(name), file: o.file, mod: o })))
     // Those of a kit may lie deeper: `card/src/lib/hlm-card.ts`.
     const folder = dir.split('/').findLast((one) => !/^(src|lib)$/.test(one))?.replace(/\W/g, '').toLowerCase() || '/'
-    const isMade = (test) => all.some(({ name }) => test(plainName(name).toLowerCase()))
-    const parts = isMade((name) => name.endsWith(folder)) ? all : all.filter(({ file }) => file === mod.file)
+    const made = (test) => all.find(({ name }) => test(plainName(name).toLowerCase()))
+    const root = made((name) => name.endsWith(folder))
+    const isOf = ({ name }) => plainName(name).startsWith(plainName(root.name))
+    const parts = root && all.some((one) => one.file === mod.file && isOf(one)) ? all.filter(isOf) : all.filter(({ file }) => file === mod.file)
     // What opens a menu may be no component at all, and what is in the menu does nothing without it.
-    const isPart = parts !== all && mod.file.startsWith(`${this.uiDir}/`) && isMade((name) => name.startsWith(folder))
+    const isPart = !root && mod.file.startsWith(`${this.uiDir}/`) && Boolean(made((name) => name.startsWith(folder)))
     return { ...mod, isPart, exports: new Map(parts.map(({ name }) => [name, name])), components: new Map(parts.map(({ name, component }) => [name, component])), elements: new Map(parts.flatMap((o) => [...o.mod.elements])), home: new Map(parts.map(({ name, file }) => [name, file])) }
   }
   /** Whether all of a component of Angular is in a file. One with its template elsewhere is there only as far as its own tag goes. */
@@ -2342,7 +2344,7 @@ export class Project {
     if (langOf(live) !== 'angular') return {}
     const one = { source, imported: name }
     this.selectors.take(one)
-    if (!this.selectors.waysOf(name).length) throw new EditError('Такой иконки в наборе нет.')
+    if (!this.selectors.waysOf(`${source}#${name}`).length) throw new EditError('Такой иконки в наборе нет.')
     return { takes: [one] }
   }
 
@@ -2391,7 +2393,8 @@ export class Project {
       Object.assign(edit, await this.wanted(edit.componentKey, live, mods))
       if (langOf(live) === 'astro') edit.kind = kindOfTag(file)
       // A button of shadcn-svelte is a link by itself as soon as it has an address, and so is many a one of Astro.
-      const isLink = (langOf(live) === 'angular' && writtenAs(name, element.node.said)?.tag === element.node.said) || /^(svelte|astro)$/.test(langOf(mods.get(file))) && element.tag === 'a' && [...mods.get(file).elements.values()].some((e) => e.tag === 'a' || (e.tag === 'Tag' && /['"]a['"]/.test(mods.get(file).code)))
+      if (langOf(live) === 'angular') Object.assign(edit, bringingNew([edit.componentKey]))
+      const isLink = (langOf(live) === 'angular' && writtenAs(edit.componentKey, element.node.said)?.tag === element.node.said) || /^(svelte|astro)$/.test(langOf(mods.get(file))) && element.tag === 'a' && [...mods.get(file).elements.values()].some((e) => e.tag === 'a' || (e.tag === 'Tag' && /['"]a['"]/.test(mods.get(file).code)))
       edit.wrap = this.kindOf(name) === 'Button' && !isLink && !['button', 'div', 'span'].includes(element.tag)
       if (edit.wrap && !component.asChild) throw new EditError(`${name} в этом проекте не бывает ссылкой, поэтому заменить её на него нельзя.`)
     }
@@ -2403,11 +2406,14 @@ export class Project {
       }
       edit.needs = []
       const theirs = new Set()
+      /** Which component a name is. */
+      const called = new Map()
       if (edit.icon) {
         const { name, source, props } = edit.icon
         Object.assign(edit, this.taking(live, { name, source }))
         edit.needs.push(needOf({ name, source, apart: this.iconApart(live, { name, source }) }, langOf(live)))
         edit.code = tagOf(name, props)
+        called.set(name, `${source}#${name}`)
         if (isOfReact(source)) theirs.add(name)
       } else if (edit.block) edit.code = Object.hasOwn(BLOCKS, edit.block) ? BLOCKS[edit.block](this.theme().mute) : null
       else {
@@ -2425,9 +2431,12 @@ export class Project {
         const keys = (made?.parts ?? []).map((part) => `${home.home?.get(part) ?? file}#${part}`)
         await this.checkEnd(keys, `${live.file}#${to?.owner}`, mods)
         for (const key of keys) edit.needs.push(await this.wanted(key, live, mods))
+        const all = [...keys, ...(made?.button ? [button.key] : [])]
+        for (const key of all) called.set(key.split('#')[1], key)
+        if (langOf(live) === 'angular') Object.assign(edit, bringingNew(all))
       }
       if (!edit.code) throw new EditError('Этот компонент нельзя вставить сам по себе.')
-      edit.code = dialectOf(live).markup(edit.code, theirs)
+      edit.code = dialectOf(live).markup(edit.code, theirs, called)
     }
   }
 

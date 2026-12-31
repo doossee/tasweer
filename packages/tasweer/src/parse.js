@@ -154,10 +154,13 @@ const isWhole = (node) => node?.type === 'ObjectExpression' && node.properties.s
 /** Context of an element that has no siblings to change places with. */
 const ALONE = { parent: null, list: null, slot: null, unit: -1, unitNode: null }
 
-/** @param {boolean} [draft] every known element carries a mark, so one without it is new */
-export function parseModule(file, code, draft = false) {
+/**
+ * @param {boolean} [draft] every known element carries a mark, so one without it is new
+ * @param {string[]} [brought] what the drafts have brought into a template of Angular, by its keys
+ */
+export function parseModule(file, code, draft = false, brought = undefined) {
   if (isDart(file)) return parseDart(file, code, draft)
-  const ast = parseSource(code, file)
+  const ast = parseSource(code, file, false, brought)
   const mod = {
     file, code, ast,
     /** Where the parts of a Vue file are. Null for any other file. */

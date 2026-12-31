@@ -11,12 +11,15 @@ const SKIP_KEYS = new Set(['loc', 'start', 'end', 'extra', 'leadingComments', 't
 /** Whether a file is one component, with its script and its markup beside each other. */
 export const isSfc = (file) => isVueFile(file) || isSvelte(file) || isAstro(file)
 
-/** @param {boolean} [flat] of a component only what stands in its file, one after another, for a comparison of two versions */
-export const parseSource = (code, file = '', flat = false) =>
+/**
+ * @param {boolean} [flat] of a component only what stands in its file, one after another, for a comparison of two versions
+ * @param {string[]} [brought] what the drafts have brought into a template of Angular, see angularfile.js
+ */
+export const parseSource = (code, file = '', flat = false, brought = undefined) =>
   isVueFile(file) ? parseSfc(code, file, flat)
   : isSvelte(file) ? parseSvelte(code, file, flat)
   : isAstro(file) ? parseAstro(code, file, flat)
-  : isAngular(file, code) ? parseAngular(code, file, flat)
+  : isAngular(file, code) ? parseAngular(code, file, flat, brought)
   : parse(code, { sourceType: 'module', plugins: /\.[cm]?ts$/.test(file) ? PLUGINS.slice(1) : PLUGINS, errorRecovery: false })
 
 /** A piece of markup is no file by itself: what stands around it for as long as it is read, and what such a file is called. */

@@ -22,6 +22,9 @@ import { giveUses, ownAsks } from './uses.js'
 
 export { bornId }
 
+/** Reads a file with what the drafts have brought into its templates, which its classes may not have taken yet. */
+const read = (file, code, brought = [], isDraft = false) => Object.assign(parseModule(file, code, isDraft, brought.map(({ key }) => key)), brought.length > 0 && { brought })
+
 /** Give every element its id. `uid` names the edit that made the elements without one. */
 function marked(mod, uid) {
   const s = penFor(mod)
@@ -32,7 +35,7 @@ function marked(mod, uid) {
     mark(s, el, uid ? bornId(mod.file, uid, n++) : el.id)
     changed = true
   }
-  return changed ? parseModule(mod.file, s.toString()) : mod
+  return changed ? read(mod.file, s.toString(), mod.brought) : mod
 }
 
 const start = (mod) => (mod.start ??= Object.assign(marked(mod), { disk: mod }))
@@ -46,8 +49,8 @@ const patched = (code, patch) => {
 /** The code that a patch is for. It was made of what goes into the file, and from there the imports are gone that nothing needs any more. */
 function baseFor(draft, patch) {
   const fits = (mod) => applyPatch(mod.code, patch) !== false
-  const plain = parseModule(draft.file, unmarked(draft.code))
-  const next = fits(plain) || !draft.disk ? plain : parseModule(draft.file, output(draft.disk, draft))
+  const plain = read(draft.file, unmarked(draft.code), draft.brought)
+  const next = fits(plain) || !draft.disk ? plain : read(draft.file, output(draft.disk, draft), draft.brought)
   return fits(next) ? next : plain
 }
 
@@ -57,7 +60,7 @@ function baseFor(draft, patch) {
  */
 function rewrite(draft, edit) {
   const before = baseFor(draft, edit.patch)
-  const after = parseModule(draft.file, patched(before.code, edit.patch))
+  const after = read(draft.file, patched(before.code, edit.patch), broughtBy(draft, edit))
   const ids = [...draft.elements.keys()]
   const old = [...before.elements.values()].map((el, i) => ({ id: ids[i], tag: el.tag, line: el.node.loc.start.line, column: el.node.loc.start.column }))
   const lines = new Map([...lineMap(before.code, after.code)].map(([a, b]) => [b, a]))
@@ -88,6 +91,8 @@ function rewrite(draft, edit) {
 /** What Svelte and Angular say of a tag that HTML ends early: where a `<div>` begins, a `<p>` is over. */
 const ENDED = /`<\/([\w-]+)>` attempted to close|Unexpected closing tag "([\w-]+)"/
 
+const broughtBy = (draft, edit) => [...(draft.brought ?? []), ...(edit.brings ?? [])]
+
 /** One edit over a draft. Throws EditError and changes nothing when it does not fit. */
 export function play(draft, edit) {
   let next
@@ -95,15 +100,14 @@ export function play(draft, edit) {
     // A change of Dart may take several steps, and each of them looks for its blocks anew.
     const code = edit.type === 'patch' ? rewrite(draft, edit) : apply(draft.dart ? start(draft) : draft, edit)
     if (code === draft.code || code === draft.start?.code) return draft
-    next = parseModule(draft.file, code, true)
+    next = read(draft.file, code, broughtBy(draft, edit), true)
   } catch (error) {
     if (error instanceof EditError) throw error
     const [, ...tags] = (edit.type !== 'patch' && String(error.message).match(ENDED)) || []
     const tag = tags.find(Boolean)
     throw new EditError(tag ? `Внутрь <${tag}> такой блок не положить: для браузера <${tag}> на нём кончается.` : 'С этой правкой код уже не прочитать, поэтому она не сделана.')
   }
-  const brought = [...(draft.brought ?? []), ...(edit.brings ?? [])]
-  return Object.assign(marked(next, edit.uid), { disk: draft.disk, ...(brought.length && { brought }) })
+  return Object.assign(marked(next, edit.uid), { disk: draft.disk })
 }
 
 /**
@@ -171,7 +175,7 @@ const EMPTY_SCRIPT = {
   astro: /^\uFEFF?---\s*---\n\n/,
 }
 function written(mod, draft) {
-  const plain = Object.assign(parseModule(mod.file, unmarked(draft.code)), { brought: draft.brought })
+  const plain = read(mod.file, unmarked(draft.code), draft.brought)
   const s = penFor(plain)
   const asks = ownAsks(plain, mod)
   if (mod.dart) dropDartImports(s, plain, mod)

@@ -298,6 +298,8 @@ function weave({ file, texts, trees, M, T, keep, whole, bound, pick, looks }) {
     items.forEach(({ lead, text, after, unit }, i) => {
       // An empty line above it belonged to what stood there before.
       let blank = i || lead === row.units[0]?.lead ? lead : lead.replace(/^[^\S\n]*\n(?:[^\S\n]*\r?\n)+/, '\n')
+      // The first of a list in one line begins it the way that the one before did: `[Card]`, `{ size: 1 }`.
+      if (!i && hasCommas(row) && [lead, row.units[0]?.lead ?? '\n'].every((text) => /^[^\S\n]*$/.test(text))) blank = row.units[0].lead
       const former = i ? items[i - 1].unit : null
       const inMarkup = row.kind === 'children' || row.kind === 'slot' || (row.kind === 'lines' && i && isShown(unit) && isShown(former))
       // What was the first of a row, and has come to stand after another block, had no line before it to take along.
@@ -612,8 +614,15 @@ function weave({ file, texts, trees, M, T, keep, whole, bound, pick, looks }) {
       isQuiet = was
     }
   }
+  /** `imports: [Card, Button]`: what a class of Angular takes. Both may have begun such a list, and all of it is needed then. */
+  const isTaken = ({ kind, key, rows }) => kind === 'property' && key === 'imports' && rows.length === 1 && rows[0].kind === 'items' && rows[0].units.every(({ node }) => node.type === 'Identifier')
   const merged = (b, m, t) => {
     if (m.kind !== t.kind || (b && b.kind !== t.kind)) return clash(b, m, t)
+    if (!b && isTaken(m) && isTaken(t)) {
+      const [{ units: own }, row] = [m.rows[0], t.rows[0]]
+      const items = [...row.units.map((u) => [u, THEIRS]), ...own.filter((u) => !row.units.some((one) => one.sum === u.sum)).map((u) => [u, MINE])]
+      return compose(t, THEIRS, [lay(row, items.map(([unit, side], i) => ({ lead: side === THEIRS || !i ? unit.lead : (row.units.at(-1)?.lead || ' '), after: unit.after, text: codeOf(unit, side), unit })), row.tail, row.comma, marginOf(row, THEIRS))])
+    }
     // Without a version before them nobody can say what in a list of the one stands for what in that of the other.
     if (!b && (m.own !== t.own || t.rows.some((row, i) => isFlow(row) && row.sum !== m.rows[i].sum))) return clash(b, m, t)
     if (t.kind === 'element') {
@@ -673,7 +682,9 @@ export const moduleOf = recent((file, code) => {
     imported: s.type === 'ImportDefaultSpecifier' ? 'default' : s.type === 'ImportNamespaceSpecifier' ? '*' : (s.imported.name ?? s.imported.value),
   })))
   const names = topNames(ast)
-  return { file, code, ast, importNodes, imports, names, missing: new Set(freeNames(ast.program).filter((name) => !names.has(name))) }
+  // A class of Angular stands here as a function, and `imports: [RouterLink]` is in the class itself.
+  const classes = ast.program.body.map((n) => (n.declaration ?? n).whole).filter(Boolean)
+  return { file, code, ast, importNodes, imports, names, missing: new Set([ast.program, ...classes].flatMap(freeNames).filter((name) => !names.has(name))) }
 })
 const same = (a, b) => a?.source === b?.source && a?.imported === b?.imported
 
