@@ -59,7 +59,7 @@ import { useWindow } from "@/lib/heard"
 import { commandOf, COMMANDS, isTyping, lettersFor, nameKeys, PRESS, pressOf, useKeyName, type CommandId, type Keys } from "@/lib/keys"
 import { faceOf, iconIn, rowOf, sizesIcons, swapsFor, told as toldTo, tryIcon, unsized, useIcon } from "@/lib/icons"
 import { useKept } from "@/lib/kept"
-import { type Condition, conditionNow, forgetPast, isFlutter, isHolder, mirrorOf, plainTrouble, WELL } from "@/lib/flutter"
+import { type Condition, conditionNow, forgetPast, isFlutter, isHolder, mirrorOf, plainTrouble, smallName, spotWords, WELL } from "@/lib/flutter"
 import { codeName, isOfDart } from "@/lib/glyphs"
 import { fixedLook, isStaged, onlyIn, propsIn, rootOf, slotOf } from "@/lib/kinds"
 import type { Area, List } from "@/lib/list"
@@ -68,7 +68,7 @@ import { attend, CLOSED, hide, inSight, show as put, toggle, type Dock, type Tab
 import { CLOSED as SHUT, isForeign, isMade, useDesign, type At, type Open } from "@/lib/design"
 import { giveLook, takeLook, type Taken } from "@/lib/look"
 import { bestMatch, samples, type Match } from "@/lib/match"
-import { ASK, aroundAll, blockOf, chainOf, homeIn, homeOf, homesOf, isBox, isOpen, neighbours, reachable, rectOf, shownBy, step, whyFixed, wholeOf, wordsOn, type Tree, type TreeNode } from "@/lib/tree"
+import { ASK, aroundAll, bearerOf, blockOf, chainOf, homeIn, homeOf, homesOf, isBox, isOpen, neighbours, reachable, rectOf, shownBy, step, whyFixed, wholeOf, wordsOn, type Tree, type TreeNode } from "@/lib/tree"
 import { fileName, holderOf, pictureIn, sourceOf, spotOf, usePhotos, type Goal, type Spot } from "@/lib/photos"
 import { askClipboard, canAsk, isOpen as isClipboardOpen, SVG } from "@/lib/pasted"
 import { keep, usePictures } from "@/lib/pictures"
@@ -817,8 +817,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   /** On another page it would go where nobody sees it. */
   const place = target && frame?.tree.byId.has(target.id) ? placeBy(target) : null
   const insert = (piece: Piece) => {
-    const row = "icon" in piece && target ? rowOf(model, chosen) : null
-    if (row && "icon" in piece) return void putInto({ into: row, first: true }, !isFlutter(model) && sizesIcons(chosen!.doms[0]) ? { icon: { ...piece.icon, props: unsized(piece.icon.props) } } : piece)
+    const row = target ? rowOf(model, chosen, smallName(piece)) : null
+    if (row) return void putInto({ into: row, first: true }, "icon" in piece && !isFlutter(model) && sizesIcons(chosen!.doms[0]) ? { icon: { ...piece.icon, props: unsized(piece.icon.props) } } : piece)
     void (place ? putInto(place, piece) : setCarried(piece))
   }
 
@@ -1804,7 +1804,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   )
 
   /** Where something new will stand, in words. */
-  const goesTo = place && target ? ("into" in place ? `Внутрь: ${labelOf(model, target.id)}` : `После: ${labelOf(model, target.id)}`) : null
+  const goesTo = place && target ? ("into" in place ? `Внутрь: ${labelOf(model, target.id)}` : `После: ${labelOf(model, bearerOf(model, target.id))}`) : null
+  const small = place && !("into" in place) ? model.elements[rowOf(model, chosen) ?? ""] : undefined
   const plus = useRef<HTMLButtonElement>(null)
   /** What the site is worked with stands beside the chat's line. Without the line it goes to the top, so it is never lost. */
   const low = chatting && chat.place === "line"
@@ -1826,6 +1827,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
           doc={frame?.doc}
           owner={target?.owner ?? null}
           where={goesTo}
+          small={small?.spots && `Внутрь: ${labelOf(model, small.id)} (${spotWords(small.spots)})`}
           open={inserting}
           onOpenChange={setInserting}
           onInsert={insert}

@@ -733,6 +733,7 @@ function endsIn(way, axis, { unit, share = null, until = null, told = null, copy
   if (!told && !until) return ofCopies(top, unit).flatMap((one) => endsIn(way, axis, { unit, share, ...one }))
   const site = { unit, scan: top ? scanOf(top) : null, told: told ?? NONE }
   const usesOf = (key, scan = site.scan) => asksFor(unit, scan, key).flatMap((use) => endsIn(use, axis, { unit, share, until, told, copy }))
+  const usesOnce = (node, key) => once(node, () => usesOf(key))
   let arg = null
   for (let i = way.length - 1; i > 0; i--) {
     const node = way[i]
@@ -752,16 +753,16 @@ function endsIn(way, axis, { unit, share = null, until = null, told = null, copy
       }
       case 'Made': {
         const home = way.slice(0, i).findLast((one) => madeBy(one).has(node.name))
-        return usesOf(keyBy(node.name, home))
+        return usesOnce(node, keyBy(node.name, home))
       }
-      case 'Assign': return ['Name', 'Member'].includes(node.left.type) ? usesOf(nameIn(site, node.left)) : [undefined]
+      case 'Assign': return ['Name', 'Member'].includes(node.left.type) ? usesOnce(node, nameIn(site, node.left)) : [undefined]
       case 'NamedFunction': {
         const home = way.slice(0, i).findLast((one) => madeBy(one).has(node.name))
         // One at the top of the file is used by several classes, and each of them is told something else.
-        return i > 1 ? usesOf(keyBy(node.name, home)) : way[0].list.flatMap((line) => asksFor(unit, scanOf(line), node.name)).flatMap((use) => endsIn(use, axis, { unit, share, until }))
+        return i > 1 ? usesOnce(node, keyBy(node.name, home)) : once(node, () => way[0].list.flatMap((line) => asksFor(unit, scanOf(line), node.name)).flatMap((use) => endsIn(use, axis, { unit, share, until })))
       }
       case 'Getter': case 'Method':
-        if (node.name !== 'build') return usesOf(node.name)
+        if (node.name !== 'build') return usesOnce(node, node.name)
         return until ? [outWith(axis, share)] : copy ? around(copy, axis, share) : [undefined]
       case 'Choice': case 'IfElement': case 'If': {
         // Nobody sees it in this copy.
@@ -789,14 +790,15 @@ function ofCopies(top, unit) {
   })
 }
 /** The same around a copy of a widget. */
-function around(copy, axis, share) {
-  const [call] = copy.way.slice(-1)
-  if (open.has(call)) return []
-  open.add(call)
+const around = (copy, axis, share) => once(copy.way.at(-1), () => endsIn(copy.way.slice(0, -1), axis, { unit: copy.unit, share }))
+/** Goes on from a place, but not when the way has come back to it: `body = Padding(child: body)`, or a function that calls itself. */
+function once(node, go) {
+  if (open.has(node)) return []
+  open.add(node)
   try {
-    return endsIn(copy.way.slice(0, -1), axis, { unit: copy.unit, share })
+    return go()
   } finally {
-    open.delete(call)
+    open.delete(node)
   }
 }
 

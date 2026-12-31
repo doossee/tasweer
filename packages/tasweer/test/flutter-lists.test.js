@@ -202,6 +202,10 @@ test('что переставляют или смахивают пальцем, 
   assert.equal(await shownBy(page, text('Card', 1)), list(tile('a', 'а'), tile('b', 'б'), `const Text('Текст', key: ValueKey('a2'))`))
   assert.equal(await shownBy(page, wrap('Card', 0, 'column')), list(`Column(key: ValueKey('b2'), mainAxisSize: MainAxisSize.min, spacing: AppSpacing.md, children: [${tile('a', 'а')}])`, tile('b', 'б')))
   assert.match(await shownBy(page, move('Text', 0, (at) => ({ after: at('Card', 1) }))), /Card\(key: ValueKey\('b'\), child: Text\('б'\)\), Text\('верх', key: ValueKey\('a2'\)\)\]/)
+  // A key that is made on the spot cannot be in what is made once for the whole app.
+  const counted = (more = '') => list("for (final word in ['a']) Card(key: ValueKey(word), child: Text(word))" + more)
+  assert.equal(await shownBy(counted(), (at) => ({ type: 'insert', place: { into: at('ReorderableListView') }, block: 'text' })), counted(`, Text('Текст', key: UniqueKey())`))
+  assert.match(await shownBy(counted(), (at) => ({ type: 'insert', place: { into: at('ReorderableListView') }, block: 'row' })), /, Row\(key: UniqueKey\(\), mainAxisSize: MainAxisSize.min, spacing: AppSpacing.md, children: const \[Text\('Текст'\)\]\)\]/)
   // A widget of the project may not know what a key is.
   const files = { 'lib/plain.dart': `import 'package:flutter/material.dart';\n\nclass Plain extends StatelessWidget {\n  const Plain();\n\n  @override\n  Widget build(BuildContext context) => Text('просто');\n}\n` }
   assert.match(await shownBy(page.replace(`Text('верх')`, 'Plain()'), move('Plain', 0, (at) => ({ after: at('Card', 1) })), { files, imports: `import 'plain.dart';\n` }), /KeyedSubtree\(key: ValueKey\('a2'\), child: (const )?Plain\(\)\)\]/)

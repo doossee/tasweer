@@ -34,7 +34,7 @@ import { usePointed } from "@/lib/pointed"
 import { hasMenu, isPressable, leaveOpen, pressAt } from "@/lib/press"
 import { seamAt, textAround } from "@/lib/seams"
 import { seenAt } from "@/lib/seen"
-import { ASK, besides, blockOf, chainOf, findDrops, homeOf, isAsleep, isOpen, isProse, line, lookOf, meant, partAt, readTree, rectOf, sameTree, sentFrom, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
+import { ASK, besides, blockOf, chainOf, findDrops, homeOf, isAsleep, isOpen, isProse, line, lookOf, meant, partAt, pulledBy, readTree, rectOf, sameTree, sentFrom, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
 import { carry, judge, pullOf } from "@/lib/drag"
 import { gapAt, itemOf, placeAt, rectOfThing, type Thing, type ThingDoing } from "@/lib/things"
 import { isOn, partsOf, rangeOf, saidBy, typeOver, wordsAt, type Part, type Words } from "@/lib/typing"
@@ -672,7 +672,9 @@ export function DeviceFrame(props: Props) {
     if (!kept) pick(node, { at: on, deep: isDeep(e) })
     // The parts of a component stay where its code has them.
     if (node && wayTo(node, on) === undefined) {
-      drag.current = { ...hold(node), kept, ...at, on, again: Boolean(part && node.id === selected && at.x > part.left && at.x < part.right && at.y > part.top && at.y < part.bottom) }
+      // The words of a second line, say, go by themselves once they are selected.
+      const taken = kept || node.id === selected ? node : pulledBy(model, node)
+      drag.current = { ...hold(taken), kept, ...at, on, again: Boolean(part && node.id === selected && at.x > part.left && at.x < part.right && at.y > part.top && at.y < part.bottom) }
       overlay.current!.setPointerCapture(e.pointerId)
     }
   }
@@ -726,7 +728,7 @@ export function DeviceFrame(props: Props) {
   const dropsAt = (at: { x: number; y: number }, whole: TreeNode | null = null) => {
     const over = nodeOn(at)
     const near = whole ?? aimedAt(over)
-    return findDrops(model, tree!, near ? homeOf(model, near.id, entered) : entered, whole, over, at.x, at.y)
+    return findDrops(model, tree!, near ? homeOf(model, near.id, entered) : entered, whole, over, at.x, at.y, props.carried)
   }
   const aim = () => {
     const d = drag.current!

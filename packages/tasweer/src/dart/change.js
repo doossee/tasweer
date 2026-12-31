@@ -19,10 +19,12 @@ import { freeNames, renames } from './names.js'
 import { narrowAt, narrowIn, widen } from './narrow.js'
 import { withOwn } from './own.js'
 import { isLed, withPairs } from './pairs.js'
+import { Pen } from './pen.js'
 import { repicture } from './pictures.js'
 import { reach } from './reach.js'
 import { KIND, kindsOf, tellWithin, turn, withinOf } from './ready.js'
 import { insert, isTall, indented, noteOf, remove, rowOf, startOf } from './rows.js'
+import { spotFor } from './spots.js'
 import { withRoom } from './stand.js'
 import { copyOf, inSteps, pieceOf } from './steps.js'
 import { unsure } from './sure.js'
@@ -36,6 +38,7 @@ import { ways } from './ways.js'
  * @property {boolean} isConst whether it can stand where everything is made once for the whole app
  * @property {(isFixed: boolean, form?: import('./forms.js').Form) => string} code what is written in a place that is `isFixed`, or that is not, with the first line at the margin
  * @property {string} [note] what stands at the end of its line
+ * @property {string | null} name the class that it is of, where it is one widget
  * @property {boolean} [isSliver] a part of a page that scrolls, and not a widget like others
  * @property {boolean} [isMany] only a list can hold it
  * @property {(place: import('./narrow.js').Narrow) => boolean} [isFit] whether it is what a place asks for that not every widget can stand in
@@ -133,6 +136,7 @@ export function blockOf(mod, element, { mod: there, place }, names = new Map(), 
       return pieceOf(s, mod, start, whole.end)
     },
     note: row ? noteOf(mod, row, whole) : '',
+    name: madeIn(whole)?.name ?? null,
     isMany: isMany(whole),
     isFit: fits(mod, whole),
     isSliver: all.some(isSliver),
@@ -165,6 +169,7 @@ function newBlock(mod, code, names, needs = [], isOurs = false) {
       if (form) inForm(s, node, form, { ...at, isFixed })
       return s.snip(node.start, node.end).toString()
     },
+    name: madeIn(node)?.name ?? null,
     isMany: isMany(node),
     isFit: fits(mod, node, brought),
     isSliver: /^Sliver/.test(madeIn(node)?.name),
@@ -244,15 +249,26 @@ function beside(s, mod, edit, goal, side, block, n = 0) {
 /** What takes room and shows nothing. */
 const isNothing = (e) => e?.type === 'Null' || (madeIn(e)?.name === 'SizedBox' && (madeIn(e).way === 'shrink' || !e.args.list.length)) || (madeIn(e)?.name === 'SliverToBoxAdapter' && !e.args.list.length)
 
-/** Puts a block into a widget, by the first of the names that such a widget holds things by. */
+/** Where among all that a widget is told a new place by name stands, so that the code reads the way the widget looks. What happens at a press is told last. */
+function rankOf({ args: { list } }, name) {
+  const nth = (names) => list.findIndex((arg) => names.test(arg.name ?? ''))
+  const title = nth(/^(title|middle|label)$/)
+  if (title >= 0 && /^(leading|avatar)$/.test(name)) return title
+  if (title >= 0 && name === 'subtitle') return title + 1
+  return nth(/^on[A-Z]/) < 0 ? list.length : nth(/^on[A-Z]/)
+}
+
+/** Puts a block into a widget, by the name of the place that it has for such a thing, or by the first of the names that widgets hold others by. */
 function within(s, mod, edit, goal, side, block) {
   const { node, told, way } = goal
-  const name = ['children', 'child', 'slivers', 'sliver', 'body', 'home'].find((one) => told.some((t) => t.name === one))
+  const spot = spotFor(goal, block.name)
+  if (spot?.length > 1) return new Pen(s, mod, way, goal.look).put(node, spot, { text: block.code(block.isConst), isConst: block.isConst })
+  const name = spot?.[0] ?? ['children', 'child', 'slivers', 'sliver', 'body', 'home'].find((one) => told.some((t) => t.name === one))
   if (!name) throw new EditError('Внутрь этого элемента ничего не положить.')
   const about = told.find((t) => t.name === name)
   const nth = told.filter((t) => !t.named).indexOf(about)
   const arg = about.named ? argOf(node, name) : placesOf(node)[nth]
-  const isList = /^(children|slivers)$/.test(name)
+  const isList = /^(children|slivers|actions)$/.test(name)
   const value = arg && ((isList && listIn(arg.value)) || bare(arg.value))
   const piece = suited(mod, edit, block, /^slivers?$/.test(name))
   if (isList && value && value.type !== 'List') throw new EditError('Содержимое этого блока собирается в коде. Попросите Claude.')
@@ -268,14 +284,14 @@ function within(s, mod, edit, goal, side, block) {
     // What takes blocks itself has a place for one more, and then nothing has to stand around both.
     const held = [...mod.elements.values()].find((el) => el.slot?.attr === arg && el.whole && bare(el.whole) === el.top)
     if (held?.takes) return within(s, mod, edit, held, side, block)
-    return beside(s, mod, edit, { way: [...way, node.args, arg, arg.value], unitNode: arg.value, slot: { attr: arg } }, side === 'first' ? 'before' : 'after', block)
+    return beside(s, mod, edit, { way: [...way, node.args, arg, arg.value], unitNode: arg.value, slot: { attr: arg, holder: goal } }, side === 'first' ? 'before' : 'after', block)
   }
   const isFixed = fixedFor(s, mod, [...way, node.args, ...(arg ? [arg] : [])], piece)
   const code = isList ? piece.code(isFixed, 'one of many') : alone(mod, edit, piece, isFixed, about.kind?.maybe === false ? 'sure' : 'maybe')
   if (arg) return void s.overwrite(arg.value.start, arg.value.end, indented(code, indentAt(mod.code, arg.start)))
   if (!about.named && nth > placesOf(node).length) throw new EditError('Внутрь этого элемента ничего не положить.')
   const text = isList ? (code.includes('\n') ? `[\n  ${indented(code, '  ')},\n]` : `[${code}]`) : code
-  insert(s, mod, rowOf(node.args), about.named ? node.args.list.length : nth, about.named ? `${name}: ${text}` : text)
+  insert(s, mod, rowOf(node.args), !about.named ? nth : spot ? rankOf(node, name) : node.args.list.length, about.named ? `${name}: ${text}` : text)
 }
 
 function put(s, mod, edit, block) {
@@ -599,7 +615,7 @@ const change = {
         if (!context) throw new EditError('Здесь код не знает темы приложения, а блоку она нужна.')
         locals.set('context', context)
       }
-      const block = newBlock(mod, edit.code, locals, edit.needs, Boolean(edit.block || edit.componentKey))
+      const block = newBlock(mod, edit.code, locals, edit.needs, Boolean(edit.block || edit.icon || edit.componentKey))
       put(s, mod, edit, block)
     })
   },

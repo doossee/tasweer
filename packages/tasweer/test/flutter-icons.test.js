@@ -154,6 +154,19 @@ test('иконку на экране находят в коде по видже�
   lab.put('lib/shelf.dart', null)
 })
 
+test('приложению, в котором иконок ещё нет, предлагаются те, на которых сделаны его страницы', async () => {
+  const page = (library, name) => `import 'package:flutter/${library}.dart';\n\nvoid main() => runApp(const ${name}(home: Text('а')));\n`
+  const none = Object.fromEntries(['theme/colors', 'pages/cart_page', 'pages/home_page', 'widgets/app_badge', 'widgets/app_button', 'widgets/product_card'].map((file) => [`lib/${file}.dart`, null]))
+  const setsOf = async (main, pubspec) => (await (await shop({ ...none, 'lib/main.dart': main, 'pubspec.yaml': `name: shop\n\ndependencies:\n  flutter:\n    sdk: flutter\n${pubspec}` })).project.model()).icons
+  const [letters, material] = ['  cupertino_icons: ^2.0.0\n', '\nflutter:\n  uses-material-design: true\n']
+  const APPLE = 'package:flutter/cupertino.dart#CupertinoIcons'
+  // A new project brings both along, whatever it is made with.
+  assert.deepEqual(await setsOf(page('material', 'MaterialApp'), letters + material), [MATERIAL])
+  assert.deepEqual(await setsOf(page('cupertino', 'CupertinoApp'), letters + material), [APPLE])
+  assert.deepEqual(await setsOf(page('cupertino', 'CupertinoApp'), material), [MATERIAL])
+  assert.deepEqual(await setsOf(page('material', 'MaterialApp'), ''), [])
+})
+
 test('набор предлагают виджету, который возьмёт такие иконки', async () => {
   const setsFor = async (widget, tag, names, source) => {
     placesOf(widget, { imports: `${imports}import 'widgets/app_button.dart';\n` })

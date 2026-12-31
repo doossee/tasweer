@@ -3,7 +3,7 @@ import MagicString from 'magic-string'
 import { indentAt } from '../layout.js'
 import { parseDart } from './module.js'
 import { outdented, remove, rowOf } from './rows.js'
-import { argOf, bare } from './values.js'
+import { argOf, bare, fixedBy } from './values.js'
 
 /** Several changes, one after another: each of them finds the file as the one before has left it. Returns the file after all of them. */
 export function inSteps(mod, ...changes) {
@@ -34,7 +34,7 @@ export function copyOf(mod, item) {
     const isNamed = bare(key.value).type !== 'Call'
     if (!isKeyed(el)) {
       if (isNamed || [el.whole, el.top].includes(item)) remove(s, mod, rowOf(el.node.args), key)
-    } else if (isNamed) s.overwrite(key.value.start, key.value.end, 'UniqueKey()')
+    } else if (isNamed && !fixedBy(el.way)) s.overwrite(key.value.start, key.value.end, 'UniqueKey()')
   }
   return s
 }

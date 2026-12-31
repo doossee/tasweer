@@ -43,6 +43,8 @@ type Props = {
   owner: string | null
   /** Where the piece will go, in words. Null when nothing is selected: then the place is asked for afterwards. */
   where: string | null
+  /** Where an icon and other small things will go instead. */
+  small?: string
   open: boolean
   onOpenChange(open: boolean): void
   onInsert(piece: Piece): void
@@ -58,7 +60,7 @@ type Props = {
 const LONG = 6
 
 /** New blocks for the page: the plain ones, which any page is made of, then the components of the project, those of its system first, and what the platform has ready. */
-export function InsertMenu({ model, doc, owner, where, open, onOpenChange, onInsert, onPicture, onPaste, ref }: Props) {
+export function InsertMenu({ model, doc, owner, where, small, open, onOpenChange, onInsert, onPicture, onPaste, ref }: Props) {
   const [typed, setTyped] = useState("")
   /** An icon is being chosen. */
   const [icons, setIcons] = useState(false)
@@ -115,7 +117,10 @@ export function InsertMenu({ model, doc, owner, where, open, onOpenChange, onIns
               <Input autoFocus aria-label="Что вставить" placeholder="Кнопка, таблица, Card" value={typed} onChange={(e) => setTyped(e.target.value)} />
             </form>
           )}
-          <PanelNote className="px-2 py-1.5">{where ?? `Выберите, что вставить, потом покажите место ${CALLED.at}.`}</PanelNote>
+          <PanelNote className="px-2 py-1.5">
+            {where ?? `Выберите, что вставить, потом покажите место ${CALLED.at}.`}
+            {small && <span className="mt-1 block">{small}</span>}
+          </PanelNote>
           <div className="grid grid-cols-2">
             {blocks.map(({ name, icon: Icon, on, run }) => {
               const cell = (

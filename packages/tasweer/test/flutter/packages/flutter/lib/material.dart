@@ -239,6 +239,12 @@ class ListTile extends StatelessWidget {
   final VoidCallback? onTap;
 }
 
+class ExpansionTile extends StatefulWidget {
+  const ExpansionTile({super.key, required this.title, this.children = const <Widget>[]});
+  final Widget title;
+  final List<Widget> children;
+}
+
 enum WidgetState { hovered, pressed, disabled }
 
 abstract class WidgetStateProperty<T> {
@@ -343,7 +349,7 @@ class OutlineInputBorder extends InputBorder {
 }
 
 class InputDecoration {
-  const InputDecoration({this.label, this.labelText, this.labelStyle, this.helperText, this.hintText, this.hintStyle, this.isDense, this.contentPadding, this.prefixIcon, this.filled, this.fillColor, this.border, this.enabledBorder, this.focusedBorder, this.errorBorder});
+  const InputDecoration({this.label, this.labelText, this.labelStyle, this.helperText, this.hintText, this.hintStyle, this.isDense, this.contentPadding, this.prefixIcon, this.suffixIcon, this.filled, this.fillColor, this.border, this.enabledBorder, this.focusedBorder, this.errorBorder});
   const InputDecoration.collapsed({required this.hintText, this.filled = false, this.fillColor}) : labelText = null, border = InputBorder.none;
   final Widget? label;
   final String? labelText;
@@ -354,6 +360,7 @@ class InputDecoration {
   final bool? isDense;
   final EdgeInsetsGeometry? contentPadding;
   final Widget? prefixIcon;
+  final Widget? suffixIcon;
   final bool? filled;
   final Color? fillColor;
   final InputBorder? border;

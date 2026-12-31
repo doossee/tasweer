@@ -56,7 +56,7 @@ const MEANT = [[/Checkbox/, 'checked'], [/Switch/, 'enabled']]
 
 const tagOf = ({ thing, how }) => (how ? `${thing.name}.${how}` : thing.name)
 /** The class of a kind, and the way to make it. Null where the app has no such class. */
-function madeAs(tag) {
+export function madeAs(tag) {
   const { libraries, homes } = librariesNow()
   const [name, how = ''] = tag.split('.')
   const uri = homes?.(name)

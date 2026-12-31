@@ -7,7 +7,7 @@ import { librariesNow } from './module.js'
 import { Pen } from './pen.js'
 import { insert, rowOf } from './rows.js'
 import { inSteps, isKeyed } from './steps.js'
-import { argOf, bare, chosenIn, fixedBy, madeIn, placesOf, textOf } from './values.js'
+import { argOf, bare, chosenIn, fixedBy, madeIn, placesOf, textOf, unfix } from './values.js'
 
 /** What stands in a string, without what the code puts into it. Null for one that has more than words. */
 function wordsIn(mod, { pieces }) {
@@ -85,11 +85,20 @@ function owning(mod, element) {
   const like = others.find((one) => wordOf(mod, one))
   if (arg) {
     if (!others.some((one) => textOf(mod, one) === textOf(mod, arg.value)) && !taken.has(wordOf(mod, arg.value))) return null
-    return (s) => s.overwrite(arg.value.start, arg.value.end, another(mod, arg.value, taken) ?? 'UniqueKey()')
+    const next = another(mod, arg.value, taken)
+    return (s) => {
+      if (!next) unfix(s, mod, [...element.way, element.node.args, arg, arg.value])
+      s.overwrite(arg.value.start, arg.value.end, next ?? 'UniqueKey()')
+    }
   }
-  const key = like ? another(mod, like, taken) : others.length ? 'UniqueKey()' : `${isFixed ? '' : 'const '}ValueKey('item')`
+  const next = like && another(mod, like, taken)
+  const key = next ?? (others.length ? 'UniqueKey()' : `${isFixed ? '' : 'const '}ValueKey('item')`)
   if (!element.told.some((one) => one.name === 'key')) return (s) => new Pen(s, mod, element.way, element.look ?? { needs: new Set(), at: null }).wrap(element.cover, 'KeyedSubtree', `key: ${key}, `, false)
-  return (s) => insert(s, mod, rowOf(element.node.args), placesOf(element.node).length, `key: ${key}`)
+  return (s) => {
+    // A key that is made on the spot is another one with every widget, so what has it cannot be made once for the whole app.
+    if (!next && others.length) unfix(s, mod, [...element.way, { type: 'New' }])
+    insert(s, mod, rowOf(element.node.args), placesOf(element.node).length, `key: ${key}`)
+  }
 }
 
 /** What a list to choose from has chosen before anybody has touched it, where the code writes that out: right there, or as the first value of a name, `String _sort = 'price'`. */

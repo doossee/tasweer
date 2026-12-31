@@ -5,15 +5,17 @@ import { settle } from '../../tasweer/src/settle.js'
 import { PAGE, pageWith, shop } from '../../tasweer/test/flutter.js'
 import './alias.js'
 
+const { copyAll, outermost } = await import('../src/lib/blocks.ts')
 const { copyAround, isAbout, saidBy } = await import('../src/lib/copies.ts')
 const { optionsOf, storyOf, titleOf } = await import('../src/lib/disputes.ts')
-const { isHolder, mean, plainTrouble, readyName } = await import('../src/lib/flutter.ts')
+const { isHolder, mean, plainTrouble, readyName, smallName } = await import('../src/lib/flutter.ts')
+const { rowOf } = await import('../src/lib/icons.ts')
 const { hasOwnLook, isDeaf, isStaged, onlyInAll, quickOf, slotOf, usualOf } = await import('../src/lib/kinds.ts')
 const { listOf, propertiesOf, shownNow, stepBy, stepFor, stepsOf, themeFor } = await import('../src/lib/properties.ts')
 const { colorWords, propName, typeWords, valueName } = await import('../src/lib/names.ts')
 const { preview } = await import('../src/lib/preview.ts')
 const { decidesOn, withRoom } = await import('../src/lib/sides.ts')
-const { findDrops, homeIn, isBox, lookOf, readTree } = await import('../src/lib/tree.ts')
+const { findDrops, homeIn, isBox, lookOf, pulledBy, readTree, wholeOf } = await import('../src/lib/tree.ts')
 const { choicesOf } = await import('../src/lib/variants.ts')
 const { linesOf, nameOf } = await import('../src/lib/words.ts')
 
@@ -46,7 +48,7 @@ test('of a widget only that is shown which it can be told', () => {
 })
 
 test('a widget that Flutter has ready comes in kinds, and is called by its name in the list of changes', () => {
-  assert.deepEqual(model.ready.map(readyName), ['Кнопка', 'Кнопка с иконкой', 'Поле', 'Карточка', 'Строка списка', 'Галочка', 'Аватар', 'Линия'])
+  assert.deepEqual(model.ready.map(readyName), ['Кнопка', 'Кнопка с иконкой', 'Поле', 'Карточка', 'Строка списка', 'Аккордеон', 'Галочка', 'Аватар', 'Линия'])
   const button = widget(BUTTON, 'FilledButton')
   const [kind, ...more] = choicesOf(button, null)
   assert.deepEqual([kind.name, kind.now, kind.values.map(valueName), more], ['variant', 'solid', ['Сплошной', 'Мягкий', 'С тенью', 'Контурный'], []])
@@ -145,6 +147,62 @@ test('a block that comes to a cell of a table is shown a line in that cell, and 
   }
   assert.deepEqual(at(null), [{ after: first }, 'under'])
   assert.deepEqual(at(second), [{ after: first }, 'beside'])
+})
+
+test('something small goes into the row, the field or the bar that it is held over, and anything else between them', async () => {
+  const lab = await shop({ [PAGE]: pageWith(`Scaffold(appBar: AppBar(title: Text('а')), body: ListView(children: [ListTile(title: Text('б')), TextField(), Row(children: [Icon(Icons.home), IconButton(onPressed: null, icon: Icon(Icons.home))]), Card(child: Text('в'))]))`) })
+  const model = { ...(await lab.project.model()), platform: 'flutter' }
+  const [scaffold, bar, title, list, tile, field, row, icon, button, card] = [['Scaffold'], ['AppBar'], ['Text'], ['ListView'], ['ListTile'], ['TextField'], ['Row'], ['Icon'], ['IconButton'], ['Card']].map(([tag]) => lab.at(PAGE, tag))
+  const { doc, root } = page([[scaffold], '', [[bar], '', [[title], '']], [[list], '', [[tile], ''], [[field], ''], [[row], '', [[icon], ''], [[button], '']], [[card], '']]])
+  const tree = readTree(doc)
+  const put = (id, left, top, right, bottom) => Object.assign(tree.byId.get(id)[0].doms[0], { getBoundingClientRect: () => ({ left, top, right, bottom, width: right - left, height: bottom - top }) })
+  put(scaffold, 0, 0, 400, 800)
+  put(bar, 0, 0, 400, 56)
+  put(title, 16, 16, 80, 40)
+  put(list, 0, 56, 400, 800)
+  put(tile, 0, 56, 400, 112)
+  put(field, 0, 112, 400, 168)
+  put(row, 0, 168, 400, 216)
+  put(icon, 0, 180, 24, 204)
+  put(button, 24, 168, 72, 216)
+  put(card, 0, 216, 400, 316)
+  const [placeOf, nodeOf] = [(node, over, x, y, fresh) => findDrops(model, tree, null, node && nodeOf(node), nodeOf(over), x, y, fresh)[0].place, (id) => tree.byId.get(id)[0]]
+  const found = { icon: { name: 'home', source: 'package:flutter/material.dart#Icons' } }
+  // In the middle of a row it goes in, and at its edge between the rows.
+  for (const [node, fresh] of [[null, found], [icon, null], [button, null], [null, { block: 'Checkbox' }]]) {
+    assert.deepEqual(placeOf(node, tile, 200, 84, fresh), { into: tile, first: true })
+    assert.deepEqual(placeOf(node, field, 200, 140, fresh), { into: field, first: true })
+    assert.deepEqual(placeOf(node, tile, 200, 108, fresh), { after: tile })
+    assert.deepEqual(placeOf(node, title, 40, 28, fresh), { into: bar, first: true })
+  }
+  // A card is too tall for the bar, and a new block that is not small goes beside a row.
+  assert.deepEqual(placeOf(card, title, 40, 28), { before: tile })
+  assert.deepEqual(placeOf(card, tile, 200, 70), { before: tile })
+  assert.deepEqual(placeOf(null, tile, 200, 90, { block: 'Card' }), { after: tile })
+  assert.deepEqual(placeOf(null, bar, 300, 28, { block: 'text' }), { into: bar })
+  // The page itself still means its list, and not the bar over it.
+  assert.equal(homeIn(model, tree, nodeOf(scaffold), null).id, list)
+  // Through the menu it goes into what is chosen, and the words of a bar stand for it.
+  const goal = (id, what) => rowOf(model, nodeOf(id), what)
+  assert.deepEqual([goal(tile), goal(tile, 'Checkbox'), goal(tile, 'Card'), goal(bar, 'IconButton'), goal(field), goal(card), goal(title, 'IconButton'), goal(title, 'Card'), goal(tile, null)], [tile, tile, null, bar, field, null, bar, null, null])
+  assert.deepEqual([{ tag: 'IconButton.filled' }, { tag: 'FaIcon' }, { block: 'Switch' }, found, { componentKey: 'a#B' }, { tag: 'Text', icon: 'x' }].map(smallName), ['IconButton', 'icon', 'Switch', 'icon', null, 'Text'])
+})
+
+test('a button and a row of a list go as a whole when they are taken by their words', async () => {
+  const lab = await shop({ [PAGE]: pageWith(`Column(children: [ListTile(title: Text('а'), subtitle: Text('б')), FilledButton(onPressed: () {}, child: Text('в')), Card(child: Text('г')), for (final name in ['д']) ListTile(title: Text('д'), subtitle: Text('е'))])`) })
+  const model = { ...(await lab.project.model()), platform: 'flutter' }
+  const [column, row, button, card, repeated] = [['Column'], ['ListTile'], ['FilledButton'], ['Card'], ['ListTile', 1]].map(([tag, nth]) => lab.at(PAGE, tag, nth))
+  const [title, second, words, plain, name, more] = [0, 1, 2, 3, 4, 5].map((nth) => lab.at(PAGE, 'Text', nth))
+  const { doc } = page([[column], '', [[row], '', [[title], ''], [[second], '']], [[button], '', [[words], '']], [[card], '', [[plain], '']], [[repeated], '', [[name], ''], [[more], '']]])
+  const tree = readTree(doc)
+  const whole = (id) => wholeOf(model, tree, id, null)
+  assert.deepEqual([title, second, words, plain, name, row].map(whole), [row, second, button, plain, repeated, row])
+  // On the page any words of a row will do, and they are what is pulled only where they stand for nothing else.
+  assert.deepEqual([title, second, words, plain, name, more, card].map((id) => pulledBy(model, tree.byId.get(id)[0]).id), [row, row, button, plain, repeated, repeated, card])
+  // It is the button that is copied, by its own name, and the row that something new stands under.
+  const [block] = outermost(model, [words], whole)
+  assert.deepEqual([block.id, block.picked, copyAll(model, [block])], [button, words, [{ type: 'duplicate', id: button, name: 'Кнопка' }]])
+  assert.deepEqual(outermost(model, [words, button, title], whole).map(({ id }) => id), [row, button])
 })
 
 test('a widget floats only when the app says so', () => {

@@ -153,6 +153,15 @@ const WIDGETS: Record<string, string> = {
 }
 /** Whether it is a button that holds whatever it is given. One with a place for an icon has got one there. */
 export const isButton = ({ tag }: Pick<ElementInfo, 'tag'>) => WIDGETS[tag] === 'Кнопка' || tag === 'CupertinoButton.filled'
+/** What the places in `ElementInfo.spots` are for goes by the class of a widget, whatever way it is made, and an icon of any set by `icon`. @param what a widget of the page, or a new one */
+export function smallName(what: object): string | null {
+  if ('icon' in what && !('tag' in what)) return 'icon'
+  const name = 'tag' in what ? String(what.tag).split('.')[0] : 'block' in what ? String(what.block) : null
+  return name && /Icon$/.test(name) ? 'icon' : name
+}
+/** Some of what has a place of its own in a widget, in the words of a person: the rest is like that. */
+export const spotWords = (spots: string[]) =>
+  [['icon', 'иконка'], ['text', 'текст'], ['IconButton', 'кнопка с иконкой'], ['Checkbox', 'галочка'], ['CupertinoSwitch', 'выключатель']].flatMap(([name, words]) => (spots.includes(name) ? [words] : [])).slice(0, 4).join(', ')
 /** The name of a widget that is not one of the project. `ListView.builder` is a list like any other. */
 export function widgetName({ tag, hasElements }: Pick<ElementInfo, 'tag' | 'hasElements'>) {
   const [name] = tag.split('.')

@@ -1140,8 +1140,10 @@ export class Project {
     this.edits = [...this.edits.filter((e) => !mine.includes(e)), ...next]
     this.settle(mod.file)
     const born = bornId(mod.file, edit.uid)
+    // What a block has left behind in its old place is not what the person has in hand.
+    const isNew = !/^(move|remove)$/.test(edit.type) && after.draft.elements.has(born)
     const uses = edit.type === 'class' ? restyled(live, after.draft) : 0
-    return { files: [mod.file], select: after.draft.elements.has(born) ? born : null, ...(uses > 1 && { shared: { uses, was: null } }) }
+    return { files: [mod.file], select: isNew ? born : null, ...(uses > 1 && { shared: { uses, was: null } }) }
   }
 
   /** Edits that leave a file as it was vanish. A block that came through several files does so only when all of them are. */

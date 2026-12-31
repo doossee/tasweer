@@ -380,11 +380,18 @@ export function hasWordsInRow(el: ElementInfo, dom: Element | undefined): boolea
   const { display, flexDirection } = lookOf(dom)
   return display.endsWith("flex") && flexDirection === "row"
 }
-/** The element of the code that an icon goes into then. A button may be drawn by the link inside of it, which has the words: `<Button asChild><Link>`. */
-export function rowOf(model: Model, node: TreeNode | undefined): string | null {
+/**
+ * The element of the code that an icon goes into then. A button may be drawn by the link inside of it, which has the words: `<Button asChild><Link>`.
+ * @param what the name of something else that is as small, `smallName`: a row of a list in an app has places for several such things
+ */
+export function rowOf(model: Model, node: TreeNode | undefined, what: string | null = "icon"): string | null {
+  const el = node && model.elements[node.id]
+  // The words in such a widget are pressed first, and stand for it.
+  const isWords = el?.texts.length || el?.dynamicText
+  const place = [node, el?.alone && isWords ? node!.parent : null, el?.grip ? chainOf(node!).find((one) => one.id === el.grip) : null].find((one) => one && what && model.elements[one.id]?.spots?.includes(what))
+  if (place || what !== "icon") return place?.id ?? null
   // The words of a button are a widget of their own in an app, and what holds only them gets a row for both.
   if (isFlutter(model)) {
-    const el = node && model.elements[node.id]
     const holder = el?.parent ? model.elements[el.parent] : undefined
     return [el, el?.texts.length ? holder : undefined].find((one) => one && isButton(one))?.id ?? null
   }

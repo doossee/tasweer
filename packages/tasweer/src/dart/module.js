@@ -6,6 +6,7 @@ import { AROUND, isDressed, lookOf } from './look.js'
 import { said } from './lex.js'
 import { topNames } from './names.js'
 import { askedIn, speakersIn } from './phrases.js'
+import { isBar } from './spots.js'
 import { read } from './syntax.js'
 import { hasUsual, untold } from './told.js'
 import { kindOf, wornBy } from './uses.js'
@@ -243,7 +244,7 @@ export function parseDart(file, code, draft = false) {
       hasElements: false, dynamicText: Boolean(words) && (!pieces || pieces.some((p) => p.slot)),
       marked: true, node, mark, listNode: ctx.list, unitNode, whole, slot,
       thing, how, told, around: ctx.around, cover: coverOf(way), top: topOf(way), words, pieces, nameAt: found.nameAt, at: at.start, way, holds: ctx.holds ?? null,
-      takes: told.some((t) => CONTENT.test(t.name)) && !WHOLE.test(tag.split('.')[0]), alone: Boolean(slot) && !ctx.list,
+      takes: isBar(thing) || (told.some((t) => CONTENT.test(t.name)) && !WHOLE.test(tag.split('.')[0])), alone: Boolean(slot) && !ctx.list,
     }
     const inFlex = Boolean(ctx.around.length || (row && /^(Row|Column|Flex)$/.test(ctx.parent?.tag)))
     // Any widget stands somehow among others, also one that draws itself in its own way.

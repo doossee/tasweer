@@ -129,6 +129,12 @@ export type ElementInfo = {
   apart?: true
   /** What a widget that Flutter has ready can be told. For those of the project `ComponentInfo` has that. */
   settings?: Prop[]
+  /** Small things that it has a place for beside what it says, by `smallName`: the start of a row of a list, the inside of a field, the buttons of a header. */
+  spots?: string[]
+  /** The button or the row of a list whose words this is, though they are a block of their own: that is what is pulled by them. */
+  grip?: string
+  /** The one that `grip` tells is nothing without this block, and is copied and removed with it as well. */
+  core?: true
 }
 
 export type Cva = {

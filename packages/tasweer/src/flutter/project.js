@@ -9,7 +9,7 @@ import { wayOf } from '../dart/imports.js'
 import { iconNamed, isIconWidget, isSetOfIcons, placesIn, setBy, shownIn, stylesOf, takesFrom, widgetFor } from '../dart/icons.js'
 import { Libraries, OF_FLUTTER } from '../dart/libraries.js'
 import { spokenIn } from '../dart/locales.js'
-import { isLone } from '../dart/lone.js'
+import { gripOf, isLone } from '../dart/lone.js'
 import { isDart, keysIn, knowProject } from '../dart/module.js'
 import { askedOf, freeNames } from '../dart/names.js'
 import { itemFor } from '../dart/pairs.js'
@@ -17,6 +17,7 @@ import { isAddress, packageOf, placesIn as picturesIn } from '../dart/pictures.j
 import { reach } from '../dart/reach.js'
 import { readyCode, readyIn, settingsOf } from '../dart/ready.js'
 import { wideIn } from '../dart/room.js'
+import { isBar, spotFor, spotsOf } from '../dart/spots.js'
 import { asShares } from '../dart/stand.js'
 import { countsOf, sizedAs, sumOf } from '../dart/units.js'
 import { isSame } from '../dart/uses.js'
@@ -50,6 +51,9 @@ const USUAL = ['package:material_ui/material_ui.dart', 'package:flutter/material
 
 /** Sizes that grow with the screen come from here. */
 export const SCREEN = 'package:flutter_screenutil/flutter_screenutil.dart'
+
+/** What the pubspec of an app says when it brings the letters of these icons along. */
+const LETTERED = { Icons: /^\s+uses-material-design:\s*true/m, CupertinoIcons: /^\s+cupertino_icons\s*:/m }
 
 /** Drawings of lines come from here. */
 export const SVG = 'package:flutter_svg/flutter_svg.dart'
@@ -263,6 +267,8 @@ export class FlutterProject extends Project {
     return {
       ...info, props, settings: ready?.settings.length ? ready.settings : undefined, className: info.className && { ...info.className, can, busy, asks, units: unitsIn(mod) ?? undefined }, component, icon: (set && this.addressOfSet(set)) || undefined,
       apart: (element.listNode && isLone(mod, element)) || undefined,
+      spots: spotsOf(element),
+      ...gripOf(element),
     }
   }
 
@@ -299,11 +305,17 @@ export class FlutterProject extends Project {
     const uses = new Map()
     for (const mod of this.cache.values()) if (mod.dart) for (const { thing } of placesIn(mod, this.libraries)) if (thing) uses.set(thing, (uses.get(thing) ?? 0) + 1)
     const used = [...uses].sort((a, b) => b[1] - a[1]).map(([thing]) => thing)
-    // An app that has no icons yet may have those of Material.
-    if (!used.length && this.drawn('Icons') && /^\s+uses-material-design:\s*true/m.test(readText(path.join(this.root, 'pubspec.yaml')) ?? '')) used.push(this.drawn('Icons'))
+    // An app that has no icons yet may have those that its pages are made with.
+    if (!used.length) used.push(...this.usualSets().slice(0, 1))
     const sets = new Map(used.flatMap((thing) => (this.addressOfSet(thing) ? [[this.addressOfSet(thing), thing]] : [])))
     for (const source of [...sets.keys()]) for (const thing of this.kinOfSet(source)) if (this.addressOfSet(thing)) sets.set(this.addressOfSet(thing), thing)
     return sets
+  }
+  /** Those of Material and of the iPhone, where the app brings their letters along: what most of its pages are made with first. */
+  usualSets() {
+    const { libraries } = this
+    const lettered = Object.entries(LETTERED).flatMap(([name, said]) => (said.test(this.pubspec()) ? [name] : []))
+    return this.takes.draws.flatMap((uri) => lettered.flatMap((name) => libraries.named(libraries.host.resolve(uri), name) ?? []))
   }
   iconsIn(source) {
     return this.iconSets().has(source) ? source : null
@@ -400,19 +412,21 @@ export class FlutterProject extends Project {
       }
     return [...uses].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null
   }
-  /** The code of a new icon, with all that it takes from elsewhere. */
-  iconCode({ name, source }) {
+  /** The code of a new icon, with all that it takes from elsewhere. In a place that a widget has for icons it is as large as that widget wants it, and in a bar over a page it is one to press. */
+  iconCode({ name, source }, goal) {
     const { libraries } = this
     const set = this.iconSets().get(source)
     const icon = set && iconNamed(set, name, libraries)
     const [uri] = source.split('#')
     const widget = icon && widgetFor(icon.kind, uri, libraries, (one) => this.home(one))
     if (!widget?.uri) throw new EditError('Такой иконки в наборе нет.')
-    const size = this.usualSize()
-    return {
-      code: `${widget.name}(${set.name}.${name}${set.gives?.has(name) ? '()' : ''}${size ? `, size: ${size}` : ''})`,
-      needs: [{ component: widget.name, importPath: widget.uri }, { component: set.name, importPath: uri }],
-    }
+    const isAtHome = Boolean(goal && spotFor(goal, widget.name))
+    const size = isAtHome ? null : this.usualSize()
+    const code = `${widget.name}(${set.name}.${name}${set.gives?.has(name) ? '()' : ''}${size ? `, size: ${size}` : ''})`
+    const needs = [{ component: widget.name, importPath: widget.uri }, { component: set.name, importPath: uri }]
+    if (!isAtHome || !isBar(goal.thing)) return { code, needs }
+    const [button, more, slot] = /^Cupertino/.test(goal.thing.name) ? ['CupertinoButton', 'padding: EdgeInsets.zero, ', 'child'] : ['IconButton', '', 'icon']
+    return { code: `${button}(${more}onPressed: () {}, ${slot}: ${code})`, needs: [...needs, ...[button, ...(more ? ['EdgeInsets'] : [])].map((component) => ({ component, importPath: this.home(component) }))] }
   }
 
   /** Flutter makes a function of a phrase that the code puts something in, and the code tells it only what it has told it until now. */
@@ -580,7 +594,7 @@ export class FlutterProject extends Project {
     }
     // A block that comes from another place is ready.
     if (edit.type !== 'insert' || edit.needs) return
-    if (edit.icon) return void Object.assign(edit, this.iconCode(edit.icon))
+    if (edit.icon) return void Object.assign(edit, this.iconCode(edit.icon, live.elements.get(edit.place.into)))
     edit.needs = []
     if (edit.block) edit.code = (/^(text|heading)$/.test(edit.block) && itemFor(live, edit.place)) || this.block(edit.block, live, live.elements.get(addressOf(edit.place)))
     else if (edit.componentKey) {

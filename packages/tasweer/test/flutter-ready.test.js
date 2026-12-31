@@ -18,7 +18,7 @@ const settingsOf = async (widget, tag = widget.match(/[\w.]+/)[0]) => {
 
 test('в меню стоят те готовые виджеты, которые есть у Flutter этого приложения', async () => {
   const { project } = await shop()
-  assert.deepEqual((await project.model()).ready, ['FilledButton', 'IconButton', 'TextField', 'Card', 'ListTile', 'Checkbox', 'CircleAvatar', 'Divider'])
+  assert.deepEqual((await project.model()).ready, ['FilledButton', 'IconButton', 'TextField', 'Card', 'ListTile', 'ExpansionTile', 'Checkbox', 'CircleAvatar', 'Divider'])
 })
 
 test('приложению в стиле iPhone предлагаются виджеты iPhone', async () => {

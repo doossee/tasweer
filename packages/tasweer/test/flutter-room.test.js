@@ -342,6 +342,31 @@ class Page extends StatelessWidget {
   await told(`${page}\n${HERE}`, { 'lib/app.dart': app })
 })
 
+test('имя, которое ведёт само к себе, и функция, которая зовёт себя, не водят по кругу', async () => {
+  const page = `import 'package:flutter/material.dart';
+
+class Page extends StatelessWidget {
+  const Page({super.key});
+  Widget _nest(int deep, Widget child) => deep == 0 ? Card(child: child) : Center(child: _nest(deep - 1, Here('x')));
+  Widget _framed({required Widget child}) => Padding(padding: EdgeInsets.zero, child: child);
+
+  @override
+  Widget build(BuildContext context) {
+    Widget body = Here('x');
+    if (deep) {
+      body = Card(child: body);
+    }
+    for (int i = 0; i < 3; i++) {
+      body = _framed(child: body);
+    }
+    return Column(children: [body, _nest(3, Here('x'))]);
+  }
+}
+`
+  const app = `import 'package:flutter/material.dart';\nimport 'trial.dart';\n\nclass App extends StatelessWidget {\n  const App({super.key});\n  @override\n  Widget build(BuildContext context) => MaterialApp(home: Page());\n}\n`
+  await told(`${page}\n${HERE}`, { 'lib/app.dart': app })
+})
+
 test('он знает, куда идёт ряд, и что можно измерить заранее', async () => {
   const all = await seen(pageWith(`Column(children: [
       Row(children: [Text('а')]),
