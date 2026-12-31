@@ -354,6 +354,12 @@
   }
   /** A list that does not scroll says nothing of being a row. */
   const asRow = ({ isAcross, css }, gap) => `${css.includes('display:') ? css : `${css};display:flex;flex-direction:${isAcross ? 'row' : 'column'}`}${gap === undefined ? '' : `;${isAcross ? 'column' : 'row'}-gap:${n(gap)}`}`
+  /** How far the blocks of a row are apart as the app has drawn them. The editor may have another gap on it already, and the app shows that with its next picture. */
+  function drawnGaps(one, { css, spaces, isAcross, gap }) {
+    const said = [...css.matchAll(/(?:^|;)((?:row|column)-gap):([^;]+)/g)].map(([, name, size]) => [name, triedOn(one, name, null) ?? size])
+    const gaps = spaces ? (gap === undefined ? [] : [[isAcross ? 'column-gap' : 'row-gap', gap]]) : said
+    return gaps.map(([name, size]) => `;--tasweer-${name}:${typeof size === 'number' ? n(size) : size}`).join('')
+  }
   let moves = 0
   function show(json, version, isNew = version !== last[1]) {
     if (version !== last[1]) since = Date.now()
@@ -397,7 +403,7 @@
       if (box.spaces) box.css = asRow(box, one.still.gap)
       const own = `${box.css};${box.margin}`
       if (one.over) keep(one, own, isNew)
-      const css = standing(one, box, holder)
+      const css = standing(one, box, holder) + drawnGaps(one, box)
       if (one.css !== css) {
         hasMoved = true
         one.rule.style.cssText = css

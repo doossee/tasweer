@@ -56,6 +56,9 @@ test('размеры, которые растут вместе с экраном
     // The room of a Gap goes the way of what it stands in.
     [`Column(children: [Gap(16.h), Text('а')])`, 'h-16.h', { tag: 'Gap' }],
     [`Row(children: [const Gap(16), Text('а')])`, 'w-16', { tag: 'Gap' }],
+    // What the package makes of a number itself.
+    [`Column(children: [Text('а'), 16.verticalSpace, Text('б'), 8.5.verticalSpacingRadius, Text('в'), Gap(12), Text('г')])`, 'flex flex-col gap-[16.h,8.5.r,12]'],
+    [`Row(children: [Text('а'), 16.horizontalSpace, Text('б'), 16.horizontalSpace, Text('в')])`, 'flex flex-row gap-16.w'],
   ]) assert.equal((await lookOf(widget, more)).classes, classes, widget)
   // Without the package these are names that nobody knows.
   assert.equal((await lookOf(`Container(width: 120.w)`, { imports: '' })).classes, '')
@@ -78,6 +81,11 @@ test('новый размер считают в том же, что и преж�
     [`Column(children: [Text('а'), Gap(16.h), Text('б'), Text('в')])`, { '/gap': 'gap-24' }, `Column(children: [Text('а'), Gap(24.h), Text('б'), Gap(24.h), Text('в')])`],
     [`Column(children: [Text('а'), SizedBox(height: 16.h), Text('б'), SizedBox(height: 8.h), Text('в')])`, { '/gap': 'gap-[16,24]' }, `Column(children: [Text('а'), SizedBox(height: 16.h), Text('б'), SizedBox(height: 24.h), Text('в')])`],
     [`Column(children: [Text('а'), 16.verticalSpace, Text('б'), Text('в')])`, { '/gap': 'gap-24' }, `Column(children: [Text('а'), 24.verticalSpace, Text('б'), 24.verticalSpace, Text('в')])`],
+    [`Column(children: [Text('а'), 16.verticalSpace, Text('б'), Text('в')])`, { '/gap': 'gap-[24.w,8.5]' }, `Column(children: [Text('а'), SizedBox(height: 24.w), Text('б'), 8.5.verticalSpace, Text('в')])`],
+    [`Column(children: [Text('а'), 16.verticalSpace, Text('б')])`, { '/gap': 'gap-[24px]' }, `Column(children: [Text('а'), const SizedBox(height: 24), Text('б')])`],
+    // Those that stay are said as before, and each of them goes on as it is counted.
+    [`Column(children: [Text('а'), 8.verticalSpace, Text('б'), const Gap(16), Text('в'), Gap(4.r), Text('г')])`, { '/gap': 'gap-[20,16,4.r]' }, `Column(children: [Text('а'), 20.verticalSpace, Text('б'), const Gap(16), Text('в'), Gap(4.r), Text('г')])`],
+    [`Column(children: [Text('а'), 8.verticalSpace, Text('б'), const Gap(16), Text('в'), Gap(4.r), Text('г')])`, { '/gap': 'gap-[8,24,12]' }, `Column(children: [Text('а'), 8.verticalSpace, Text('б'), const Gap(24), Text('в'), Gap(12.r), Text('г')])`],
   ]) assert.equal(await dressed(widget, changes, more), after, `${widget} ${JSON.stringify(changes)}`)
   await assert.rejects(dressed(`Column(children: [Gap(16.h), Text('а')])`, { '/h': null }, { tag: 'Gap' }), /Без этого виджет не работает/)
 })

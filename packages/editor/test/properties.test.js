@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import './alias.js'
 
-const { acting, describeChange, given, nearestTo, spotAt, stepBy, stronger } = await import('../src/lib/properties.ts')
+const { acting, describeChange, given, goOn, nearestTo, spotAt, stepBy, stepFor, stepsOf, stepsWith, stronger, themeFor } = await import('../src/lib/properties.ts')
 const { propertyOf } = await import('tasweer/classes')
 
 test('a size of its own is told the closest step, and only when it is close', () => {
@@ -49,4 +49,37 @@ test('a class with the sign wins over all that have none', () => {
   const changes = { '/mt': 'mt-2', 'md/mt': 'md:mt-4', '/mb': null, '/ml': '!ml-1' }
   assert.deepEqual(stronger(changes, { signLast: false }), { '/mt': '!mt-2', 'md/mt': 'md:!mt-4', '/mb': null, '/ml': '!ml-1' })
   assert.deepEqual(stronger(changes, { signLast: true }), { '/mt': 'mt-2!', 'md/mt': 'md:mt-4!', '/mb': null, '/ml': '!ml-1' })
+})
+
+/** What an app has for its sizes: some have a name, and all others are numbers. */
+const app = { any: true, plain: true, spacing: { 1: 1, 0: 0, 4: 4, 8: 8, 'Gaps.md': 12, 16: 16, 24: 24 } }
+test('each gap of a row in an app may have a size of its own', () => {
+  const said = (typed, theme = app, property = 'gap') => stepFor(property, typed, theme)?.util ?? null
+  assert.deepEqual(['8, 16, 8', '8 16 8', '8,16,8', '8px 16px, 8 пикс', '8; 16; 8'].map((typed) => said(typed)), Array(5).fill('gap-[8,16,8]'))
+  assert.deepEqual(['12, 13', 'gaps.md 0', '8, 8', '8,', '8,16'].map((typed) => said(typed)), ['gap-[Gaps.md,13]', 'gap-[Gaps.md,0]', 'gap-8', 'gap-8', 'gap-[8,16]'])
+  assert.deepEqual([said('8,5'), said('8.5, 16'), said('8, много')], ['gap-8.5', 'gap-[8.5,16]', null], 'a comma with one digit behind it is a part of a number')
+  const loose = { ...app, spacing: { ...app.spacing, 'lib__ui__constants.kGap': 20 } }
+  assert.deepEqual([said('kGap', loose), said('8, kgap', loose)], ['gap-lib__ui__constants.kGap', 'gap-[8,lib__ui__constants.kGap]'], 'a name of the code is a size too')
+  assert.deepEqual([said('8, 16', app, 'pl'), said('8, 16', { ...app, plain: false })], [null, null], 'nothing else has several')
+
+  const step = stepBy('gap', 'gap-[8,Gaps.md,0]', app)
+  assert.deepEqual([step.name, step.px, step.css, step.each.map(({ px }) => px)], ['8, 12, 0', undefined, undefined, [8, 12, 0]])
+  assert.equal(stepBy('gap', 'gap-[8,8]', app).util, 'gap-8')
+  assert.equal(stepsWith(stepsOf('gap', app), step)[0], step, 'what is chosen now is in the list')
+  assert.equal(nearestTo('gap', step, app), null)
+  assert.equal(describeChange('/gap', 'gap-[8,Gaps.md,0]', app), 'Промежуток: 8, 12, 0')
+  const tall = themeFor(app, 'gap', 'gap-[8.h,16.h]', { units: { along: 'h' }, classes: 'flex flex-col' })
+  assert.deepEqual([stepBy('gap', 'gap-[8.h,16.h]', tall).name, said('8, 24', tall)], ['8, 16', 'gap-[8.h,24.h]'], 'a new size is counted in the same way')
+  const mixed = stepBy('gap', 'gap-[8,16.h,24.r]', tall)
+  assert.deepEqual([stepFor('gap', '8, 4, 24', tall, mixed).util, stepFor('gap', '8, 4', tall, mixed).util], ['gap-[8,4.h,24.r]', 'gap-[8.h,4.h]'], 'and what is said as it was stays what it is')
+})
+
+test('sizes go on one by one, and several of them all at once', () => {
+  const steps = stepsOf('gap', app)
+  const up = (from) => steps.find(({ px }) => px > from)
+  const down = (from) => steps.findLast(({ px }) => px < from)
+  const go = (util, way) => goOn(stepBy('gap', util, app), 8, way)?.util
+  assert.deepEqual([go('gap-8', up), go('gap-8', down), go('', up), go('gap-24', up)], ['gap-Gaps.md', 'gap-4', 'gap-Gaps.md', undefined])
+  assert.deepEqual([go('gap-[8,16]', up), go('gap-[16,24]', up)], ['gap-[Gaps.md,24]', 'gap-24'], 'the largest waits for the others')
+  assert.deepEqual([go('gap-[1,8,0]', down), go('gap-[1,0]', down)], ['gap-[1,4,0]', 'gap-[1,0]'], 'none comes to nothing, and nothing stays that')
 })

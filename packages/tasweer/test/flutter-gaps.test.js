@@ -329,7 +329,18 @@ test('разные промежутки у ряда, который держит
   assert.equal(await made(`Column(children: [${А}, ${Б}, ${В}])`, 'Column', '[8,16]'), `Column(children: [${А}, ${box(8)}, ${Б}, ${box(16)}, ${В}])`)
   assert.equal(await made(`Column(spacing: 8, children: [${А}, ${Б}, ${В}])`, 'Column', '[8,16]'), `Column(children: [${А}, ${box(8)}, ${Б}, ${box(16)}, ${В}])`)
   assert.equal(await made(`Row(spacing: 8, children: [${А}, ${Б}, ${В}])`, 'Row', '[0,16]'), `Row(children: [${А}, ${Б}, ${box(16, 'width')}, ${В}])`)
-  await assert.rejects(made(`Column(spacing: 8, children: [${А}, ${Б}])`, 'Column', '[8,16]'), /Промежутков между блоками здесь 1, а размеров задано 2/)
+  await assert.rejects(made(`Column(spacing: 8, children: [${А}, ${Б}])`, 'Column', '[8,16]'), /Промежуток между блоками здесь один, а размеров задано 2/)
+})
+
+test('после правки промежутка выбран тот же ряд, и он считается одним местом', async () => {
+  const done = async (list, size) => {
+    await row(list, [])
+    const { select, shared } = await lab.project.stage({ type: 'class', target: lab.at(PAGE, 'Column'), changes: { '/gap': `gap-${size}` } }, 'промежуток')
+    return [things('Column').map(({ word }) => word).join(' '), select, shared]
+  }
+  assert.deepEqual(await done('а 8 б 16 в', '[8,20]'), ['а 8 б 20 в', null, undefined])
+  assert.deepEqual(await done('а gapH8 б gapH8 в', '13'), ['а 13 б 13 в', null, undefined], 'a name gives way to boxes')
+  assert.deepEqual(await done('а б в', '[4,8]'), ['а 4 б 8 в', null, undefined])
 })
 
 test('страница знает, что держит блоки порознь, и чей это промежуток', async () => {

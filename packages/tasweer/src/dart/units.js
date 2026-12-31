@@ -1,5 +1,5 @@
 // What the sizes of an app are counted in: pixels, or something that grows with the screen, as `16.w` of the package flutter_screenutil does.
-import { changeClasses, classKey, countOf, inUnit, sizeKind, tokens, unitFor } from '../classes.js'
+import { changeClasses, classKey, countOf, inUnit, listed, sizeKind, sizesOf, tokens, unitFor } from '../classes.js'
 
 /** What stands behind a number of each kind, where nobody has written one yet. */
 const USUAL = { across: 'w', along: 'h', all: 'w', text: 'sp', radius: 'r', icon: 'r' }
@@ -60,9 +60,14 @@ export function habitOf(own, others = {}) {
  */
 export const sizedAs = (size, kind, units) => (units?.[kind] && /^\d/.test(size) ? `${size}.${units[kind]}` : size)
 
-/** A change of a look says how many, and not of what. */
+/** A change of a look says how many, and not of what. Of several sizes each takes the place of another one, and those that stay are counted as before. */
 export function counted(classes, changes, units) {
   const now = new Map(tokens(classes).map((cls) => [classKey(cls), cls]))
   const next = changeClasses(classes, changes)
-  return Object.fromEntries(Object.entries(changes).map(([key, util]) => [key, util && inUnit(util, unitFor(key.slice(1), now.get(key), units, next))]))
+  return Object.fromEntries(Object.entries(changes).map(([key, util]) => {
+    const [was, each] = [sizesOf(now.get(key)), sizesOf(util)]
+    const unit = unitFor(key.slice(1), now.get(key), units, next)
+    const unitAt = (i) => (countOf(was[i])?.n ? countOf(was[i]).unit : unit)
+    return [key, util && (each && each.length === was?.length ? listed(each.map((one, i) => inUnit(one, unitAt(i)))) : inUnit(util, unit))]
+  }))
 }

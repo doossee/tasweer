@@ -187,7 +187,7 @@ function tintWords(token: string): string | null {
 }
 
 /** A constant that is in no class has its file before the dot, `lib__ui__colors.kBrand`, and the code calls it `kBrand`. */
-export const codeName = (name: string) => name.replace(/(^|-)lib_\w*\./, "$1")
+export const codeName = (name: string) => name.replace(/(^|[-[,])lib_\w*\./g, "$1")
 /** The class that has a colour, or the file of one that is in no class. */
 const homeOfColor = (name: string) => name.match(/^((?:[A-Z]|lib_)\w*)\./)?.[1].split("__").at(-1)
 /** `AppColors.brand` is a colour by the name that a class has for it, and `AppTheme.colors.brand` has it in a part of that. */

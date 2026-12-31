@@ -4,13 +4,15 @@ import { ChevronDown, type LucideIcon } from "lucide-react"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { RowButton } from "@/components/ui/row-button"
 import { codeName } from "@/lib/names"
-import { isSame, stepsWith, type Step } from "@/lib/properties"
+import { goOn, isSame, stepsWith, type Step } from "@/lib/properties"
 import { cn } from "@/lib/utils"
 
 /** A row of quick presses is one edit. */
 const SETTLE = 250
 /** So many pixels of the hand are one step. */
 const PULL = 7
+/** The code has what was chosen after so long, or it never will: an edit may be refused. */
+const LATE = 4000
 
 type Props = {
   label: string
@@ -49,10 +51,14 @@ export function StepField({ label, title, step, steps, shown = "", find, kept, i
   const [ahead, setAhead] = useState<Step | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
   const waiting = useRef<Step | null>(null)
-  const pull = useRef<{ x: number; from: number } | null>(null)
+  const pull = useRef<{ x: number; from: Step | null } | null>(null)
   const input = useRef<HTMLInputElement>(null)
   const now = ahead ?? step
   useEffect(() => setAhead(null), [step?.util])
+  useEffect(() => {
+    const late = ahead && setTimeout(() => setAhead(null), LATE)
+    return () => clearTimeout(late ?? undefined)
+  }, [ahead])
 
   const commit = (chosen: Step | null) => {
     clearTimeout(timer.current)
@@ -78,12 +84,13 @@ export function StepField({ label, title, step, steps, shown = "", find, kept, i
     clearTimeout(timer.current)
     timer.current = setTimeout(() => last.current(to), SETTLE)
   }
-  const size = () => now?.px ?? (Number.parseFloat(shown) || 0)
+  /** What the page has while nothing is chosen. */
+  const usual = Number.parseFloat(shown) || 0
 
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "ArrowUp" || e.key === "ArrowDown") {
       e.preventDefault()
-      go(next(steps, size(), e.key === "ArrowUp" ? 1 : -1))
+      go(goOn(now, usual, (from) => next(steps, from, e.key === "ArrowUp" ? 1 : -1)))
     } else if (e.key === "Enter") {
       e.preventDefault()
       save()
@@ -101,11 +108,12 @@ export function StepField({ label, title, step, steps, shown = "", find, kept, i
   const onPull = (e: PointerEvent) => {
     if (e.type === "pointerdown") {
       e.currentTarget.setPointerCapture(e.pointerId)
-      pull.current = { x: e.clientX, from: size() }
+      pull.current = { x: e.clientX, from: now }
     } else if (e.type === "pointermove" && pull.current) {
+      const { x, from } = pull.current
       const sized = steps.filter((s) => s.px !== undefined)
-      const at = sized.findLastIndex((s) => s.px! <= pull.current!.from + 0.01)
-      const to = sized[Math.max(0, Math.min(sized.length - 1, at + Math.round((e.clientX - pull.current.x) / PULL)))]
+      const by = Math.round((e.clientX - x) / PULL)
+      const to = goOn(from, usual, (size) => sized[Math.max(0, Math.min(sized.length - 1, sized.findLastIndex((s) => s.px! <= size + 0.01) + by))])
       if (to && to.util !== now?.util) go(to)
     } else pull.current = null
   }
@@ -158,7 +166,7 @@ export function StepField({ label, title, step, steps, shown = "", find, kept, i
       <StepList
         steps={stepsWith(steps, now)}
         now={now}
-        near={size()}
+        near={now?.px ?? usual}
         kept={kept}
         onPreview={onPreview}
         onPick={(chosen) => {

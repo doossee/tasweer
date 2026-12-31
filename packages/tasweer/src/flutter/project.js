@@ -18,8 +18,8 @@ import { isAddress, packageOf, placesIn as picturesIn } from '../dart/pictures.j
 import { reach } from '../dart/reach.js'
 import { readyCode, readyIn, settingsOf } from '../dart/ready.js'
 import { wideIn } from '../dart/room.js'
+import { apartBy, thingsIn } from '../dart/spacing.js'
 import { isBar, spotFor, spotsOf } from '../dart/spots.js'
-import { thingsIn } from '../dart/spacing.js'
 import { asShares } from '../dart/stand.js'
 import { colorAt, skinIn } from '../dart/theme.js'
 import { countsOf, sizedAs, sumOf } from '../dart/units.js'
@@ -534,6 +534,9 @@ export class FlutterProject extends Project {
   fielded() {
     const { host } = this.libraries
     return this.takes.draws.find((uri) => ['InputDecorator', 'OutlineInputBorder'].every((name) => this.libraries.named(host.resolve(uri), name))) ?? null
+  }
+  isRoom(mod, element) {
+    return Boolean(apartBy(mod, element).gap)
   }
   /** A class of the library that the pages are made with. */
   drawn(name) {

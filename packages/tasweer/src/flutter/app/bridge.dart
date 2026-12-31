@@ -898,7 +898,7 @@ class _Look {
   bool _isRoom(RenderObject ro, _Box? row) {
     if (row == null || ro is! RenderConstrainedBox || ro.child != null) return false;
     // What scrolls makes everything in it as wide as itself.
-    return row.scroll != null ? !ro.size.isEmpty : _isGap(ro) && identical(ro.parent, row.element.renderObject);
+    return row.scroll != null ? !ro.size.isEmpty : ro.size != Size.zero && ro.parent is RenderFlex && identical(ro.parent, row.element.renderObject);
   }
   Rect _across(RenderBox ro, Rect rect) {
     final RenderFlex row = ro.parent! as RenderFlex;

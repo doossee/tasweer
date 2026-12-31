@@ -14,7 +14,7 @@ import { elsewhere, isPlain } from './pen.js'
 import { mainOf, sideBy, siteOf, widgetOf } from './room.js'
 import { cut, indented, insert, isTall, remove, rowOf } from './rows.js'
 import { isTold, real } from './told.js'
-import { argOf, bare, constAt, fixedBy, isTaken, madeIn, madeOnce, placesOf, textOf, unfix, valueOf } from './values.js'
+import { argOf, bare, constAt, countsInUnits, fixedBy, isTaken, madeIn, madeOnce, placesOf, textOf, unfix, valueOf } from './values.js'
 import { ways } from './ways.js'
 
 /**
@@ -30,6 +30,7 @@ import { ways } from './ways.js'
  * @property {object} node the box itself, whatever is around it: `gapH8` of `if (isOpen) Center(child: gapH8)`
  * @property {Thing | null} thing null for the one that a list puts between all of its things: there has to be one
  * @property {object | null} sized what says how large it is: the 16 of `SizedBox(height: 16)`, of `verticalSpace(16)` or of `16.verticalSpace`. Null where one name says all of it, `gapH16`
+ * @property {string} [unit] what the number is counted in by what is asked of it: `16.verticalSpace` is as high as `16.h`
  * @property {{ node: object, sized: object, uses: () => number }} [shared] what the code around has made for all places that ask for it, `const gap = SizedBox(height: 8)`, and how many of them there are
  * @property {string | null} value that size as a look has it, null when only the app knows
  * @property {boolean} isFree whether it may have another one
@@ -78,6 +79,14 @@ function rootOf(node) {
   const e = bare(node)
   return e?.type === 'Number' ? e : e?.type === 'Member' ? rootOf(e.value) : e?.type === 'Call' && e.callee.type === 'Member' ? rootOf(e.callee.value) : null
 }
+/** What the package flutter_screenutil makes of a number, and what that is counted in there. */
+const ROOMS = {
+  verticalSpace: 'h', verticalSpaceFromWidth: 'w', horizontalSpace: 'w', horizontalSpaceRadius: 'r', verticalSpacingRadius: 'r',
+  horizontalSpaceDiameter: 'dm', verticalSpacingDiameter: 'dm', horizontalSpaceDiagonal: 'dg', verticalSpacingDiagonal: 'dg',
+}
+const roomOf = (core, sized, at) => (core.type === 'Member' && bare(core.value) === sized && countsInUnits(at) ? ROOMS[core.name] : undefined)
+/** A size the way it is written there, or null where it cannot be said so: `24.h` is the 24 of `24.verticalSpace`, and `24.w` is nothing there. */
+const writtenIn = ({ unit }, value) => (!unit || value === '0' ? value : value.endsWith(`.${unit}`) ? value.slice(0, -unit.length - 1) : null)
 /** No box is as large as this. */
 const PROBE = 98_765
 /** What says how large a box is. A function or a widget of the app may do anything with what it is told, so it is told something else, and the box has to follow. */
@@ -123,10 +132,12 @@ function unitsIn(d, node, axis, site) {
     const core = coreOf(one)
     const sized = sizedIn(core, axis, site, d.known)
     const here = { ...d, at: { ...d.at, way: [...way, ...wayTo(one, core)] } }
-    const value = sized ? size.read(sized, here) : gap.isPicked || Number.isNaN(gap.size) ? null : round(gap.size)
+    const unit = sized ? roomOf(core, sized, here.at) : undefined
+    const said = sized ? size.read(sized, here) : gap.isPicked || Number.isNaN(gap.size) ? null : round(gap.size)
+    const value = unit && Number(said) ? `${said}.${unit}` : said
     const shared = core.type === 'Name' ? sharedAs(core.name, here.at, (e) => sizedIn(e, axis, site, d.known)) : null
     // `if (isOpen) SizedBox(height: 4) else Card()` is a box only at times.
-    return { sort: 'box', node: core, thing, sized, value, ...(shared && { shared }), isFree: !gap.isPicked && !one.no && (sized ? value !== null || isFree(sized, here) : isPlain(core, here.at)) }
+    return { sort: 'box', node: core, thing, sized, value, ...(unit && { unit }), ...(shared && { shared }), isFree: !gap.isPicked && !one.no && (sized ? value !== null || isFree(sized, here) : isPlain(core, here.at)) }
   }
   /** @returns {Nest} */
   const nest = (sort, units, thing, more) => {
@@ -295,7 +306,8 @@ function wantedOf(util, gaps) {
   const [, list] = said.match(/^\[([^\]]*,[^\]]*)\]$/) ?? []
   if (!list) return gaps.map(() => said.replace(/^\[(-?[\d.]+)(px)?\]$/, '$1'))
   const wanted = list.split(',')
-  if (wanted.length !== gaps.length) throw new EditError(`Промежутков между блоками здесь ${gaps.length}, а размеров задано ${wanted.length}. Напишите один размер для всех или по одному на каждый.`)
+  if (wanted.length !== gaps.length)
+    throw new EditError(gaps.length > 1 ? `Промежутков между блоками здесь ${gaps.length}, а размеров задано ${wanted.length}. Напишите один размер для всех или по одному на каждый.` : `Промежуток между блоками здесь один, а размеров задано ${wanted.length}. Напишите один размер.`)
   return wanted
 }
 
@@ -419,19 +431,24 @@ function isBareBox(node, sized) {
 const unmarked = (code) => code.replace(MARKED, '')
 /** These take any size. What the app makes itself may only do with a whole number, and what is asked of a number only with one that is written out. */
 const ANY = /^(SizedBox|Container|Gap|MaxGap|SliverGap)$/
-const takes = ({ node }, value) => ANY.test(madeIn(node)?.name) || /^\d+$/.test(value) || (node.type === 'Call' && node.args.list.length > 0 && !/^[\d.]+$/.test(value))
+function takes(box, value) {
+  const [{ node, unit }, said] = [box, writtenIn(box, value)]
+  return said !== null && (ANY.test(madeIn(node)?.name) || /^\d+$/.test(said) || (unit ? /^[\d.]+$/.test(said) : node.type === 'Call' && node.args.list.length > 0 && !/^[\d.]+$/.test(said)))
+}
 
 /** The code of a box that is so large, made in the way of another one. @param {string} value @param {Box} [like] */
 function codeOf(value, like, { mod }, d) {
-  const written = size.write(value).text
   if (like?.sized && takes(like, value)) {
     const { node, sized } = like
-    return unmarked(mod.code.slice(node.start + constAt(mod.code, node).length, sized.start) + written + mod.code.slice(sized.end, node.end))
+    return unmarked(mod.code.slice(node.start + constAt(mod.code, node).length, sized.start) + size.write(writtenIn(like, value)).text + mod.code.slice(sized.end, node.end))
   }
   const n = pixelsOf(value, d)
   if (like && !like.sized && like.value === value) return unmarked(textOf(mod, like.node))
-  return (like && !like.sized && typeof n === 'number' && besideOf(like.node, n, d)) || `SizedBox(${sideBy(rowIn(d).axis)}: ${written})`
+  return (like && !like.sized && typeof n === 'number' && besideOf(like.node, n, d)) || `SizedBox(${sideBy(rowIn(d).axis)}: ${size.write(value).text})`
 }
+
+/** A new box has an address of its own, or the page would take it for what somebody has chosen there. */
+const bornIn = (text, d) => (d.born && widgetOf(valueOf(text).node, rowIn(d).site) ? text.replace(/^[\w.]+(?=\()/, (name) => name + markOf(d.born())) : text)
 
 /** Puts new boxes in: all that only stand beside something, or one that needs a list for itself and that. */
 function putIn(pen, d, fresh, like) {
@@ -446,8 +463,7 @@ function putIn(pen, d, fresh, like) {
       if (!loose) unfix(s, mod, [...way, { type: 'New' }])
       loose = list
     }
-    const isWidget = d.born && widgetOf(valueOf(text).node, rowIn(d).site)
-    return pen.worded({ text, isConst }, way).replace(/^((?:const )?[\w.]+)(?=\()/, isWidget ? (name) => name + markOf(d.born()) : '$1')
+    return pen.worded({ text: bornIn(text, d), isConst }, way)
   }
   const inside = [...fresh].find(([, { first, last }]) => first ?? last)
   if (inside) {
@@ -520,7 +536,7 @@ export function writeGaps(pen, d, util) {
     const isInside = told.sized && takes(told, value)
     const goal = isInside ? told.sized : box.node
     const text = isInside ? null : codeOf(value, box.sized ? undefined : box, pen, d)
-    const written = isInside ? size.write(value) : { text, isConst: pen.isOnce(text) }
+    const written = isInside ? size.write(writtenIn(told, value)) : { text: bornIn(text, d), isConst: pen.isOnce(text) }
     // What is made once for the whole app is taken apart for one box at a time.
     const top = pen.settled(written).isConst ? null : fixedBy(pen.wayTo(goal))
     if (top && tops.has(top)) isLeft = true

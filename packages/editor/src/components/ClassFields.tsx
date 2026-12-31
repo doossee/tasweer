@@ -102,7 +102,7 @@ export function ClassControl({ property, util, shown, faint, now, fresh, kept, n
         />
       </Popover>
     )
-  return <StepField label={def.label} title={title} fresh={fresh} step={step} steps={steps} shown={shown} kept={kept} find={def.sized ? (typed) => stepFor(property, typed, theme) : undefined} onPreview={show} onChange={onChange} />
+  return <StepField label={def.label} title={title} fresh={fresh} step={step} steps={steps} shown={shown} kept={kept} find={def.sized ? (typed) => stepFor(property, typed, theme, step) : undefined} onPreview={show} onChange={onChange} />
 }
 
 /** Said under a size that the design system does not have. A press takes the closest one of those it has. */

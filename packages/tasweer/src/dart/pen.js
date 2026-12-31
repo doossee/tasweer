@@ -2,6 +2,7 @@
 import { isOwn } from '../classes.js'
 import { EditError } from '../errors.js'
 import { indentAt, step } from '../layout.js'
+import { MARKED } from './lex.js'
 import { freeNames, homeOf } from './names.js'
 import { narrowAt, widen } from './narrow.js'
 import { cut, indented, insert, remove, rowOf } from './rows.js'
@@ -14,6 +15,8 @@ export const alien = () => new EditError('Во Flutter у этого видже�
 export const needed = () => new EditError('Без этого виджет не работает. Можно задать другое значение, а убрать нельзя.')
 const settled = () => new EditError('В этом месте кода может стоять только постоянное значение: не из темы и не от размера экрана. Выберите другое или попросите Claude.')
 
+/** A call that makes something, with the address of a new widget behind its name or without. */
+const MADE = new RegExp(`^[A-Z.]\\w*(?:${MARKED.source})?[.(]`)
 /** Whether a call makes what is wanted there: `BoxDecoration`, or `FilledButton.styleFrom` of any button. */
 const isMade = (made, wanted) => (wanted.startsWith('*.') ? made.way === wanted.slice(2) : (made.name ?? wanted) === wanted && made.way === '')
 
@@ -125,7 +128,7 @@ export class Pen {
   }
   /** `const` goes before a value where nothing around it says so already. */
   worded({ text, isConst }, way) {
-    return isConst && ((/^[A-Z.]\w*[.(]/.test(text) && text.endsWith(')')) || (isUsual(way) && /^[[{]/.test(text))) && !fixedBy(way) ? `const ${text}` : text
+    return isConst && ((MADE.test(text) && text.endsWith(')')) || (isUsual(way) && /^[[{]/.test(text))) && !fixedBy(way) ? `const ${text}` : text
   }
   #over({ start, end }, text) {
     const before = this.#done.get(start)

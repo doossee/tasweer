@@ -1,8 +1,8 @@
 import { ALargeSmall, AlignCenter, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalJustifyCenter, AlignHorizontalJustifyEnd, AlignHorizontalJustifyStart, AlignHorizontalSpaceBetween, AlignLeft, AlignRight, AlignStartHorizontal, ArrowDown, ArrowRight, BetweenHorizontalStart, Columns3, FoldHorizontal, MoveHorizontal, Scaling, SquareDashed, SquareRoundCorner, StretchHorizontal, UnfoldHorizontal, UnfoldVertical, type LucideIcon } from "lucide-react"
-import { changeClasses, colorName, countOf, inUnit, propertyOf, splitClass, strongly, tokens, unitFor } from "tasweer/classes"
+import { changeClasses, colorName, countOf, inUnit, listed, propertyOf, sizesOf, splitClass, strongly, tokens, unitFor } from "tasweer/classes"
 
 import type { Changes, Slot, Theme } from "@/lib/api"
-import { colorWords, typeWords } from "@/lib/names"
+import { codeName, colorWords, typeWords } from "@/lib/names"
 
 /** One thing that can be chosen for a property. */
 export type Step = {
@@ -15,6 +15,8 @@ export type Step = {
   px?: number
   /** The same in CSS, to show it on the page before it is chosen. */
   css?: string
+  /** One size for each of several things in turn: a row of an app may have an empty box between two of its blocks, and another one between the next two. */
+  each?: Step[]
 }
 
 export const GROUPS = { text: "Шрифт", inside: "Расположение внутри", space: "Отступы", size: "Размер", look: "Оформление", place: "Положение" }
@@ -241,11 +243,27 @@ export const isSame = (a: Step | null, b: Step | null) => a?.util === b?.util ||
 /** What is chosen now has its place in the list, even when the design system does not know it. */
 export const stepsWith = (steps: Step[], now: Step | null) => (!now || steps.some((s) => isSame(s, now)) ? steps : steps.toSpliced(steps.findLastIndex((s) => s.px !== undefined && s.px < (now.px ?? -1)) + 1, 0, now))
 
+/** One size after another, "8, 16, 8". Where all of them are the same, that is one size again. */
+export function severalOf(each: Step[]): Step {
+  const util = listed(each.map((one) => one.util))
+  return util === each[0].util ? each[0] : { util, name: each.map((one) => one.name).join(", "), each }
+}
+/** Every size of a step goes on by itself. Of several none comes to nothing, and what is nothing already stays that: it could not find back to where it was. */
+export const goOn = (step: Step | null, usual: number, way: (from: number) => Step | undefined): Step | undefined =>
+  step?.each ? severalOf(step.each.map((one) => [one.px ? way(one.px) : undefined].find((to) => to?.px) ?? one)) : way(step?.px ?? usual)
+/** What has been typed for each of several. A comma with one digit behind it is a part of a number: "8,5". */
+function severalIn(typed: string) {
+  const text = typed.replace(/(?<=\d)\s*(px|пикс[а-я]*\.?)/gi, "").trim()
+  return /^\d*,\d$/.test(text) ? [text] : text.split(/[\s,;]+/).filter(Boolean)
+}
+
 /** What a class sets, in the words of its property. One that is not among the steps is named by its size, or as it is written. */
 export function stepBy(property: string, util: string, theme: Theme): Step | null {
   if (!util) return null
   const step = read(property, theme).all.find((s) => s.util === util)
   if (step) return step
+  const each = theme.plain ? sizesOf(util) : null
+  if (each) return severalOf(each.map((one) => stepBy(property, one, theme)!))
   if (property === "fitAt" || property === "bgAt") {
     const [, x, y] = util.match(/\[(?:position:)?([\d.]+)%_([\d.]+)%\]$/) ?? []
     // Newer sites name a corner the other way round.
@@ -264,12 +282,19 @@ export function stepBy(property: string, util: string, theme: Theme): Step | nul
   return { util, name: sign + round(px), code: size ? undefined : tail, px: sign ? -px : px, css: `${sign}${px}px` }
 }
 
-/** The step that was asked for by its name, or a size exactly as it was typed: a step of the design system where there is one. */
-export function stepFor(property: string, typed: string, theme: Theme): Step | null {
+/** The step that was asked for by its name, or a size exactly as it was typed: a step of the design system where there is one. The blocks of a row in an app may have a gap each, "8, 16, 8", and one that is said as it is now stays what it is. */
+export function stepFor(property: string, typed: string, theme: Theme, now?: Step | null): Step | null {
+  const several = theme.plain && property === "gap" ? severalIn(typed) : []
+  if (several.length > 1) {
+    const was = now?.each?.length === several.length ? now.each : []
+    const each = several.map((one) => stepFor(property, one, theme)).map((step, i) => (step && step.name === was[i]?.name ? was[i] : step))
+    return each.every((one) => one !== null) ? severalOf(each) : null
+  }
   const steps = stepsOf(property, theme)
   const text = typed.trim().toLowerCase()
   const size = Number(text.replace(",", ".").replace(/\s*(px|пикс\S*)$/, ""))
-  if (!text || !Number.isFinite(size)) return steps.find((s) => [s.name.toLowerCase(), s.code, s.util].includes(text)) ?? null
+  if (!text) return null
+  if (!Number.isFinite(size)) return steps.find((s) => [s.name, s.code ?? "", s.util].some((one) => codeName(one).toLowerCase() === text)) ?? null
   const sign = size < 0 && /^(m[xytrbl]?|top|right|bottom|left)$/.test(property) ? "-" : ""
   const px = sign ? -size : Math.max(0, size)
   const step = steps.find((s) => s.px === px)

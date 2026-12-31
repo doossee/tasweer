@@ -53,11 +53,11 @@ type Tone = NonNullable<VariantProps<typeof tones>["tone"]>
 const wishOf = (e: Pick<globalThis.MouseEvent, "altKey" | "shiftKey" | "metaKey" | "ctrlKey">): Wish => ({ both: e.altKey, all: e.shiftKey, exact: isDeep(e) })
 
 /** What the selected block is pulled by, right on the page. It comes with the pointer, and stays out of the way of everything else. */
-export function Handles({ view, slot: { classes, units, taken = [], own = {} }, theme, width, only, onPreview, onChange }: Props) {
+export function Handles({ view, slot: { classes, units, taken = [], own = {}, boxes }, theme, width, only, onPreview, onChange }: Props) {
   const { dom, tone, opening, shown, tree, point, place } = view
   const can = (property: string) => decidesOn(only, property)
   // What this copy of a component says itself is not changed in the component.
-  const subject: Subject = { dom, classes, units, theme, width, shown, taken: [...taken, ...Object.keys(own)], can }
+  const subject: Subject = { dom, classes, units, theme, width, shown, taken: [...taken, ...Object.keys(own)], boxes, can }
   const root = useRef<HTMLDivElement>(null)
   const [over, setOver] = useState(false)
   const [near, setNear] = useState<string | null>(null)
