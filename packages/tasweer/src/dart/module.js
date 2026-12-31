@@ -30,6 +30,7 @@ export const isDart = (file) => /\.dart$/.test(file)
  * @property {() => import('./fields.js').Fields} [fields] what the theme says of all fields to write in
  * @property {(thing: import('./libraries.js').Thing, unit: import('./libraries.js').Unit) => { way: object[], unit: import('./libraries.js').Unit }[]} [copiesOf] all places where a widget of the project is used, with those of a file as they are in `unit`
  * @property {() => Set<string>} [wide] the kinds of buttons that the theme makes as wide as they can be
+ * @property {(unit: import('./libraries.js').Unit) => { ast: object, code: string } | null} [nowIn] a file of the project as the drafts make it, and null for one that some tool has written
  */
 /** @type {Known} */
 let known = { libraries: new Libraries({ resolve: () => null, read: () => null }), root: '', name: '' }

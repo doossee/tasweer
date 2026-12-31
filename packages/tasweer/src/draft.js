@@ -3,7 +3,7 @@
 // carries its id as an attribute while it is a draft.
 import { applyPatch } from 'diff'
 import MagicString from 'magic-string'
-import { dropImports as dropDartImports } from './dart/imports.js'
+import { dropImports as dropDartImports, partsOf } from './dart/imports.js'
 import { openGate } from './gate.js'
 import { setHead } from './head.js'
 import { changeIconIn } from './icons.js'
@@ -172,9 +172,11 @@ const outputs = new WeakMap()
 /** What goes into the file. */
 export function output(mod, draft) {
   const known = outputs.get(draft)
-  if (known?.mod === mod) return known.code
+  // A file of Dart may have parts, and which of its imports are needed depends on them too.
+  const parts = mod.dart ? partsOf(mod).map(({ code }) => code) : []
+  if (known?.mod === mod && known.parts.join() === parts.join()) return known.code
   const code = written(mod, draft)
-  outputs.set(draft, { mod, code })
+  outputs.set(draft, { mod, parts, code })
   return code
 }
 

@@ -248,6 +248,21 @@ test('виджет из библиотеки, части которой назв
   assert.deepEqual(lab.elements('lib/kit/box.dart').map(({ tag, className }) => [tag, className?.can?.includes('bg')]), [['Container', true]])
 })
 
+test('импорт остаётся, пока он нужен какой-нибудь части файла', async () => {
+  const LOW = 'lib/page/low.dart'
+  const low = (first) => `part of '../page.dart';\n\nclass Low extends StatelessWidget {\n  const Low({super.key});\n\n  @override\n  Widget build(BuildContext context) => const Row(children: [${first}Text('б')]);\n}\n`
+  const near = await shop({ [PAGE]: pageWith(`Column(children: const [AppBadge('новое'), Text('а')])`, { imports: "\nimport 'widgets/app_badge.dart';\n\npart 'page/low.dart';\n" }), [LOW]: low("AppBadge('старое'), ") })
+  const { project } = near
+  const importsNow = () => near.code(PAGE).match(/^import .*$/gm).length
+  await project.stage({ type: 'remove', id: near.at(PAGE, 'AppBadge') }, 'без метки')
+  assert.equal(importsNow(), 2)
+  await project.stage({ type: 'remove', id: near.at(LOW, 'AppBadge') }, 'и там без неё')
+  assert.deepEqual([near.code(LOW), importsNow()], [low(''), 1])
+  // It comes back with the edit that is taken back.
+  project.unstage(project.edits.at(-1).uid)
+  assert.equal(importsNow(), 2)
+})
+
 test('настройка, которую виджет хранит под закрытым именем, снаружи называется без подчёркивания', async () => {
   // Since Dart 3.12 a class may say `this._title`, and whoever makes it says `title:`.
   const own = widget('Sticker', 'String! _title, Color _ground, double _size = 20', `Container(color: _ground, child: Text(_title, style: TextStyle(fontSize: _size)))`)
