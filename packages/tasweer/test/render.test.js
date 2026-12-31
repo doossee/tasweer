@@ -11,12 +11,18 @@ import { git } from '../src/git.js'
 import { fold, output, play, preview } from '../src/draft.js'
 import { Project } from '../src/project.js'
 import { rebase } from '../src/rebase.js'
-import { EditError } from '../src/render.js'
+import { apply, EditError } from '../src/render.js'
 import { detect } from '../src/config.js'
 import { addImports } from '../src/imports.js'
 import { slug } from '../src/slug.js'
+import { readWith } from '../src/sveltefile.js'
+import { readWith as readAngularWith } from '../src/angularfile.js'
 import { template } from '../src/templates.js'
+import * as angularCompiler from '@angular/compiler'
 import MagicString from 'magic-string'
+import * as svelte from 'svelte/compiler'
+
+readWith(svelte)
 
 const PAGE = `import { Link } from "react-router"
 
@@ -558,6 +564,101 @@ export function Side() {
   await paste({ after: id('Button') }, 'one')
   assert.match(await out('src/Home.tsx'), /const \{ t \} = useWords\(\)\n {2}return \(\n {4}<main>\n {6}<Button>Go<\/Button>\n {6}<h1>\{t\("hello"\)\}<\/h1>\n {6}<Button>/)
   await assert.rejects(paste({ into: id('aside') }, 'other'), /уже нет/)
+})
+
+test('скопированный блок с данными вставляется сколько угодно раз подряд, и после других правок тоже', async () => {
+  const jsx = (inner) => ({ 'src/Page.tsx': `export function Page({ rows }) {\n  ${inner}\n}\n` })
+  const vue = (inner) => ({ 'package.json': '{ "dependencies": { "vue": "3.5.0" } }', 'src/Page.vue': `<script setup>\ndefineProps(['rows'])\n</script>\n\n<template>\n  <main>${inner}</main>\n</template>\n` })
+  const kit = (inner) => ({ 'package.json': '{ "dependencies": { "svelte": "5.40.0" } }', 'src/Page.svelte': `<script>\n  let { rows } = $props()\n</script>\n\n<main>${inner}</main>\n` })
+  const li = '<li><b>{row.name}</b><i>1</i></li>'
+  for (const files of [
+    jsx(`return <ul>{rows.map((row) => ${li})}</ul>`),
+    jsx(`return <Table rows={rows} render={(row) => ${li}} />`),
+    jsx(`return <Table rows={rows}>{(row) => ${li}}</Table>`),
+    jsx(`const line = (row) => ${li}\n  return <ul>{rows.map(line)}</ul>`),
+    jsx(`const line = useCallback((row) => ${li}, [])\n  return <ul>{rows.map(line)}</ul>`),
+    jsx(`function line(row) {\n    return ${li}\n  }\n  return <ul>{rows.map(line)}</ul>`),
+    jsx('return <ul>{rows.map((one) => {\n    const icon = <u>1</u>\n    return <li><b>{icon}</b><i>1</i></li>\n  })}</ul>'),
+    { 'src/Page.tsx': `function line(row) {\n  return ${li}\n}\n\nexport const Page = ({ rows }) => <ul>{rows.map(line)}</ul>\n` },
+    { 'src/Page.tsx': `export class Page extends Component {\n  render() {\n    const { row } = this.props\n    return ${li}\n  }\n}\n` },
+    vue('<li v-for="row in rows"><b>{{ row.name }}</b><i>1</i></li>'),
+    vue('<Table :rows="rows"><template #cell="{ row }"><b>{{ row.name }}</b><i>1</i></template></Table>'),
+    vue('<Table v-slot="{ row }" :rows="rows"><b>{{ row.name }}</b><i>1</i></Table>'),
+    kit('{#each rows as row}<b>{row.name}</b><i>1</i>{/each}'),
+    kit('<Table {rows}>{#snippet cell(row)}<b>{row.name}</b><i>1</i>{/snippet}</Table>'),
+  ]) {
+    const { root, p } = project(files)
+    const { elements } = await p.model()
+    const id = (tag) => Object.values(elements).find((e) => e.tag === tag).id
+    const paste = async (place) => (await p.track(() => p.paste(place, 'one', 'copy'))).select
+    const said = Object.values(files).at(-1)
+    p.copy([id('b')], 'one')
+    const born = await paste({ after: id('b') }).catch((error) => assert.fail(`${error.message} ${said}`))
+    await paste({ after: born }).catch((error) => assert.fail(`${error.message} ${said}`))
+    await stage(p, { type: 'class', target: id('i'), changes: { '/p': 'p-2' } })
+    await stage(p, { type: 'remove', id: born })
+    await paste({ after: id('i') }).catch((error) => assert.fail(`${error.message} ${said}`))
+    const [{ after }] = await p.output()
+    assert.match(after, /<b>\{+ ?[^}]+ ?\}+<\/b>\s*<b>\{+ ?[^}]+ ?\}+<\/b>\s*<i class(Name)?="p-2">1<\/i>\s*<b>/)
+    fs.rmSync(root, { recursive: true })
+  }
+})
+
+test('в блок, который наполняет готовый HTML, ничего не положить: страница от этого не откроется', () => {
+  const angular = '<main><article [innerHTML]="text"></article><p>1</p></main>\n'
+  readAngularWith(angularCompiler)
+  for (const [file, code] of Object.entries({
+    'Page.tsx': 'export const Page = () => <main><article dangerouslySetInnerHTML={{ __html: text }} /><p>1</p></main>\n',
+    'Page.vue': '<template><main><article v-html="text" /><p>1</p></main></template>\n',
+    'Page.svelte': '<main><article contenteditable bind:innerHTML={text}></article><p>1</p></main>\n',
+    'Page.astro': '<main><article set:html={text} /><p>1</p></main>\n',
+    'page.html': angular,
+  })) {
+    const mod = parseModule(file, code)
+    const by = (tag) => [...mod.elements.values()].find((el) => el.tag === tag)
+    assert.equal(by('article').takes, false, file)
+    assert.equal(by('main').takes, undefined, file)
+    assert.throws(() => apply(mod, { type: 'move', id: by('p').id, place: { into: by('article').id } }), { message: 'Внутрь этого блока ничего не положить: его текст целиком приходит из кода.' }, file)
+    assert.throws(() => apply(mod, { type: 'insert', code: '<hr />', needs: [], place: { into: by('article').id } }), /ничего не положить/, file)
+  }
+})
+
+test('в таблице место только для её строк и ячеек, а им самим только в таблице', () => {
+  readAngularWith(angularCompiler)
+  const table = '<table><tbody><tr><td><b>1</b></td></tr><tr><td><i>2</i></td></tr></tbody></table>'
+  for (const [file, code] of Object.entries({
+    'Page.tsx': `export const Page = () => <main>${table}<p>3</p><Row /></main>\n`,
+    'Page.vue': `<template><main>${table}<p>3</p><Row /></main></template>\n`,
+    'Page.svelte': `<main>${table}<p>3</p><Row /></main>\n`,
+    'Page.astro': `<main>${table}<p>3</p><Row /></main>\n`,
+    'page.html': `<main>${table}<p>3</p><app-row /></main>\n`,
+  })) {
+    const mod = parseModule(file, code)
+    const by = (tag, n = 0) => [...mod.elements.values()].filter((el) => (el.node.said ?? el.tag) === tag)[n].id
+    const move = (id, place) => apply(mod, { type: 'move', id, place })
+    const wrap = (tag) => apply(mod, { type: 'wrap', id: by(tag), classes: 'flex' })
+    for (const place of [{ after: by('tr') }, { before: by('td') }, { into: by('tr') }, { into: by('tbody') }]) assert.throws(() => move(by('p'), place), /Положите его в ячейку/, file)
+    for (const place of [{ into: by('main') }, { after: by('p') }, { into: by('td', 1) }]) assert.throws(() => move(by('td'), place), /живут только в таблице/, file)
+    for (const tag of ['tr', 'td', 'tbody']) assert.throws(() => wrap(tag), /Части таблицы/, file)
+    assert.match(move(by('p'), { into: by('td') }), /<td><b>1<\/b><p>3<\/p><\/td>/)
+    assert.match(move(by('tr'), { after: by('tr', 1) }), /<tbody><tr><td><i>2<\/i><\/td><\/tr><tr>/)
+    assert.match(move(by('td'), { after: by('td', 1) }), /<\/i><\/td><td><b>/)
+    assert.match(wrap('table'), /<div class(Name)?="flex"><table>/)
+    assert.match(wrap('b'), /<td><div class(Name)?="flex"><b>/)
+    // Nobody can tell what a component shows.
+    assert.match(move(by(file === 'page.html' ? 'app-row' : 'Row'), { after: by('tr') }), /<\/tr><(Row|app-row) \/><tr>/)
+  }
+})
+
+test('Svelte не собирает страницу, где браузер вынесет блок наружу, поэтому правка на такое место не встаёт', async () => {
+  const page = '<main>\n  <a href="/one"><span>Чай</span></a>\n  <a href="/two">Ещё</a>\n  <form><b>1</b></form>\n</main>\n\n<style lang="scss">\n  $a: 1px;\n</style>\n'
+  const { root, p } = project({ 'package.json': '{ "dependencies": { "svelte": "5.40.0" } }', 'src/Page.svelte': page })
+  const all = Object.values((await p.model()).elements)
+  const by = (tag, n = 0) => all.filter((el) => el.tag === tag)[n].id
+  await assert.rejects(stage(p, { type: 'move', id: by('a', 1), place: { into: by('span') } }), { message: 'Блок <a> внутрь <a> не положить: браузер его оттуда вынесет, и Svelte с такой страницей не соберётся.' })
+  assert.equal(p.edits.length, 0)
+  await stage(p, { type: 'move', id: by('form'), place: { into: by('span') } })
+  fs.rmSync(root, { recursive: true })
 })
 
 test('компонент не встаёт внутрь того, что показывает он сам, и страница от этого не замирает', async () => {

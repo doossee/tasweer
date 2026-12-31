@@ -129,6 +129,21 @@ function isInParagraph(mod, { parent }) {
   return Boolean(around) && ((around.node.said ?? around.tag) === 'p' || isInParagraph(mod, around))
 }
 
+/** What a browser leaves in the parts of a table. It takes all else out of there, and shows none of them anywhere else. */
+const IN_TABLE = { table: /^(caption|colgroup|thead|tbody|tfoot|tr)$/, thead: /^tr$/, tbody: /^tr$/, tfoot: /^tr$/, tr: /^t[dh]$/, colgroup: /^col$/ }
+const PART = /^(caption|col|colgroup|thead|tbody|tfoot|tr|td|th)$/
+/** A tag of HTML itself. What a component shows, or a tag that only the code knows, nobody can tell from here. */
+const PLAIN = /^(?!(template|slot|script|style|component)$)[a-z][a-z0-9]*$/
+const isStray = (tag, parent) => PLAIN.test(tag) && PLAIN.test(parent) && !(IN_TABLE[parent] ?? { test: (one) => !PART.test(one) }).test(tag)
+const tagIn = ({ node, tag }) => node.said ?? tag
+/** Refuses a place that a browser has no room at for these blocks. */
+function checkTable(mod, parent, text) {
+  const own = parent && tagIn(parent)
+  if (!own || !(own in IN_TABLE || /<(caption|col|t[rdhbf])/.test(text))) return
+  if (!outermost(readMarkup(text, langOf(mod)).program).some((node) => isStray(node.said ?? tagName(node.openingElement.name), own))) return
+  throw new EditError(own in IN_TABLE ? 'Между строками и ячейками таблицы другому блоку места нет: браузер его оттуда уберёт. Положите его в ячейку.' : 'Строка и ячейка живут только в таблице: в другом месте браузер их не покажет.')
+}
+
 /** Neighbours from the first to the last, with all that stands between them, as one piece of markup. */
 function run(mod, first, last) {
   if (first === last) return first.whole
@@ -174,12 +189,15 @@ function put(s, mod, place, text) {
   if (place.into) {
     const holder = need(mod.elements, place.into)
     const { openingElement: open, closingElement: close, isRaw } = holder.node
+    if (holder.takes === false) throw new EditError('Внутрь этого блока ничего не положить: его текст целиком приходит из кода.')
+    checkTable(mod, holder, text)
     if (VOID.has(holder.tag) || isRaw || (!close && !open.selfClosing)) throw new EditError('Внутрь этого элемента ничего не положить.')
     return inside(s, mod, childrenOf(holder), place.first ? 'first' : 'last', text)
   }
   const goal = need(mod.elements, place.before ?? place.after)
   if (goal.node.slot) throw new EditError('Рядом с местом для содержимого компонента ничего не поставить. Выберите блок внутри него.')
   if (!goal.list) throw new EditError('Рядом с основой страницы или компонента ничего не поставить. Выберите место внутри неё.')
+  if (goal.listNode) checkTable(mod, mod.elements.get(goal.parent), text)
   putBeside(s, mod, goal, place.before ? 'before' : 'after', text)
 }
 
@@ -326,6 +344,8 @@ const change = {
     const node = edit.last ? run(mod, element, need(mod.elements, edit.last)) : branch?.by && !branch.single ? branch.whole : element.node
     const seat = langOf(mod) === 'astro' ? (element.node.seat?.raw ?? null) : null
     const tag = isInParagraph(mod, element) ? 'span' : 'div'
+    const holder = mod.elements.get(element.parent)
+    if (isStray(tagIn(element), tag) || (holder && isStray(tag, tagIn(holder)))) throw new EditError('Части таблицы в ряд или колонку не обернуть: в таблице место только для её строк и ячеек.')
     const { classWord, bound } = dialectOf(mod)
     around(s, mod, node, `<${tag} ${edit.style ? bound('style', edit.style) : `${classWord}="${edit.classes}"`}${seat ? ` ${seat}` : ''}>`, `</${tag}>`, (text) => (seat ? seated(text, null) : text))
   },

@@ -4,6 +4,7 @@ import { classIn, lookOf, lookOfAll, lookOfBoth, lookOfList, lookOfTag } from '.
 import { langOf } from './dialect.js'
 import { bare, children, isSfc, parseSource } from './nodes.js'
 import { classesIn, paramsOf } from './selectors.js'
+import { isSince } from './sveltefile.js'
 
 export { bare, children, isSfc, parseSource }
 
@@ -96,6 +97,9 @@ export function readExports(ast) {
   }
   return { exports, passed, stars }
 }
+
+/** Whether an attribute gives a tag all that it shows: `dangerouslySetInnerHTML={{ __html: text }}`. */
+const fills = (attr) => /^(bind:)?(dangerouslySetInnerHTML|innerHTML|innerText|textContent)\b/.test(attr.type === 'JSXAttribute' ? tagName(attr.name) : (attr.raw ?? ''))
 
 /** Where a phrase's key is written: in one place, or in the two that a condition picks from. */
 function keysIn(node) {
@@ -236,7 +240,7 @@ export function parseModule(file, code, draft = false) {
     let hasClassName = false
     // A component of React in a file of Astro has one attribute for them all, and that takes nothing but words.
     const own = mod.sfc && node.isComponent !== 'jsx' && OWN[langOf(mod)]
-    const here = { code, way: ctx.way, ...(own && { quote: own.quote, quoted: mod.sfc.quoted, strings: mod.sfc.strings }) }
+    const here = { code, way: ctx.way, ...(own && { quote: own.quote, quoted: mod.sfc.quoted, strings: mod.sfc.strings, lists: langOf(mod) === 'svelte' && isSince(16) }) }
     const looks = []
     for (const attr of open.attributes) {
       if (attr.type === 'JSXSpreadAttribute') {
@@ -285,6 +289,8 @@ export function parseModule(file, code, draft = false) {
       units: units.length,
       // What a page shows letter by letter is no text to edit.
       texts: node.isRaw ? [] : node.children.flatMap((c, i) => (c.type === 'JSXText' && !isBlank(c) ? [{ index: i, value: renderedText(c.value).trim() }] : [])),
+      // Its text has come whole from the code, and there is no place for a block beside that.
+      ...((node.says || open.attributes.some(fills)) && { takes: false }),
       hasElements: node.children.some((c) => c.type !== 'JSXText'),
       dynamicText: node.children.some((c) => c.type === 'JSXExpressionContainer' && c.expression.type !== 'StringLiteral' && givesText(c.expression)) || Boolean(node.says),
       marked: mod.sfc ? !node.unmarked : !UNMARKED.has(tag.split('.').at(-1)),

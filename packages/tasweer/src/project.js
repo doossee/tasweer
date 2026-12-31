@@ -43,7 +43,7 @@ import { isPicture, names } from './sources.js'
 import { hasClasses, plainName, Selectors, takenIn } from './selectors.js'
 import { askedBy, constantsOf, routesIn, writtenOut } from './sitemap.js'
 import { template } from './templates.js'
-import { readAs } from './sveltefile.js'
+import { misplacedIn, readAs } from './sveltefile.js'
 import { stockOf, themeOf } from './theme.js'
 import { asksOf, bringing, helpsIn } from './uses.js'
 
@@ -1302,6 +1302,10 @@ export class Project {
     const edit = { ...input, uid: newId(), file: mod.file, rev: mod.rev, ...(input.type === 'class' && { was: classesOf(live, input) }), ...(along?.size && { along: [...along] }) }
     await this.prepare(edit, live, mods)
     const played = play(live, edit)
+    if (langOf(live) === 'svelte' && /^(insert|move|wrap|replace)$/.test(edit.type)) {
+      const tags = misplacedIn(played.code)
+      if (tags && !misplacedIn(live.code)) throw new EditError(`Блок <${tags[0]}> внутрь <${tags[1]}> не положить: браузер его оттуда вынесет, и Svelte с такой страницей не соберётся.`)
+    }
     if (edit.type === 'move') await this.checkHooks(reach(live, live.elements.get(edit.id).whole, live, edit.place, along).hooks, mod.file, mods)
 
     const mine = this.editsFor(mod)

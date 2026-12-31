@@ -12,7 +12,7 @@ import { bare, children } from './nodes.js'
  * @typedef {{ by: string, lines: [string, Place][] }} Table a table that they stand in, `TONES[tone]`: what picks one of them, and what there is for each value of it
  * @typedef {{ target: string, classes: string, parts: (Words | Choice)[], spare?: Words }} Look `target` is the address that
  *   edits use, `classes` those that are always there, and `spare` a place for some when the code has none
- * @typedef {{ code: string, way: import('@babel/types').Node[], quote?: string, quoted?: { start: number, end: number, quote: string }[], strings?: { start: number, end: number, quote: string }[] }} Place the code, and all that makes names around a piece of it. `quote` is there in a file that is one component: its `class` takes a list or an object too, and new words get such quotes, as others may stand around the code itself: `quoted` are the pieces of it that they do stand around, and `strings` templates of Angular that are strings of the code
+ * @typedef {{ code: string, way: import('@babel/types').Node[], quote?: string, quoted?: { start: number, end: number, quote: string }[], strings?: { start: number, end: number, quote: string }[], lists?: boolean }} Place the code, and all that makes names around a piece of it. `quote` is there in a file that is one component: its `class` takes a list or an object too, and new words get such quotes, as others may stand around the code itself: `quoted` are the pieces of it that they do stand around, and `strings` templates of Angular that are strings of the code. `lists` is set where `class={…}` of Svelte takes a list
  */
 
 /** Functions that make one string of all their classes. */
@@ -28,13 +28,15 @@ const isAttribute = (code, start) => /=\s*$/.test(code.slice(Math.max(0, start -
 export function inQuotes(classes, quote, start, { code, quoted, strings }, signs = isAttribute(code, start) ? ['"', "'"] : ['"', "'", '`']) {
   const [outer, whole] = [quotesAt(quoted, start), quotesAt(strings, start)]
   const sign = outer && classes.includes(outer) ? null : [quote, ...signs].find((one) => one !== outer && !(one === '`' && whole === '`') && !classes.includes(one))
-  if (!sign) throw new EditError('Такие кавычки в классах здесь не записать. Попросите Claude.')
+  if (!sign) throw refused()
   return sign + classes + sign
 }
+const refused = () => new EditError('Такие кавычки в классах здесь не записать. Попросите Claude.')
+/** How long the quotes of a string are. In a template that is a string itself they may have a sign before them: `class=\"p-4\"`. */
+const leadOf = ({ start }, code) => (code[start] === '\\' ? 2 : 1)
 /** The words of a string without the signs that keep its own quotes from ending it: `'content-[\'x\']'`. An attribute knows no such signs, and there they are a part of the class. */
 function wordsIn({ start, end }, { code, strings }) {
-  // In a template that is a string itself also the quotes around may have one: `class=\"p-4\"`.
-  const lead = code[start] === '\\' ? 2 : 1
+  const lead = leadOf({ start }, code)
   const [text, own] = [code.slice(start + lead, end - lead), code[start + lead - 1]]
   const quote = quotesAt(strings, start) ?? (isAttribute(code, start) ? null : own)
   return { own, raw: quote && text.includes(`\\${quote}`) ? text.replace(new RegExp(`(?<!\\\\)((?:\\\\\\\\)*)\\\\${quote}`, 'g'), `$1${quote}`) : text }
@@ -42,6 +44,11 @@ function wordsIn({ start, end }, { code, strings }) {
 const inAttribute = (classes) => `class=${inQuotes(classes, '"', 1, { code: '=' })}`
 const isString = ({ type, expressions }) => type === 'StringLiteral' || (type === 'TemplateLiteral' && !expressions.length)
 const isNothing = ({ type, name, value }) => type === 'NullLiteral' || name === 'undefined' || (type === 'BooleanLiteral' && !value)
+
+/** `class=p-4` without quotes, which is right in HTML. */
+const isUnquoted = (node) => node?.type === 'OpaqueExpression' && typeof node.value === 'string' && !node.value.includes('{')
+/** Whether an attribute holds nothing but words. */
+const isPlain = ({ value }) => value?.type === 'StringLiteral' || isUnquoted(value?.expression)
 
 /** What a framework works out anew when something changes: `computed(() => …)` and `useMemo(() => …, [])` give what their function does, and `$derived(…)` is the value itself. */
 function workedOut(node) {
@@ -155,18 +162,33 @@ function itemsOf({ callee, arguments: [by] }) {
 }
 
 /** `"tab " + (on ? "bold" : "faint")` read as a template. Strings may also follow each other, and between two pieces of code there are words that nobody has written. */
-function asTemplate(sum) {
+function asTemplate(sum, code) {
   const itemsOf = (node) => (bare(node).type === 'BinaryExpression' && bare(node).operator === '+' ? [bare(node).left, bare(node).right].flatMap(itemsOf) : [bare(node)])
   const items = itemsOf(sum)
   const [quasis, expressions] = [[], []]
   for (const item of items) {
     const isNext = quasis.length === expressions.length
-    if (isNext) quasis.push(isString(item) ? { start: item.start + 1, end: item.end - 1 } : { start: item.start, end: item.start })
+    if (isNext) quasis.push(isString(item) ? { start: item.start + leadOf(item, code), end: item.end - leadOf(item, code), of: item } : { start: item.start, end: item.start })
     if (!isNext || !isString(item)) expressions.push(item)
   }
   if (quasis.length === expressions.length) quasis.push({ start: sum.end, end: sum.end })
   const isOpen = !isString(items[0])
   return { start: (isOpen ? sum : items[0]).start, quasis, expressions, isOpen }
+}
+
+/** Puts classes into a part of a template that begins there, or of a string in a sum. That string gets other quotes when its own are in the classes. */
+function putInto({ of }, start, from, to, at) {
+  const { code, quoted } = at
+  return (s, classes) => {
+    const sign = code[of ? of.end - 1 : start]
+    const isEnd = new RegExp(`(?<!\\\\)${sign}`).test(classes)
+    const outer = quotesAt(quoted, from)
+    if ((outer && classes.includes(outer)) || (isEnd && !of)) throw refused()
+    if (!isEnd) return from === to ? s.appendLeft(from, classes) : s.overwrite(from, to, classes)
+    const lead = leadOf(of, code)
+    const text = `${code.slice(of.start + lead, from)}${classes}${code.slice(to, of.end - lead)}`.replaceAll(`\\${sign}`, sign)
+    s.overwrite(of.start, of.end, inQuotes(text, sign, of.start, at))
+  }
 }
 
 /** A template: a word that goes on in an expression, `text-${size}`, is not a class yet. */
@@ -199,12 +221,12 @@ function inTemplate({ start, quasis, expressions, isOpen }, at) {
     const to = from + own.length
     const after = kept.slice(own.length).match(/^\s*/)[0].length
     // Nothing is left of it but one gap between its neighbours.
-    const put = (s, classes) => (classes ? s.overwrite(from, to, classes) : after ? s.remove(from, to + after) : s.remove(from - gap.length, to))
+    const put = (s, classes) => (classes ? putInto(quasis[i], start, from, to, at)(s, classes) : after ? s.remove(from, to + after) : s.remove(from - gap.length, to))
     return [words(from, own, put), ...(between[i] ?? [])]
   })
   // A sum that begins with code has no quotes yet.
   if (isOpen) return { parts, spare: words(start - 0.5, '', (s, classes) => s.appendLeft(start, `${inQuotes(`${classes} `, at.quote ?? '"', start, at)} + `)) }
-  return { parts, spare: words(start, '', (s, classes) => s.appendLeft(start + 1, /^\s/.test(texts[0]) ? classes : `${classes} `)) }
+  return { parts, spare: words(start, '', (s, classes) => putInto(quasis[0], start, quasis[0].start, quasis[0].start, at)(s, /^\s/.test(texts[0]) ? classes : `${classes} `)) }
 }
 
 /** `{ 'font-bold': isOn }` in a list of classes: the words are there or not. */
@@ -234,8 +256,9 @@ function toggled({ start, end, expression, toggles: { name, write = (cls, on) =>
 function read(node, at) {
   const e = bare(node.type === 'JSXExpressionContainer' ? node.expression : node)
   if (isString(e)) return { parts: waysOf(e, at) }
+  if (isUnquoted(e)) return { parts: [words(e.start, e.value, (s, classes) => s.overwrite(e.start, e.end, inQuotes(classes, '"', e.start, at)))] }
   if (e.type === 'TemplateLiteral') return inTemplate(e, at)
-  if (e.type === 'BinaryExpression' && e.operator === '+') return inTemplate(asTemplate(e), at)
+  if (e.type === 'BinaryExpression' && e.operator === '+') return inTemplate(asTemplate(e, at.code), at)
   if (at.quote && e.type === 'ObjectExpression') return { parts: e.properties.map((p) => ({ ways: switched(p, at) })) }
   const items = at.quote && e.type === 'ArrayExpression' ? e.elements.filter(Boolean) : e.type === 'CallExpression' && (JOINS.has(e.callee.name) ? e.arguments : itemsOf(e))
   if (!items?.length) {
@@ -268,6 +291,15 @@ export function lookOf(node, at, target) {
   return { target, classes: always.map((part) => part.classes).join(' '), parts, spare }
 }
 
+/** Whether some code for `class` may give a list or an object, and not one string: `{ 'font-bold': isOn }`, or something that comes from elsewhere. */
+function mayBeList(node, at) {
+  const e = bare(node)
+  if (/^(Array|Object)Expression$/.test(e.type)) return true
+  if (e.type === 'ConditionalExpression') return [e.consequent, e.alternate].some((one) => mayBeList(one, at))
+  if (e.type === 'LogicalExpression') return mayBeList(e.right, at) || (e.operator !== '&&' && mayBeList(e.left, at))
+  return (e.type === 'Identifier' || Boolean(workedOut(e))) && behind(e, at).some((found) => !found || mayBeList(found.node, found))
+}
+
 /**
  * The same for `class` and all the `class:bold={isOn}` of one tag of Svelte. There is always a place for words of its own: in `class`, before the code that it has.
  * @param {object[]} attrs
@@ -281,9 +313,10 @@ export function lookOfTag(attrs, at, target) {
   const made = words(start - 0.5, '', (s, classes) => {
     if (!value) s.appendLeft(start, `${inAttribute(classes)} `)
     else if (isQuoted) s.appendLeft(start + 1, `${classes} `)
+    else if (at.lists && mayBeList(value.expression, at)) s.appendRight(value.expression.start, `[${inQuotes(classes, quoteIn(value, at), value.expression.start, at)}, `).appendLeft(value.expression.end, ']')
     else s.appendLeft(start, `"${classes} `).appendRight(value.end, '"')
   })
-  return { target, classes: all.filter((part) => !part.ways).map((part) => part.classes).join(' '), parts: all, spare: spare ?? (value && value.type !== 'JSXExpressionContainer' ? undefined : made) }
+  return { target, classes: all.filter((part) => !part.ways).map((part) => part.classes).join(' '), parts: all, spare: spare ?? (value && isPlain({ value }) ? undefined : made) }
 }
 
 /**
@@ -291,7 +324,6 @@ export function lookOfTag(attrs, at, target) {
  * @param {object[]} attrs
  */
 export function lookOfBoth(attrs, at, target) {
-  const isPlain = ({ value }) => value?.type === 'StringLiteral'
   const all = attrs.filter(({ value }) => value).sort((a, b) => isPlain(b) - isPlain(a))
   const parts = all.flatMap(({ value }) => read(value, at).parts)
   const { start } = attrs[0]
@@ -307,7 +339,6 @@ export function lookOfBoth(attrs, at, target) {
  * @param {object[]} attrs
  */
 export function lookOfAll(attrs, at, target) {
-  const isPlain = ({ value }) => value?.type === 'StringLiteral'
   const all = attrs.filter(({ value, toggles }) => value || toggles).sort((a, b) => isPlain(b) - isPlain(a))
   const found = all.map((attr) => (attr.toggles ? { parts: [toggled(attr, at)] } : read(attr.value, at)))
   const parts = found.flatMap((one) => one.parts)
@@ -336,7 +367,7 @@ export function lookOfList(attrs, at, target) {
     const list = `[${inQuotes(classes, quoteIn(value, at), value.expression.start, at)}, `
     s.overwrite(name.start, name.end, 'class:list').appendRight(value.expression.start, list).appendLeft(value.expression.end, ']')
   })
-  const spare = found.map((one) => one.spare).find(Boolean) ?? (value?.type === 'StringLiteral' ? undefined : made)
+  const spare = found.map((one) => one.spare).find(Boolean) ?? (isPlain({ value }) ? undefined : made)
   return { target, classes: parts.filter((part) => !part.ways).map((part) => part.classes).join(' '), parts, spare }
 }
 

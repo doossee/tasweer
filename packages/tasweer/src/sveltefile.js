@@ -26,6 +26,17 @@ export function isSince(minor) {
   const [major, own] = compiler.VERSION.split('.').map(Number)
   return major > 5 || own >= minor
 }
+/** The code with nothing in its styles. They may be in Sass or Less, and only a preprocessor of the project reads that. All else stays where it is. */
+const bareOfStyles = (code) => code.replace(/(<style\b[^>]*>)([^]*?)(?=<\/style\s*>)/g, (_, tag, styles) => tag + styles.replace(/[^\r\n]/g, ' '))
+/** The two tags that Svelte has something against, because a browser would take the first one out of the second. Null when all of them stand right. */
+export function misplacedIn(code) {
+  try {
+    compiler.compile(bareOfStyles(code), { generate: false })
+  } catch ({ code: why, message }) {
+    if (why === 'node_invalid_placement') return message.match(/`<([^>]+)>`[^`]*`<([^>]+)>`/)?.slice(1) ?? null
+  }
+  return null
+}
 /** A component of ours, as a module for the browser. */
 export const forBrowser = (code, name) => compiler.compile(code, { generate: 'client', filename: `${name}.svelte`, runes: true }).js.code
 
@@ -404,6 +415,15 @@ function propsOf(lines) {
 /** `$: total = price * count` makes the name `total`. */
 const madeByLabel = (lines) => lines.flatMap(({ type, label, body }) => (type === 'LabeledStatement' && label.name === '$' && body.expression?.type === 'AssignmentExpression' && body.expression.left.type === 'Identifier' ? [body.expression.left.name] : []))
 
+function readBy(read, code) {
+  try {
+    return read(code)
+  } catch (error) {
+    if (!/^css_/.test(error.code) || !/<style\b[^>]*\slang=/.test(code)) throw error
+    return read(bareOfStyles(code))
+  }
+}
+
 /**
  * @param {boolean} [flat] only what stands in the file, one after another, for a comparison of two versions
  * @returns {object} the file as a tree of Babel. `sfc` tells where its parts are
@@ -412,7 +432,7 @@ export function parseSvelte(code, file, flat = false) {
   if (!compiler) throw new Error('Компилятор Svelte ещё не загружен.')
   let found
   try {
-    found = compiler.parse(code, { modern: true })
+    found = readBy((text) => compiler.parse(text, { modern: true }), code)
   } catch (error) {
     throw errorOf(error)
   }
