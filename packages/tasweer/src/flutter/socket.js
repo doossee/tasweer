@@ -129,13 +129,14 @@ export class PageSocket extends End {
  * Calls a server as a page does. Node 20 has nothing of its own for that.
  * @param {string} address
  * @param {On} on
+ * @param {Record<string, string>} [own] headers beside those of a socket
  * @returns {Promise<End>}
  */
-export const visit = (address, on) =>
+export const visit = (address, on, own) =>
   new Promise((done, fail) => {
-    const { hostname, port, pathname } = new URL(address)
-    const headers = { connection: 'Upgrade', upgrade: 'websocket', 'sec-websocket-key': randomBytes(16).toString('base64'), 'sec-websocket-version': '13' }
-    request({ hostname, port, path: pathname, headers })
+    const { hostname, port, pathname, search } = new URL(address)
+    const headers = { ...own, connection: 'Upgrade', upgrade: 'websocket', 'sec-websocket-key': randomBytes(16).toString('base64'), 'sec-websocket-version': '13' }
+    request({ hostname, port, path: pathname + search, headers })
       .once('upgrade', (_, socket, head) => done(new End(socket, head, on, true)))
       .once('response', (res) => (res.destroy(), fail(new Error(`${address}: ${res.statusCode}`))))
       .once('error', fail)

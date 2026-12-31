@@ -833,25 +833,6 @@
   /** By this number the editor knows the page. It lets an app that is on its way come up before it sends it newer code. */
   const number = Math.random().toString(36).slice(2)
   const here = () => fetch(`/__tasweer/flutter/there?page=${number}`, { method: 'POST' }).catch(() => {})
-  const news = new EventSource(`/__tasweer/flutter/news?page=${number}`)
-  // A line that was lost is made anew, and the app was there all the time.
-  news.addEventListener('open', () => app && here())
-  news.addEventListener('places', (e) => learn(JSON.parse(e.data)))
-  news.addEventListener('problem', (e) => {
-    bare()
-    flag('code', JSON.parse(e.data).text)
-  })
-  news.addEventListener('reload', () => location.reload())
-  news.addEventListener('pictures', (e) => {
-    for (const name of JSON.parse(e.data).names) renewed.set(`/assets/${name}`, (renewed.get(`/assets/${name}`) ?? 0) + 1)
-    app?.forget()
-    show(...last)
-  })
-  news.addEventListener('starts', () => {
-    starts++
-    tasweerStarts.look()
-    hide()
-  })
   /** The newest code that is known to run. A page that has lost the tool, after a long sleep of the computer for instance, hears nothing of it and has to begin anew. */
   let newest = 0
   let late = 0
@@ -863,15 +844,54 @@
       if (last[1] < newest) app ? location.reload() : follow()
     }, LATE)
   }
-  news.addEventListener('ran', (e) => {
-    newest = JSON.parse(e.data).version
-    if (tasweerStarts.isFull) return location.reload()
-    // An app that has never come to its first page has nothing to draw anew.
-    if (start && start.state !== 'comes') again(newest)
-    follow()
-  })
   document.addEventListener('visibilitychange', follow)
-  addEventListener('pagehide', () => news.close())
+
+  const NEWS = {
+    places: learn,
+    problem({ text }) {
+      bare()
+      flag('code', text)
+    },
+    reload: () => location.reload(),
+    pictures({ names }) {
+      for (const name of names) renewed.set(`/assets/${name}`, (renewed.get(`/assets/${name}`) ?? 0) + 1)
+      app?.forget()
+      show(...last)
+    },
+    starts() {
+      starts++
+      tasweerStarts.look()
+      hide()
+    },
+    ran({ version }) {
+      newest = version
+      if (tasweerStarts.isFull) return location.reload()
+      // An app that has never come to its first page has nothing to draw anew.
+      if (start && start.state !== 'comes') again(newest)
+      follow()
+    },
+  }
+  /**
+   * The line that the news come by. It is no stream of events: such a stream takes one of the six lines that a browser has to a server for as long as it is open,
+   * and an app that gets new code needs some of them for that.
+   */
+  let line = null
+  const connect = () => {
+    const mine = (line = new WebSocket(`${location.origin.replace(/^http/, 'ws')}/__tasweer/flutter/news?page=${number}`))
+    mine.addEventListener('message', ({ data }) => {
+      const [name, told] = JSON.parse(data)
+      NEWS[name](told)
+    })
+    // One that was lost is made anew, and the app was there all the time.
+    mine.addEventListener('open', () => app && here())
+    mine.addEventListener('close', () => setTimeout(() => line === mine && connect(), 1000))
+  }
+  connect()
+  addEventListener('pagehide', () => {
+    line.close()
+    line = null
+  })
+  addEventListener('pageshow', () => line ?? connect())
 
   window.tasweerMirror = {
     show(json, version) {
