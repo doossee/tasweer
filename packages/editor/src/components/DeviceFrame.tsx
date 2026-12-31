@@ -23,6 +23,7 @@ import { type Condition, isApp, mirrorOf } from "@/lib/flutter"
 import { canReplace, isDrawing } from "@/lib/drawings"
 import { addressIn, pageOf, useReturn } from "@/lib/frame"
 import { useCut } from "@/lib/framing"
+import { lift, type Ghost } from "@/lib/ghost"
 import { useWindow } from "@/lib/heard"
 import { drawingAround, iconIn } from "@/lib/icons"
 import { isDeep, isRight, PRESS } from "@/lib/keys"
@@ -30,7 +31,7 @@ import { isStaged } from "@/lib/kinds"
 import { propName } from "@/lib/names"
 import { holderOf, isImage, pictureAt, seenOf, sourceOf, spotOf, type Question, type Spot } from "@/lib/photos"
 import { hear } from "@/lib/pictures"
-import { cornersOf, groundOf, pathTo, pieceAt, pieceBy, type Piece } from "@/lib/pieces"
+import { cornersOf, groundOf, hasFrame, pathTo, pieceAt, pieceBy, type Piece } from "@/lib/pieces"
 import { usePointed } from "@/lib/pointed"
 import { hasMenu, isPressable, leaveOpen, pressAt } from "@/lib/press"
 import { GUARD, ONE } from "@/lib/samples"
@@ -60,6 +61,7 @@ export type Picking = {
   /** In a component that is open: the way to the part of the block that is meant, or null for all of it. */
   way?: number[] | null
 }
+type Selecting = Picking & { /** The very thing that was pressed is meant, and not what it is a part of. */ deep?: boolean }
 
 type Props = {
   device: Device
@@ -150,8 +152,9 @@ type Held = {
   whole: TreeNode | null
   /** What the press is about when nothing is moved. */
   pressed: TreeNode | null
-  /** One of several that are selected, or in something that is: what is selected changes only when nothing is moved. */
+  /** One of several that are selected, or in something that is: what is selected changes only when nothing is moved, and `how` says to what. */
   kept: boolean
+  how?: Selecting
   x: number
   y: number
   /** The very element that was pressed, and whether it is in the thing that was selected before. */
@@ -175,6 +178,8 @@ type Held = {
   to: Drop | null
   gap: { to: Among; gap: number } | null
   waiting: boolean
+  /** What is seen of it under the pointer. */
+  ghost?: Ghost
   free?(): void
 }
 
@@ -182,6 +187,8 @@ type Held = {
 type Source = { title: string; note: string; file: string; write(): void }
 
 const QUIET = "tasweer-quiet"
+/** So much of the height of the site at most a box takes that is a thing on it. */
+const GROUND = 0.9
 /** So often a page that still waits for its app is looked at again. It takes about a minute, and any change on the page begins it anew. */
 const TRIES = 20
 /** So much of a text is said again in a request about it. */
@@ -663,7 +670,14 @@ export function DeviceFrame(props: Props) {
     const held = node && pulledBy(model, node)
     return held !== node && isPicked(held!.id) ? held : null
   }
-  const pick = (node: TreeNode | null, { deep, ...options }: Picking & { deep?: boolean } = {}) => props.onSelect(node?.id ?? null, { copy: node ? tree!.byId.get(node.id)!.indexOf(node) : 0, way: wayTo(node, options.at ?? node?.doms[0], deep), ...options })
+  /** The box that is selected, for a press on what is in it: it goes by any of its parts, as long as it is seen as one thing. What fills the site is only the ground of what is there. */
+  const boxAround = (node: TreeNode) => {
+    const box = more.length ? undefined : chainOf(node.parent).find((n) => n.id === selected)
+    const [dom] = box?.doms ?? []
+    if (!dom || !hasFrame(lookOf(dom)) || dom.clientHeight > doc()!.documentElement.clientHeight * GROUND) return null
+    return whyFixed([model.elements[wholeOf(model, tree!, box!.id, homeOf(model, box!.id, entered))]]) ? null : box!
+  }
+  const pick = (node: TreeNode | null, { deep, ...options }: Selecting = {}) => props.onSelect(node?.id ?? null, { copy: node ? tree!.byId.get(node.id)!.indexOf(node) : 0, way: wayTo(node, options.at ?? node?.doms[0], deep), ...options })
 
   /** The site is used without leaving the mode: a window opens, and what is in it can be edited. */
   const press = (at: { x: number; y: number }) => {
@@ -692,13 +706,15 @@ export function DeviceFrame(props: Props) {
     if (e.shiftKey) return void (node && pick(pickedAround(node) ?? node, { add: true }))
     // Several blocks stay together until it is clear that they are not being moved, and so does a button that is taken by its words.
     const several = Boolean(node && more.length && isPicked(node.id))
-    const kept = several || Boolean(pickedAround(node))
-    if (!kept) pick(node, { at: on, deep: isDeep(e) })
+    const box = node && boxAround(node)
+    const kept = several || Boolean(pickedAround(node) || box)
+    const how = { at: on, deep: isDeep(e) }
+    if (!kept) pick(node, how)
     // The parts of a component stay where its code has them.
-    if (node && wayTo(node, on) === undefined) {
+    if (node && (box || wayTo(node, on) === undefined)) {
       // The words of a second line, say, go by themselves once they are selected.
-      const taken = several || node.id === selected ? node : pulledBy(model, node)
-      drag.current = { ...hold(taken), pressed: node, kept, ...at, on, again: Boolean(part && node.id === selected && at.x > part.left && at.x < part.right && at.y > part.top && at.y < part.bottom) }
+      const taken = box ?? (several || node.id === selected ? node : pulledBy(model, node))
+      drag.current = { ...hold(taken), pressed: node, kept, ...(box && { how }), ...at, on, again: Boolean(part && node.id === selected && at.x > part.left && at.x < part.right && at.y > part.top && at.y < part.bottom) }
       overlay.current!.setPointerCapture(e.pointerId)
     }
   }
@@ -747,6 +763,8 @@ export function DeviceFrame(props: Props) {
       d.lines = d.kept ? [] : linesOf(d.node!).flatMap((n) => n.doms[0] ?? [])
       d.whole = chainOf(d.node).find((n) => n.id === whole)!
       d.active = true
+      const lifted = [(d.thing && itemOf(d.thing)) || d.whole.doms].flat()
+      if (lifted.length && !isApp) d.ghost = lift(lifted, d)
       d.free = carry(() => roll.current(), letGo)
     }
     d.at = e.nativeEvent
@@ -761,6 +779,7 @@ export function DeviceFrame(props: Props) {
   const aim = () => {
     const d = drag.current!
     const at = point(d.at!)
+    d.ghost?.go(at.x, at.y)
     const isOver = d.over && (isAtOthers([itemOf(d.over)!, ...d.over.items], at) || d.beside.some(({ items }) => isAt(items, at)))
     d.goes = d.thing ?? (isOver ? d.over : null)
     d.stuck = !d.goes && d.lines.length > 0 && isAtOthers(d.lines, at)
@@ -791,10 +810,11 @@ export function DeviceFrame(props: Props) {
   /** Ends the dragging. What has been carried is where it was. */
   const letGo = () => {
     drag.current?.free?.()
+    drag.current?.ghost?.leave()
     drag.current = null
     setDrop(null)
   }
-  const onPointerUp = () => {
+  const onPointerUp = (e: React.PointerEvent) => {
     const d = drag.current
     if (!d?.node) return
     if (d.active && d.to?.place) props.onStage({ type: 'move', id: d.node.id, place: d.to.place, name: labelOf(model, d.node.id) })
@@ -803,13 +823,16 @@ export function DeviceFrame(props: Props) {
       const { index } = d.goes
       const isOwn = d.gap?.to === d.goes
       const to = d.gap && placeAt(d.gap.to.list, isOwn ? index : null, d.gap.gap)
-      if (to === null) props.onLocked(`${nameOfThing(d.goes, index)} встаёт только рядом с такими же. В другое место его перенесёт Claude`, ASK.move)
+      const name = nameOfThing(d.goes, index)
+      const { items, list } = d.goes
+      const isStranger = items.some((item, i) => list.items[i] < 0 && isAt([item], point(e)))
+      if (to === null) props.onLocked(isStranger ? `${name} и это место стоят в коде в разных списках. Перенести сюда может Claude` : `${name} встаёт только рядом с такими же. В другое место его перенесёт Claude`, ASK.move)
       else if (!isOwn || to !== index) {
         if (!d.goes.own) props.onThing.take()
         props.onThing.move(index, to, isOwn ? undefined : d.gap!.to)
       }
     }
-    if (d.kept && !d.active) pick(d.pressed)
+    if (d.kept && !d.active) pick(d.pressed, d.how)
     letGo()
   }
 
@@ -1069,7 +1092,7 @@ export function DeviceFrame(props: Props) {
   const view: PageView | null = tree && page && { doc: page, tree, shown, height, point, place, dropsAt, seamAt: (at) => seamAt(model, tree, page, at, sourceOf), scrollAt, draws }
   const aimed = view && props.aim?.(view)
   const [held] = chosen[0]?.doms.length === 1 ? chosen[0].doms : []
-  const handles = view && held && "style" in held && !editing && !drop && !aimed && !choice && props.handles?.({ ...view, dom: held as HTMLElement, tone: toneOf(model, selected!), opening: openingAt(held, openings), onTap: (e) => (onPointerDown(e), onPointerUp()), onPull: setPulling })
+  const handles = view && held && "style" in held && !editing && !drop && !aimed && !choice && props.handles?.({ ...view, dom: held as HTMLElement, tone: toneOf(model, selected!), opening: openingAt(held, openings), onTap: (e) => (onPointerDown(e), onPointerUp(e)), onPull: setPulling })
   const anchor = props.bar && !editing && !drop && !aimed && !choice ? (part ?? partOf(chosen, openings)) : null
   const near = anchor && onCanvas(anchor)
   /** The block that is measured to: the one under the pointer, or the nearest one around that leaves any room. */

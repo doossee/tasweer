@@ -624,6 +624,11 @@ export function wordsOn(doc: Document): string[] {
 /** `own`: among the blocks it stands with already. */
 export type Drop = { place: Place | null; line: Rect; into: boolean; own?: boolean }
 
+/** Whether a block stands in a line with one of the others, and not over or under them. */
+const isBeside = (r: Rect, others: Rect[]) => others.some((s) => s !== r && Math.min(s.bottom, r.bottom) - Math.max(s.top, r.top) > Math.min(s.bottom - s.top, r.bottom - r.top) / 2)
+/** In the first or the last quarter of it. */
+const isAtEnd = (r: Rect, x: number, y: number, inRow: boolean) => (inRow ? Math.min(x - r.left, r.right - x) < (r.right - r.left) / 4 : Math.min(y - r.top, r.bottom - y) < (r.bottom - r.top) / 4)
+
 const EDGE = 10
 /** At an edge of a box. One at the end of the window is not an edge: there is nowhere to point at behind it. */
 function near(r: Rect, x: number, y: number, { clientWidth, clientHeight }: Element) {
@@ -693,7 +698,11 @@ function goesSideways(dom: Element | undefined) {
 export function findDrops(model: Model, tree: Tree, entered: string | null, node: TreeNode | null, over: TreeNode | null, x: number, y: number, fresh: object | null = null): Drop[] {
   const el = node && model.elements[node.id]
   const own = node && chainOf(over).find((n) => n.id === node.id)
-  const path = chainOf(own ?? over).filter((n) => model.elements[n.id] && isOpen(model, model.elements[n.id].owner, entered))
+  const around = chainOf(own ?? over).filter((n) => model.elements[n.id] && isOpen(model, model.elements[n.id].owner, entered))
+  // Blocks of one row change places more often than one goes into another, so each gives way to the row long before its edge.
+  const row = el?.list ? blocksOf(model, tree, el.list, holderOf(model, node!)) : []
+  const peer = row.find(({ id, rect }) => id !== node!.id && around.some((n) => n.id === id) && isAtEnd(rect, x, y, isBeside(rect, row.map((s) => s.rect))))
+  const path = peer ? around.slice(around.findIndex((n) => n.id === peer.id) + 1) : around
   const what = smallName(el ?? fresh ?? {})
   const size = node && rectOf([node])
   // A bar over a page is a box for what is not taller than it.
@@ -734,7 +743,7 @@ export function findDrops(model: Model, tree: Tree, entered: string | null, node
     const r = target.rect
     const { list, apart } = model.elements[target.id]
     const own = Boolean(el?.list) && list === el!.list
-    const inRow = apart && !own ? false : blocks.length === 1 ? goesSideways(target.dom) : blocks.some((s) => s !== target && Math.min(s.rect.bottom, r.bottom) - Math.max(s.rect.top, r.top) > Math.min(s.rect.bottom - s.rect.top, r.bottom - r.top) / 2)
+    const inRow = apart && !own ? false : blocks.length === 1 ? goesSideways(target.dom) : isBeside(r, blocks.map((s) => s.rect))
     const after = inRow ? x > (r.left + r.right) / 2 : y > (r.top + r.bottom) / 2
     const line = inRow
       ? { left: after ? r.right + 2 : r.left - 4, right: after ? r.right + 4 : r.left - 2, top: r.top, bottom: r.bottom }

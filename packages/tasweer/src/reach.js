@@ -188,7 +188,7 @@ export function reach(from, node, to, place) {
   const code = from.code.slice(node.start, node.end)
   // What a component of Astro is given, and the place for what is put into it, are there without a name of their own.
   if (langOf(from) === 'astro' && from.file !== to.file) missing.push(...(code.match(/\bAstro\.(props|slots|params)\b|<slot\b/g) ?? []).map((said) => said.replace('<slot', '<slot />')))
-  if (missing.length) throw new EditError(`Этот блок показывает данные (${[...new Set(missing)].join(', ')}), а здесь их нет.`)
+  if (missing.length) throw new EditError('Этот блок показывает данные, которых здесь нет.')
 
   const held = guardsOf(to, there)
   for (const [guard, names] of guardsOf(from, here)) {
