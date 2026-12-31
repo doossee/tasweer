@@ -11,7 +11,7 @@ import { homeIn } from './reach.js'
  * @typedef {string | number | boolean | null | Told[] | { is: 'thing', of: Record<string, Told> } | { is: 'date', of: string } | { is: 'act' | 'other' } | Seen} Told
  */
 /**
- * An element as it is drawn. `kids` is what stands between its tags: a list when the code has several things there. `id` is null for one that the page has no name for, such as a fragment.
+ * An element as it is drawn. `kids` is what stands between its tags: a list when the code has several things there. `id` is null for a fragment.
  * @typedef {{ is: 'block', id: string | null, told: Record<string, Told>, kids?: Told }} Seen
  */
 
@@ -83,17 +83,22 @@ export function asSeen(mod, id, seen, lost, known) {
   /** What is made in a loop around a block, and only there, is unknown outside of it too. */
   const isLost = (piece) => freeNames(piece).some((name) => lost.has(name) || (!known.has(name) && homeIn(mod, piece, name)))
   const write = writer(mod, (told, indent) => blockOf(told, indent))
-  /** The code of a block that is told of by its id, to stand in a line with this indent. */
+  /** The code of a block that is told of by its id, or of several things in one, to stand in a line with this indent. */
   const blockOf = (told, indent) => {
-    const element = told.id && mod.elements.get(told.id)
-    return element ? textOf(element.node, told, indent) : refuse()
+    if (told.id) return mod.elements.has(told.id) ? textOf(mod.elements.get(told.id).node, told, indent) : refuse()
+    const inner = indent + step(code)
+    const text = between(told.kids, inner)
+    return text.includes('\n') ? `<>\n${inner}${text}\n${indent}</>` : `<>${text}</>`
   }
 
   const between = (told, indent) => {
     if (told === undefined || told === null || typeof told === 'boolean') return ''
     if (typeof told !== 'object') return write.words(String(told))
     if (!Array.isArray(told)) return told.is !== 'block' ? refuse() : told.id ? blockOf(told, indent) : between(told.kids, indent)
-    const parts = told.map((one) => between(one, indent)).filter(Boolean)
+    // Words that stand side by side are one phrase.
+    const isSaid = (one) => typeof one === 'string' || typeof one === 'number'
+    const all = told.reduce((all, one) => (isSaid(one) && isSaid(all.at(-1)) ? [...all.slice(0, -1), `${all.at(-1)}${one}`] : [...all, one]), [])
+    const parts = all.map((one) => between(one, indent)).filter(Boolean)
     return parts.join(parts.some((part) => part.startsWith('<')) ? `\n${indent}` : '')
   }
 
@@ -112,8 +117,10 @@ export function asSeen(mod, id, seen, lost, known) {
         const isTag = /^[a-z]/.test(tagName(name))
         const all = attr.type === 'JSXAttribute' ? [tagName(attr.name)] : Object.keys(seen.told).filter((one) => !named.has(one) && !['act', 'other'].includes(seen.told[one]?.is))
         // A tag of the page looks the same without what it does.
-        const said = all.filter((one) => !/^(key|ref)$/.test(one) && seen.told[one] !== undefined && !(isTag && seen.told[one]?.is === 'act')).map((one) => write.attribute(one, seen.told[one], margin))
-        put(said.length ? at : before, attr.end, said.join(' '))
+        const said = all.filter((one) => !/^(key|ref)$/.test(one) && seen.told[one] !== undefined && !(isTag && seen.told[one]?.is === 'act'))
+        const held = attr.value?.expression ?? attr.value
+        if (said.length && /^JSX(Element|Fragment)$/.test(held?.type)) put(held.start, held.end, textOf(held, seen.told[said[0]], indentAt(code, held.start)))
+        else put(said.length ? at : before, attr.end, said.map((one) => write.attribute(one, seen.told[one], margin)).join(' '))
       }
       before = attr.end
     }

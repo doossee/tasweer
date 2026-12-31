@@ -167,3 +167,62 @@ export function Home() {
   assert.deepEqual(p.edits, [])
   assert.equal(now('src/Home.tsx'), before)
 })
+
+test('две копии, которым нужно одно и то же, не мешают друг другу, и без одной другая остаётся целой', async () => {
+  const { p, now, idOf, place } = await pages(`const LABELS = { a: "Чай" }
+
+export function Home() {
+  return (
+    <main>
+      <p>{LABELS.a}</p>
+      <b>{LABELS.a}</b>
+    </main>
+  )
+}
+`)
+  await p.track(() => p.paste(place, [idOf('p'), idOf('b')], 'Два'))
+  await p.track(() => p.paste(place, [idOf('b')], 'Ещё'))
+  assert.equal(now('src/Home.tsx').match(/export const LABELS/g).length, 1)
+  const [, first, , second] = p.edits
+  p.unstage(first.uid)
+  p.unstage(second.uid)
+  assert.match(now('src/Home.tsx'), /^export const LABELS/)
+  assert.match(now('src/Away.tsx'), /import \{ LABELS \} from "\.\/Home"[^]*<b>\{LABELS\.a\}<\/b>/)
+  p.unstage(p.edits.at(-1).uid)
+  assert.match(now('src/Home.tsx'), /^const LABELS/)
+})
+
+test('несколько вещей в одной подписи пишутся так, как стоят в коде, а чего не видно, того нет', async () => {
+  const { p, now, idOf, place } = await pages(`import { Tile } from "./ui"
+
+export function Home({ data }) {
+  return (
+    <main>
+      <Tile
+        value={
+          <>
+            {data.count}
+            {data.most > 0 ? <span className="text-sm"> / {data.most}</span> : null}
+          </>
+        }
+        note={data.note ? <>Всего {data.note}</> : null}
+        mark={data.mark}
+      />
+    </main>
+  )
+}
+`, { 'src/ui.tsx': 'export const Tile = (p) => <div>{p.value}{p.note}</div>\n' })
+  const span = block(idOf('span'), { className: 'text-sm' }, [' / ', 9])
+  await p.paste(place, [idOf('Tile')], 'Плитка', [block(idOf('Tile'), { value: block(null, {}, [5, span]), note: block(null, {}, ['Всего ', 7]) })])
+  assert.equal(between(now('src/Away.tsx')), `      <Tile
+        value={
+          <>
+            5
+            <span className="text-sm"> / 9</span>
+          </>
+        }
+        note={<>Всего 7</>}
+      />
+`)
+  await assert.rejects(p.paste(place, [idOf('Tile')], 'Плитка', [block(idOf('Tile'), { value: block(null, {}, [5, null]), mark: { is: 'other' } })]), /данные, которых здесь нет/)
+})

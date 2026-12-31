@@ -286,11 +286,13 @@ const change = {
     addHooks(s, mod, edit.place, edit.hooks?.map((hook) => ({ ...hook, line: renamed(hook.line, locals) })))
     put(s, mod, edit.place, renamed(edit.code, locals, langOf(mod)))
   },
-  /** What a block of another file needs from here is made known to all files. */
+  /** What a block of another file needs from here is made known to all files. Another one may have asked for the same before. */
   share(s, mod, edit) {
-    const isAsked = (line) => [line.id, ...(line.declarations ?? []).map((one) => one.id)].some((id) => id && [...namesOf(id)].some((name) => edit.names.includes(name)))
+    const given = new Set(mod.exports.values())
+    const asked = edit.names.filter((name) => !given.has(name))
+    const isAsked = (line) => [line.id, ...(line.declarations ?? []).map((one) => one.id)].some((id) => id && [...namesOf(id)].some((name) => asked.includes(name)))
     const lines = mod.ast.program.body.filter(isAsked)
-    if (!lines.length) throw missing(mod.file)
+    if (asked.length && !lines.length) throw missing(mod.file)
     for (const line of lines) s.appendRight(line.start, 'export ')
   },
   replace(s, mod, edit) {

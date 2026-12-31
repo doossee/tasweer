@@ -1198,7 +1198,8 @@ export class Project {
       // A moment ago it was made for all states of the block, and now it is for one.
       const rest = Object.entries(mine[at].changes).filter(([key]) => !(key in edit.changes))
       next = mine.toSpliced(at, 1, ...(rest.length ? [{ ...mine[at], changes: Object.fromEntries(rest) }] : []), { ...edit, was: edit.alone })
-    } else if (played.code === live.code) next = mine
+      // A name that is known to all already may be so only for the time that another copy is there.
+    } else if (played.code === live.code && edit.type !== 'share') next = mine
     else if (at >= 0) {
       const old = mine[at]
       const joined = { ...old, ...edit, uid: old.uid, v: (old.v ?? 0) + 1 }
@@ -1368,7 +1369,8 @@ export class Project {
       } else {
         const [exported] = [...live.exports].find(([, local]) => local === name) ?? []
         if (!exported && (live.sfc || live.dart)) throw new EditError('Часть этого блока есть только на прежнем месте, поэтому сам он не переносится.')
-        if (!exported) shares.push(name)
+        // What is known only thanks to another copy goes with that one, unless this one asks for it as well.
+        if (!exported || !(mods.get(live.file)?.exports.has(exported) ?? true)) shares.push(name)
         needs.push({ component: name, imported: exported ?? name, importPath: relativeImport(target, live.file), typeOnly })
       }
     }
