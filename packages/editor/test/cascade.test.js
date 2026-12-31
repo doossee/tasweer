@@ -235,6 +235,28 @@ test('a rule of the page is from the file that it says, and not from another one
   assert.equal(placeOf(page, page.card, { sheets: two, rules: [['src/main.css', '.card'], ['projects/shop/src/main.css', '.card']] }).file, 'projects/shop/src/main.css')
 })
 
+test('a sheet of the page also holds those that its file takes in', () => {
+  const title = dom('h1.title')
+  const root = dom('body', [title])
+  const [a, b, main] = ['src/a.css', 'src/deep/_b.scss', 'src/main.scss'].map((file) => rule('.title', { file }))
+  const more = { library: null, parts: { 'src/main.scss': ['src/a.css', 'src/deep/_b.scss'] } }
+  const from = (sheets, rules, given = more) => {
+    const { cascade, sourceOf } = writtenOn(pageOf(root, sheets), { rules, ...given })
+    return cascade.rules.map((one) => sourceOf(one) && `${sourceOf(one).file} ${sourceOf(one).nth}`)
+  }
+  const three = '.title { color: gray } .title { color: black } .title { margin: 0 }'
+  // In this order they stand on the page, in whatever order the server has read them.
+  assert.deepEqual(from({ '/app/src/main.scss': three }, [main, b, a]), ['src/a.css 0', 'src/deep/_b.scss 0', 'src/main.scss 0'])
+  assert.deepEqual(from({ '/app/src/main.scss': three }, [main, b, a], { library: null }), ['src/main.scss 0', 'src/main.scss 0', 'src/main.scss 0'])
+  // One may be taken in only for some screens, and has conditions of its own in there.
+  const narrow = rule('.title', { file: 'src/a.css', at: ['@media (min-width: 640px)'], nth: 0 })
+  assert.deepEqual(from({ '/app/src/main.scss': '@media screen { .title { color: gray } @media (min-width: 640px) { .title { color: black } } }' }, [a, narrow].map((one, n) => ({ ...one, nth: n }))), ['src/a.css 0', 'src/a.css 1'])
+  // Where a file says at its end that it was that one, what stands in it without a name is from its parts.
+  assert.deepEqual(from({ 'http://localhost/page.css': `.title { color: gray } .x { --tasweer-file: ""; } .title { color: black } ${sign('src/main.scss')}` }, [main, a]), ['src/a.css 0', 'src/main.scss 0'])
+  // Somebody else's rule in the same words is none of them, as long as the page has theirs.
+  assert.deepEqual(from({ '/app/src/main.scss': '.title { color: gray }', '': '.title { margin: 0 }' }, [a]), ['src/a.css 0', null])
+})
+
 test('nothing new comes into a CSS module, where every name is another one on the page', () => {
   const label = dom('span.lib-label')
   const card = dom('div.card.box_x1y2z', [label])

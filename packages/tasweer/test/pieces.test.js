@@ -116,6 +116,7 @@ test('the editor is told who has which stylesheet', async () => {
   const [all, two] = [[''], ['src/pages/cart.tsx', 'src/pages/shop.tsx']]
   // What only a file of the code asks for may be anywhere, and what nobody asks for too.
   assert.deepEqual(sheetsOf(project).held, { 'src/styles.css': all, 'src/ui/shell.css': all, 'src/ui/_base.scss': all, 'src/pages/shop.scss': two, 'src/pages/_rows.scss': two })
+  assert.deepEqual(sheetsOf(project).parts, { 'src/ui/shell.css': ['src/ui/_base.scss'], 'src/pages/shop.scss': ['src/ui/_base.scss', 'src/pages/_rows.scss'] })
 })
 
 test('a colour is written the way the site knows it', () => {

@@ -188,7 +188,8 @@ export function writtenOn(doc: Document, { rules, library, homes = [], held = {}
     const key = spelling(asInCode(rule.selector))
     bySelector.set(key, [...(bySelector.get(key) ?? []), rule])
   }
-  const files = [...new Set([...rules.map(({ file }) => file), ...homes])].sort((a, b) => b.length - a.length)
+  // One may hold nothing but others.
+  const files = [...new Set([...rules.map(({ file }) => file), ...homes, ...Object.keys(parts)])].sort((a, b) => b.length - a.length)
   const found = new Map<string, string | null>()
   /** The file of the code that the page has a rule from. The names of several may end alike, and then the longest is the whole one. */
   const fileOf = (page: string) => {
