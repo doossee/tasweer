@@ -367,10 +367,13 @@ export type Speech = { ready: boolean; size: number; loaded: number | null; erro
 
 /** Where a value of the skin is written: the names that lead to it there, and what stands there. */
 export type SkinPlace = { file: string; way: string[]; value: string }
-/** A colour of the site in one of its themes: the CSS of it, or only the numbers. `of` is the name of the colour in the palette that it points at, and `was` is what it was before the edits. */
-export type SkinValue = { color: string; of?: string; was?: string; at: SkinPlace[] }
-/** `prop` is the custom property that the page has it from, and `within` the function that takes its numbers there. Its values go by the theme. */
-export type SkinColor = { name: string; prop: string; within: string | null; values: Record<string, SkinValue> }
+/**
+ * A colour of the site in one of its themes: the CSS of it, or only the numbers. `of` is the name of the colour in the palette that it points at, and `was` is what it was before the edits.
+ * One that Flutter makes itself `isMade`: only the page tells what it is, and `at` is where another one would be written. Where the app says one instead, `free` is the place of that.
+ */
+export type SkinValue = { color: string; of?: string; was?: string; isMade?: boolean; free?: Pick<SkinPlace, 'file' | 'way'>; at: SkinPlace[] }
+/** `prop` is the custom property that the page has it from, and `within` the function that takes its numbers there. Its values go by the theme. One that `isConst` is a name that the code of an app has for a colour, and its theme may go by that. */
+export type SkinColor = { name: string; prop: string; within: string | null; values: Record<string, SkinValue>; isConst?: boolean }
 /** The colours of the whole site, and how round its corners are. Those in `raw` are the ones that the others point at. */
 export type Skin = {
   themes: { id: string; name: string }[]

@@ -21,7 +21,7 @@ import { keep } from './keeper.js'
 import { Letters, LIST } from './letters.js'
 import { holdLine, LINE } from './lines.js'
 import { goOut, OUT } from './outside.js'
-import { Gone, onceIn, onceInData } from './once.js'
+import { codeIn, Gone, isMadeOf, onceInData } from './once.js'
 import { FlutterProject, SCREEN, SVG } from './project.js'
 import { problemsIn, Runner } from './runner.js'
 import { entryOf, filesIn, placesOf, Shadow, usedOn, wearsOf } from './shadow.js'
@@ -131,14 +131,22 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   /** Words of the code that stand for a picture: `honey`, when the app shows `assets/$name.png`. They are remembered, because an edit of one may be taken back. */
   const pictured = new Set()
   /** Whether something that the app has read once is another one now. Words are not, as long as the page can put the new ones in their places. */
-  const isOther = ({ libraries }, file, before, after) => {
+  const isOther = (project, file, before, after) => {
     if (before === null || after === null) return false
     if (!isDart(file) && !/\.json$/.test(file)) return before !== after
     const left = gone.left([before, after, !isDart(file)])
     const isShown = (word) => isAddress(word) || pictured.has(word) || left.has(word)
+    if (!isDart(file)) {
+      const [was, is] = [before, after].map((text) => onceInData(text, isShown))
+      return was !== null && is !== null && was !== is
+    }
+    const { libraries } = project
     const { things } = libraries.unit(path.join(root, file)) ?? {}
-    const [was, is] = [before, after].map((text) => (isDart(file) ? onceIn(text, (name) => libraries.sortOf(things?.get(name)), isShown) : onceInData(text, isShown)))
-    return was !== null && is !== null && was !== is
+    const [was, is] = [before, after].map((text) => codeIn(text, (name) => libraries.sortOf(things?.get(name)), isShown))
+    if (!was || !is) return false
+    if (was.once !== is.once) return true
+    const changed = [...is.shared].filter(([name, said]) => was.shared.has(name) && was.shared.get(name) !== said).map(([name]) => ({ file, name }))
+    return changed.length > 0 && isMadeOf([...project.cache.values()].filter((mod) => mod.dart).map((mod) => project.shown(mod)), libraries, changed)
   }
   /** Puts the code as it is into the app. Where it is not enough that the app goes on with it, the app starts again. */
   const run = async (version, isFull = false) => {

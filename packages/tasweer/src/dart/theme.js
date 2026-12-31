@@ -4,7 +4,7 @@ import { children } from '../nodes.js'
 import { colorName } from '../classes.js'
 import { askedAs, comesTo, madeBy } from './names.js'
 import { aroundOf, nodeAt, SEED, wayTo } from './paths.js'
-import { argOf, bare, colorOf, isRole, madeIn, numberOf, placesOf, solid } from './values.js'
+import { argOf, bare, BESIDE_SCHEME, colorOf, isRole, madeIn, numberOf, placesOf, solid } from './values.js'
 
 /**
  * A piece of code and where it is.
@@ -19,6 +19,8 @@ const NOTHING = new Map()
 const DEEP = 24
 /** What is told colours of the theme, by the class. */
 const KINDS = { ThemeData: 'theme', CupertinoThemeData: 'cupertino', ColorScheme: 'scheme', FlexSchemeColor: 'scheme' }
+/** The other way round, for a call that leaves it out: `.fromSeed(…)`. */
+const NAMES = { theme: 'ThemeData', cupertino: 'CupertinoThemeData', scheme: 'ColorScheme' }
 /** What a theme is told beside its colours. */
 const BESIDE = /^(brightness|useMaterial3|colorScheme|primarySwatch|extensions|cupertinoOverrideTheme|visualDensity|platform|fontFamily|typography|splashFactory|applyElevationOverlayColor|contrastLevel|dynamicSchemeVariant)$/
 const FUNCTIONS = new Set(['Function', 'Method', 'NamedFunction', 'Getter'])
@@ -464,6 +466,25 @@ class Eye {
     return made ? this.rootOf({ ...made, way: made.way.slice(0, -1) }) : undefined
   }
 
+  /**
+   * Where a call says a colour that Flutter makes itself when nothing is said of it. Null where it has to be told, or where only the app knows which of two it takes.
+   * @param {Spot} call
+   * @param {Table['kind']} kind
+   * @param {Spot} one what it is told by this name
+   * @param {Mode} mode
+   */
+  freeAt(call, kind, name, one, mode) {
+    const made = madeIn(call.node)
+    const thing = made && this.libraries.find(call.mod.unit, made.name ?? NAMES[kind], made.prefix)
+    const told = thing ? this.libraries.toldBy(thing, made.way).find((p) => p.name === name) : null
+    if (SEED.test(name) || !(told ? !told.required : !made && call.node.callee.name === 'copyWith')) return null
+    const said = bare(one.node)
+    if (said.type !== 'Choice') return { file: one.mod.file, way: wayTo(one.mod.ast, said) }
+    const is = this.isSo(this.part(one, said.test), mode)
+    const side = is === null || (told && !told.kind?.maybe) ? null : bare(is ? said.yes : said.no)
+    return side && side.type !== 'Choice' ? { file: one.mod.file, way: wayTo(one.mod.ast, side) } : null
+  }
+
   /** The apps of the project, `MaterialApp(theme: …)`. */
   *apps() {
     for (const mod of this.mods) for (const { thing, how, node, way, told } of mod.elements.values()) {
@@ -512,7 +533,10 @@ function makersOf(home) {
   return home.params || !own.length ? [{ name: '', params: home.params, starts: inHead?.starts ?? [], node: home }, ...own] : own
 }
 
-/** Parts of a theme are told colours of their own: `appBarTheme: AppBarTheme(backgroundColor: Colors.white)`. */
+/**
+ * Parts of a theme are told colours of their own: `appBarTheme: AppBarTheme(backgroundColor: Colors.white)`.
+ * @returns {Generator<[name: string, paint: Paint, free: { file: string, way: string[] } | null]>} `free` is where one that Flutter could make itself is told
+ */
 function* partsIn(eye, spot, mode, path, deep = 0) {
   const e = bare(spot.node)
   if (deep > 5) return
@@ -522,7 +546,8 @@ function* partsIn(eye, spot, mode, path, deep = 0) {
     const inner = eye.part({ ...spot, node: e }, arg.value)
     const way = arg.name ? [...path, arg.name] : path
     const paint = eye.paint(inner, mode)
-    if (paint) yield [way.join('.'), paint]
+    // Inside of that, a line without a colour would be a black one.
+    if (paint) yield [way.join('.'), paint, arg.name && /Theme(Data)?$/.test(madeIn(e)?.name ?? '') ? eye.freeAt({ ...spot, node: e }, 'part', arg.name, inner, mode) : null]
     else yield* partsIn(eye, inner, mode, way, deep + 1)
   }
 }
@@ -532,13 +557,13 @@ const propOf = (name) => `--color-${name.replaceAll('.', '-')}`
 
 /**
  * The colours of an app in each of its themes, the way a site has them.
- * @param {{ mods: object[], libraries: import('./libraries.js').Libraries, root: string, main?: string | null, roles: string[], given: string[] }} app `main` is the file that it starts from, `roles` are the names that its Flutter has for the colours of a theme, and `given` the classes that its pages ask for theirs
+ * @param {{ mods: object[], libraries: import('./libraries.js').Libraries, root: string, main?: string | null, roles: string[], given: string[], rare?: string[], isByRoles?: boolean }} app `main` is the file that it starts from, `roles` are the names that its Flutter has for the colours of a theme, `rare` those of the older ones that its pages ask for, and `given` the classes that they ask for colours of the app itself. One that is not `isByRoles` has nothing but these on its pages
  * @returns {import('../skin.js').Skin}
  */
-export function skinIn({ mods, libraries, root, main = null, roles, given }) {
+export function skinIn({ mods, libraries, root, main = null, roles, given, rare = [], isByRoles = true }) {
   const eye = new Eye({ mods, libraries, root, main })
   const placeOf = ({ mod, node }, value) => ({ file: mod.file, way: wayTo(mod.ast, node), value })
-  const whole = ({ color, spot, of }) => ({ color, ...(of && { of }), at: [placeOf(spot, color)] })
+  const whole = ({ color, spot, of }, free) => ({ color, ...(of && { of }), at: [placeOf(spot, color)], ...(free && { free }) })
 
   const apps = [...eye.apps()]
   const tables = { light: [], dark: [] }
@@ -580,27 +605,36 @@ export function skinIn({ mods, libraries, root, main = null, roles, given }) {
   const parts = []
   for (const mode of ['light', 'dark']) {
     const isKnown = new Set()
-    for (const { kind, home, lines } of tables[mode]) {
+    for (const { kind, home, spot, lines } of tables[mode]) {
       for (const [key, one] of lines) {
         const name = kind === 'added' ? `${home}.${key}` : SEED.test(key) ? 'seed' : key
         if (isKnown.has(name) || (kind !== 'added' && BESIDE.test(key))) continue
         const paint = eye.paint(one, mode)
         if (paint) {
           isKnown.add(name)
-          add(name, mode, whole(paint))
-        } else if (kind !== 'scheme') for (const [way, part] of partsIn(eye, one, mode, [name])) if (kind === 'added' || !part.of) parts.push([way, mode, whole(part)])
+          add(name, mode, whole(paint, kind === 'added' ? null : eye.freeAt(spot, kind, key, one, mode)))
+        } else if (kind !== 'scheme') for (const [way, part, free] of partsIn(eye, one, mode, [name])) if (kind === 'added' || !part.of) parts.push([way, mode, whole(part, free)])
       }
     }
   }
   for (const [name, mode, value] of parts) add(name, mode, value)
+  // The theme may be made of what the pages ask for beside it, and that is the name which the project has for the colour.
+  const keyOf = ({ at: [{ file, way }] }) => `${file} ${way}`
+  const homes = new Map([...tokens.values()].filter(({ name }) => given.includes(name.split('.')[0])).flatMap(({ name, values }) => Object.values(values).map((value) => [keyOf(value), name])))
+  for (const { name, values } of tokens.values()) {
+    for (const value of Object.values(values)) {
+      const home = homes.get(keyOf(value))
+      if (home && home !== name) value.of ??= home
+    }
+  }
 
-  derive(eye, { tables, bareApps, roles, add, tokens })
+  if (isByRoles) derive(eye, { tables, bareApps, roles, rare, add, tokens })
 
   const list = [...tokens.values()]
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
   const isOne = !hasDark && list.every(({ values }) => !values.dark || !values.light || same(values.light, values.dark))
   const ids = isOne ? [''] : ['light', 'dark']
-  const NAMES = { '': '', light: 'Светлая', dark: 'Тёмная' }
+  const WORDS = { '': '', light: 'Светлая', dark: 'Тёмная' }
   const colors = list.map(({ name, values }) => ({ name, prop: propOf(name), within: null, values: isOne ? { '': values.light ?? values.dark } : values }))
 
   for (const { name, spot } of eye.constants.values()) {
@@ -608,11 +642,11 @@ export function skinIn({ mods, libraries, root, main = null, roles, given }) {
     if (!paint) continue
     const only = name.includes('.') ? modeIn(name.split('.')[0]) : null
     const value = whole(paint)
-    colors.push({ name, prop: propOf(name), within: null, values: Object.fromEntries(ids.filter((id) => !id || !only || id === only).map((id) => [id, value])) })
+    colors.push({ name, prop: propOf(name), within: null, isConst: true, values: Object.fromEntries(ids.filter((id) => !id || !only || id === only).map((id) => [id, value])) })
   }
   const order = (name) => (name === 'seed' ? -2 : roles.includes(name) ? -1 : 0)
   return {
-    themes: ids.map((id) => ({ id, name: NAMES[id] })),
+    themes: ids.map((id) => ({ id, name: WORDS[id] })),
     colors: colors.filter(({ values }) => Object.keys(values).length).sort((a, b) => order(a.name) - order(b.name) || (order(a.name) === -1 ? roles.indexOf(a.name) - roles.indexOf(b.name) : 0)),
     raw: [],
     corners: [],
@@ -620,7 +654,7 @@ export function skinIn({ mods, libraries, root, main = null, roles, given }) {
 }
 
 /** Colours that Flutter makes itself of the first one, and the page tells what they are. Each can be told on its own in the scheme that they are from. */
-function derive(eye, { tables, bareApps, roles, add, tokens }) {
+function derive(eye, { tables, bareApps, roles, rare, add, tokens }) {
   const made = (name, mode, { mod, node }, way) => add(name, mode, { color: `var(--color-${name === 'seed' ? 'primary' : name})`, isMade: true, at: [{ file: mod.file, way: [...wayTo(mod.ast, node), ...way], value: '' }] })
   const both = (wanted) => {
     const [light, dark] = ['light', 'dark'].map((mode) => tables[mode].filter(wanted).map(({ spot }) => spot))
@@ -651,6 +685,8 @@ function derive(eye, { tables, bareApps, roles, add, tokens }) {
     const side = is === null ? null : is ? 'yes' : 'no'
     return side && bare(said[side]).type === 'Null' ? [name, side] : null
   }
+  const inScheme = [...roles, ...rare.filter((name) => !BESIDE_SCHEME.has(name))]
+  const beside = new Set(['scaffoldBackgroundColor', ...rare.filter((name) => BESIDE_SCHEME.has(name))])
   for (const mode of ['light', 'dark']) {
     const tell = (name, pair, before = []) => {
       const way = tokens.get(name)?.values[mode] ? null : wayIn(mode, pair, name)
@@ -658,13 +694,15 @@ function derive(eye, { tables, bareApps, roles, add, tokens }) {
     }
     const cupertino = tables[mode].find(({ kind }) => kind === 'cupertino')?.spot
     const bareApp = tables[mode].length ? null : bareApps[mode]
-    if (scheme[mode]) for (const name of roles) tell(name, scheme)
-    else if (theme[mode] && argOf(theme[mode].node, 'colorSchemeSeed')) for (const name of roles) tell(name, theme, ['colorScheme'])
+    if (scheme[mode]) for (const name of inScheme) tell(name, scheme)
+    else if (theme[mode] && argOf(theme[mode].node, 'colorSchemeSeed')) for (const name of inScheme) tell(name, theme, ['colorScheme'])
     else if (theme[mode] && !tokens.get('seed')?.values[mode]) made('seed', mode, theme[mode], ['seed'])
     else if (cupertino) tell('primaryColor', { [mode]: cupertino })
     else if (bareApp) made(bareApp.kind === 'cupertino' ? 'primaryColor' : 'seed', mode, bareApp.spot, ['theme', bareApp.kind === 'cupertino' ? 'primaryColor' : 'seed'])
     // The ground of all pages is not only that: windows and bars have it from the scheme as well.
-    if (outer[mode]) tell('scaffoldBackgroundColor', outer)
-    else if (bareApp?.kind === 'theme') made('scaffoldBackgroundColor', mode, bareApp.spot, ['theme', 'scaffoldBackgroundColor'])
+    for (const name of beside) {
+      if (outer[mode]) tell(name, outer)
+      else if (bareApp?.kind === 'theme') made(name, mode, bareApp.spot, ['theme', name])
+    }
   }
 }

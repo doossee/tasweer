@@ -61,7 +61,7 @@ import { useWindow } from "@/lib/heard"
 import { commandOf, COMMANDS, isTyping, lettersFor, nameKeys, PRESS, pressOf, useKeyName, type CommandId, type Keys } from "@/lib/keys"
 import { faceOf, iconIn, rowOf, sizesIcons, swapsFor, told as toldTo, tryIcon, unsized, useIcon } from "@/lib/icons"
 import { useKept } from "@/lib/kept"
-import { type Condition, conditionNow, forgetPast, isFlutter, isHolder, mirrorOf, plainTrouble, smallName, spotWords, WELL } from "@/lib/flutter"
+import { type Condition, conditionNow, forgetPast, isApp, isFlutter, isHolder, mirrorOf, plainTrouble, smallName, spotWords, WELL } from "@/lib/flutter"
 import { codeName, isOfDart } from "@/lib/glyphs"
 import { fixedLook, isStaged, onlyIn, propsIn, rootOf, slotOf } from "@/lib/kinds"
 import type { Area, List } from "@/lib/list"
@@ -333,6 +333,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const skin = useRef<{ now: Skin; trial: Trial | null }>({ now: model.skin, trial: null })
   skin.current.now = model.skin
   const paintPages = useCallback(() => {
+    // An app paints itself, as soon as it has the new code.
+    if (isApp) return
     const { now, trial } = skin.current
     for (const { contentDocument } of document.querySelectorAll("iframe")) if (contentDocument) paintSkin(contentDocument, now, trial)
   }, [])
@@ -1193,8 +1195,6 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
         return Boolean(model.speech)
       case "about":
         return Boolean(model.about)
-      case "skin":
-        return !isFlutter(model)
       case "closer-selected":
       case "duplicate":
       case "remove":
@@ -1663,7 +1663,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     props: { label: "Свойства", icon: SlidersHorizontal },
     layers: { label: "Слои", icon: LayersIcon },
     changes: { label: "Изменения", icon: FileDiff },
-    skin: { label: "Цвета сайта", icon: SwatchBook, hidden: isFlutter(model) },
+    skin: { label: `Цвета ${CALLED.of}`, short: isApp ? "Цвета" : undefined, icon: SwatchBook },
     about: { label: "Название и значок", icon: AppWindow, hidden: !model.about },
     check: { label: "Проверка", icon: ScanSearch },
     system: { label: "Компоненты", icon: Component },
@@ -1700,7 +1700,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
         )
       case "props":
         return (
-          <SkinContext value={isFlutter(model) ? null : openSkin}>
+          <SkinContext value={openSkin}>
             <div data-inspector="" className="flex min-h-0 flex-1 flex-col overflow-y-auto">
               {staged ? (
                 <ComponentInspector model={model} component={staged} look={cell} actions={actions} onSite={false} />
@@ -1719,7 +1719,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                     {model.skin.colors.length > 0 && (
                       <RowButton onClick={() => openSkin()}>
                         <SwatchBook className="text-muted-foreground" />
-                        Цвета всего сайта
+                        Цвета всего {CALLED.of}
                       </RowButton>
                     )}
                     {model.about && (
@@ -1758,7 +1758,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
           />
         )
       case "skin":
-        return <SkinPanel model={model} page={frame} asked={tone} onTry={trySkin} onChange={(edit) => send("edit", { edit, title: "Цвета сайта" })} onDrop={(uid) => send("unstage", { uid })} onLeave={() => setTone(null)} />
+        return <SkinPanel model={model} page={frame} asked={tone} onTry={trySkin} onChange={(edit) => send("edit", { edit, title: `Цвета ${CALLED.of}` })} onDrop={(uid) => send("unstage", { uid })} onLeave={() => setTone(null)} />
       case "about":
         return (
           <AboutPanel
@@ -2035,7 +2035,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                       (picks.length > 1 ? (
                         <SelectionBar blocks={blocks} count={picks.length} doing={doing} full={seen("props")} onFull={() => toggleTab("props")} />
                       ) : (
-                        <SkinContext value={isFlutter(model) ? null : openSkin}>
+                        <SkinContext value={openSkin}>
                           <QuickBar key={current} model={model} id={current} dom={chosen?.doms[0]} copies={times.length} width={device.width} match={matches[current] ?? null} made={made} full={seen("props")} part={entered ? null : part} thing={thing?.own ? thing : null} onThing={onThing} onWhole={onThing.leave} actions={actions} outside={outside} onSelect={pick} picture={picture} icon={iconDoing} onSwap={swapPicture} onMove={movePicture} onFull={() => toggleTab("props")} />
                         </SkinContext>
                       ))

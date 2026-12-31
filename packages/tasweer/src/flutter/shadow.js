@@ -246,7 +246,7 @@ ${parts.length ? `  beginWith(<void Function()>[${parts.map(({ made }, i) => `pa
       const at = path.join(this.dir, file)
       if (!file.startsWith('lib/')) this.#apart(file)
       if (text === null) fs.rmSync(at, { force: true })
-      else write(at, isDart(file) ? forBrowser(text) : text)
+      else write(at, isDart(file) ? forBrowser(text, file) : text)
       this.texts.set(file, text)
       isNew = true
     }
@@ -258,7 +258,7 @@ ${parts.length ? `  beginWith(<void Function()>[${parts.map(({ made }, i) => `pa
     const [from, to] = [this.root, this.dir].map((dir) => path.join(dir, file))
     if (!fs.existsSync(from)) return false
     const own = fs.readFileSync(from)
-    const bytes = isDart(file) ? Buffer.from(forBrowser(own.toString())) : own
+    const bytes = isDart(file) ? Buffer.from(forBrowser(own.toString(), file)) : own
     if (fs.existsSync(to) && bytes.equals(fs.readFileSync(to))) return false
     fs.mkdirSync(path.dirname(to), { recursive: true })
     fs.writeFileSync(to, bytes)

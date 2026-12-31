@@ -27,7 +27,14 @@ extension type _Mirror._(JSObject _) implements JSObject {
   external void failed(String text, String stack, bool isEnd);
   external void said(String line);
   external set app(JSObject app);
+  external bool? get isDark;
 }
+
+/// The theme that an app shows, out of all that there are for that. What it says itself is for as long as the panel with all of its colours is not open.
+T tasweerMode<T>(T own, List<T> all) => switch (_mirror?.isDark) {
+  null => own,
+  final bool isDark => all[isDark ? 2 : 1],
+};
 
 @JSExport()
 class _App {
@@ -40,6 +47,8 @@ class _App {
   String leave(int key) => _look.leave(key).name;
   void close(int key) => _look.close(key);
   void forget() => _look.forget();
+  void turn() => _look.turn();
+  String seen() => _look.seen();
 }
 
 /// What becomes of a menu when a person goes on beside it.
@@ -587,6 +596,7 @@ class _Look {
   Map<Object?, Object?> _parts = const {};
   int _painted = 0;
   String? _saidOfTheme;
+  String? _saidOfPlain;
   String? _saidOfPage;
   Object? _letterTheme;
   String? _fault;
@@ -777,6 +787,7 @@ class _Look {
       next = next.with_(over: key);
     }
     if (!_hasTheme && name == 'Theme') _paint(widget);
+    if (!_hasTheme && name == 'CupertinoTheme') _paintPlain(widget);
     if (widget is DefaultTextStyle) _surround(next.whole, e, widget);
     if (widget is IconTheme) next.whole?.icons = e;
     if (name == 'InputDecorator') next.whole?.field = e;
@@ -1738,6 +1749,20 @@ class _Look {
     WidgetsBinding.instance.reassembleApplication();
   }
 
+  /// Asks the app once more which of its themes it shows. It says so to the widget that has all of the app in it, where it makes that.
+  void turn() {
+    void look(Element e) {
+      if (!'${e.widget.runtimeType}'.endsWith('MaterialApp')) return e.visitChildElements(look);
+      e.visitAncestorElements((Element up) {
+        if (up is! ComponentElement) return true;
+        up.markNeedsBuild();
+        return false;
+      });
+    }
+
+    WidgetsBinding.instance.rootElement?.visitChildElements(look);
+  }
+
   /// Others that wait to be made anew are made with it, so all of them have to be inside of what is given here.
   void _swap(Element e, Widget widget) {
     Element top = e;
@@ -2047,6 +2072,7 @@ class _Look {
       'splashColor': (dynamic d) => d.splashColor as Color,
     };
     final Map<String, String> found = {};
+    _tellOf(found, '--tasweer-brightness', () => (data.brightness as ui.Brightness).name);
     for (final MapEntry(key: String name, value: Color Function(dynamic) read) in beside.entries) {
       _tellOf(found, '--color-$name', () => _css(read(data)));
     }
@@ -2137,6 +2163,117 @@ class _Look {
     }
     final String said = jsonEncode(found);
     if (said != _saidOfTheme) _mirror?.theme((_saidOfTheme = said).toJS);
+  }
+
+  /// An app in the look of an iPhone has these alone. In one of Material its theme goes around them.
+  void _paintPlain(Widget theme) {
+    final Map<String, Color Function(dynamic)> colors = {
+      'primaryColor': (dynamic d) => d.primaryColor as Color,
+      'primaryContrastingColor': (dynamic d) => d.primaryContrastingColor as Color,
+      'barBackgroundColor': (dynamic d) => d.barBackgroundColor as Color,
+      'scaffoldBackgroundColor': (dynamic d) => d.scaffoldBackgroundColor as Color,
+    };
+    final Map<String, String> found = {};
+    _tellOf(found, '--tasweer-brightness', () => ((theme as dynamic).data.brightness as ui.Brightness? ?? WidgetsBinding.instance.platformDispatcher.platformBrightness).name);
+    for (final MapEntry(key: String name, value: Color Function(dynamic) read) in colors.entries) {
+      _tellOf(found, '--color-$name', () => _css(read((theme as dynamic).data)));
+    }
+    final String said = jsonEncode(found);
+    if (said != _saidOfPlain) _mirror?.theme((_saidOfPlain = said).toJS);
+  }
+
+  /// All colours that are on the page now, whoever has painted them: grounds, words with icons, and lines. A bar, a chip or a switch of Flutter itself has no element there.
+  String seen() {
+    final ({Set<String> grounds, Set<String> inks, Set<String> lines}) found = (grounds: {}, inks: {}, lines: {});
+    void add(Iterable<Set<String>> kinds, Object? color) {
+      if (color is! Color || color.a == 0) return;
+      for (final Set<String> kind in kinds) {
+        kind.add(_css(color));
+      }
+    }
+
+    void line(BorderSide side) => side.style == BorderStyle.none || side.width == 0 ? null : add([found.lines], side.color);
+    void form(Object? shape) {
+      if (shape == null) return;
+      if (shape is OutlinedBorder) return line(shape.side);
+      if (shape is Border) return [shape.top, shape.right, shape.bottom, shape.left].forEach(line);
+      // The frame of a field, and the line under a tab.
+      if (_ask(() => (shape as dynamic).borderSide) case final BorderSide side) line(side);
+    }
+
+    void ground(Object? decoration) {
+      if (decoration is! BoxDecoration && decoration is! ShapeDecoration) return form(decoration);
+      add([found.grounds], (decoration as dynamic).color);
+      form(decoration is ShapeDecoration ? decoration.shape : (decoration as BoxDecoration).border);
+    }
+
+    void paint(CustomPainter? painter) {
+      if (painter == null) return;
+      form(_ask(() => (painter as dynamic).border));
+      ground(_ask(() => (painter as dynamic).indicator));
+      final bool? isOn = painter is ToggleablePainter ? painter.position.value > 0.5 : null;
+      for (final String name in _paintsOf[painter.runtimeType] ??= [..._paints.keys.where((String name) => _ask(() => _paints[name]!(painter)) is Color?)]) {
+        if (isOn == null || !name.startsWith(isOn ? 'inactive' : 'active')) add([found.grounds, found.inks], _ask(() => _paints[name]!(painter)));
+      }
+    }
+
+    void look(Element e) {
+      if (_isHidden(e) || (e is RenderObjectElement && _isLost(e.renderObject))) return;
+      final Widget widget = e.widget;
+      switch (e is RenderObjectElement ? e.renderObject : null) {
+        case RenderParagraph(:final InlineSpan? text) || RenderEditable(:final InlineSpan? text):
+          text?.visitChildren((InlineSpan span) {
+            add([found.inks], span.style?.color);
+            return true;
+          });
+        case RenderDecoratedBox(:final Decoration decoration):
+          ground(decoration);
+        case RenderPhysicalModel(:final Color color) || RenderPhysicalShape(:final Color color):
+          add([found.grounds], color);
+        case RenderCustomPaint(:final CustomPainter? painter, :final CustomPainter? foregroundPainter):
+          paint(painter);
+          paint(foregroundPainter);
+        default:
+      }
+      if (widget is ColoredBox) add([found.grounds], widget.color);
+      switch (_names[widget.runtimeType] ??= widget.runtimeType.toString()) {
+        case 'Ink':
+          ground((widget as dynamic).decoration);
+        case '_BorderContainer':
+          add([found.grounds], (widget as dynamic).fillColor);
+          form((widget as dynamic).border);
+        case '_SliderRenderObjectWidget':
+          for (final Object? Function(dynamic) read in [(dynamic all) => all.activeTrackColor, (dynamic all) => all.inactiveTrackColor, (dynamic all) => all.thumbColor]) {
+            add([found.grounds, found.inks], _ask(() => read((widget as dynamic).sliderTheme)));
+          }
+      }
+      e.debugVisitOnstageChildren(look);
+    }
+
+    WidgetsBinding.instance.rootElement?.visitChildElements(look);
+    return jsonEncode({'grounds': [...found.grounds], 'inks': [...found.inks], 'lines': [...found.lines]});
+  }
+
+  /// What the painters of Flutter call the colours that they are told. A switch has some for each of its two ends.
+  static final Map<String, Object? Function(dynamic)> _paints = {
+    'color': (dynamic one) => one.color,
+    'valueColor': (dynamic one) => one.valueColor,
+    'trackColor': (dynamic one) => one.trackColor,
+    'dividerColor': (dynamic one) => one.dividerColor,
+    'activeColor': (dynamic one) => one.activeColor,
+    'activeTrackColor': (dynamic one) => one.activeTrackColor,
+    'checkColor': (dynamic one) => one.checkColor,
+    'inactiveColor': (dynamic one) => one.inactiveColor,
+    'inactiveTrackColor': (dynamic one) => one.inactiveTrackColor,
+  };
+  final Map<Type, List<String>> _paintsOf = {};
+
+  static Object? _ask(Object? Function() read) {
+    try {
+      return read();
+    } catch (_) {
+      return null;
+    }
   }
 
   /// An older Flutter does not have all of them, and what the app keeps may not be there yet.

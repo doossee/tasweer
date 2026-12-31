@@ -17,6 +17,10 @@ type Mirror = {
   go(path: string): void
   /** Lays a paragraph over the canvas, for its words to be written there, and the canvas shows each letter at once. What it returns ends that. */
   lift(dom: Element): (isSaved: boolean) => void
+  /** Tells the app that the computer is dark, or that it is not. Null leaves it to the computer. An app that has chosen for itself stays as it is. */
+  dark(is: boolean | null): void
+  /** All colours that the app has painted its page with. Bars and switches of Flutter itself have no element there. */
+  seen: { grounds: string[]; inks: string[]; lines: string[] }
   /** Closes the menu that is open, when what has been pressed is not in it. */
   leave(dom: Element | null, at: { x: number; y: number }): void
   /** Why the page does not show the code as it is, or what has failed in it. */
@@ -46,6 +50,13 @@ export const conditionNow = (was: Condition, told: Condition | null = null): Con
 /** When its page opens the next time, the app begins as if it had just been installed: its databases, files and settings are gone. See packages/tasweer/src/flutter/app/phone.js. */
 export const forgetPast = () => sessionStorage.setItem('tasweer-forget', 'on')
 export const mirrorOf = (doc: Document | null | undefined) => (doc?.defaultView as { tasweerMirror?: Mirror } | null | undefined)?.tasweerMirror ?? null
+
+/** Whether the app is in its dark theme now, as it says itself, and an empty text before it has said that. */
+export const brightnessOn = (doc: Document) => doc.documentElement.style.getPropertyValue('--tasweer-brightness') as 'light' | 'dark' | ''
+/** The same on every open page. */
+export const turnDark = (is: boolean | null) => {
+  for (const { contentDocument } of document.querySelectorAll('iframe')) mirrorOf(contentDocument)?.dark(is)
+}
 
 /** Where these elements are. */
 export const mirrorRoot = (doc: Document) => (mirrorOf(doc) ? doc.getElementById('tasweer-mirror') : null)

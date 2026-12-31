@@ -5,6 +5,7 @@ import { colorWords, cornerName, propName, rawName, valueName } from "@/lib/name
 import { changedBy, describeChange } from "@/lib/properties"
 import { TONGUES } from "@/lib/tongues"
 import { chainOf, firstWords, homesOf, isFrame, type Tree, type TreeNode } from "@/lib/tree"
+import { called } from "tasweer/called"
 import { tokens } from "tasweer/classes"
 
 export function plural(n: number, one: string, few: string, many: string) {
@@ -263,7 +264,9 @@ function describe(model: Model, e: Edit): string {
     case "token": {
       const isIt = (place: SkinPlace) => place.file === e.file && String(place.way) === String(e.way)
       if (model.skin.corners.some(isIt)) return `Скругление углов${model.skin.corners.length > 1 ? ` «${cornerName(e.name)}»` : ""} на всём сайте`
-      return `${model.skin.raw.some(isIt) ? "Цвет палитры" : "Цвет сайта"} «${colorWords(rawName(e.name))}»${e.theme ? `, тема «${e.theme}»` : ""}`
+      const [name, theme] = [`«${colorWords(rawName(e.name))}»`, e.theme ? `, тема «${e.theme}»` : ""]
+      if (isFlutter(model) && !e.value) return `Цвет ${name} снова выбирает Flutter${theme}`
+      return `${model.skin.raw.some(isIt) ? "Цвет палитры" : `Цвет ${called(model.platform).of}`} ${name}${theme}`
     }
   }
 }

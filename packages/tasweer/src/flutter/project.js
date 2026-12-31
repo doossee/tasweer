@@ -557,8 +557,8 @@ export class FlutterProject extends Project {
     const { version } = this.libraries
     const last = this.skinned
     if (last?.version !== version || last.mods.length !== mods.length || mods.some((mod, i) => mod !== last.mods[i])) {
-      const roles = this.goesByRoles('colors') ? Object.keys(rolesOf(this.drawn('ColorScheme'))) : []
-      this.skinned = { version, mods, value: skinIn({ mods, libraries: this.libraries, root: this.root, main: entryOf(this.root, this.options), roles, given: Object.keys(this.constants().given) }) }
+      const app = { root: this.root, main: entryOf(this.root, this.options), roles: Object.keys(rolesOf(this.drawn('ColorScheme'))), given: Object.keys(this.constants().given), rare: Object.keys(rareIn(mods)), isByRoles: this.goesByRoles('colors') }
+      this.skinned = { version, mods, value: skinIn({ mods, libraries: this.libraries, ...app }) }
     }
     return this.skinned.value
   }

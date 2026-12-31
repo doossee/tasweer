@@ -23,6 +23,17 @@
   // All elements here are put in their places by hand, so how a widget stands is told apart. What is in it has a place of its own.
   CSS.registerProperty({ name: '--tasweer-place', syntax: '*', inherits: false })
 
+  /** An app asks the browser whether the computer is dark. As long as the panel with all of its colours is open, that answers instead, and shows one theme or the other. */
+  const DARK = '(prefers-color-scheme: dark)'
+  const { matchMedia } = window
+  const system = matchMedia(DARK)
+  const scheme = matchMedia(DARK)
+  /** @type {boolean | null} */
+  let isDark = null
+  Object.defineProperty(scheme, 'matches', { get: () => isDark ?? system.matches })
+  scheme.addEventListener('change', (e) => e.isTrusted && isDark !== null && e.stopImmediatePropagation())
+  window.matchMedia = (query) => (query === DARK ? scheme : matchMedia.call(window, query))
+
   /** The numbers of the code, and where its widgets were then. */
   const versions = new Map()
   /** What widgets of the project do with the look that a copy of them is told, by their files: which of the widgets in them wear that. */
@@ -817,6 +828,20 @@
     },
     theme(json) {
       for (const [name, value] of Object.entries(JSON.parse(json))) document.documentElement.style.setProperty(name, value)
+    },
+    /** @param {boolean | null} next null leaves it to the computer */
+    dark(next) {
+      const was = scheme.matches
+      isDark = next
+      if (scheme.matches !== was) scheme.dispatchEvent(new MediaQueryListEvent('change', { media: DARK, matches: scheme.matches }))
+      app?.turn()
+    },
+    get isDark() {
+      return isDark
+    },
+    /** All colours that the app has painted its page with. */
+    get seen() {
+      return JSON.parse(app?.seen() ?? '{ "grounds": [], "inks": [], "lines": [] }')
     },
     fault,
     /** An app calls its pages what it likes, and not all of that is an address of this one: `//cart` would be the page of another server. */

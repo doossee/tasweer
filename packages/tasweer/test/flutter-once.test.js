@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { Gone, onceIn, onceInData, wordsGone } from '../src/flutter/once.js'
+import { codeIn, Gone, onceInData, wordsGone } from '../src/flutter/once.js'
 
 const SORTS = { Home: 'widget', HomeState: 'state' }
-const once = (code) => onceIn(code, (name) => SORTS[name] ?? null)
+const once = (code) => codeIn(code, (name) => SORTS[name] ?? null)?.once ?? null
 /** Whether an app that runs has to start again to show the second code instead of the first. */
 const isOther = (before, after) => once(before) !== once(after)
 

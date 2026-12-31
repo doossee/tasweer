@@ -1,4 +1,5 @@
 // What the code names in English, in the words of the person: settings of components, their usual values and the colours of a design system.
+import { widgetName } from "@/lib/flutter"
 
 /** What a component may have in it. */
 const THINGS: Record<string, string> = {
@@ -68,8 +69,12 @@ const COLORS: Record<string, string> = {
   onBackground: "Текст страницы", surfaceVariant: "Поверхность, вариант", surfaceBright: "Поверхность, самая светлая", surfaceDim: "Поверхность, самая тёмная", surfaceTint: "Оттенок поверхности", scrim: "Затемнение под окном",
   // It had these before there was a scheme of colours.
   primaryColor: "Главный цвет темы", primaryColorLight: "Главный цвет темы, светлый", primaryColorDark: "Главный цвет темы, тёмный", scaffoldBackgroundColor: "Фон страниц", cardColor: "Фон карточек", canvasColor: "Фон меню", dividerColor: "Разделители",
-  hintColor: "Подсказки", disabledColor: "Выключенное", unselectedWidgetColor: "Невыбранное", secondaryHeaderColor: "Шапка таблиц", shadowColor: "Цвет тени", focusColor: "В фокусе", hoverColor: "Под мышкой", highlightColor: "При нажатии", splashColor: "Волна при нажатии",
-  brand: "Фирменный", alternate: "Другой", divider: "Разделитель", overlay: "Затемнение", shadow: "Тень", surface: "Поверхность", sidebar: "Боковое меню", chart: "График",
+  hintColor: "Подсказки", disabledColor: "Выключенное", unselectedWidgetColor: "Невыбранное", secondaryHeaderColor: "Шапка таблиц", shadowColor: "Цвет тени", focusColor: "В фокусе", hoverColor: "Под мышкой", highlightColor: "При нажатии", splashColor: "Волна при нажатии", indicatorColor: "Отметка вкладки",
+  // The one that all others come out of, and those that an app in the look of an iPhone has.
+  seed: "Основа темы", barBackgroundColor: "Фон шапки и меню", primaryContrastingColor: "Текст на главном",
+  // FlutterFlow calls them so.
+  primaryText: "Основной текст", secondaryText: "Второстепенный текст", primaryBackground: "Фон страниц", secondaryBackground: "Фон карточек",
+  ground: "Фон", ink: "Текст", line: "Линии", brand: "Фирменный", alternate: "Другой", divider: "Разделитель", overlay: "Затемнение", shadow: "Тень", surface: "Поверхность", sidebar: "Боковое меню", chart: "График",
   white: "Белый", black: "Чёрный", transparent: "Прозрачный", current: "Как текст", inherit: "Как вокруг", text: "Текст",
 }
 /** Those that Material has in stock for any app: `Colors.teal`. */
@@ -77,6 +82,40 @@ const HUES: Record<string, string> = {
   red: "Красный", pink: "Розовый", purple: "Фиолетовый", deepPurple: "Тёмно-фиолетовый", indigo: "Индиго", blue: "Синий", lightBlue: "Голубой", cyan: "Лазурный", teal: "Бирюзовый", green: "Зелёный", lightGreen: "Салатовый",
   lime: "Лаймовый", yellow: "Жёлтый", amber: "Янтарный", orange: "Оранжевый", deepOrange: "Тёмно-оранжевый", brown: "Коричневый", grey: "Серый", blueGrey: "Серо-синий",
 }
+/** Parts of the theme of Material that are not called like a widget, or have to be told from each other. */
+const PARTS: Record<string, string> = {
+  elevatedButton: "Кнопка с тенью", filledButton: "Кнопка с заливкой", outlinedButton: "Кнопка с рамкой", textButton: "Кнопка без фона", button: "Кнопка", toggleButtons: "Переключатель", segmentedButton: "Переключатель", menuButton: "Пункт меню",
+  inputDecoration: "Поле", icon: "Иконка", primaryIcon: "Иконка", actionIcon: "Иконка", text: "Текст", primaryText: "Текст", textSelection: "Выделенный текст", banner: "Сообщение сверху", progressIndicator: "Загрузка", popupMenu: "Меню", menu: "Меню", menuBar: "Меню", searchView: "Поиск", datePicker: "Выбор даты", timePicker: "Выбор времени",
+}
+/** Where such a part has a colour. */
+const SPOTS: Record<string, string> = {
+  color: "фон", backgroundColor: "фон", modalBackgroundColor: "фон", fillColor: "фон", tileColor: "фон", selectedTileColor: "фон выбранного", collapsedBackgroundColor: "фон закрытого", actionBackgroundColor: "фон кнопки", foregroundColor: "текст", textColor: "текст", textStyle: "текст", contentTextStyle: "текст", dataTextStyle: "текст", collapsedTextColor: "текст закрытого",
+  titleTextStyle: "заголовок", headingTextStyle: "заголовок", subtitleTextStyle: "подзаголовок", labelStyle: "подпись", labelTextStyle: "подпись", floatingLabelStyle: "подпись сверху", hintStyle: "подсказка", helperStyle: "пояснение", errorStyle: "ошибка", actionTextColor: "кнопка",
+  iconColor: "иконка", iconTheme: "иконка", actionsIconTheme: "иконка справа", prefixIconColor: "иконка слева", suffixIconColor: "иконка справа", closeIconColor: "крестик", deleteIconColor: "крестик", collapsedIconColor: "иконка закрытого",
+  border: "рамка", side: "рамка", shape: "рамка", borderColor: "рамка", enabledBorder: "рамка", outlineBorder: "рамка", focusedBorder: "рамка в фокусе", errorBorder: "рамка при ошибке", focusedErrorBorder: "рамка при ошибке, в фокусе", disabledBorder: "рамка недоступного", selectedBorderColor: "рамка выбранного",
+  shadowColor: "тень", surfaceTintColor: "оттенок", overlayColor: "при нажатии", splashColor: "при нажатии", highlightColor: "при нажатии", hoverColor: "под мышкой", focusColor: "в фокусе", disabledColor: "недоступное", barrierColor: "затемнение", scrimColor: "затемнение", modalBarrierColor: "затемнение",
+  selectedColor: "выбранное", selectedItemColor: "выбранный пункт", unselectedItemColor: "другие пункты", selectedIconTheme: "иконка выбранного", unselectedIconTheme: "другие иконки", selectedLabelStyle: "подпись выбранного", selectedLabelTextStyle: "подпись выбранного", unselectedLabelStyle: "другие подписи", unselectedLabelTextStyle: "другие подписи",
+  indicatorColor: "отметка выбранного", labelColor: "выбранная вкладка", unselectedLabelColor: "другие вкладки", dividerColor: "линия", thumbColor: "кружок", trackColor: "дорожка", linearTrackColor: "дорожка", circularTrackColor: "дорожка", activeTrackColor: "дорожка", inactiveTrackColor: "остаток дорожки", trackOutlineColor: "рамка дорожки", checkColor: "галочка", dragHandleColor: "ручка",
+  cursorColor: "курсор", selectionColor: "фон", selectionHandleColor: "ручки",
+}
+/** `appBarTheme.backgroundColor` is what the theme of Material says of the bars, and `elevatedButtonTheme.style.foregroundColor` what it says of such buttons. */
+function partWords(token: string): string | null {
+  const [, part, rest] = token.match(/^([a-z]\w*)Theme\.(.+)$/) ?? []
+  if (!part) return null
+  const tag = part[0].toUpperCase() + part.slice(1)
+  const own = widgetName({ tag, hasElements: true })
+  const thing = known(PARTS, part) ?? (own === tag ? null : own)
+  const spots = rest.split(".").filter((name) => name !== "style" && name !== "borderSide")
+  // Of an icon, a line or a wheel the colour is all there is, and that of a style is the one of its words.
+  if (spots.length > 1 && spots.at(-1) === "color") spots.pop()
+  if (part === "text" || part === "primaryText") return spots[0] === "displayColor" ? "Текст, крупный" : spots[0] === "bodyColor" ? "Текст" : typeWords(spots[0])
+  const isAll = String(spots) === "color" && /^(icon|primaryIcon|divider|progressIndicator)$/.test(part)
+  const words = new Set(spots.map((name) => known(SPOTS, name) ?? name))
+  return thing && (isAll ? thing : `${thing}: ${[...words].join(", ")}`)
+}
+/** Whether such a part has it for its words or its icons. */
+const OF_INK = /^(text|primaryText|icon|primaryIcon)Theme\.|\.(foregroundColor|textColor|[a-zA-Z]*([sS]tyle|[iI]conTheme|[iI]conColor|[lL]abelColor|ItemColor|TextColor|TextStyle))(\.color)?$/
+
 /** What stands after the name of a colour: `primary-foreground`, `success-bg`, `textSecondary`. */
 const SHADES: Record<string, string> = {
   foreground: "текст", fg: "текст", background: "фон", bg: "фон", border: "рамка", ring: "обводка", fill: "заливка", hover: "при наведении", primary: "главный", accent: "акцент",
@@ -114,22 +153,27 @@ function stockWords(token: string): string | null {
   return step && /^(black|white)$/.test(name) ? `${COLORS[name]} ${step}%` : null
 }
 
-/** `AppColors.brand` is a colour by the name that a class has for it, and `AppTheme.colors.brand` has it in a part of that. */
-const inClass = (token: string) => (/^[A-Z]\w*\./.test(token) ? token.replace(/^\w+\./, "").replace(/^(colors?|palette)\./, "").replace(/\.shade/, " ") : token)
+/** `AppColors.brand` is a colour by the name that a class has for it, and `AppTheme.colors.brand` has it in a part of that. A file may have `kBrandColor` without any class. */
+const inClass = (token: string) =>
+  /^[A-Z]\w*\./.test(token) ? token.replace(/^\w+\./, "").replace(/^(colors?|palette)\./, "").replace(/\.shade/, " ")
+  : token.replace(/^k([A-Z])(?=\w*Color$)/, (_, first: string) => first.toLowerCase())
 /** "primary/90", or a colour that is written out: "[#ff5500]". */
 export function colorWords(value: string) {
   const [written, opacity] = value.split("/")
-  const token = inClass(written)
+  const own = inClass(written)
+  // What Flutter calls `primaryColor` is there beside its `primary`. A project has only one of them.
+  const plain = own.replace(/Color$/, "")
+  const token = own !== written && known(COLORS, plain) ? plain : own
   // Dart and JavaScript write such a name as one word: `textPrimary`.
   const [first, ...rest] = /^[a-z]+([A-Z][a-z]+)*\d*$/.test(token) ? token.split(/(?=[A-Z])|(?<=[a-z])(?=\d)/).map((part) => part.toLowerCase()) : token.split("-")
   const after = rest.map((part) => (/^\d+$/.test(part) ? ` ${part}` : SHADES[part] && `, ${SHADES[part]}`))
   const under = first === "on" && known(COLORS, small(token.slice(2)))
-  const name = stockWords(written) ?? known(COLORS, token) ?? (under ? `Текст на «${under}»` : known(COLORS, first) && after.every(Boolean) ? COLORS[first] + after.join("") : token.replace(/^\[(.+)\]$/, "$1"))
+  const name = stockWords(written) ?? partWords(written) ?? known(COLORS, token) ?? (under ? `Текст на «${under}»` : known(COLORS, first) && after.every(Boolean) ? COLORS[first] + after.join("") : token.replace(/^\[(.+)\]$/, "$1"))
   return opacity ? `${name} ${opacity}%` : name
 }
 
 /** `onSurface`, `muted-foreground`, `primaryText` */
-const isInk = (name: string) => /^on[A-Z]|(^|-)(foreground|fg|text)$|^text[A-Z-]|[a-z]Text$/.test(inClass(name))
+export const isInk = (name: string) => (/^[a-z]\w*Theme\./.test(name) ? OF_INK.test(name) : /^on[A-Z]|(^|-)(foreground|fg|text)$|^text[A-Z-]|[a-z]Text$/.test(inClass(name)))
 /** White may be the ground of a card, and what the words on a button have. Of colours that look the same this is the one meant for words, or for what they stand on. */
 export const namesake = (names: string[], ink: boolean): string | undefined => names.find((name) => isInk(name) === ink) ?? names[0]
 
