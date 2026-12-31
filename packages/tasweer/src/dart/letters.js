@@ -2,6 +2,7 @@
 // `GoogleFonts.inter(fontSize: 16)`, and what is changed in it on the way to the text, `titleLarge?.copyWith(fontSize: 20)`.
 import { isOwn } from '../classes.js'
 import { children } from '../nodes.js'
+import { givenIn } from './narrow.js'
 import { elsewhere, follow, isPlain, needed } from './pen.js'
 import { isPicked, isTold, markOf, placed, real } from './told.js'
 import { addedAs, argOf, bare, calledIn, canBeConst, chosenIn, isSure, madeIn, madeOnce, pathOf, placesOf, sharedAs, textOf, themed, typeAround, valueOf } from './values.js'
@@ -74,21 +75,23 @@ function typeOf(node, at) {
   const name = path.slice(1).join('.')
   return path.length > 2 && addedAs(name, at)?.name === 'TextStyle' ? name : null
 }
-/** Whether a name stands for something that comes to nothing where a part of it is missing: `final title = bodySmall?.copyWith(…);`. */
+/** Whether what a function gives may be nothing, `static TextStyle? title(…)`, or what a name stands for: `final title = bodySmall?.copyWith(…);` is nothing where there is no `bodySmall`. */
 function isLoose(node, at, deep = 0) {
   const e = bare(node)
+  if (e?.type === 'Call' && givenIn(e, at)?.maybe) return true
   if (e?.type === 'Name') {
     const made = deep < 5 && !typeAround(e.name, at) ? madeOnce(e.name, at) : null
     return Boolean(made) && !isSure(made.node, at) && isLoose(made.node, { ...at, way: made.way }, deep + 1)
   }
-  for (let one = e; one; one = one.type === 'Call' ? one.callee : one.type === 'Member' ? one.value : null) if (one.type === 'Member' && one.sign === '?.') return true
+  // Without a name for it, what comes behind such a step is left out with it.
+  for (let one = deep ? e : null; one; one = one.type === 'Call' ? one.callee : one.type === 'Member' ? one.value : null) if (one.type === 'Member' && one.sign === '?.') return true
   return false
 }
 /** A style of the theme may be missing, and then there is nothing to change in it. So may one that the app sets as it starts, `static TextStyle? title;`. */
 function isMaybe(node, at) {
-  const path = pathOf(node, at)
-  if (!path || isSure(node, at)) return false
-  if (path[0] !== 'Theme') return Boolean(sharedAs(path, at)?.maybe) || (path.length === 1 && isLoose(node, at))
+  if (!node || isSure(node, at)) return false
+  const path = pathOf(node, at) ?? []
+  if (path[0] !== 'Theme') return Boolean(path.length && sharedAs(path, at)?.maybe) || (path.length < 2 && isLoose(node, at))
   if (path.length < 3) return false
   // Only what an app has added itself may be there for sure.
   return /^[a-z]/.test(path[1]) || Boolean(addedAs(path.slice(1).join('.'), at)?.maybe)

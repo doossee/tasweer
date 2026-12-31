@@ -38,6 +38,40 @@ function plain(asked, at) {
   return asked
 }
 
+/** The class that a call makes a thing of, `ThemeText(…)`, or that it asks for something, `ThemeText.title(…)`. @returns {Thing | null} */
+function classIn({ name, prefix }, at) {
+  const thing = at.libraries.find(at.scope, name, prefix)
+  const own = thing?.sort === 'type' && thing.kind ? at.libraries.find(thing.unit, thing.kind.name, thing.kind.prefix) : thing
+  return own?.sort === 'class' ? own : null
+}
+/** The function that a call asks, or the method, and the file that has it. @returns {{ asked: object, unit: Asked['unit'] } | null} */
+function askedIn(call, at) {
+  const found = (asked, unit) => (asked ? { asked, unit } : null)
+  const made = madeIn(call)
+  if (made?.name) {
+    const thing = classIn(made, at)
+    return thing && !thing.ways.has(made.way) ? found(methodOf(thing, made.way), thing.unit) : null
+  }
+  const { callee } = call
+  if (callee.type === 'Name') {
+    const isIt = (line) => /^(NamedFunction|Method)$/.test(line.type) && line.name === callee.name
+    const home = at.way.findLast((node) => ['File', 'Class', 'Block'].includes(node.type) && node.list.some(isIt))
+    if (home) return found(home.list.find(isIt), at.scope)
+    const far = at.libraries.find(at.scope, callee.name)
+    return far?.sort === 'function' ? found(functionOf(far), far.unit) : null
+  }
+  if (callee.type !== 'Member') return null
+  for (let thing = classOf(callee.value, at), n = 0; thing && n < 5; thing = at.libraries.parentOf(thing), n++) {
+    const method = methodOf(thing, callee.name, false)
+    if (method) return found(method, thing.unit)
+  }
+  return null
+}
+/** What a call gives, as far as the function says it: of `static TextStyle? title(ThemeData theme) => …` a `TextStyle?`. @param {At} at @returns {Kind | null} */
+export function givenIn(call, at) {
+  return kindOf(at.libraries && askedIn(call, at)?.asked.returns)
+}
+
 /** What a call wants to be told in one of its places. */
 function toldTo(way, i, at) {
   const [call, , arg] = way.slice(i - 3, i)
@@ -45,27 +79,15 @@ function toldTo(way, i, at) {
   const nth = placesOf(call).indexOf(arg)
   const mine = (list) => list?.find((one, j) => (arg.name ? one.name === arg.name : j === nth && !one.named))
   const made = madeIn(call)
-  if (made?.name) {
-    let thing = at.libraries.find(at.scope, made.name, made.prefix)
-    if (thing?.sort === 'type' && thing.kind) thing = at.libraries.find(thing.unit, thing.kind.name, thing.kind.prefix)
-    if (thing?.sort !== 'class') return null
-    if (!thing.ways.has(made.way)) return typed(mine(methodOf(thing, made.way)?.params.list)?.of, thing.unit)
+  const thing = made?.name ? classIn(made, at) : null
+  if (thing?.ways.has(made.way)) {
     const { kind } = mine(at.libraries.toldBy(thing, made.way)) ?? {}
     return kind ? { kind, unit: thing.unit } : null
   }
+  const found = askedIn(call, { ...at, way: way.slice(0, i) })
+  if (found) return typed(mine(found.asked.params?.list)?.of, found.unit)
   const { callee } = call
-  if (callee.type === 'Name') {
-    const home = way.findLast((node) => ['File', 'Class', 'Block'].includes(node.type) && node.list.some((line) => /^(NamedFunction|Method)$/.test(line.type) && line.name === callee.name))
-    const far = home ? null : at.libraries.find(at.scope, callee.name)
-    const { params } = home?.list.find((line) => line.name === callee.name) ?? (far?.sort === 'function' && functionOf(far)) ?? {}
-    return typed(mine(params?.list)?.of, far?.unit ?? at.scope)
-  }
-  if (callee.type !== 'Member') return null
-  for (let thing = classOf(callee.value, { ...at, way: way.slice(0, i) }), n = 0; thing && n < 5; thing = at.libraries.parentOf(thing), n++) {
-    const method = methodOf(thing, callee.name, false)
-    if (method) return typed(mine(method.params.list)?.of, thing.unit)
-  }
-  if (arg.name) return null
+  if (made?.name || callee.type !== 'Member' || arg.name) return null
   if (Object.hasOwn(ASKED, callee.name)) return { kind: { name: ASKED[callee.name], prefix: null, args: [], maybe: false }, unit: at.scope }
   return /^(add|insert)$/.test(callee.name) && callee.value.type === 'Name' ? listedIn(callee.value.name, { ...at, way: way.slice(0, i) }) : null
 }
