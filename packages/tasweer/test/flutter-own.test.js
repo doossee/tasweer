@@ -248,6 +248,18 @@ test('виджет из библиотеки, части которой назв
   assert.deepEqual(lab.elements('lib/kit/box.dart').map(({ tag, className }) => [tag, className?.can?.includes('bg')]), [['Container', true]])
 })
 
+test('импорт с оператором остаётся, пока в файле есть такой знак', async () => {
+  const own = `import 'package:flutter/material.dart';\n\nextension Sum on Widget {\n  Widget operator +(Widget other) => Column(children: [this, other]);\n  Widget operator [](int nth) => this;\n}\n`
+  const page = (body) => `import 'package:flutter/material.dart';\nimport 'sum.dart';\n\nclass Page extends StatelessWidget {\n  const Page({super.key});\n\n  @override\n  Widget build(BuildContext context) => ${body};\n}\n`
+  const gone = async (before, more = own) => {
+    const lab = await shop({ [PAGE]: page(before), 'lib/sum.dart': more })
+    await lab.project.stage({ type: 'remove', id: lab.at(PAGE, 'Icon') }, 'удаление')
+    return lab.code(PAGE)
+  }
+  assert.equal(await gone("Column(children: [Text('а') + Text('б'), Icon(Icons.star)])"), page("Column(children: [Text('а') + Text('б')])"))
+  assert.equal(await gone("Column(children: [Icon(Icons.star), Text('а')])"), page("Column(children: [Text('а')])"))
+})
+
 test('импорт остаётся, пока он нужен какой-нибудь части файла', async () => {
   const LOW = 'lib/page/low.dart'
   const low = (first) => `part of '../page.dart';\n\nclass Low extends StatelessWidget {\n  const Low({super.key});\n\n  @override\n  Widget build(BuildContext context) => const Row(children: [${first}Text('б')]);\n}\n`
