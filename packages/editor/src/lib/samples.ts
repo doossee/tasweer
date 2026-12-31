@@ -43,7 +43,7 @@ type Provided = { type: unknown; value: unknown }
 /** What stands around something on a page: elements, and what the code gives to all that is in a place, a theme or a language. */
 type Surroundings = { dom: Element | null; around: Provided[] }
 /** A place where a component stands, with what it is told there. */
-export type Copy = Surroundings & { id: string; type: unknown; props: Record<string, unknown> }
+export type Copy = Surroundings & { id?: string; type: unknown; props: Record<string, unknown> }
 
 /** The first element that a component has drawn. None for one that shows itself over the page: its samples would all lie in one place. */
 function drawnBy(fiber: Fiber): Element | null {
@@ -240,8 +240,8 @@ export function samplesOver(doc: Document, { React, createRoot }: Kit, say: Say 
   let turn = 0
   return {
     holder,
-    /** @param plain what the component is, where no copy of it stands on the page; `id` is what the samples go by there, and `shapes` what it can be told */
-    show(component: ComponentInfo, look: Look, copy: Copy | null, { type, id, shapes = NOTHING }: { type: unknown; id: string; shapes?: Shapes }) {
+    /** @param plain what the component is, where no copy of it stands on the page; `id` is what the samples go by there, if it stands anywhere in the code, and `shapes` what it can be told */
+    show(component: ComponentInfo, look: Look, copy: Copy | null, { type, id, shapes = NOTHING }: { type: unknown; id?: string; shapes?: Shapes }) {
       const now: Copy = copy ?? { type, id, ...amid(doc), props: {} }
       // The same things each time, or whatever holds on to them would start anew.
       if (made?.of !== shapes) made = { of: shapes, ways: [false, true].map((isFull) => madeUpAll(shapes, { ...means, isFull })) }

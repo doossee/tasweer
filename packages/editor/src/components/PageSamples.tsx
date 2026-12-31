@@ -32,9 +32,9 @@ export function PageSamples(props: Props) {
       const [kit, { shapes }] = await Promise.all([kitOf(doc), findShapes(key).catch(() => ({ shapes: {} }))])
       const type = kit && (find()?.type ?? (await kit.components[key]?.().catch(() => null)))
       const say = kit && (await sayerOf(kit))
-      const id = latest.current.component.usages[0] ?? null
+      const id = latest.current.component.usages[0]
       if (isOver) return
-      if (!type || !id) return tell({ ...COMING, state: "none" })
+      if (!type) return tell({ ...COMING, state: "none" })
       const samples = samplesOver(doc, kit, say!)
       draw.current = () => {
         const from = performance.now()

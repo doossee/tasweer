@@ -2072,7 +2072,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                 <ComponentHead
                   name={design.title || component?.name || ""}
                   reach={component ? reachOf(component) : "вид меняется на всём сайте"}
-                  stage={standsApart(model, entered) && component?.exported && (open.stage || hasLooks(component)) ? open.stage : null}
+                  stage={standsApart(model, entered) && component?.exported && (open.stage ? component.usages.length : hasLooks(component)) ? open.stage : null}
                   onStage={toStage}
                   back={cameFrom?.title || null}
                   onBack={goBack}
