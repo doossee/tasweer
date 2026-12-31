@@ -37,7 +37,7 @@ import { variantEdit } from "@/lib/variants"
 import { isComponent, nameOf, places, plural, REPEATS, timesOf, wordsOf, type Part } from "@/lib/words"
 
 /** `look`: which of its variants is meant, and `part` and `dom`, what inside of it. */
-export type Opening = { look?: Record<string, string>; part?: TreeNode | null; dom?: Element | null; /** In all its variants, apart from the page. */ stage?: boolean }
+export type Opening = { look?: Record<string, string>; part?: TreeNode | null; dom?: Element | null; /** In all its variants, apart from the page. */ stage?: boolean; /** The page to go back to, when it was found on another one. */ from?: string }
 export type Actions = {
   /** Returns what came of it, or nothing when it was refused. */
   stage(edit: EditInput | EditInput[]): Promise<Model | null>

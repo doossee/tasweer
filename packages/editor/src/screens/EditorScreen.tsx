@@ -61,7 +61,7 @@ import { faceOf, iconIn, rowOf, sizesIcons, swapsFor, told as toldTo, tryIcon, u
 import { useKept } from "@/lib/kept"
 import { type Condition, conditionNow, forgetPast, isFlutter, isHolder, mirrorOf, plainTrouble, WELL } from "@/lib/flutter"
 import { codeName, isOfDart } from "@/lib/glyphs"
-import { isStaged, onlyIn, propsIn, rootOf, slotOf } from "@/lib/kinds"
+import { fixedLook, isStaged, onlyIn, propsIn, rootOf, slotOf } from "@/lib/kinds"
 import type { Area, List } from "@/lib/list"
 import { CHAT, chosenModel, type Chat } from "@/lib/chat"
 import { attend, CLOSED, hide, inSight, show as put, toggle, type Dock, type Tab } from "@/lib/dock"
@@ -108,7 +108,7 @@ const CAPTION = 28
 /** An address as the site knows it. */
 const onSite = (path: string) => `/${path.slice(SITE.length)}`
 /** What the site is searched for. */
-type Sought = { text: string } | { id: string; /** The component that is to be opened there. */ open?: string }
+type Sought = { text: string } | { id: string; /** The component that is to be opened there. */ open?: string; /** The page that it was looked for from. */ from?: string }
 /** Longer than this, a key is held rather than pressed. */
 const HOLD = 350
 const HINT = 12_000
@@ -482,16 +482,17 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   }
   const isOn = open.key !== null || open.block !== null
   /** What was before each of the components that are open one in the other. `first` is the block that it was opened on. */
-  const trail = useRef<{ to: string; open: Open; title: string; id: string | null; copy: number; part: At | null; first?: string }[]>([])
+  const trail = useRef<{ to: string; open: Open; title: string; id: string | null; copy: number; part: At | null; first?: string; /** Another page, where that was. */ page?: string }[]>([])
   const cameFrom = trail.current.at(-1)?.to === (entered ?? open.block) ? trail.current.at(-1) : undefined
-  const stepInto = (to: string, first?: string) => {
+  const stepInto = (to: string, first?: string, page?: string) => {
     if (to === (entered ?? open.block)) return
-    trail.current = [...(isOn && cameFrom ? trail.current : []), { to, open, title: design.title, id: current, copy, part: at, first }]
+    trail.current = [...(isOn && cameFrom ? trail.current : []), { to, open, title: design.title, id: current, copy, part: at, first, page }]
   }
   /** One step back: to the component that this one was opened in, or to the page. */
   const goBack = () => {
     if (cameFrom) trail.current = trail.current.slice(0, -1)
     setOpen(cameFrom?.open ?? SHUT)
+    if (cameFrom?.page && cameFrom.page !== onSite(path)) return goTo(SITE + cameFrom.page.slice(1))
     if (cameFrom?.part && model.elements[cameFrom.part.id]) setPart(cameFrom.part)
     else setSelected(cameFrom?.id && model.elements[cameFrom.id] ? cameFrom.id : null, cameFrom?.copy)
   }
@@ -571,7 +572,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       const doms = dressed().flatMap(({ dom, own }) => within(dom).map((one) => (kept.set(one, own), one)))
       preview(doms, look, (dom, name) => isAbout(kept.get(dom)!, name))
     },
-    open(key, { look, part, dom = touched, stage = false } = {}) {
+    open(key, { look, part, dom = touched, stage = false, from } = {}) {
       const shown = frame ? frame.tree.all.filter((n) => n.doms.length && model.elements[n.id]) : []
       const own = shown.filter((n) => model.elements[n.id].owner === key)
       const copies = isFlutter(model) ? [] : shown.filter((n) => model.elements[n.id].component === key && !n.of && rectOf([n]))
@@ -589,7 +590,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
         if (inside.length !== 1) break
         first = inside[0]
       }
-      stepInto(key, first?.id)
+      stepInto(key, first?.id, from)
       setEntered(key, isApart)
       setCell({ ...model.components[key].cva?.defaults, ...(place && propsIn(model.elements[place.id])), ...look })
       if (tool === "view") setTool("select")
@@ -612,9 +613,9 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       for (const file of files) {
         const { pages, all } = await getPages(file).catch(() => ({ pages: [], all: [] }))
         learnRoutes(all)
-        if (pages.length) return seek(pages, { id: usages.find((el) => el.file === file)!.id, open: key })
+        if (pages.length) return seek(pages, { id: usages.find((el) => el.file === file)!.id, open: key, from: onSite(path) })
       }
-      say("Не нашлось страницы, на которой он стоит", false, { label: "Поручить Claude", run: () => askClaude() })
+      say("Не нашлось страницы, на которой он стоит", false, { label: "Поручить Claude", run: () => askClaude(fixedLook(model, model.components[key])?.ask) })
     },
     swap(id, match) {
       const target = model.components[model.custom.find((c) => c.id === id)!.component]
@@ -760,9 +761,10 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     // The site opens an address later than it is given one, and tells of its own later than it opens them.
     if (!sought || !frame || ![path, frame.doc.defaultView?.location.pathname ?? ""].every((at) => isAmong(sought.pages, onSite(at)))) return
     if ("id" in sought) {
-      if (!frame.tree.byId.has(sought.id)) return
+      const { id, open: key, from } = sought
+      if (!(key ? frame.tree.all.some((n) => n.doms.length && model.elements[n.id]?.component === key) : frame.tree.byId.has(id))) return
       setSought(null)
-      return sought.open ? actions.open(sought.open) : reveal(sought.id)
+      return key ? actions.open(key, { from }) : reveal(id)
     }
     const [said] = saidOn(model, frame, likeness(sought.text), 1)
     if (!said) return

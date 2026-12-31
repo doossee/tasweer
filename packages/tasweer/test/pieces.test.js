@@ -5,7 +5,7 @@ import path from 'node:path'
 import test from 'node:test'
 import { cssColor, sheetsOf } from '../src/pieces.js'
 import { Project } from '../src/project.js'
-import { temp } from './site.js'
+import { open, temp } from './site.js'
 
 const CSS = `@layer components {
   .card { @apply rounded-xl p-4; }
@@ -142,4 +142,27 @@ test('the theme of the site is told from one that is only for a corner of it', a
   const made = { to: 'new', selector: '.ant-segmented' }
   await two.stage({ '/bg': { css: { 'background-color': '' }, color: 'card', ways: [token('trackBg'), made] } })
   assert.deepEqual(two.lines('src/styles.css'), ['.ant-segmented {', 'background-color: rgb(var(--card));'])
+})
+
+test('a new look is written, taken back and kept by the editor like any other edit', async () => {
+  const site = await open('', {
+    files: { 'package.json': '{ "type": "module", "dependencies": { "antd": "6" } }', 'node_modules/antd/package.json': '{ "name": "antd", "version": "6.0.0" }', 'node_modules/antd/es/version/token-meta.json': JSON.stringify(META), 'src/styles.css': CSS, 'src/theme.ts': THEME, 'src/tokens.ts': TOKENS },
+  })
+  const disk = (file) => fs.readFileSync(path.join(site.root, file), 'utf8')
+  try {
+    const { rules, library } = await site.call('sheets', {})
+    assert.deepEqual([rules.length, library.file], [2, 'src/theme.ts'])
+    const edit = (changes) => site.call('edit', { edit: { type: 'piece', name: 'Tabs', piece: 'Вкладка', changes } })
+    await edit({ '/color': { css: { color: '' }, color: '[#ff0000]', util: 'text-[#ff0000]', ways: [rule] } })
+    const { edits } = await edit({ '/p': { css: { padding: '6px' }, util: 'p-[6px]', ways: [{ ...token('trackPadding'), px: 6 }] } })
+    assert.deepEqual(edits.map(({ type }) => type), ['rule', 'library'])
+    assert.deepEqual([disk('src/styles.css'), disk('src/theme.ts')], [CSS, THEME], 'nothing is written before it is asked for')
+    assert.equal((await site.call('undo', {})).edits.length, 1)
+    assert.equal((await site.call('redo', {})).edits.length, 2)
+    assert.equal((await site.call('apply', {})).edits.length, 0)
+    assert.equal(disk('src/styles.css'), CSS.replace('rgb(var(--muted))', '#ff0000'))
+    assert.equal(disk('src/theme.ts'), THEME.replace('trackPadding: 4', 'trackPadding: 6'))
+  } finally {
+    await site.close()
+  }
 })
