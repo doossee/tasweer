@@ -810,6 +810,19 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     setPart({ id: node.id, copy: tree.byId.get(node.id)!.indexOf(node), path: isMade(model, tree, node, design.written) ? ((piece.length > 0 && pathTo(piece, ground)) || [0]) : null })
   }
   const setPart = (part: At) => setPicked({ id: null, copy: 0, more: [], part })
+  /** The component whose samples have been begun with. */
+  const begun = useRef<string | null>(null)
+  // One without a look of its own has nothing in the panel to begin with, so its first part is selected, as it is on a page.
+  useEffect(() => {
+    if (!apart) begun.current = null
+    if (!apart || apart.system || apart.slot || begun.current === apart.key || current || sampled.state !== "on" || !frame?.tree.samples) return
+    if (apart.cva && (apart.cva.base || Object.values(apart.cva.groups).some((looks) => Object.values(looks).some(Boolean)))) return
+    const first = frame.tree.all.find((n) => n.doms.length && model.elements[n.id]?.owner === apart.key)
+    if (!first) return
+    begun.current = apart.key
+    if (isTaken(model, frame.tree, first, { key: apart.key, block: null }, design.written)) pickIn(first)
+    else setSelected(first.id, frame.tree.byId.get(first.id)!.indexOf(first))
+  })
   const select = (id: string | null, options: Picking = {}) => {
     const look = lookIn(options.at)
     if (look) setCell(look)
