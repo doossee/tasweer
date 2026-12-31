@@ -2,20 +2,11 @@
 import { reach as reachOfDart } from './dart/reach.js'
 import { langOf } from './dialect.js'
 import { EditError } from './errors.js'
+import { askedOfThis, homeOf, isSame, wayFrom } from './homes.js'
 import { indentAt } from './layout.js'
 import { freeNames, madeBy, namesOf, parts, references, topNames } from './names.js'
 import { children } from './parse.js'
 
-/** What a node stands in, from another one down to itself. */
-function wayFrom(top, node) {
-  const way = [top]
-  while (way.at(-1) !== node) {
-    const next = [...children(way.at(-1))].find((child) => child.start <= node.start && child.end >= node.end)
-    if (!next) break
-    way.push(next)
-  }
-  return way
-}
 const elementAt = (mod, place) => mod.elements.get(place.into ?? place.before ?? place.after)
 const goalOf = (element, place) => (place.into ? element.node : (element.unitNode ?? element.node))
 const wayToPlace = (mod, place) => {
@@ -25,8 +16,6 @@ const wayToPlace = (mod, place) => {
 /** What all stands around a place. Beside a block nobody knows the names that it makes for what is in it. */
 const around = (way, place) => (place.into ? way : way.slice(0, -1))
 
-/** The function, block or loop that a name belongs to at the end of the way. Null when the whole file knows it, or the whole browser. */
-const homeOf = (way, name) => way.findLast((n) => madeBy(n).has(name)) ?? null
 /** Tells which function or block around the place a name belongs to. */
 export const homesAt = (mod, place) => {
   const way = place ? around(wayToPlace(mod, place), place) : []
@@ -57,46 +46,6 @@ function isReady(way, home, name, spot, isLate) {
   const first = inner.findIndex((n) => /Function|Method|^Return/.test(n.type))
   // A function that is only made here is called later. One that is given to a call, as in `rows.map(() => …)`, may run at once.
   return /Function|Method/.test(inner[first]?.type) && !/CallExpression$/.test(inner[first - 1]?.type)
-}
-
-const OUTER = /^((Optional)?CallExpression|JSX(OpeningElement|ExpressionContainer)|VariableDeclarator)$|(Statement|Declaration)$/
-/**
- * What makes a name, in the words of the code, and all that this names itself. With `rows.map((row) => …)` around both of two places `row` is the same thing in them.
- * @returns {{ words: string, asks: string[], isLine?: boolean } | null} `isLine` is set for a line that stands among others, and may name them. Null when nobody can tell
- */
-function makerOf(mod, way, home, name) {
-  const read = ({ start, end } = {}, hole) => (start === undefined ? '' : hole ? `${mod.code.slice(start, hole.start)}…${mod.code.slice(hole.end, end)}` : mod.code.slice(start, end)).replace(/\s+/g, ' ')
-  const [component] = [...mod.components].find(([, { fn }]) => fn === home || fn.body === home) ?? []
-  if (component) return { words: component, asks: [] }
-  const own = home.called?.find((one) => one.name === name)
-  if (own) return { words: own.said, asks: own.asks ? freeNames(own.asks) : [], isLine: true }
-  // Blocks of Svelte have lines among what they show: `{@const sum = a + b}`, `{#snippet cell(row)}`.
-  const lines = home.type === 'BlockStatement' ? home.body : (home.children ?? []).map((c) => (c.expression?.type === 'SnippetExpression' ? { type: 'Snippet', id: { type: 'Identifier', name: c.expression.name } } : c))
-  const line = lines.flatMap((l) => l.declarations ?? l).find((l) => l.id && namesOf(l.id).has(name))
-  if (line) return { ...(line.init ? { words: read(line), asks: freeNames(line.init) } : { words: `${line.type} ${name}`, asks: [] }), isLine: true }
-  // A table gives each of its rows to the cells: `*matCellDef="let row"`.
-  const near = home.params && !/Function/.test(home.type) ? way.slice(0, way.indexOf(home)).findLast((n) => n.type === 'JSXElement' && !/^ng-(container|template)$/.test(n.said))?.openingElement : null
-  if (home.given) {
-    const { words, asks } = home.given
-    return asks.length || !near ? { words, asks: asks.flatMap(freeNames) } : { words: `${words} | ${read(near)}`, asks: freeNames(near) }
-  }
-  const outer = home.type === 'JSXElement' ? home.openingElement : /Function/.test(home.type) ? way.slice(0, way.indexOf(home)).findLast((n, i) => OUTER.test(n.type) && way[i - 1]?.type !== 'JSXAttribute') : home
-  if (!outer) return null
-  const hole = home.body
-  // With `v-for="row in rows"` the code stands in the very thing that it makes.
-  const list = outer.callee?.object ?? outer.callee
-  const asks = [near, outer, list].flatMap((node) => (node ? references(node) : [])).filter(({ start }) => !hole || start < hole.start || start >= hole.end || (list && start >= list.start && start < list.end))
-  return { words: [near, list, ...(home.params ?? [])].map((node) => (node ? read(node) : '')).concat(read(outer, hole)).join(' | '), asks: [...new Set(asks.map((one) => one.name))] }
-}
-/** Whether a name stands for the same in two places of a file. They may be in two versions of it, as when a block was copied, something was put beside it, and then comes the block. */
-function isSame(from, here, to, there, name, known = new Set()) {
-  const [home, theirs] = [homeOf(here, name), homeOf(there, name)]
-  if (home === theirs || known.has(name)) return true
-  if (!home || !theirs) return false
-  const [one, other] = [makerOf(from, here, home, name), makerOf(to, there, theirs, name)]
-  if (!one || one.words !== other?.words) return false
-  const [out, beyond] = [[here, home], [there, theirs]].map(([way, at]) => way.slice(0, way.indexOf(at) + (one.isLine ? 1 : 0)))
-  return one.asks.every((ask) => isSame(from, out, to, beyond, ask, new Set([...known, name])))
 }
 
 const linesIn = (home) => (home?.type === 'BlockStatement' ? home.body.flatMap((line) => line.declarations ?? []) : [])
@@ -196,7 +145,6 @@ const ANGULAR_KNOWS = /^(\$event|\$any|undefined)$/
 /** Whether all that is in a tag goes to translators of Angular as one text: `<p i18n>`. */
 const isOneText = (node) => node.type === 'JSXElement' && node.openingElement.attributes.some((a) => a.name?.name === 'i18n')
 const hasOneText = (node) => isOneText(node) || [...children(node)].some(hasOneText)
-const usesThis = (node) => node.type === 'ThisExpression' || [...children(node)].some(usesThis)
 
 /**
  * @param {object} from the module the block is in, or was in when it was copied
@@ -257,7 +205,8 @@ export function reach(from, node, to, place, along = new Set()) {
       take(hook.uses)
     }
   }
-  if (isAway && usesThis(node)) missing.push('this')
+  const own = askedOfThis(from, node)
+  if (own.length && (langOf(from) === 'angular' ? isAway : from.file !== to.file || !isSame(from, here, to, there, 'this'))) missing.push(...own)
   if (langOf(from) === 'angular' && there.some(isOneText) && hasOneText(node)) throw new EditError('Здесь всё переводится на другие языки одним текстом (i18n), и блок со своим переводом внутрь него не положить.')
   const code = from.code.slice(node.start, node.end)
   // What a component of Astro is given, and the place for what is put into it, are there without a name of their own.

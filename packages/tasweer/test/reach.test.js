@@ -220,3 +220,68 @@ test('скопированный блок узнаёт свои данные и 
     '<section><input #field><b id="block" (click)="field.focus()">1</b></section>@if (ok) {<textarea #field></textarea>·}',
   ]) elsewhere('src/app/page.html', `<main>${inner}</main>\n`)
 })
+
+test('одинаковые с виду списки, поля и таблицы не путаются: данные у каждого свои', () => {
+  /** A block goes to another place of the same code. */
+  const moved = (file, code) => {
+    const mod = parseModule(file, code.replace('·', '<s id="new">x</s>'))
+    const find = (name) => [...mod.elements.values()].find((el) => el.props.id === name).id
+    return apply(mod, { type: 'move', id: find('block'), place: { after: find('new') } })
+  }
+  const stays = (file, code, names) => assert.throws(() => moved(file, code), { message: `Блок использует данные, которых в этом месте нет: ${names}.` }, `${file}: ${code}`)
+  const jsx = (inner, before = '') => `export function Page({ rows, cols, ok }) {\n${before}  return <main>${inner}</main>\n}\n`
+  for (const [inner, before, names = 'row'] of [
+    ['<List items={rows}>{(row) => <li><b id="block">{row.name}</b></li>}</List><List items={cols}>{(row) => <li>·</li>}</List>'],
+    // The two look the same, and what stands around them does not.
+    ['<Rows of={rows}><List>{(row) => <p><b id="block">{row.name}</b></p>}</List></Rows><Rows of={cols}><List>{(row) => <p>·</p>}</List></Rows>'],
+    ['<Field name="a">{(row) => <><b id="block">{row.name}</b></>}</Field><Field name="b">{(row) => <>·</>}</Field>'],
+    ['{rows.map(one)}{cols.map(two)}', '  const one = useCallback((row) => <p><b id="block">{row.name}</b></p>, [])\n  const two = useCallback((row) => <p>·</p>, [])\n'],
+    ['{rows.map(one)}{cols.map(two)}', '  function one(row) { return <p><b id="block">{row.name}</b></p> }\n  function two(row) { return <p>·</p> }\n'],
+    ['<Table columns={[{ cell(row) { return <p><b id="block">{row.name}</b></p> } }, { cell(row) { return <p>·</p> } }]} />'],
+    ['{rows.map((row) => { function open() { show(row) }; return <p><b id="block" onClick={open}>1</b></p> })}{rows.map((row) => { function open() { hide(row) }; return <p>·</p> })}', '', 'open'],
+    ['{rows.map((row) => { let sum = 0; sum += row.a; return <p><b id="block">{sum}</b></p> })}{rows.map((row) => { let sum = 0; sum += row.b; return <p>·</p> })}', '', 'sum'],
+  ]) stays('src/Page.tsx', jsx(inner, before), names)
+  // The same function of the same words is the same thing.
+  moved('src/Page.tsx', jsx('{rows.map((row) => { const open = () => show(row); return <p><b id="block" onClick={open}>1</b></p> })}{rows.map((row) => { const open = () => show(row); return <p>·</p> })}'))
+  stays('src/pages/index.astro', '---\nconst rows = [], cols = []\n---\n\n<main><List items={rows}>{(row) => <li><b id="block">{row.name}</b></li>}</List><List items={cols}>{(row) => <li>·</li>}</List></main>\n', 'row')
+  const vue = '<template #body="{ data }"><p>'
+  stays('src/Page.vue', `<template>\n  <main><Table :value="rows"><Column header="A">${vue}<b id="block">{{ data.name }}</b></p></template></Column></Table><Table :value="cols"><Column header="A">${vue}·</p></template></Column></Table></main>\n</template>\n`, 'data')
+  // Columns of one table are given the same row.
+  stays('src/app/page.html', '<table [dataSource]="rows"><td *matCellDef="let row"><b id="block">{{ row.name }}</b></td></table><table [dataSource]="rows"><td *matCellDef="let row">·</td></table>\n', 'row')
+  moved('src/app/page.html', '<table [dataSource]="rows"><ng-container matColumnDef="a"><td *matCellDef="let row"><b id="block">{{ row.name }}</b></td></ng-container><ng-container matColumnDef="b"><td *matCellDef="let row">·</td></ng-container></table>\n')
+})
+
+test('блок с this остаётся в своём классе', () => {
+  const shop = (first, second) => `import { Component } from 'react'
+
+export class Rows extends Component {
+  row(one) {
+    return <li id="row">{one}</li>
+  }
+  render() {
+    const { rows } = this.props
+    return <main id="rows">${first}</main>
+  }
+}
+
+export class Cols extends Component {
+  render() {
+    const { rows } = this.props
+    return <main id="cols">${second}</main>
+  }
+}
+
+export const Plain = () => <main id="plain" />
+`
+  const move = (block, into) => {
+    const mod = parseModule('src/Page.tsx', shop(`<p id="block">${block}</p>`, ''))
+    const find = (name) => [...mod.elements.values()].find((el) => el.props.id === name).id
+    return apply(mod, { type: 'move', id: find('block'), place: { into: find(into) } })
+  }
+  const missing = (names) => ({ message: `Блок использует данные, которых в этом месте нет: ${names}.` })
+  assert.throws(() => move('{rows.length}', 'cols'), missing('rows'))
+  assert.throws(() => move('{this.props.rows.length} <this.Row />', 'cols'), missing('this.props.rows.length, this.Row'))
+  assert.throws(() => move('<i onClick={() => this.open()}>1</i>', 'plain'), missing('this.open'))
+  assert.match(move('{this.props.rows.length}', 'row'), /<li id="row">\{one\}<p id="block">\{this\.props\.rows\.length\}<\/p><\/li>/)
+  assert.match(move('<i onClick={function () { this.focus() }}>1</i>', 'plain'), /<main id="plain">\s*<p id="block">/)
+})
