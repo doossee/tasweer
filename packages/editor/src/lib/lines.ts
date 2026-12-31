@@ -1,12 +1,12 @@
 // The look of a block in lines of CSS, for sites where no classes stand for it: read from one block, and what another one lacks to look the same.
-import { split, variablesIn, type Cascade, type Said } from "@/lib/cascade"
+import { INHERITED, saysItself, split, variablesIn, type Cascade, type Said } from "@/lib/cascade"
 import { isClear } from "@/lib/colors"
 import { hexIn, linesOf, WHENS } from "@/lib/pieces"
 import { lookOf } from "@/lib/tree"
 import { isForState, SENDS } from "@/lib/written"
 
-/** `value` is what the code says there. Where it says nothing of the block itself, that is about what is around it, or how the line comes out. */
-type Line = { isSaid: boolean; value: string; seen: string }
+/** `value` is what the code says there. Where it says nothing of the block itself, that is about what is around it, or how the line comes out. With `isUsual` the browser has such a line for this tag. */
+type Line = { isSaid: boolean; value: string; seen: string; isUsual?: true }
 export type Lines = {
   /** How it lays out what is in it. */
   box: string | null
@@ -81,7 +81,7 @@ export function linesOn({ said, saidOn }: Pick<Cascade, "said" | "saidOn">, dom:
       const text = from && isMeantHere(from, dom) ? partOf(name, from) : null
       // The browser has turned the columns into pixels.
       const seen = name === "grid-template-columns" ? (text ?? "none") : style.getPropertyValue(name)
-      return [name, { isSaid: own !== null, value: text ? note(text) : COLOURED.test(name) ? "currentcolor" : seen, seen }]
+      return [name, { isSaid: own !== null, value: text ? note(text) : COLOURED.test(name) ? "currentcolor" : seen, seen, ...(saysItself(dom, name) && { isUsual: true }) }]
     })
   )
   const states = WHENS.map((state) => {
@@ -105,9 +105,11 @@ type There = {
   isShared: boolean
   /** Only what is about this block alone says it: without that nothing is said of it. */
   isAlone(name: string, state: string): boolean
+  /** Whether lines come out like this once nothing is said of them. The browser has some of its own for a button or a list. */
+  comesAs(lines: Record<string, string>): boolean
 }
 /** All that has to be said of a block for it to look like the one that a look was taken from. */
-export function linesTo(from: Lines, to: Lines, { stands, isShared, isAlone }: There): Given[] {
+export function linesTo(from: Lines, to: Lines, { stands, isShared, isAlone, comesAs }: There): Given[] {
   /** What letters look like is nothing to do with a picture, whichever of the two that is. */
   const isOfLetters = (name: string) => (LETTERS.has(name) && (from.letters !== "all" || to.letters !== "all")) || (COLOUR.has(name) && (from.letters === "none" || to.letters === "none"))
   const isAsked = (name: string) => !isOfLetters(name) && (from.rest[name].isSaid || to.rest[name].isSaid)
@@ -150,15 +152,17 @@ export function linesTo(from: Lines, to: Lines, { stands, isShared, isAlone }: T
   const withoutEdge = (side: string): Given[] => {
     const all = Object.entries({ width: "0px", style: "none", color: "currentcolor" }).map(([what, value]) => ({ state: "", name: `border-${side}-${what}`, value }))
     const said = all.filter(({ name }) => to.rest[name].isSaid)
-    return said.every(({ name }) => isAlone(name, "")) ? said.map((one) => ({ ...one, isGone: true })) : [{ ...all[0], isGone: false }]
+    return said.every(({ name }) => isAlone(name, "")) && comesAs({ [`border-${side}-style`]: "none" }) ? said.map((one) => ({ ...one, isGone: true })) : [{ ...all[0], isGone: false }]
   }
+  /** It is enough to say nothing any more. What letters have from around them is left to that, unless one of the two tags has its own. */
+  const isLeftOut = (his: Line, its: Line, name: string) => !his.isSaid && isAlone(name, "") && ((INHERITED.has(name) && !his.isUsual && !its.isUsual) || comesAs({ [name]: his.seen }))
   const names = Object.keys(from.rest).filter((name) => name in to.rest && !isLeft(name) && !isOfLetters(name) && (!INSIDE.includes(name) || from.box === to.box))
   const rest = names.flatMap((name): Given[] => {
     const [his, its] = [from.rest[name], to.rest[name]]
     if (!isAsked(name) || isSame(his, its, name)) return []
     const [, side] = name.match(/^border-(top|right|bottom|left)-width$/) ?? []
     if (side && !hasEdge(from, side)) return withoutEdge(side)
-    return [{ state: "", name, value: told(his, name), isGone: !his.isSaid && isAlone(name, "") }]
+    return [{ state: "", name, value: told(his, name), isGone: isLeftOut(his, its, name) }]
   })
   const states = WHENS.flatMap((state) =>
     names.flatMap((name): Given[] => {

@@ -245,7 +245,7 @@ export function saidIn(style: CSSStyleDeclaration, name: string) {
   return null
 }
 /** What an element takes from the one around it when nobody says it about the element itself. */
-const INHERITED = new Set(["color", "font-size", "font-weight", "font-style", "font-family", "line-height", "letter-spacing", "text-align", "text-transform", "white-space", "word-spacing", "visibility", "cursor"])
+export const INHERITED = new Set(["color", "font-size", "font-weight", "font-style", "font-family", "line-height", "letter-spacing", "text-align", "text-transform", "white-space", "word-spacing", "visibility", "cursor"])
 
 /** What the browser says of some tags by itself, so that it does not come from the ones around them: a button has its own colour and size of text until somebody says something else. */
 const ITSELF: [tag: string, names: RegExp][] = [
@@ -253,6 +253,7 @@ const ITSELF: [tag: string, names: RegExp][] = [
   ["h1, h2, h3, h4, h5, h6", /^font-(size|weight)$/], ["b, strong, th", /^font-weight$/], ["i, em, cite, dfn, address", /^font-style$/],
   ["code, kbd, samp, pre", /^font-(family|size)$/], ["small", /^font-size$/], ["pre, textarea", /^white-space$/], ["mark", /^color$/], ["a[href]", /^(color|cursor)$/],
 ]
+export const saysItself = (dom: Element, name: string) => ITSELF.some(([tag, names]) => names.test(name) && dom.matches(tag))
 
 /** Whether the styles of the page have a rule for each of these classes, by one of its names. */
 export function hasRules(doc: Document, classes: string[][]): boolean {
@@ -330,7 +331,7 @@ export function cascadeOn(doc: Document) {
       const best = saidOn(at, name, state, but)
       const asks = best && (best.value === "inherit" || (isPassedOn && /^(unset|revert|revert-layer)$/.test(best.value)))
       if (best && !asks) return best
-      if (!best && (!isPassedOn || ITSELF.some(([tag, names]) => names.test(name) && at.matches(tag)))) return null
+      if (!best && (!isPassedOn || saysItself(at, name))) return null
     }
     return null
   }

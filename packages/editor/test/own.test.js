@@ -19,6 +19,8 @@ const USUAL = {
   ...Object.fromEntries(SIDES.flatMap((side) => [[`padding-${side}`, '0px'], [`margin-${side}`, '0px'], [`border-${side}-width`, '0px'], [`border-${side}-style`, 'none'], [`border-${side}-color`, 'rgb(0, 0, 0)']])),
   ...Object.fromEntries(['top-left', 'top-right', 'bottom-left', 'bottom-right'].map((corner) => [`border-${corner}-radius`, '0px'])),
 }
+/** And for some tags it has more of them. */
+const TAGS = { button: { ...Object.fromEntries(SIDES.flatMap((side) => [[`border-${side}-width`, '2px'], [`border-${side}-style`, 'outset'], [`padding-${side}`, '6px']])), 'background-color': 'rgb(239, 239, 239)' } }
 /** A block of the code. `cls` are the classes in its tag, and the rest is as the server tells it. */
 const block = (id, tag, { cls = '', ...more } = {}) => ({
   id, tag, file: APP, owner: `${APP}#App`, parent: null, component: null, props: {}, dynamic: [], className: { target: id, classes: cls }, hasClassName: Boolean(cls), ...more,
@@ -28,7 +30,10 @@ function siteOf(root, sheets, blocks, { onPage = sheets, ...more } = {}) {
   const page = pageOf(root, Object.fromEntries(Object.entries(onPage).map(([file, css]) => [`/app/${file}`, css])))
   const cascade = cascadeOn(page)
   page.defaultView.getComputedStyle = (one) => {
-    const get = (name) => cascade.said(one, name)?.value ?? USUAL[name] ?? ''
+    const get = (name) => {
+      const value = cascade.said(one, name)?.value ?? 'revert'
+      return value === 'revert' ? (TAGS[one.localName]?.[name] ?? USUAL[name] ?? '') : value
+    }
     return new Proxy({ getPropertyValue: get }, { get: (its, key) => its[key] ?? get(String(key).replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)) })
   }
   const met = new Map()
@@ -184,6 +189,33 @@ test('a look comes to another block line by line, and what has no place is told'
   const [alone] = taken('title', 'one')
   assert.deepEqual(alone['/bg'], ['background-color: transparent', 'bg-transparent', 'own &'])
   assert.deepEqual(alone['hover/bg'], ['background-color: transparent', null, 'own &:hover'])
+})
+
+test('what comes for a state wins over what comes with it for the rest of the time', () => {
+  const [button, title] = [dom('a.go'), dom('h1.title')]
+  const own = siteOf(dom('body', [button, dom('div.wide', [dom('div.box', [title])])]), {
+    'src/app.css': '.go { color: rgb(1, 1, 1); opacity: 0.5 } .go:hover { color: rgb(2, 2, 2); opacity: 0.7 } .title:hover { opacity: 0.9 } .wide .box .title { margin-top: 0px }',
+  }, [block('go', 'a', { cls: 'go' }), block('wide', 'div', { cls: 'wide' }), block('box', 'div', { cls: 'box', parent: 'wide' }), block('one', 'h1', { cls: 'title', parent: 'box' })])
+  const [from, to] = [own(['go', button]), own(['one', title])]
+  const { changes } = to.takeOn(from.lines(), from.words())
+  const first = Object.fromEntries(Object.entries(changes).map(([key, { ways }]) => [key, inShort(ways)[0]]))
+  assert.deepEqual([first['/color'], first['/opacity']], ['rule .wide .box .title', 'rule .wide .box .title'])
+  assert.equal(first['hover/color'], 'new .title.title:hover after .wide .box .title', 'alone it would be `.title:hover`, and that loses')
+  assert.equal(first['hover/opacity'], 'new .title.title:hover after .wide .box .title', 'the rule that says it already is too weak for this as well')
+})
+
+test('a button that is to have no frame is told so, because the browser has one for it', () => {
+  const [button, quote] = [dom('button.go'), dom('blockquote.quote')]
+  const edges = SIDES.map((side) => `border-${side}-width: 1px; border-${side}-style: solid; padding-${side}: 8px`).join('; ')
+  const own = siteOf(dom('body', [button, quote]), { 'src/app.css': `.go { ${edges}; background-color: rgb(1, 2, 3); opacity: 0.5 } .quote { padding-top: 4px }` }, [block('one', 'button', { cls: 'go' }), block('quote', 'blockquote', { cls: 'quote' })])
+  const [from, to] = [own(['quote', quote]), own(['one', button])]
+  const { changes } = to.takeOn(from.lines(), from.words())
+  assert.deepEqual(Object.fromEntries(Object.entries(changes).map(([key, { css }]) => [key, css])), {
+    '/borderWidth': Object.fromEntries(SIDES.map((side) => [`border-${side}-width`, '0px'])), '/px': { 'padding-right': '0px', 'padding-left': '0px' }, '/pt': { 'padding-top': '4px' }, '/pb': { 'padding-bottom': '0px' },
+    '/bg': { 'background-color': 'transparent' }, '/opacity': { opacity: null },
+  })
+  // Whatever was tried on the page for this is gone again.
+  assert.equal(button.style.cssText, '')
 })
 
 test('a value that no step has is shown as well, and one that has is found in whatever words it is said', () => {

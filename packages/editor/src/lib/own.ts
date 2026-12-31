@@ -256,11 +256,22 @@ export function ownOn(written: Written, model: Model, block: Block, together: Bl
     for (const times of [3, 4, 5]) yield base.repeat(times)
   }
 
-  /** The places for another look, the best one first. With `isAll` it is one of all that go by the same rule, and otherwise of this block alone. */
-  const waysTo = (isAll: boolean, { names: lines, state, want, isInStates }: Pick<Parameters<Written["waysTo"]>[0], "names" | "state" | "want"> & { isInStates?: boolean }): Way[] => {
+  /** What a rule weighs that is still to be written, and how far down the page it will be. */
+  const weights = new WeakMap<Way, { weight: number; order: number }>()
+  /** A line as it is once it stands in such a place. */
+  const lineAt = (way: Way, name: string): Said | null => {
+    const its = weights.get(way)
+    const [rule, by] = (way.to === "rule" && cascade.about(dom).find(([one]) => { const source = kinds.get(one)?.source; return source?.file === way.file && source.selector === way.selector && source.nth === (way.nth ?? 0) && String(source.at) === String(way.at ?? []) })) || []
+    return rule ? { dom, rule, by: by!, name, value: "", important: false } : its ? { dom, rule: { file: way.to === "new" ? way.file! : "", order: its.order, layer: [] as number[] } as PageRule, by: { text: "", weight: its.weight }, name, value: "", important: false } : null
+  }
+  /**
+   * The places for another look, the best one first. With `isAll` it is one of all that go by the same rule, and otherwise of this block alone.
+   * `over` are lines that come with it, and that a look for a state has to win over as well.
+   */
+  const waysTo = (isAll: boolean, { names: lines, state, want, isInStates, over = [] }: Pick<Parameters<Written["waysTo"]>[0], "names" | "state" | "want"> & { isInStates?: boolean; over?: (Said | null)[] }): Way[] => {
     const but = isAll ? apart : []
     const isIts = (rule: PageRule | null | undefined) => Boolean(rule && kinds.get(rule)?.isMine === !isAll)
-    const rival = strongest(lines.map((name) => cascade.saidOn(dom, name, state, but)))
+    const rival = strongest([...lines.map((name) => cascade.saidOn(dom, name, state, but)), ...over])
     // What stands in the tag itself wins over everything, but it says nothing of states.
     if (rival && !rival.rule) return !state && lines.every((name) => !saidIn(dom.style, name) || saysItself(name)) ? [{ to: "style" }] : []
     const now = rival && isIts(rival.rule) && isForState(rival, state) ? sourceOf(rival.rule) : null
@@ -282,13 +293,21 @@ export function ownOn(written: Written, model: Model, block: Block, together: Bl
       some.flatMap((at) => {
         const selector = fresh(base, at)
         const { order, mark, ...where } = at
-        return selector ? [{ to: "new", selector, ...where } satisfies Way] : []
+        if (!selector) return []
+        const way: Way = { to: "new", selector, ...where }
+        weights.set(way, { weight: weigh(marked(at, selector.replaceAll("&", ".a"))), order })
+        return [way]
       })
     const known = [...(now ? [place(now)] : []), ...ranked(like).slice(0, 1).map(({ source }) => place(source))]
     if (isAll) return [...known, ...(main ? made(split(main.source.selector)[0], [behind(main.source)]) : [])]
     const rooms = homes()
     const called = names.flatMap(({ name, file, last }) => made(`.${CSS.escape(name)}`, last ? [behind(last)] : file ? rooms.filter((at) => at.file === file) : rooms.filter((at) => !isByName(at.file!))))
-    const own = made("&", rooms).flatMap((way): Way[] => (way.to === "new" ? [{ to: "own", selector: way.selector, file: way.file!, ...(way.sheet && { sheet: way.sheet }) }] : []))
+    const own = made("&", rooms).flatMap((one): Way[] => {
+      if (one.to !== "new") return []
+      const way: Way = { to: "own", selector: one.selector, file: one.file!, ...(one.sheet && { sheet: one.sheet }) }
+      weights.set(way, weights.get(one)!)
+      return [way]
+    })
     // Where the code dresses it in its tag alone, the rest goes there too. What it says wins over all that is said for a state.
     const tag: Way[] = inTag && !state && !isInStates && !mine.length && !names.some(({ last }) => last) ? [{ to: "style" }] : []
     return [...tag, ...known, ...called.slice(0, 2), ...own.slice(0, 3)]
@@ -342,9 +361,17 @@ export function ownOn(written: Written, model: Model, block: Block, together: Bl
       const said = line?.rule ? (kinds.get(line.rule)?.source.says.map(([one]) => one) ?? []) : Object.keys(el.inline ?? {})
       return isIts(line, state) && canGo(said, name) && !(beneath && isForState(beneath, state))
     }
+    const comesAs = (lines: Record<string, string>) =>
+      together.every(({ dom }) => {
+        const names = Object.keys(lines)
+        const [now, wanted] = [written.without(dom, names, names.map((name) => cascade.saidOn(dom, name)?.rule ?? null)), Object.values(lines)]
+        return now.every((value, i) => value === wanted[i] || (/^-?[\d.]+px$/.test(value) && Math.abs(Number.parseFloat(value) - Number(wanted[i].replace(/px$/, ""))) < 0.01))
+      })
     const changes: Record<string, Wish> = {}
     const missed: { state: string; property: string }[] = []
-    const all = linesTo(lines, linesOn(cascade, dom), { stands, isShared: together.length > 1, isAlone })
+    /** Where lines for the rest of the time will stand. One for a state has to win over that. */
+    const rests = new Map<string, Said | null>()
+    const all = linesTo(lines, linesOn(cascade, dom), { stands, isShared: together.length > 1, isAlone, comesAs })
     for (const { state, property, lines } of gathered(all)) {
       const names = lines.map(({ name }) => name)
       const said = names.map((name) => cascade.saidOn(dom, name, state))
@@ -352,11 +379,12 @@ export function ownOn(written: Written, model: Model, block: Block, together: Bl
       // What several rules say of it does not go all at once.
       const css = Object.fromEntries(lines.map(({ name, value, isGone }, i) => [name, isGone && said[i]?.rule === top?.rule ? null : value]))
       const isGone = Object.values(css).every((value) => value === null)
-      const ways = waysTo(false, { names, state, want: isGone ? { gone: true } : null, isInStates: !state && all.some((one) => one.state && names.includes(one.name)) })
+      const ways = waysTo(false, { names, state, want: isGone ? { gone: true } : null, isInStates: !state && all.some((one) => one.state && names.includes(one.name)), over: state ? names.map((name) => rests.get(name) ?? null) : [] })
       if (!ways.length) {
         missed.push({ state, property })
         continue
       }
+      if (!state) for (const name of names) if (css[name] !== null) rests.set(name, lineAt(ways[0], name))
       const word = isGone ? undefined : given(words, chainTo(property), state)?.util
       const util = word && (sidesOf(property) ? restated(property, word) : word)
       changes[`${state}/${property}`] = { css, util: util ? (state ? `${state}:${util}` : util) : null, ways }

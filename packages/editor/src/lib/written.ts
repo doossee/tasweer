@@ -305,24 +305,24 @@ export function writtenOn(doc: Document, { rules, library, homes = [], held = {}
   /** Gives a name of the theme other values for a moment, and tells what the element has with them. What it has only in a state, or without the rules of `but`, is held up for that long, and nothing around it may take its time to change. */
   function trying<T>({ variable, at }: Pick<Named, "variable" | "at">, { dom, names, state, but = [] }: Pick<Goal, "dom" | "names" | "state" | "but">, test: (tryOut: (text: string) => string[], look: CSSStyleDeclaration) => T): T {
     const upheld = state || but.length ? names : []
-    const held = upheld.map((name) => [name, dom.style.getPropertyValue(name), dom.style.getPropertyPriority(name)])
-    const slow: { style: CSSStyleDeclaration; had: string; how: string }[] = []
-    for (let one: HTMLElement | null = dom; one; one = one === at ? null : one.parentElement) slow.push({ style: one.style, had: one.style.transition, how: one.style.getPropertyPriority("transition") })
-    const had = at.style.getPropertyValue(variable)
+    const touched: { style: CSSStyleDeclaration; had: string }[] = []
+    for (let one: HTMLElement | null = dom; one; one = one === at ? null : one.parentElement) touched.push({ style: one.style, had: one.style.cssText })
     const look = win.getComputedStyle(dom)
-    const lines = upheld.map((name) => cascade.said(dom, name, state, but))
-    for (const { style } of slow) style.setProperty("transition", "none", "important")
+    /** What nobody says any more is up to what is around it, or to the browser: that has a frame for a button. */
+    const lines = upheld.map((name) => {
+      const line = cascade.said(dom, name, state, but)
+      return !line ? { name, value: "revert" } : line.dom === dom || (state && isForState(line, state)) ? line : { name, value: "inherit" }
+    })
+    for (const { style } of touched) style.setProperty("transition", "none", "important")
     if (but.includes(null)) for (const name of upheld) dom.style.removeProperty(name)
-    for (const line of lines) if (line) dom.style.setProperty(line.name, line.value, "important")
+    for (const { name, value } of lines) dom.style.setProperty(name, value, "important")
     try {
       return test((text) => (at.style.setProperty(variable, text), names.map((name) => look.getPropertyValue(name))), look)
     } finally {
-      had ? at.style.setProperty(variable, had) : at.style.removeProperty(variable)
-      for (const line of lines) if (line) dom.style.removeProperty(line.name)
-      for (const [name, value, priority] of held) value ? dom.style.setProperty(name, value, priority) : dom.style.removeProperty(name)
       // The page has to know that it is as it was before anything may take its time again. Otherwise it glides back from what was tried.
+      for (const { style, had } of touched) (style.cssText = had), style.setProperty("transition", "none", "important")
       for (const name of names) look.getPropertyValue(name)
-      for (const { style, had, how } of slow) had ? style.setProperty("transition", had, how) : style.removeProperty("transition")
+      for (const { style, had } of touched) style.cssText = had
     }
   }
   /** Whether the look of an element changes with a name of the theme: a line may go by several of them, of which each says something else. */

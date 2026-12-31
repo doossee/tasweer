@@ -27,15 +27,17 @@ function fits(dom, selector) {
 
 /** A line like `padding: 4px 8px !important` as the browser keeps it. */
 const styleOf = (text, parentRule) => {
-  const lines = new Map(text.split(';').filter((line) => line.trim()).map((line) => {
+  const read = (text) => new Map(text.split(';').filter((line) => line.trim()).map((line) => {
     const at = line.indexOf(':')
     const value = line.slice(at + 1).trim()
     return [line.slice(0, at).trim(), { value: value.replace(/\s*!important$/, ''), priority: value.endsWith('!important') ? 'important' : '' }]
   }))
+  let lines = read(text)
   return {
     parentRule,
     get length() { return lines.size },
     get cssText() { return [...lines].map(([name, { value, priority }]) => `${name}: ${value}${priority && ' !important'};`).join(' ') },
+    set cssText(text) { lines = read(text) },
     getPropertyValue: (name) => lines.get(name)?.value ?? '',
     getPropertyPriority: (name) => lines.get(name)?.priority ?? '',
     setProperty: (name, value, priority = '') => void lines.set(name, { value, priority }),

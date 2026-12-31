@@ -8,7 +8,7 @@ const { writtenOn } = await import('../src/lib/written.ts')
 
 const SIDES = ['top', 'right', 'bottom', 'left']
 const PLAIN = {
-  'font-size': '16px', 'font-weight': '400', 'line-height': 'normal', color: 'rgb(0, 0, 0)', 'background-color': 'rgba(0, 0, 0, 0)', 'background-image': 'none', 'text-decoration-line': 'none', 'box-shadow': 'none',
+  'font-size': '16px', 'font-weight': '400', 'line-height': 'normal', color: 'rgb(0, 0, 0)', 'background-color': 'rgba(0, 0, 0, 0)', 'background-image': 'none', 'text-decoration-line': 'none', 'box-shadow': 'none', opacity: '1',
   ...Object.fromEntries(SIDES.flatMap((side) => [[`padding-${side}`, '0px'], [`border-${side}-width`, '0px'], [`border-${side}-style`, 'none'], [`border-${side}-color`, 'rgb(0, 0, 0)']])),
 }
 /** A look by what the code says of the block: a value that is seen as it is, or one of the code and what comes out of it. All the rest is as the browser has it. */
@@ -23,7 +23,7 @@ const look = (said, { states = {}, vars = {}, box = null, letters = 'all', seen 
 const all = (what, value) => Object.fromEntries(SIDES.map((side) => [what.replace('*', side), value]))
 /** What it takes, in short: "color: red", with the state before it, and without a value for what only goes. */
 const takes = (from, to, there) =>
-  linesTo(from, to, { stands: (name, value) => from.vars[name] === value, isShared: false, isAlone: () => true, ...there })
+  linesTo(from, to, { stands: (name, value) => from.vars[name] === value, isShared: false, isAlone: () => true, comesAs: () => true, ...there })
     .map(({ state, name, value, isGone }) => `${state && `${state} `}${name}${isGone ? '' : `: ${value}`}`)
 
 test('another block gets the lines that it lacks, and loses those that the first one does not have', () => {
@@ -66,6 +66,18 @@ test('an edge comes and goes as a whole, and has the colour of the letters where
   const box = (ink, color) => look({ color: ink, ...edge('top', color) }, { seen: { 'border-top-color': color ?? ink } })
   assert.deepEqual(takes(box('rgb(3, 3, 3)', white), box(white)), ['color: #030303', 'border-top-color: #ffffff'])
   assert.deepEqual(takes(box('rgb(3, 3, 3)'), box(white)), ['color: #030303'])
+})
+
+test('nothing is left to a browser that has a line of its own for such a tag', () => {
+  // Room, a frame and a size of letters: a button has all of them once the code is silent.
+  const isPlain = (lines) => !Object.keys(lines).some((name) => /^(border|padding)/.test(name))
+  const button = (said) => { const its = look(said, { seen: { 'font-size': '13px' } }); its.rest['font-size'].isUsual = true; return its }
+  const framed = button({ ...all('padding-*', '8px'), ...all('border-*-width', '1px'), ...all('border-*-style', 'solid'), 'font-size': '20px', opacity: '0.5' })
+  assert.deepEqual(takes(look({}), framed, { comesAs: isPlain }).toSorted(), [...SIDES.map((side) => `border-${side}-width: 0px`), 'font-size', 'opacity', ...SIDES.map((side) => `padding-${side}: 0px`)].toSorted())
+  assert.deepEqual(takes(look({}), button({ 'font-size': '20px' }), { comesAs: () => false }), ['font-size: 16px'])
+  // The other way round the letters of a button are no more than words have from around them.
+  assert.deepEqual(takes(button({}), look({ 'font-size': '20px' }), { comesAs: () => false }), ['font-size: 13px'])
+  assert.deepEqual(takes(look({}), look({ 'font-size': '20px' }), { comesAs: () => false }), ['font-size'])
 })
 
 test('a picture has no letters, and a photo stays with the block that it is in', () => {
