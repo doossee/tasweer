@@ -321,6 +321,27 @@ test('стили на SCSS тоже узнают классы, которые п
   await site.close()
 })
 
+test('страница узнаёт о записанном файле и тогда, когда за его папкой никто не следит', async () => {
+  const deaf = { config: () => ({ server: { watch: { ignored: ['**/src/**'] } } }) }
+  const react = { name: 'react', enforce: 'pre', ...deaf, resolveId: (id) => (id.startsWith('react/') ? '\0react' : null), load: (id) => (id === '\0react' ? 'export const jsxDEV = null' : null) }
+  const site = await open('', { plugins: [react] })
+  try {
+    const places = async () => [...(await (await fetch(`${site.url}/src/Page.tsx`)).text()).matchAll(/"data-tsv": "([^"]+)"/g)].map(([, id]) => id)
+    await site.call('edit', { edit: { type: 'duplicate', id: site.id('h1'), name: 'Заголовок' } })
+    assert.ok((await places()).some((id) => id.includes(':+')), 'копия есть только в черновиках')
+    await site.call('apply', { said: {} })
+    const known = Object.keys((await site.call('model')).elements)
+    let now = []
+    for (let i = 0; i < 100 && !(now.length && now.every((id) => known.includes(id))); i++) {
+      await new Promise((done) => setTimeout(done, 40))
+      now = await places()
+    }
+    assert.deepEqual(now, known)
+  } finally {
+    await site.close()
+  }
+})
+
 test('стили компонента Vue приходят с правками и тогда, когда файл только что изменили в редакторе кода', async () => {
   const file = 'src/Card.vue'
   const card = '<template>\n  <p class="card">Кофе</p>\n</template>\n<style>\n</style>\n<style src="./card.css"></style>\n<style scoped>\n.card {\n  color: red;\n}\n</style>\n'

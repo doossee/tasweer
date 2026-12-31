@@ -37,6 +37,8 @@ const MARKED = { svelte: 'window.tasweerMarks = true', astro: "window.tasweerMar
 const REDRAWN = /\bexport const _rerender_only = [^;\n]+/
 /** How close to one another changes have to be, in milliseconds, for a page to ask for all of them at once. */
 const TURN = 1000
+/** So long the watcher has for telling of a file that the editor has written. */
+const HEARD = 500
 /** The names that the script of a component hands to its template: only those that are used there. */
 const HANDED = /\b__returned__ = (\{[^]*?\});?\s*Object\.defineProperty\(__returned__/
 /** The stage that stands inside the app itself. */
@@ -111,6 +113,8 @@ export default function tasweer(given = {}, chosen = false, site = null) {
   let spare = false
   /** The word about a file comes from here, and not from the disk. */
   let isTelling = false
+  /** Files that the editor has just written, as long as the watcher has told of none of it. */
+  const untold = new Set()
   /** Servers of Vite that a framework makes its pages with, besides the one for the browser. */
   const makers = new Set()
   const isMain = (resolved) => !site?.isMain || site.isMain(resolved)
@@ -165,7 +169,11 @@ export default function tasweer(given = {}, chosen = false, site = null) {
         await shown
         if (its.turn !== turn) site?.redraw ? site.redraw(client) : client.send({ type: 'full-reload' })
       })
-      server.watcher.on('all', (event, file) => isTelling || desk.seen(event, file))
+      server.watcher.on('all', (event, file) => {
+        if (isTelling) return
+        untold.delete(path.normalize(file))
+        desk.seen(event, file)
+      })
       if (site) {
         const turned = (its) => ({ children: `window.tasweerTurn = ${its}` })
         return site.opened({ desk, server, turn: () => turn, head: (its) => scriptsOf([turned(its), ...runs()]), stage: (its) => scriptsOf([turned(its), ...runs(true), { attrs: moduleAt(STAGE + INSIDE) }]) })
@@ -511,6 +519,17 @@ export default function tasweer(given = {}, chosen = false, site = null) {
       shown = done.catch(() => {})
       return done
     }
+    /**
+     * The watcher tells the site of these. But it may know nothing of their folder: a plugin that asks for one that is not there, while the watcher still looks
+     * around, makes it pass by all that stands beside it. The page would go on with places in the code that are others by now.
+     */
+    const wrote = (files) => {
+      const all = files.map((file) => path.join(root, file))
+      all.forEach((file) => untold.add(file))
+      setTimeout(() => {
+        for (const file of all) if (untold.delete(file) && fs.existsSync(file)) server.watcher.emit('change', file)
+      }, HEARD).unref()
+    }
     const stage = async (url) => {
       const { project } = desk
       const own = project.shownText(HEAD) ?? ''
@@ -540,6 +559,7 @@ export default function tasweer(given = {}, chosen = false, site = null) {
       listening: site?.listening ?? listening,
       resolve,
       refresh,
+      wrote,
       reload,
       send: (event, data) => server.ws.send(event, data),
       modules: () => env.moduleGraph.idToModuleMap.values(),

@@ -70,6 +70,7 @@ const STARTING = 'Запуск приложения'
  * @property {Promise<string | null>} listening the address of the site, once it answers there. Null when it has none of its own
  * @property {(source: string, importer: string) => Promise<string | null>} resolve the file that an import leads to
  * @property {(files: string[], said: Set<string>) => Promise<void>} refresh shows these files on the page as they are now, the drafts in them. Of those in `said` the page has the new words already
+ * @property {(files: string[]) => void} [wrote] hears of files that the editor has written, for when nobody else tells the site of them
  * @property {() => void} reload loads the page anew
  * @property {(event: string, data: object) => void} send tells something to the scripts of the page
  * @property {() => Iterable<{ id: string | null, url: string }>} modules what the page is made of, as far as the host knows
@@ -1354,6 +1355,7 @@ export async function openDesk(host, settings = {}) {
     // What goes into the files is chosen.
     for (const group of new Set((sessions.current?.tasks ?? []).map((t) => t.group).filter(Boolean))) keep(group)
     const files = await project.write()
+    host.wrote?.(files)
     if (files.length) project.past.at(-1).said = said ?? {}
     follow(before)
     for (const file of files) {
