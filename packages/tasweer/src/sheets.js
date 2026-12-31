@@ -225,9 +225,15 @@ function outline({ css, isPlain }) {
     }
   }
 }
+/** The names that a sheet takes others in by, and where they stand in it. Sass may take several with one word, and gives those that it uses some values, which are no names. */
+export function namedIn(css, isPlain) {
+  return [...silent(css, isPlain).matchAll(/@(use|forward|import|include\s+[\w-]+\.load-css)\b([^;{}]*)/g)].flatMap(({ 0: all, 1: word, 2: said, index }) => {
+    const names = [...said.matchAll(/(?:^|[,(])\s*(?:\([^)]*\)\s*)?(?:\burl\(\s*)?(?:(["'])((?:(?!\1)[^\n])+)\1|(?<=\burl\(\s*)([^"')\s]+))/dg)]
+    return (word === 'import' ? names : names.slice(0, 1)).map(({ indices }) => (indices[2] ?? indices[3]).map((at) => index + all.length - said.length + at)).map(([start, end]) => ({ name: css.slice(start, end), start, end }))
+  })
+}
 /** The others that each sheet of a file takes in, as it calls them there. */
-export const broughtIn = (file, code) =>
-  sheetsIn(file, code).map(({ css, isPlain }) => [...silent(css, isPlain).matchAll(/@(?:use|forward|import)\b[^;{}]*/g)].flatMap(([said]) => [...said.matchAll(/(["'])((?:(?!\1)[^\n])+)\1|\burl\(\s*([^"')\s]+)\s*\)/g)].map((m) => m[2] ?? m[3])))
+export const broughtIn = (file, code) => sheetsIn(file, code).map(({ css, isPlain }) => namedIn(css, isPlain).map(({ name }) => name))
 /** What stands in a sheet of Sass that goes by its lines and has no braces: a line that begins a rule. */
 const LINED = /^(?![\s$@=+%/)}])\S/m
 /**

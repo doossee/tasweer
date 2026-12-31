@@ -9,6 +9,8 @@ export type PageRule = {
   style: CSSStyleDeclaration
   /** Where it comes from, as far as the page tells. */
   file: string
+  /** It is from this very file, and not from one that this file takes in. */
+  isExact?: boolean
   /** On which screens and where else it works, the outer condition first. */
   at: string[]
   layer: number[]
@@ -168,7 +170,7 @@ export function rulesOn(doc: Document): PageRule[] {
       const sign = rule.style?.length === 1 ? rule.style.getPropertyValue(SIGN).trim() : ""
       if (sign) {
         const name = decodeURI(sign.slice(1, -1))
-        while (first < found.length) found[first++].file = name
+        for (; first < found.length; first++) Object.assign(found[first], { file: name, isExact: Boolean(name) })
       } else if (kind === "CSSStyleRule" || kind === "CSSNestedDeclarations") {
         const selector = rule.selectorText === undefined ? parent : nested(rule.selectorText, parent)
         if (rule.style!.length) {

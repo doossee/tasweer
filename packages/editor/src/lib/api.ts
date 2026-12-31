@@ -385,7 +385,7 @@ export type Room = { sheet: number; /** Its rules are for all of the site. */ is
  * or their files, and `""` for all of the site. `card.ts?1` is the second sheet in the file of a class. `takes` is the other way round, with those alone that a file names itself,
  * and `rooms` tells where in the file of a component the rules about its own blocks go: one that is not in there gets its first styles with them.
  */
-export type Sheets = { rules: SheetRule[]; library: Library | null; homes?: string[]; held?: Record<string, string[]>; takes?: Record<string, string[]>; rooms?: Record<string, Room>; /** The page is told by the server which file each of its rules is from. */ isSigned?: boolean }
+export type Sheets = { rules: SheetRule[]; library: Library | null; homes?: string[]; held?: Record<string, string[]>; takes?: Record<string, string[]>; parts?: Record<string, string[]>; rooms?: Record<string, Room>; /** The page is told by the server which file each of its rules is from. */ isSigned?: boolean }
 
 /** Edits the server makes itself: a block that was copied, or came from another file as one of a pair, and code written by Claude. */
 type ServerEdit =

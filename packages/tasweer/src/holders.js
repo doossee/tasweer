@@ -92,7 +92,8 @@ function bringersOf(project, homes, find, codeOf) {
  * Who has which sheet, by the names of the files. One in the class of a component has its number there after the name: `src/card.ts?1`. Those that nobody is known to have are left out.
  * @param {import('./project.js').Project} project
  * @param {{ sheets: string[], homes: string[], codeOf: (file: string) => string }} known `homes` are there on all of the site
- * @returns {{ held: Record<string, string[]>, takes: Record<string, string[]> }} `held` has components by their keys or their files, and `''` for all of the site. `takes` is the other way round, with those alone that a file names itself
+ * @returns {{ held: Record<string, string[]>, takes: Record<string, string[]>, parts: Record<string, string[]> }} `held` has components by their keys or their files, and `''` for all of the site.
+ *   `takes` is the other way round, with those alone that a file names itself. `parts` are the sheets that another one takes in, with those that they take in, in the order of the page
  */
 export function holdersOf(project, { sheets, homes, codeOf }) {
   const files = [...new Set([...sheets, ...homes])]
@@ -100,10 +101,15 @@ export function holdersOf(project, { sheets, homes, codeOf }) {
   const { bringers, takes } = bringersOf(project, homes, find, codeOf)
   /** The sheets that take this one in: it is there with each of them. */
   const around = new Map()
+  const inside = new Map()
   for (const file of files) {
     broughtIn(file, codeOf(file)).forEach((all, n) => {
       const by = /\.[cm]?ts$/.test(file) ? `${file}?${n}` : file
-      for (const part of all.flatMap((source) => find(source, file))) if (STYLES.test(part) && part !== file) around.set(part, (around.get(part) ?? new Set()).add(by))
+      for (const part of all.flatMap((source) => find(source, file))) {
+        if (!STYLES.test(part) || part === file) continue
+        around.set(part, (around.get(part) ?? new Set()).add(by))
+        inside.set(by, [...(inside.get(by) ?? []), part])
+      }
       // The styles in a component of Vue are there with it, and so is what they take in.
       if (isSfc(file)) bringers.set(file, new Set([file]))
     })
@@ -123,5 +129,7 @@ export function holdersOf(project, { sheets, homes, codeOf }) {
     if (holders.has('')) found[sheet] = ['']
     else if (holders.size && !holders.has(null)) found[sheet] = [...holders]
   }
-  return { held: found, takes }
+  /** What stands before a sheet on the page: those that it takes in come first, each of them once. */
+  const before = (one, seen) => (inside.get(one) ?? []).flatMap((part) => (seen.has(part) ? [] : [...before(part, seen.add(part)), part]))
+  return { held: found, takes, parts: Object.fromEntries([...inside.keys()].map((one) => [one, before(one, new Set([one]))])) }
 }

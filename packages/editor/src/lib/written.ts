@@ -180,7 +180,7 @@ export const place = ({ file, selector, at, nth }: SheetRule): Way => ({ to: "ru
 export type SaidBy = { line: Said; source: SheetRule | null; theme: Library["said"][number] | null }
 export type Written = ReturnType<typeof writtenOn>
 /** Reads the page together with the code that dresses it. Once one of them has changed, it has to be read anew. */
-export function writtenOn(doc: Document, { rules, library, homes = [], held = {}, takes = {}, rooms = {}, isSigned = false }: Sheets) {
+export function writtenOn(doc: Document, { rules, library, homes = [], held = {}, takes = {}, parts = {}, rooms = {}, isSigned = false }: Sheets) {
   const cascade = cascadeOn(doc)
   const win = doc.defaultView!
   const bySelector = new Map<string, SheetRule[]>()
@@ -197,7 +197,11 @@ export function writtenOn(doc: Document, { rules, library, homes = [], held = {}
   }
   /** Rules of files whose classes get other names on the page: each is named by the one that it holds. */
   const moduleClasses = new Map<string, string[]>()
-  for (const { file, selector } of rules) if (isByName(file)) moduleClasses.set(file, [...new Set([...(moduleClasses.get(file) ?? []), ...classesIn(selector)])].sort((a, b) => b.length - a.length))
+  /** What the page has in one sheet, in this order: the files that one takes in, and that one itself. */
+  const madeOf = (file: string) => [...(parts[file] ?? []), file]
+  const ofFile = new Map<string, SheetRule[]>()
+  for (const rule of rules) ofFile.set(rule.file, [...(ofFile.get(rule.file) ?? []), rule])
+  for (const file of ofFile.keys()) if (isByName(file)) moduleClasses.set(file, [...new Set(madeOf(file).flatMap((one) => ofFile.get(one) ?? []).flatMap(({ selector }) => classesIn(selector)))].sort((a, b) => b.length - a.length))
   const named = (page: string, selector: string) => {
     const names = moduleClasses.get(fileOf(page) ?? "")
     return names
@@ -222,18 +226,28 @@ export function writtenOn(doc: Document, { rules, library, homes = [], held = {}
   const alikeTo = (rule: PageRule) => (rule.file.includes("/node_modules/") ? [] : (bySelector.get(spelling(asOnPage(named(rule.file, rule.selector)))) ?? []))
   const sheets = sheetsOn(cascade.rules, { alikeTo, fileOf, isSigned })
   const met = new Map<string, number>()
-  for (const rule of cascade.rules) {
+  const isNamed = (rule: PageRule) => Boolean(fileOf(rule.file)) || /\.\w+$/.test(rule.file.split("?")[0])
+  // One without a name may be from any file that the page has no other name for, so those come last. Where all of ours have one, it is somebody else's.
+  for (const rule of [...cascade.rules.filter(isNamed), ...cascade.rules.filter((rule) => !isNamed(rule))]) {
     const alike = alikeTo(rule)
     const [home, sheet] = [fileOf(rule.file), sheets.get(rule.file) ?? null]
-    // One without a name may be from any file that the page has no other name for. Where all of ours have one, it is somebody else's.
-    const all = alike.filter((one) => (home || /\.\w+$/.test(rule.file.split("?")[0]) ? one.file === home && (sheet === null || (one.sheet ?? 0) === sheet) : !isSigned && !shown.has(one.file)))
-    const same = all.filter(({ at }) => saidAt(at.filter((one) => /^@(media|supports)/.test(one))) === saidAt(rule.at))
+    const inSheet = !home ? [] : rule.isExact || isSigned ? [home] : madeOf(home)
+    const all = isNamed(rule)
+      ? inSheet.flatMap((file) => alike.filter((one) => one.file === file && (file !== home || sheet === null || (one.sheet ?? 0) === sheet)))
+      : alike.filter((one) => !isSigned && !shown.has(one.file))
+    const here = saidAt(rule.at)
+    const told = all.map((one) => ({ one, at: saidAt(one.at.filter((at) => /^@(media|supports)/.test(at))) }))
+    const exact = told.filter(({ at }) => at === here)
+    // What one is taken in for, `@import './print.css' print`, stands around all of its rules.
+    const taken = exact.length ? [] : told.filter(({ one, at }) => one.file !== home && isNamed(rule) && (!at || here.endsWith(`,${at}`)))
+    const same = (exact.length ? exact : taken.filter(({ at }) => at.length === Math.max(...taken.map(({ at }) => at.length)))).map(({ one }) => one)
     const key = `${rule.file} ${rule.selector} ${rule.at}`
     const nth = met.get(key) ?? 0
     met.set(key, nth + 1)
     const source = same[Math.min(nth, same.length - 1)] ?? (all.length === 1 && all[0].at.length && rule.at.length ? all[0] : null)
     sources.set(rule, source)
     if (!source) continue
+    if (isNamed(rule)) shown.add(source.file)
     places.set(source, rule)
     const mark = markIn(rule.selector)
     if (mark) marks.set(componentIn(source), mark)

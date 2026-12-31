@@ -13,10 +13,12 @@ import { fileApart, fromSet } from './icons.js'
 import { iconsModule } from './iconset.js'
 import { KEEP, keepModule, keepState } from './keep.js'
 import { HERE, LOST, PAGE, pageModule } from './phrases.js'
+import { importedAs, withParts } from './parts.js'
 import { needsReload } from './reload.js'
 import { editorOf } from './registry.js'
 import { shim } from './remote.js'
 import { stylesOf } from './sfc.js'
+import { sheetsIn } from './sheets.js'
 import { STYLES } from './skin.js'
 import { decoded, isPicture } from './sources.js'
 import { samplesModule, stageModule } from './stage.js'
@@ -254,13 +256,17 @@ export default function tasweer(given = {}, chosen = false, site = null) {
         if (spare || !desk) return
         const { project, phrases } = desk
         const [file, query] = id.split('?')
+        const whole = (STYLES.test(file) ? !/(^|&)(raw|url|worker)\b/.test(query) : /\bvue&type=style\b/.test(query)) ? partsOf(code, path.normalize(file), /(\.css$|\blang\.css\b)/.test(query?.includes('type=style') ? query : file)) : null
+        // The page has to hear of a change in one of them, though it is made of a copy.
+        for (const part of whole?.puts.length ? whole.parts : []) this.addWatchFile(part)
+        const its = whole?.puts.length ? { code: whole.code, map: null } : undefined
         // With `?inline` a sheet is asked for as text, such as for the head of a page that a server makes.
-        if (query && !/^(t|v)=/.test(query) && !(isSheet(file) && /^inline\b/.test(query))) return
+        if (query && !/^(t|v)=/.test(query) && !(isSheet(file) && /^inline\b/.test(query))) return its
         const version = isSheet(file) ? tailwindOf(code, path.normalize(file), root) : null
         if (version) sheets.add(path.normalize(file))
-        if (version === 4) return { code: withSource(code, file, { classFile, touchFile }), map: null }
-        if (version === 3) return site?.tailwind?.() ? undefined : { code: await withDrafts(code, path.normalize(file), { homes: root, classFile, classes: () => project.draftClasses() }), map: null }
-        if (!project.isSource(path.normalize(file))) return void phrases.take(project.rel(path.normalize(file)), code)
+        if (version === 4) return { code: withSource(its?.code ?? code, file, { classFile, touchFile }), map: null }
+        if (version === 3) return site?.tailwind?.() ? its : { code: await withDrafts(its?.code ?? code, path.normalize(file), { homes: root, classFile, classes: () => project.draftClasses() }), map: null }
+        if (!project.isSource(path.normalize(file))) return phrases.take(project.rel(path.normalize(file)), code), its
         const from = desk.page
         let mod
         try {
@@ -274,6 +280,12 @@ export default function tasweer(given = {}, chosen = false, site = null) {
         const made = preview(shown, gate?.file === mod.file ? gate : null, (s) => {
           if (shown.sfc?.lang === 'svelte' && !options?.ssr) keepState(s, shown)
           site?.alter?.(s, shown, Boolean(options?.ssr))
+          // Vue asks for each of its sheets apart, and the others make them together with the component.
+          for (const { css, start, isPlain } of /\.(svelte|astro)$/.test(file) ? sheetsIn(mod.file, shown.code) : []) {
+            const { parts, puts } = partsOf(css, path.normalize(file), isPlain)
+            for (const part of parts) this.addWatchFile(part)
+            for (const put of puts) s.overwrite(start + put.start, start + put.end, put.text)
+          }
         })
         if (shown.sfc?.lang === 'vue' && !options?.ssr) {
           const { template } = shown.sfc
@@ -392,6 +404,28 @@ export default function tasweer(given = {}, chosen = false, site = null) {
   /** The server of Vite that the page is made by. */
   let maker = null
 
+  /** A sheet with the drafts of all that it takes in. */
+  const partsOf = (code, file, isPlain) => {
+    const { project, page: from } = desk
+    const has = (rel) => from.trial.has(rel) || from.edits.some((e) => e.file === rel)
+    const its = Object.values(config.css?.preprocessorOptions ?? {})
+    const made = withParts(code, file, {
+      root,
+      dir: path.join(path.dirname(classFile), 'tasweer-parts'),
+      isPlain,
+      isChanged: (full) => has(project.rel(full)),
+      textOf: (full) => from.shownText(project.rel(full)),
+      aliased: (name) => {
+        const one = config.resolve.alias.find(({ find }) => (typeof find === 'string' ? name === find || name.startsWith(`${find}/`) : find.test(name)))
+        return one ? name.replace(one.find, one.replacement) : (importedAs(root, name) ?? name)
+      },
+      paths: its.flatMap((how) => [how.loadPaths, how.includePaths, how.paths].flat()).filter((dir) => typeof dir === 'string').map((dir) => path.resolve(config.root, dir)),
+      drawing: (full) => (project.drawing(project.rel(full)) ? draftedAt(project.rel(full)) : null),
+    })
+    for (const part of made.parts.map((full) => project.rel(full))) takers.set(part, (takers.get(part) ?? new Set()).add(file))
+    return made
+  }
+
   /** The file that an import means, when it so far exists only in drafts. */
   const createdAt = (plain, importer) => {
     const { project } = desk
@@ -409,6 +443,8 @@ export default function tasweer(given = {}, chosen = false, site = null) {
   }
   /** Modules that ask more of a picture than its address, by the picture. */
   const askers = new Map()
+  /** Files whose styles take in others, by those. */
+  const takers = new Map()
 
   /** The address that Vite gives a file of the project. */
   const placeOf = (file) => {
@@ -452,7 +488,7 @@ export default function tasweer(given = {}, chosen = false, site = null) {
     }
     const change = async (files, said) => {
       const { project } = desk
-      const targets = [...files.map((f) => path.join(root, f)), ...files.flatMap((f) => [...(askers.get(f) ?? [])])]
+      const targets = [...new Set([...files.map((f) => path.join(root, f)), ...files.flatMap((f) => [...(askers.get(f) ?? []), ...(takers.get(f) ?? [])])])]
       remember(targets)
       if (writeClasses()) targets.unshift(...new Set([project.cssFile(), ...sheets].filter(Boolean)))
       if (files.some((file) => STYLES.test(file))) fs.writeFileSync(touchFile, '')

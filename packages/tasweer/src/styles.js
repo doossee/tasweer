@@ -4,13 +4,14 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import { own } from './packages.js'
 
+const ENDS = ['.scss', '.css', '.sass', '.less']
 /** The file of the project that a stylesheet means by the name of a part. Sass leaves out the end of it, and the line that it begins with. Null for a package. */
-function partAt(dir, name) {
-  if (/^([a-z]+:|\/|~|tailwindcss(\/|$))/i.test(name)) return null
+export function partAt(dir, name) {
+  if (/^([a-z]{2,}:|~|tailwindcss(\/|$))/i.test(name)) return null
   const full = path.resolve(dir, name)
   const [home, last] = [path.dirname(full), path.basename(full)]
-  const names = ['', '.scss', '.css', '.sass'].flatMap((end) => [`${last}${end}`, `_${last}${end}`]).map((one) => path.join(home, one))
-  return [...names, path.join(full, '_index.scss'), path.join(full, 'index.scss')].find((one) => fs.statSync(one, { throwIfNoEntry: false })?.isFile()) ?? null
+  const names = ['', ...ENDS].flatMap((end) => [`${last}${end}`, `_${last}${end}`]).map((one) => path.join(home, one))
+  return [...names, ...ENDS.flatMap((end) => [`_index${end}`, `index${end}`]).map((one) => path.join(full, one))].find((one) => fs.statSync(one, { throwIfNoEntry: false })?.isFile()) ?? null
 }
 /** The code of a stylesheet with the files of the project in it that it is made of. */
 const withParts = (code, file, seen = new Set([file])) =>
