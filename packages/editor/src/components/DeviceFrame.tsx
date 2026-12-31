@@ -13,7 +13,7 @@ import { Badge } from "@/components/ui/badge"
 import { Menu, MenuContent, MenuItem, MenuLine, MenuTrigger } from "@/components/ui/menu"
 import { Panel, PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
-import { findWords, type EditInput, type Git, type Model, type Place } from "@/lib/api"
+import { addressOf, findWords, type EditInput, type Git, type Model, type Place } from "@/lib/api"
 import { CALLED } from "@/lib/called"
 import { isClear } from "@/lib/colors"
 import { COMPLAINING, complaintIn, FAULT, faultIn, isPosed } from "@/lib/complaints"
@@ -38,12 +38,12 @@ import { hasMenu, isPressable, leaveOpen, pressAt } from "@/lib/press"
 import { GUARD, ONE } from "@/lib/samples"
 import { seamAt, textAround } from "@/lib/seams"
 import { seenAt } from "@/lib/seen"
-import { ASK, besides, blockOf, chainOf, findDrops, FROM_DATA, homeOf, isAsleep, isOpen, isProse, line, linesOf, lookOf, meant, partAt, pulledBy, readTree, rectOf, sameTree, sentFrom, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
+import { ASK, besides, blockOf, chainOf, findDropsFrom, FROM_DATA, homeOf, isAsleep, isInFrame, isOpen, isProse, line, linesOf, lookOf, meant, partAt, pulledBy, readTree, rectOf, sameTree, sentFrom, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
 import { carry, judge, pullOf } from "@/lib/drag"
 import { areaOf, gapAmong, isAt, isAtOthers, itemOf, nameOfThing, placeAt, rectOfThing, type Among, type Thing, type ThingDoing } from "@/lib/things"
 import { isOn, partsOf, rangeOf, saidBy, typeOver, wordsAt, type Part, type Words } from "@/lib/typing"
 import { cn } from "@/lib/utils"
-import { isComponent, labelOf, nameOf } from "@/lib/words"
+import { EVERYWHERE, isComponent, labelOf, nameOf } from "@/lib/words"
 import { dropFrame, keepFrame, onZoomWheel, showIn, useZoom } from "@/lib/zoom"
 
 /** The first screen is always the same frame: another width does not load the site anew. */
@@ -104,9 +104,12 @@ type Props = {
   onStage(edit: EditInput): void
   /** Something new that looks for its place: it goes with the pointer until a press puts it down, or nothing does. */
   carried: object | null
+  /** The button is held down for what is carried: it goes where that is let go. */
+  pulled: boolean
   onPut(place: Place | null): void
-  /** Why a block, or what is carried, cannot go to a place, or null. */
-  /** Why a block cannot go there, or a copy of it. */
+  /** What is carried would be on all pages there. */
+  onWide(isWide: boolean): void
+  /** Why a block, a copy of it, or what is carried cannot go to a place, or null. */
   onTry(id: string | null, place: Place, copies?: boolean): Promise<string | null>
   onCopy(id: string, place: Place): void
   /** A new element: its words are written as soon as it is on the page. */
@@ -268,6 +271,9 @@ function Veil({ holes, paper }: { holes: Hole[]; paper: string }) {
     </svg>
   )
 }
+
+/** The room that a note needs over what it is about. */
+const NOTE = 28
 
 const toneOf = (model: Model, id: string): Tone =>
   model.custom.some((c) => c.id === id) ? "custom" : isComponent(model, model.elements[id]) ? "component" : "plain"
@@ -703,18 +709,19 @@ export function DeviceFrame(props: Props) {
     pressAt(doc()!, at)
   }
 
+  /** Leaves what is carried where the pointer is. */
+  const putDown = (e: React.PointerEvent) => {
+    drag.current!.at = e.nativeEvent
+    aim()
+    const { to } = drag.current!
+    if (to?.place) props.onPut(to.place)
+  }
   const onPointerDown = (e: React.PointerEvent) => {
     if (isRight(e)) return
     setChoice(null)
     // Words that are selected in the chat would be what ⌘C is about.
     getSelection()?.removeAllRanges()
-    if (props.carried) {
-      if (e.altKey) return press(point(e))
-      drag.current!.at = e.nativeEvent
-      aim()
-      const { to } = drag.current!
-      return void (to?.place && props.onPut(to.place))
-    }
+    if (props.carried) return e.altKey ? press(point(e)) : putDown(e)
     const node = under(e)
     pressed.current = { x: e.clientX, y: e.clientY }
     const at = point(e)
@@ -813,7 +820,7 @@ export function DeviceFrame(props: Props) {
   const dropsAt = (at: { x: number; y: number }, whole: TreeNode | null = null) => {
     const over = nodeOn(at)
     const near = whole ?? aimedAt(over)
-    return findDrops(model, tree!, near ? homeOf(model, near.id, entered) : entered, whole, over, at.x, at.y, props.carried)
+    return findDropsFrom(model, tree!, entered, near ? homeOf(model, near.id, entered) : entered, whole, over, at.x, at.y, props.carried)
   }
   const aim = () => {
     const d = drag.current!
@@ -856,6 +863,7 @@ export function DeviceFrame(props: Props) {
   }
   const onPointerUp = (e: React.PointerEvent) => {
     const d = drag.current
+    if (d && !d.node && props.pulled) return putDown(e)
     if (!d?.node) return
     if (!d.active && !d.presses && isPulled(d, e)) {
       // Whoever is quick lets go before it is known what list the block is of.
@@ -1110,6 +1118,10 @@ export function DeviceFrame(props: Props) {
   }
 
   const onCanvas = (r: Rect): Rect => ({ left: r.left * shown + zoom.x, top: r.top * shown + zoom.y, right: r.right * shown + zoom.x, bottom: r.bottom * shown + zoom.y })
+  /** Its place is in the frame of the site, and not on this page. */
+  const goal = drop?.place && !entered ? tree?.byId.get(addressOf(drop.place))?.[0] : null
+  const isWide = Boolean(goal && isInFrame(model, tree!, goal))
+  useEffect(() => props.onWide(isWide && Boolean(props.carried)), [isWide, props.carried])
   const place = (r: Rect) => {
     const { left, top, right, bottom } = onCanvas(r)
     return { left, top, width: right - left, height: bottom - top }
@@ -1231,7 +1243,15 @@ export function DeviceFrame(props: Props) {
                   {!editing && !drop && !aimed && handles}
                   {other && anchor && <Distances one={anchor} other={other} place={place} />}
                   {aimed}
-                  {drop && <div className={cn("pointer-events-none absolute min-h-1 min-w-1", drop.into ? "rounded-md border-2 border-mark bg-mark/20" : "rounded-full bg-mark")} style={place(drop.line)} />}
+                  {drop && (
+                    <div className={cn("pointer-events-none absolute min-h-1 min-w-1", drop.into ? "rounded-md border-2 border-mark bg-mark/20" : "rounded-full bg-mark")} style={place(drop.line)}>
+                      {isWide && !props.carried && (
+                        <Badge variant="component" className={cn("absolute shadow-lg", onCanvas(drop.line).top < NOTE ? "top-full mt-1" : "bottom-full mb-1", onCanvas(drop.line).left > (device.width * scale) / 2 ? "right-0" : "left-0")}>
+                          {EVERYWHERE}
+                        </Badge>
+                      )}
+                    </div>
+                  )}
                 </div>
               </MenuTrigger>
               <MenuContent>

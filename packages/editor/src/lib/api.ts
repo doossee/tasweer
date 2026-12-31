@@ -2,6 +2,7 @@ import { knowSizes, type SizeKind } from 'tasweer/classes'
 
 import type { Away } from './dragged'
 import { RETURNED } from './frame'
+import type { Seen } from './asis'
 
 /**
  * Where classes are written. `parts` are there when the code picks from several looks: words that stand always, and lists of those that
@@ -334,7 +335,8 @@ export type EditInput =
   /** Another colour where the code says one by itself: a name that it has for it, or a `text`. The same goes for any setting that the code chooses, and then `at` is the case that it is chosen for. `name` is the attribute, `by` the block that shows it, `said` what the new one is called, and `also` are other places with the same colour, like the stops of a gradient. */
   | (PaintPlace & { type: 'paint'; name: string; by: string; said?: string; also?: PaintPlace[]; code?: string; text?: string; at?: string[] })
   | { type: 'wrap'; id: string; last?: string; direction: Around; name: string }
-  | { type: 'insert'; place: Place; componentKey: string; block?: undefined; from?: undefined }
+  /** One that cannot do without data comes with all that it is `told`, and with the words that go `inside` of it. */
+  | { type: 'insert'; place: Place; componentKey: string; told?: Seen['told']; inside?: string; block?: undefined; from?: undefined }
   | { type: 'insert'; place: Place; block: Block; componentKey?: undefined; from?: undefined }
   | { type: 'insert'; place: Place; icon: { name: string; source: string; props: IconLook }; block?: undefined; componentKey?: undefined; from?: undefined }
   /** Another icon of the set `source`. The old one is known by its name, `was`, and by its own set, `from`, where that is another one. `props` are for the place of a drawing that is no icon of a set. */
@@ -380,10 +382,13 @@ export type Sheets = { rules: SheetRule[]; library: Library | null }
 
 /** Edits the server makes itself: a block that was copied, or came from another file as one of a pair, and code written by Claude. */
 type ServerEdit =
-  | { type: 'insert'; place: Place; from: string; name: string; block?: undefined; componentKey?: undefined }
+  /** `of` is the block that it is a copy of. Without it the block itself has come from there. */
+  | { type: 'insert'; place: Place; from: string; of?: string; name: string; block?: undefined; componentKey?: undefined }
   /** `like` is the edit that it stands for since the code around it has become another one, and `joint` what the changes of others have needed to fit in. */
   | { type: 'patch'; name: string; created?: boolean; literal?: { was: string; value: string }; like?: Edit; joint?: boolean }
   | { type: 'asset'; kept: string; name?: string }
+  /** Names of a file that a block in another one needs from now on. */
+  | { type: 'share'; names: string[]; name: string }
   | { type: 'phrase'; id: string; was: string; value: string }
   /** `value` is the address of the picture on the site. */
   | { type: 'head'; name: 'icon' | 'image'; value: string; site?: string }
@@ -549,6 +554,8 @@ export type Model = {
   select?: string | null
   /** The condition that a pasted block was shown on, when nobody knows in its new place what it asks about. */
   left?: string | null
+  /** A pasted block shows what the page showed of it when it was copied: its data are not known in its new place. */
+  isStill?: boolean
   /** The last edit has changed several places at once. `was` is what a phrase said, or null when one place cannot be told from the others. */
   shared?: { uses: number; was: string | null } | null
   edits: Edit[]
@@ -623,10 +630,9 @@ async function call<T>(name: string, body?: object): Promise<T> {
 }
 
 /** Keeps blocks on the server as they are now, to be pasted under this name. */
-export const copyBlocks = (ids: string[], clip: string) => call<object>('copy', { ids, clip })
-/** Why the drafts would not take this, or null when they would. */
-/** `clip` is what was copied before, or the blocks as they are now. */
-export const findRefusal = (query: { edit: EditInput[] } | { place: Place; clip: string | string[] }) => call<{ why: string | null }>('fits', query).then(({ why }) => why)
+export const copyBlocks = (ids: string[], clip: string, seen: (Seen | null)[]) => call<object>('copy', { ids, clip, seen })
+/** Why the drafts would not take this, or null when they would. `clip` is what was copied before, or the blocks as they are now, with what the page shows of them. */
+export const findRefusal = (query: { edit: EditInput[] } | { place: Place; clip: string } | { place: Place; clip: string[]; seen: (Seen | null)[] }) => call<{ why: string | null }>('fits', query).then(({ why }) => why)
 export const lookAtGit = () => call<{ branches: Branch[] }>('git-look', {})
 /** What an update would bring, the newest first: from the branch itself, or from another one. */
 export const getNews = (from?: string) => call<{ changes: Change[] }>('git-news', { from })
@@ -664,17 +670,20 @@ export const findOpeners = (query: { id: string; seen: string[] }) => call<{ ope
 /**
  * What something has to be like, by its type. All things of a `list` and a `set` are of one shape, a `row` has its own for each place and a `thing` for each name,
  * and `call` is a function that gives one back. `one` is a certain value, `words` a function that has the words for a phrase, `block` whatever can be drawn, and
- * `drawing` what draws an icon.
+ * `drawing` what draws an icon. Whoever uses the component gives names to a `pick`, one out of several, and to all that is in a `record`: a call that `reads` takes
+ * something out of one. Nothing is known of an `other`, but that something has to be there.
  */
 export type Shape =
-  | { is: 'text' | 'number' | 'flag' | 'date' | 'words' | 'block' | 'drawing' | 'map' }
+  | { is: 'text' | 'number' | 'flag' | 'date' | 'words' | 'block' | 'drawing' | 'map' | 'pick' | 'other' }
   | { is: 'one'; value: string | number | boolean | null }
-  | { is: 'list' | 'set' | 'call'; of: Shape | null }
+  | { is: 'list' | 'set'; of: Shape | null }
+  | { is: 'call'; of: Shape | null; reads?: boolean }
+  | { is: 'record'; of: Shapes }
   | { is: 'row'; of: (Shape | null)[] }
   | { is: 'thing'; of: Shapes }
 export type Shapes = Record<string, Shape & { optional?: boolean }>
-/** What a component can be told, by the types of its props. */
-export const findShapes = (key: string) => call<{ shapes: Shapes }>('shapes', { key })
+/** What components can be told, by the types of their props, or null for one whose types say nothing of that. `parts` are those that are nothing without the whole: an item of a menu. */
+export const findShapes = (keys: string[]) => call<{ shapes: Record<string, Shapes | null>; parts: string[] }>('shapes', { keys })
 /** Addresses that the site's router knows: "/tenants/:id" among them. With a file, only of the pages that it is seen on, the closest first, and `all` of them beside. */
 export const getPages = (file?: string) => call<{ pages: string[]; all: string[] }>('pages', { file })
 /** Where the code of the site says something. The pages closest to that place come first, and `ids` are the blocks that say it. */
