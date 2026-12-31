@@ -3,20 +3,36 @@ import { changeClasses, colorName, tokens } from "tasweer/classes"
 
 import type { Changes, EditInput, ElementInfo, Slot, Theme, Way, Wish } from "@/lib/api"
 import type { PageRule } from "@/lib/cascade"
+import { isClear } from "@/lib/colors"
 import { isAbout, isKept, wornFrom, type Own } from "@/lib/copies"
 import type { Look } from "@/lib/preview"
 import { chainTo, given, PROPERTIES, splitKey, stepBy, stepFor, stepsOf } from "@/lib/properties"
 import { codesOf } from "@/lib/sides"
-import { lookOf, speaks, typeOf, type Tree, type TreeNode } from "@/lib/tree"
+import { lookOf, seenBy, speaks, typeOf, type Tree, type TreeNode } from "@/lib/tree"
 import type { Reach, Want, Written } from "@/lib/written"
 
 /** Elements that lie one in the other and are one thing for whoever looks at them, from the outside in. */
 export type Piece = HTMLElement[]
 
 const SIDES = ["Top", "Right", "Bottom", "Left"] as const
-const isClear = (color: string) => /^transparent$|[,/] 0\)$/.test(color)
 const hasLine = (style: CSSStyleDeclaration) => SIDES.some((side) => Number.parseFloat(style[`border${side}Width`]) > 0 && !isClear(style[`border${side}Color`]))
 export const hasFrame = (style: CSSStyleDeclaration) => !isClear(style.backgroundColor) || style.backgroundImage !== "none" || style.boxShadow !== "none" || hasLine(style)
+/** The corners that are seen of an element. What holds a window is often a box without any look, and as large as the one in it that has them. */
+export function cornersOf(outer: Element): string {
+  const [dom, other] = seenBy(outer)
+  if (!dom || other) return "0px"
+  const { width, height } = dom.getBoundingClientRect()
+  const isAsLarge = (one: Element) => {
+    const box = one.getBoundingClientRect()
+    return Math.abs(box.width - width) <= 1 && Math.abs(box.height - height) <= 1
+  }
+  // Before it there may be something small for the keyboard alone, but nothing much.
+  for (let at: Element | undefined = dom; at; at = [...at.children].slice(0, 3).find(isAsLarge)) {
+    const style = lookOf(at)
+    if (style.borderRadius !== "0px" || hasFrame(style)) return style.borderRadius
+  }
+  return "0px"
+}
 const roomIn = (style: CSSStyleDeclaration) => SIDES.reduce((sum, side) => sum + (Number.parseFloat(style[`padding${side}`]) || 0), 0)
 const isHtml = (dom: Element | null): dom is HTMLElement => dom !== null && "style" in dom
 /** A line of words that something else has put into it, and that look the way it says: the name of a tab with a number beside it. */

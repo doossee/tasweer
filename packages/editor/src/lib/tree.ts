@@ -216,16 +216,16 @@ const isVeil = (dom: Element, r: DOMRect) => {
   const view = dom.ownerDocument.defaultView!
   return r.left <= 0 && r.top <= 0 && r.right >= view.innerWidth && r.bottom >= view.innerHeight && view.getComputedStyle(dom).position === 'fixed'
 }
-/** The part of an element that is seen. One that takes no room, or all of the window, stands for what is inside it. */
-function seenOf(dom: Element): DOMRect[] {
+/** What is seen of an element. One that takes no room, or all of the window, stands for what is inside it. */
+export function seenBy(dom: Element): Element[] {
   const r = dom.getBoundingClientRect()
-  return r.width && r.height && !isVeil(dom, r) ? [r] : [...dom.children].flatMap(seenOf)
+  return r.width && r.height && !isVeil(dom, r) ? [dom] : [...dom.children].flatMap(seenBy)
 }
 
 export function rectOf(nodes: TreeNode[]): Rect | null {
   const doms = nodes.flatMap((n) => n.doms)
-  const seen = doms.flatMap(seenOf)
-  const rects = seen.length ? seen : doms.map((d) => d.getBoundingClientRect()).filter((r) => r.width || r.height)
+  const seen = doms.flatMap(seenBy)
+  const rects = (seen.length ? seen : doms).map((d) => d.getBoundingClientRect()).filter((r) => r.width || r.height)
   if (!rects.length) return null
   return {
     left: Math.min(...rects.map((r) => r.left)),

@@ -1,3 +1,5 @@
+import { isClear } from "@/lib/colors"
+
 /** Why rounded corners do not show on a block: there is nothing to round, or something inside covers them. */
 export function hiddenCorners(dom: Element | undefined): "empty" | "covered" | null {
   const win = dom?.ownerDocument.defaultView
@@ -18,4 +20,4 @@ export function hiddenCorners(dom: Element | undefined): "empty" | "covered" | n
 }
 
 /** Whether a block has a background of its own. */
-export const painted = (s: CSSStyleDeclaration) => s.backgroundImage !== "none" || !/^(transparent|rgba\(.*, 0\)|.*\/ 0\))$/.test(s.backgroundColor)
+export const painted = (s: CSSStyleDeclaration) => s.backgroundImage !== "none" || !isClear(s.backgroundColor)

@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import './alias.js'
 import { dom, pageOf } from './page.js'
 
-const { commonIn, nameOf, readPiece, wordForTag } = await import('../src/lib/pieces.ts')
+const { commonIn, cornersOf, nameOf, readPiece, wordForTag } = await import('../src/lib/pieces.ts')
 const { writtenOn } = await import('../src/lib/written.ts')
 
 const theme = { platform: 'web', spacing: '0.25rem', colors: {}, radius: {}, text: {}, weight: {}, tracking: {}, shadow: {}, screens: {} }
@@ -60,4 +60,20 @@ test('what one copy says itself is no look of the component, and a change from t
 
   // Said by the component as well, it is nothing that this copy has of its own.
   assert.equal(read(mine, { className: null }).slot.own, undefined)
+})
+
+test('a frame is as round as what is seen, where a box without a look holds it', () => {
+  const sized = (what, children, width, height, look) => Object.assign(dom(what, children), { look, getBoundingClientRect: () => ({ width, height }) })
+  const corners = (outer) => {
+    Object.assign(pageOf(outer, {}).defaultView, { innerWidth: 1200, innerHeight: 800 }).getComputedStyle = (one) => ({ ...PLAIN, borderRadius: '0px', ...one.look })
+    return cornersOf(outer)
+  }
+  const round = { borderRadius: '12px', backgroundColor: 'rgb(255, 255, 255)' }
+  assert.equal(corners(sized('div.window', [sized('i', [], 0, 0), sized('div.body', [], 390, 206, round)], 390, 206)), '12px')
+  assert.equal(corners(sized('div.window', [sized('div.body', [], 390, 150, round)], 390, 206)), '0px', 'it is only a part of it')
+  assert.equal(corners(sized('div.card', [sized('div.body', [], 390, 206, round)], 390, 206, { backgroundColor: 'rgb(0, 0, 0)' })), '0px', 'its own corners are seen')
+  assert.equal(corners(sized('div.card', [], 390, 206, round)), '12px')
+  // What a window is opened in takes no room itself, and a veil lies over the whole page.
+  const veil = Object.assign(sized('div.veil', [], 0, 0, { position: 'fixed' }), { getBoundingClientRect: () => ({ left: 0, top: 0, right: 1200, bottom: 800, width: 1200, height: 800 }) })
+  assert.equal(corners(sized('div.root', [veil, sized('div.window', [sized('div.body', [], 390, 206, round)], 390, 206)], 1200, 0)), '12px')
 })

@@ -54,10 +54,11 @@ test('что изменили в папке, пока приложение со�
       put('lib/old.dart', null)
     },
   })
-  assert.match(lab.shown('lib/main.dart'), /Пекарня/)
-  assert.equal(lab.shown('lib/old.dart'), null)
+  // The system of a Mac may tell of one of these files a moment after the others, and by then the app is up.
+  await lab.wait(() => lab.shown('lib/main.dart').includes('Пекарня') && lab.shown('lib/old.dart') === null && lab.shown('lib/pages/new_page.dart'))
   assert.match(lab.shown('lib/pages/new_page.dart'), /fresh = 1/)
-  assert.deepEqual(lab.asked(), ['run', 'reload'])
+  await lab.wait(() => lab.asked().length > 1)
+  assert.deepEqual([...new Set(lab.asked())], ['run', 'reload'])
 })
 
 test('правка и изменения в папке приходят в приложение, а с тем, что оно сделало при запуске, оно начинает сначала', async (t) => {
