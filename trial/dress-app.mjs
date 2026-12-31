@@ -26,7 +26,9 @@ const FILES = {
   'src/styles.css': "body {\n  margin: 0;\n  font-family: system-ui, sans-serif;\n}\n\nmain {\n  display: grid;\n  gap: 24px;\n  padding: 32px;\n}\n\n.tabs .ant-segmented-item {\n  color: #6b7280;\n  padding: 4px 8px;\n}\n\n.tabs .ant-segmented-item-selected {\n  color: #111827;\n}\n\n.tabs-fill .ant-segmented-item-selected {\n  background: #2f6fed;\n  color: #ffffff;\n}\n",
   'src/ui/Tabs.tsx': "import { Segmented } from 'antd'\n\nexport function Tabs({ variant = 'line', value, options, onChange }: { variant?: 'line' | 'fill'; value: string; options: string[]; onChange: (value: string) => void }) {\n  return <Segmented className={variant === 'fill' ? 'tabs tabs-fill' : 'tabs'} value={value} options={options} onChange={onChange} />\n}\n",
   'src/ui/Button.tsx': "import { Button as Base, type ButtonProps } from 'antd'\n\nexport function Button({ type = 'primary', ...props }: ButtonProps) {\n  return <Base type={type} {...props} />\n}\n",
-  'src/pages/People.tsx': "import { Table } from 'antd'\nimport { useState } from 'react'\nimport { Button } from '../ui/Button'\nimport { Tabs } from '../ui/Tabs'\n\nconst people = [\n  { key: '1', name: 'Ada', mail: 'ada@example.com' },\n  { key: '2', name: 'Alan', mail: 'alan@example.com' },\n]\n\nexport function People() {\n  const [tab, setTab] = useState('Users')\n  return (\n    <main>\n      <h1>People</h1>\n      <Tabs value={tab} options={['Users', 'Roles']} onChange={setTab} />\n      <div>\n        <Button>Create</Button>\n      </div>\n      <Table dataSource={people} pagination={false} columns={[{ title: 'Name', dataIndex: 'name' }, { title: 'Mail', dataIndex: 'mail' }]} />\n    </main>\n  )\n}\n",
+  // It hands all that it is told on to the button, and has nothing of its own to change.
+  'src/ui/Create.tsx': "import type { ButtonProps } from 'antd'\nimport { Button } from './Button'\n\nexport function Create(props: ButtonProps) {\n  return <Button size=\"large\" {...props} />\n}\n",
+  'src/pages/People.tsx': "import { Table } from 'antd'\nimport { useState } from 'react'\nimport { Button } from '../ui/Button'\nimport { Create } from '../ui/Create'\nimport { Tabs } from '../ui/Tabs'\n\nconst people = [\n  { key: '1', name: 'Ada', mail: 'ada@example.com' },\n  { key: '2', name: 'Alan', mail: 'alan@example.com' },\n]\n\nexport function People() {\n  const [tab, setTab] = useState('Users')\n  return (\n    <main>\n      <h1>People</h1>\n      <Tabs value={tab} options={['Users', 'Roles']} onChange={setTab} />\n      <div>\n        <Create>Create</Create>\n        <Button>Export</Button>\n      </div>\n      <Table dataSource={people} pagination={false} columns={[{ title: 'Name', dataIndex: 'name' }, { title: 'Mail', dataIndex: 'mail' }]} />\n    </main>\n  )\n}\n",
 }
 if (!fs.existsSync(site_ + '/node_modules')) {
   fs.rmSync(site_, { recursive: true, force: true })
@@ -165,6 +167,7 @@ try {
   await step('скругление кнопки записано в тему библиотеки', async () => {
     await pressOn(editor, create)
     await until('кнопка', () => inBar(/^Изменить вид/).isVisible(), 6000)
+    if (!(await bar()).startsWith('Create')) throw new Error(`выбрано не то: ${await bar()}`)
     await pressOn(editor, inBar(/^Изменить вид/))
     await until('название', async () => /Button/.test(await head()), 6000)
     await pressOn(editor, inBar('Скругление'))
