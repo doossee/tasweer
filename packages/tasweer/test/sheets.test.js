@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { rulesIn, ruleAt, setRule, sheetsIn, signed } from '../src/sheets.js'
+import { hasStyles, ruleAt, rulesIn, setRule, sheetsIn, signed } from '../src/sheets.js'
 
 const CSS = `:root { --card: 255 255 255; }
 
@@ -75,6 +75,19 @@ test('only what a component really has for styles counts as one of its sheets', 
   assert.deepEqual(had('a.svelte', '<svelte:head><style>.b { gap: 0 }</style></svelte:head>\n'), [it])
   for (const before of ["---\nconst html = '<style>.b { gap: 0 }</style>'\n---\n", '{/* <style>.b { gap: 0 }</style> */}\n']) assert.deepEqual(had('a.astro', before), [it], before)
   assert.deepEqual(had('a.astro', '<style define:vars={{ a: b > 1 ? {} : 2 }}>.b { gap: 0 }</style>\n'), [['.b { gap: 0 }', true, true], it])
+})
+
+test('styles that stand in a template of Angular are its sheets as well, in its own file or between quotes', () => {
+  const html = '<style>\n  .pill { gap: 0 }\n</style>\n<!-- <style>.no { gap: 0 }</style> -->\n<a class="pill">Чай</a>\n<style>.more { gap: 0 }</style>\n'
+  const of = (file, code) => sheetsIn(file, code).map(({ css, start, quote }) => { assert.equal(code.slice(start, start + css.length), css); return [css.trim(), quote] })
+  assert.deepEqual(of('src/app/home.html', html), [['.pill { gap: 0 }', undefined], ['.more { gap: 0 }', undefined]])
+  const wide = setRule('src/app/home.html', html, { selector: '.pill', changes: { '/gap': { css: { gap: '8px' } } } })
+  assert.equal(wide, html.replace('.pill { gap: 0 }', '.pill { gap: 8px }'))
+  assert.equal(setRule('src/app/home.html', html, { made: true, selector: '.pill:hover', after: '.pill', changes: { '/gap': { css: { gap: '8px' } } } }), html.replace('.pill { gap: 0 }\n', '.pill { gap: 0 }\n\n  .pill:hover {\n    gap: 8px;\n  }\n'))
+
+  const code = `@Component({ selector: 'app-home', styles: ['.a { gap: 0 }', '.b { gap: 0 }'], template: \`${html}\` })\nexport class Home {}\n`
+  assert.deepEqual(of('src/app/home.ts', code), [['.a { gap: 0 }', "'"], ['.b { gap: 0 }', "'"], ['.pill { gap: 0 }', '`'], ['.more { gap: 0 }', '`']])
+  assert.deepEqual([hasStyles('src/app/home.ts', code), hasStyles('src/app/home.ts', code.replace(/<style[^]*<\/style>/, '').replace(/styles: \[.*?\], /, '')), hasStyles('src/app/home.html', '<p>Чай</p>')], [true, false, false])
 })
 
 /** What becomes of one rule. */
