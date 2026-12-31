@@ -2,5 +2,5 @@
 import { called, capital } from "tasweer/called"
 
 /** «Сайт» or «приложение»: `it`, and the same word as it stands after others: the colour `of` it, back `to` it, shown `at` it. */
-export const CALLED = called(globalThis.document?.documentElement.dataset.platform)
+export const CALLED = called(globalThis.document?.documentElement?.dataset.platform)
 export { capital }

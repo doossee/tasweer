@@ -61,7 +61,7 @@ function need(mod, id) {
 /** The block has a place of its own among other blocks. */
 function movable(mod, id) {
   const element = need(mod, id)
-  if (!element.list) throw new EditError('Это основа страницы или компонента, отдельно её не взять.')
+  if (!element.list || element.page) throw new EditError('Это основа страницы или компонента, отдельно её не взять.')
   if (!element.whole) throw new EditError(element.loop ? 'Этот блок повторяется из списка в коде.' : 'Этот блок собирается в коде, отдельно его не взять.')
   return element
 }
@@ -442,7 +442,7 @@ const HOLLOW = /^((Sliver|Animated)?Padding|Center|(Animated)?Align|(Sliver)?Saf
 function withHolders(mod, element) {
   const { slot, listNode } = element
   const { attr, holder } = slot ?? {}
-  if (listNode || !holder || holder.thing.unit.path.startsWith(`${librariesNow().root}/`) || !holder.list || !holder.whole) return element
+  if (listNode || !holder || holder.thing.unit.path.startsWith(`${librariesNow().root}/`) || !holder.list || !holder.whole || holder.page) return element
   const [tag] = holder.tag.split('.')
   const isNeeded = holder.told.find((t) => t.name === attr.name)?.required
   const isAll = attr.name === 'child' ? isNeeded || HOLLOW.test(tag) : isNeeded && (/^(IconButton|\w*Chip)$/.test(tag))
@@ -453,7 +453,7 @@ function withHolders(mod, element) {
 const ACTS = /^(GestureDetector|InkWell|InkResponse|Tooltip|MouseRegion|Listener|Semantics|Hero|Dismissible)$/
 function withActs(element) {
   const { attr, holder } = element.slot ?? {}
-  return !element.listNode && attr?.name === 'child' && ACTS.test(holder.tag) && holder.list && holder.whole ? withActs(holder) : element
+  return !element.listNode && attr?.name === 'child' && ACTS.test(holder.tag) && holder.list && holder.whole && !holder.page ? withActs(holder) : element
 }
 
 /** A part of a page that scrolls may only hold a box, and that box can stand in something else like any other block. */

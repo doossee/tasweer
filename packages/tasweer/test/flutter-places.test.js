@@ -5,6 +5,8 @@ import { copy, dress, edited, move, PAGE, pageWith, remove, shop, shownBy, wrap 
 
 process.env.TASWEER_OFFLINE = '1'
 
+const LACKS = { message: 'Этот блок показывает данные, которых здесь нет.' }
+
 const MENU = `Column(children: [
       Text('текст'),
       PopupMenuButton<int>(
@@ -215,26 +217,25 @@ const classOf = (members, { before = '', name = 'Page' } = {}) => `import 'packa
 const BUILD = (body) => `  @override\n  Widget build(BuildContext context) {\n${body}\n  }`
 
 test('блок не уходит туда, где нет того, что он берёт у кода вокруг', async () => {
-  const lacks = (name) => ({ message: `Этот блок показывает данные (${name}), а здесь их нет.` })
   // The number of a thing in a list is a name like others.
-  await assert.rejects(edited(`Column(children: [Text('а'), ListView.builder(itemCount: 3, itemBuilder: (context, index) => Center(child: Text(names[index])))])`, move('Text', 1, (at) => ({ before: at('Text') })), { before: `    final names = ['а', 'б'];\n` }), lacks('index'))
+  await assert.rejects(edited(`Column(children: [Text('а'), ListView.builder(itemCount: 3, itemBuilder: (context, index) => Center(child: Text(names[index])))])`, move('Text', 1, (at) => ({ before: at('Text') })), { before: `    final names = ['а', 'б'];\n` }), LACKS)
   // A variable has no value before it is given one.
   const later = `    Widget tabs;\n    final row = Row(children: [Text('а')]);\n    if (context == null) {\n      tabs = Text('б');\n    } else {\n      tabs = Text('в');\n    }\n    return Column(children: [row, Center(child: tabs)]);`
-  await assert.rejects(edited(classOf(BUILD(later)), move('Center', 0, (at) => ({ into: at('Row') }))), lacks('tabs'))
+  await assert.rejects(edited(classOf(BUILD(later)), move('Center', 0, (at) => ({ into: at('Row') }))), LACKS)
   // `query` comes from the class that this one is made of, and that one is not here.
   const search = `import 'package:flutter/material.dart';\nimport 'search.dart';\n\nclass Search extends SearchPage {\n  @override\n  Widget build(BuildContext context) => Column(children: [Text(query)]);\n}\n\nclass Page extends StatelessWidget {\n  const Page({super.key});\n\n  @override\n  Widget build(BuildContext context) => Row(children: [Text('а')]);\n}\n`
   const files = { 'lib/search.dart': `import 'package:flutter/material.dart';\n\nabstract class SearchPage extends StatelessWidget {\n  String get query => '';\n}\n` }
-  await assert.rejects(edited(search, move('Text', 0, (at) => ({ into: at('Row') })), { files }), lacks('query'))
+  await assert.rejects(edited(search, move('Text', 0, (at) => ({ into: at('Row') })), { files }), LACKS)
   // What is once for the whole class knows nothing of the thing itself.
   const once = classOf(`  int count = 0;\n  static Widget head() => Row(children: [Text('а')]);\n\n${BUILD(`    return Column(children: [head(), Text('$count'), Text('б', style: Theme.of(context).textTheme.bodyLarge)]);`)}`)
-  await assert.rejects(edited(once, move('Text', 1, (at) => ({ into: at('Row') }))), lacks('count'))
-  await assert.rejects(edited(once, move('Text', 2, (at) => ({ into: at('Row') }))), lacks('context'))
+  await assert.rejects(edited(once, move('Text', 1, (at) => ({ into: at('Row') }))), LACKS)
+  await assert.rejects(edited(once, move('Text', 2, (at) => ({ into: at('Row') }))), LACKS)
   await assert.rejects(edited(once, dress('Text', { '/typo': 'textstyle-bodyLarge' })), { message: 'Здесь код не знает темы приложения. Выберите цвет или стиль, который не из неё.' })
   // What a class has for itself is out of reach in another file, even with the name of the class before it.
   const shelf = `import 'package:flutter/material.dart';\n\nclass Shelf {\n  static const _title = 'а';\n  static const word = 'б';\n}\n\nclass Page extends StatelessWidget {\n  const Page({super.key});\n\n  @override\n  Widget build(BuildContext context) => Column(children: [Text(Shelf._title), Text(Shelf.word), Text('в')]);\n}\n`
   const other = { files: { 'lib/other.dart': pageWith(`Row(children: [Text('г')])`) } }
   const away = (nth) => (at, lab) => ({ type: 'move', id: at('Text', nth), place: { into: lab.at('lib/other.dart', 'Row') } })
-  await assert.rejects(edited(shelf, away(0), other), lacks('_title'))
+  await assert.rejects(edited(shelf, away(0), other), LACKS)
   assert.match((await edited(shelf, away(1), other)).code('lib/other.dart'), /import 'trial\.dart';[^]*Text\('г'\), const Text\(Shelf\.word\)/)
   assert.match((await edited(shelf, move('Text', 0, (at) => ({ after: at('Text', 2) })))).code(PAGE), /Text\('в'\), Text\(Shelf\._title\)/)
 })
@@ -389,9 +390,64 @@ test('скопированные блоки с данными своего эк�
   assert.equal(await pasted(lists, ['Text', 'Text'], (at) => ({ after: at('Divider') })), both)
   // It is the same list also when it has got another look by then.
   assert.equal(await pasted(lists, ['Text', 'Text'], (at) => ({ after: at('Divider') }), (at) => ({ type: 'class', target: at('ListView.builder'), changes: { '/p': 'p-3' } })), both.replace(')), ListView', '), padding: const EdgeInsets.all(3)), ListView'))
-  await assert.rejects(pasted(lists, ['Text'], (at) => ({ after: at('Card') })), { message: 'Этот блок показывает данные (index), а здесь их нет.' })
+  await assert.rejects(pasted(lists, ['Text'], (at) => ({ after: at('Card') })), LACKS)
 
   const loops = `    return Column(children: [for (final title in titles) Column(children: [Text(title), Divider()]), ...titles.map((title) => Card(child: Text(title)))]);`
   assert.equal(await pasted(loops, ['Text', 'Text'], (at) => ({ after: at('Divider') })), loops.replace('Divider()', 'Divider(), Text(title), Text(title)'))
-  await assert.rejects(pasted(loops, ['Text'], (at) => ({ into: at('Card') })), { message: 'Этот блок показывает данные (title), а здесь их нет.' })
+  await assert.rejects(pasted(loops, ['Text'], (at) => ({ into: at('Card') })), LACKS)
+})
+
+test('страницу приложения со своего места не убрать, и видно, в чём открываются все страницы', async () => {
+  const APP = 'lib/app.dart'
+  const lab = await shop({
+    [APP]: `import 'package:flutter/material.dart';
+
+import 'pages/home_page.dart';
+
+void main() => runApp(Padding(padding: EdgeInsets.all(8), child: MyApp()));
+
+class MyApp extends StatelessWidget {
+  const MyApp({super.key});
+
+  @override
+  Widget build(BuildContext context) => Container(
+        child: MaterialApp(home: SizedBox(width: 400, child: SafeArea(child: HomePage()))),
+      );
+}
+
+class Hello extends StatelessWidget {
+  const Hello({super.key});
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(home: Center(child: Text('Привет')));
+}
+
+void open(BuildContext context) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => Stack(children: [HomePage(), Align(child: HomePage())])));
+Object second() => MaterialPage(child: SafeArea(child: HomePage()));
+void ask(BuildContext context) => showDialog(context: context, builder: (_) => Card(child: HomePage()));
+`,
+  })
+  const { elements } = await lab.project.model()
+  const own = Object.values(elements).filter((el) => el.file === APP)
+  const told = (name) => own.filter((el) => el[name]).map((el) => el.tag).join(' ')
+  assert.equal(told('pages'), 'Padding MyApp Container MaterialApp MaterialApp')
+  assert.equal(told('page'), 'SizedBox SafeArea HomePage Center Stack SafeArea HomePage')
+  assert.ok(own.every((el) => !(el.page && el.moves)))
+  const ids = own.map(({ tag, id }) => [tag, id])
+  const at = (tag, nth = 0) => ids.filter(([one]) => one === tag)[nth][1]
+  const out = async (edit) => {
+    lab.project.load({ edits: [], sources: {} })
+    await lab.project.stage(edit)
+    return lab.code(APP)
+  }
+  const stays = { message: 'Это основа страницы или компонента, отдельно её не взять.' }
+  for (const id of [at('SizedBox'), at('SafeArea'), at('HomePage'), at('Center')]) {
+    await assert.rejects(out({ type: 'remove', id }), stays)
+    await assert.rejects(out({ type: 'move', id, place: { before: at('Text') } }), stays)
+  }
+  // The page stays when all that was in it goes, and it can get something around it.
+  assert.match(await out({ type: 'remove', id: at('Text') }), /MaterialApp\(home: Center\(\)\)/)
+  assert.match(await out({ type: 'wrap', id: at('SizedBox'), direction: 'column' }), /home: Column\(\s+mainAxisSize: MainAxisSize\.min,[^]*children: \[\s+Expanded\(child: SizedBox\(/)
+  assert.match(await out({ type: 'remove', id: at('HomePage', 1) }), /Stack\(children: \[Align\(child: HomePage\(\)\)\]\)/)
+  assert.match(await out({ type: 'remove', id: at('HomePage', 4) }), /builder: \(_\) => Card\(\)\)/)
 })

@@ -1,5 +1,6 @@
 // Maps what is on screen to source ids by walking the tree of React inside a frame, or that of another framework in the same shape, or what stands for the widgets of Flutter.
 import type { ElementInfo, Model, Place } from './api'
+import { CALLED } from './called'
 import { isFlutter, isTile, mirrorRoot, placedLook, smallName, widgetsAt } from './flutter'
 import { beyond, isDoorway, markedFiberOf, markedRoot, reactIn } from './marks'
 import { vueFiberOf, vueRoots } from './vue'
@@ -506,7 +507,7 @@ export function whyFixed(els: ElementInfo[]): string | null {
   return el.list && !el.page ? 'Этот блок код собирает вместе с соседними, и отдельно его не взять. А вид у него меняется как обычно.' : 'Это основа страницы или компонента, на ней держится всё внутри. Выберите блок внутри неё.'
 }
 
-export const HOLDS_PAGES = 'В этом блоке открываются страницы сайта, и без него их не будет. Удалить можно то, что стоит на самой странице.'
+export const HOLDS_PAGES = `В этом блоке открываются страницы ${CALLED.of}, и без него их не будет. Удалить можно то, что стоит на самой странице.`
 /** Whether all pages of the site would be gone with this block, also when a component in it shows them. */
 export const holdsPages = (model: Model, node: TreeNode | undefined): boolean =>
   Boolean(node) && (Boolean(model.elements[node!.id]?.pages) || node!.children.some((n) => holdsPages(model, n)))
