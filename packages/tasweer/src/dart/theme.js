@@ -533,6 +533,9 @@ function makersOf(home) {
   return home.params || !own.length ? [{ name: '', params: home.params, starts: inHead?.starts ?? [], node: home }, ...own] : own
 }
 
+/** Of the edge of a field Flutter takes only the form here. Its colour comes of `enabledBorder` and the like, and of the scheme where there is none. */
+const UNPAINTED = /(^|\.)inputDecorationTheme\.border$/
+
 /**
  * Parts of a theme are told colours of their own: `appBarTheme: AppBarTheme(backgroundColor: Colors.white)`.
  * @returns {Generator<[name: string, paint: Paint, free: { file: string, way: string[] } | null]>} `free` is where one that Flutter could make itself is told
@@ -545,6 +548,7 @@ function* partsIn(eye, spot, mode, path, deep = 0) {
   for (const arg of e.args.list) {
     const inner = eye.part({ ...spot, node: e }, arg.value)
     const way = arg.name ? [...path, arg.name] : path
+    if (UNPAINTED.test(way.join('.'))) continue
     const paint = eye.paint(inner, mode)
     // Inside of that, a line without a colour would be a black one.
     if (paint) yield [way.join('.'), paint, arg.name && /Theme(Data)?$/.test(madeIn(e)?.name ?? '') ? eye.freeAt({ ...spot, node: e }, 'part', arg.name, inner, mode) : null]

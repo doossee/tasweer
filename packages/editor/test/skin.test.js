@@ -22,7 +22,7 @@ globalThis.MutationObserver = class {
 }
 globalThis.CSS = { supports: (_, value) => /^(#|rgb)/.test(value) }
 
-const { namedOn, paintSkin, turnOf } = await import('../src/lib/skin.ts')
+const { groundUnder, namedOn, paintSkin, shownOn, turnOf } = await import('../src/lib/skin.ts')
 const { linesOf } = await import('../src/lib/words.ts')
 
 class Style {
@@ -107,4 +107,28 @@ test('an edit of the skin is said in words, with its colours before and after', 
 test('colours of a page are those that its classes name', () => {
   const doc = { querySelectorAll: () => [{ classList: ['hover:bg-primary/90', 'text-muted-foreground', 'rounded-lg'] }] }
   assert.deepEqual([...namedOn(doc, ['background', 'primary', 'muted', 'muted-foreground', 'ring'])].sort(), ['background', 'muted-foreground', 'primary'])
+})
+
+test('a colour for words knows what it stands on', () => {
+  const said = { onPrimary: 'primary', onSurfaceVariant: 'surface', onPrimaryContainer: 'primaryContainer', 'AppPalette.onSuccess': 'AppPalette.success', 'appBarTheme.foregroundColor': 'appBarTheme.backgroundColor', 'elevatedButtonTheme.style.foregroundColor': 'elevatedButtonTheme.style.backgroundColor', primary: null, ongoing: null, 'iconTheme.color': null }
+  assert.deepEqual(Object.fromEntries(Object.keys(said).map((name) => [name, groundUnder(name)])), said)
+})
+
+test('colours of an app are on its page when a look names them, or when something is painted in them', () => {
+  const css = new Map(Object.entries({
+    primary: '#2e7d5b', onPrimary: '#ffffff', secondary: '#4d6357', onSecondary: '#ffffff', surface: '#fbfdf9', onSurface: '#191c1a', outlineVariant: '#c0c9c1', error: '#ba1a1a', 'AppColors.brand': '#2e7d5b', 'appBarTheme.backgroundColor': '#fafafa', 'appBarTheme.foregroundColor': '#101010',
+  }))
+  const shown = (classes, seen) => {
+    const doc = { defaultView: { tasweerMirror: { seen: { grounds: [], inks: [], lines: [], ...seen } } } }
+    return [...shownOn({ doc, tree: { byId: new Map([['a', {}], ['b', {}]]) } }, { elements: { a: { className: { classes } }, b: {}, c: { className: { classes: 'bg-error' } } } }, css)]
+  }
+  // What a widget that is not on this page names does not count.
+  assert.deepEqual(shown('p-16 bg-surface', {}), ['surface'])
+  assert.deepEqual(shown('', { grounds: ['#fbfdf9', '#fafafa'], inks: ['#191c1a', '#101010'], lines: ['#c0c9c1'] }), ['surface', 'onSurface', 'outlineVariant', 'appBarTheme.backgroundColor', 'appBarTheme.foregroundColor'])
+  // White words are those on the button that is there, and not those on another colour.
+  assert.deepEqual(shown('', { grounds: ['#2e7d5b'], inks: ['#ffffff'] }), ['primary', 'onPrimary', 'AppColors.brand'])
+  // Two that look the same: it is the one that the look of the block names.
+  assert.deepEqual(shown('bg-AppColors.brand', { grounds: ['#2e7d5b'] }), ['AppColors.brand'])
+  // A colour that nobody would write with is not there because of words, and one of the brand is.
+  assert.deepEqual(shown('', { inks: ['#fbfdf9', '#ba1a1a'] }), ['error'])
 })

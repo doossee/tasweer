@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import './alias.js'
-const { colorWords, namesake, propName, propWords, valueName } = await import('../src/lib/names.ts')
+const { colorWords, isInk, namesake, propName, propWords, valueName } = await import('../src/lib/names.ts')
 
 test('settings of a component are called by words, and what nobody but its developers knows keeps its name', () => {
   assert.deepEqual(['title', 'isLoading', 'isNew', 'emptyMessage', 'pageSize'].map(propName), ['Заголовок', 'Загрузка', 'Новое', 'Текст, когда пусто', 'Строк на странице'])
@@ -28,13 +28,29 @@ test('a colour goes by words, and one of the palette by its own name', () => {
   // The same in one word, as code has it.
   assert.deepEqual(['textSecondary', 'successLight', 'onSuccess', 'onSale', 'textHuge'].map(colorWords), ['Текст, второстепенный', 'Успех, светлый', 'Текст на «Успех»', 'onSale', 'textHuge'])
   // A theme of an app itself, with parts or without.
-  assert.deepEqual(['AppTheme.secondaryText', 'AppTheme.accent1', 'AppTheme.colors.primary', 'AppTheme.dark.primary', 'AppTheme.whiteA700', 'Shades.red.shade100'].map(colorWords), ['Второстепенный, текст', 'Акцент 1', 'Главный', 'dark.primary', 'whiteA700', 'red 100'])
+  assert.deepEqual(['AppTheme.secondaryText', 'AppTheme.accent1', 'AppTheme.colors.primary', 'AppTheme.dark.primary', 'AppTheme.whiteA700', 'Shades.red.shade100'].map(colorWords), ['Второстепенный текст', 'Акцент 1', 'Главный', 'dark.primary', 'whiteA700', 'red 100'])
   // Those that Material has for everybody.
   assert.deepEqual(['Colors.teal', 'Colors.grey.shade600', 'Colors.redAccent', 'Colors.redAccent.shade400/50', 'Colors.white', 'Colors.black87', 'Colors.white70/50', 'Colors.lightBlue'].map(colorWords), ['Бирюзовый', 'Серый 600', 'Красный, яркий', 'Красный, яркий 400 50%', 'Белый', 'Чёрный 87%', 'Белый 70% 50%', 'Голубой'])
 })
 
 test('a colour that a theme had before its scheme is not taken for one of the scheme', () => {
   assert.deepEqual(['primary', 'primaryColor', 'cardColor', 'hintColor/50', 'AppTheme.primaryColorDark'].map(colorWords), ['Главный', 'Главный цвет темы', 'Фон карточек', 'Подсказки 50%', 'Главный цвет темы, тёмный'])
+})
+
+test('a part of the theme of an app says what it is, and where it has the colour', () => {
+  const said = {
+    'appBarTheme.backgroundColor': 'Шапка: фон', 'cardTheme.color': 'Карточка: фон', 'inputDecorationTheme.enabledBorder.borderSide.color': 'Поле: рамка', 'elevatedButtonTheme.style.foregroundColor': 'Кнопка с тенью: текст',
+    'bottomNavigationBarTheme.selectedItemColor': 'Нижнее меню: выбранный пункт', 'dividerTheme.color': 'Линия', 'iconTheme.color': 'Иконка', 'textTheme.bodyLarge.color': 'Текст, крупный', scaffoldBackgroundColor: 'Фон страниц',
+    // Nobody but the app itself knows what that is.
+    'strangeTheme.color': 'strangeTheme.color',
+  }
+  assert.deepEqual(Object.fromEntries(Object.keys(said).map((name) => [name, colorWords(name)])), said)
+  // What words and icons are painted with, and what they stand on.
+  assert.deepEqual(Object.keys(said).filter(isInk), ['elevatedButtonTheme.style.foregroundColor', 'bottomNavigationBarTheme.selectedItemColor', 'iconTheme.color', 'textTheme.bodyLarge.color'])
+})
+
+test('a colour that a file has without any class goes by the same words', () => {
+  assert.deepEqual(['kPrimaryColor', 'kBackgroundColor', 'kTextColor', 'kDefaultPadding', 'kitchen'].map(colorWords), ['Главный', 'Фон страницы', 'Текст', 'kDefaultPadding', 'kitchen'])
 })
 
 test('of colours that look the same the name is one that fits what it is for', () => {

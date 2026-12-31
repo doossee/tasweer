@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { codeIn, Gone, onceInData, wordsGone } from '../src/flutter/once.js'
+import { codeIn, Gone, isMadeOf, onceInData, wordsGone } from '../src/flutter/once.js'
+import { shop } from './flutter.js'
 
 const SORTS = { Home: 'widget', HomeState: 'state' }
 const once = (code) => codeIn(code, (name) => SORTS[name] ?? null)?.once ?? null
@@ -88,4 +89,35 @@ test('фразу, в которую код что-то подставляет, �
   // What the code says besides, and looks the same on the page, is not to be changed there.
   const back = new Gone().after([[`final a = 'Привет, {}';`, `final a = 'Добрый день, {}';`]], () => false)
   assert.deepEqual(back.told(like)[0].at(-1), [['Привет, ', '@name', ''], ['Привет, друзья']])
+})
+
+test('то, что сделано один раз из цветов и отступов приложения, меняется только вместе с ним', async () => {
+  const imports = "import 'package:flutter/material.dart';\n\nimport '../pages/home_page.dart';\nimport 'colors.dart';\n"
+  const { project } = await shop({ 'lib/theme/theme.dart': `${imports}
+abstract final class AppTheme {
+  static final ThemeData light = ThemeData(colorSchemeSeed: AppColors.brand);
+  static final ThemeData dark = _of(true);
+  static ThemeData get fresh => ThemeData(colorSchemeSeed: AppColors.sand);
+  static ThemeData _of(bool isDark) => ThemeData(colorSchemeSeed: isDark ? night : AppColors.sand, textTheme: const TextTheme(bodyLarge: TextStyle(fontSize: AppSpacing.md)));
+  static const Color night = Color(0xFF101010);
+  static const Color unused = Color(0xFF202020);
+}
+`, 'lib/theme/routes.dart': `${imports}
+final routes = {'/': (BuildContext context) => const HomePage(), '/empty': (BuildContext context) => const SizedBox(height: AppSpacing.sm)};
+`, 'lib/pages/home_page.dart': `${imports.replace("import '../pages/home_page.dart';\nimport 'colors.dart';", "import '../theme/colors.dart';\nimport '../theme/theme.dart';")}
+class HomePage extends StatelessWidget {
+  const HomePage({super.key});
+
+  @override
+  Widget build(BuildContext context) => Container(color: AppColors.sand, padding: const EdgeInsets.all(AppSpacing.lg), child: Theme(data: AppTheme.fresh, child: const Text('Чай')));
+}
+` })
+  await project.model()
+  const mods = [...project.cache.values()].filter((mod) => mod.dart)
+  const isMade = (file, name) => isMadeOf(mods, project.libraries, [{ file, name }])
+  const [COLORS, THEME] = ['lib/theme/colors.dart', 'lib/theme/theme.dart']
+  // Straight, by a function of the class, and by a constant beside it.
+  assert.deepEqual([[COLORS, 'AppColors.brand'], [COLORS, 'AppColors.sand'], [COLORS, 'AppSpacing.md'], [THEME, 'AppTheme.night'], [THEME, 'AppTheme._of']].map(([file, name]) => isMade(file, name)), Array(5).fill(true))
+  // A page asks for them each time that it is drawn, and so does what a function of the routes makes. `AppSpacing.lg` is made of `md`, and only the page has that.
+  assert.deepEqual([[COLORS, 'AppSpacing.lg'], [COLORS, 'AppSpacing.sm'], [THEME, 'AppTheme.fresh'], [THEME, 'AppTheme.unused']].map(([file, name]) => isMade(file, name)), Array(4).fill(false))
 })
