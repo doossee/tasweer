@@ -24,9 +24,10 @@ const newId = () => randomBytes(4).toString('hex')
 export function sheetsOf(project) {
   const drafted = new Map(project.drafted().map(({ file, code }) => [file, code]))
   const homes = project.commonSheets()
-  const parts = project.selectors ? [...project.selectors.codes].flatMap(([file, code]) => (hasStyles(file, code) ? file : [])) : project.files().map((file) => project.rel(file)).filter(isSfc)
-  const files = [...new Set([...homes, ...project.filesLike(STYLES), ...parts])].filter((file) => !project.isBrought(file))
   const codeOf = (file) => (project.showOriginal ? null : drafted.get(file)) ?? project.disk(file)
+  const { selectors } = project
+  const parts = selectors ? [...[...selectors.codes].filter(([file, code]) => hasStyles(file, code)).map(([file]) => file), ...[...selectors.templates.keys()].filter((file) => hasStyles(file, codeOf(file)))] : project.files().map((file) => project.rel(file)).filter(isSfc)
+  const files = [...new Set([...homes, ...project.filesLike(STYLES), ...parts])].filter((file) => !project.isBrought(file))
   const rules = files.flatMap((file) => {
     const met = new Map()
     return rulesIn(file, codeOf(file)).map((rule) => {

@@ -129,8 +129,10 @@ function read(css, isPlain, offset, lineAt) {
 const BESIDE = /<!--[^]*?-->|\{\/\*[^]*?\*\/\}|<(script|svelte:head)\b(?:[^>"']|"[^"]*"|'[^']*')*?(?:\/>|>[^]*?<\/\1\s*>)|<style\b((?:[^>"'{]|"[^"]*"|'[^']*'|\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\})*?)(?:\/>|>([^]*?)<\/style\s*>)/gi
 /** Code of a page of Astro that stands before its markup. */
 const FRONT = /^\s*---[^]*?\n---/
-/** Whether a file is a class of Angular that says its styles itself. */
-export const hasStyles = (file, code) => /\.[cm]?ts$/.test(file) && /@Component\s*\(/.test(code) && /\bstyles\s*:/.test(code)
+/** A template of Angular. Only one that belongs to a class is ever asked about here. */
+const isTemplate = (file) => /\.html?$/i.test(file)
+/** Whether a file of Angular has styles in it: a class that says them itself, or a template with a `<style>`. */
+export const hasStyles = (file, code) => (isTemplate(file) ? /<style\b/i.test(code) : /\.[cm]?ts$/.test(file) && /@Component\s*\(/.test(code) && /\bstyles\s*:|\btemplate\s*:[^]*?<style\b/i.test(code))
 /** Whose the styles of a component are, by what its `<style>` says. */
 function ownIn(file, said) {
   if (/\.vue$/i.test(file)) return /\smodule\b/.test(said) ? { isByName: true } : /\sscoped\b/.test(said) ? {} : { isOpen: true }
@@ -145,6 +147,8 @@ function* wordsFrom(code, at) {
     i += code.slice(i + 1).match(/^(?:[\s,]|\/\/.*|\/\*[^]*?\*\/)*/)[0].length + 1
   }
 }
+/** Each `<style>` in some markup. One that takes all of its styles from another file has no place for any of its own. */
+const besideIn = (code, more) => [...code.matchAll(BESIDE)].flatMap(({ 0: all, 2: said, 3: css, index }) => (css === undefined || /\ssrc\s*=/.test(said) ? [] : { css, start: index + '<style'.length + said.length + 1, ...more(said) }))
 /**
  * The sheets that a file has: it is one, or it is a component with its own styles beside its markup, or between quotes in its class.
  * @returns {{ css: string, start: number, isPlain: boolean, quote?: string, isOpen?: boolean, isByName?: boolean, isLined?: boolean }[]} `isOpen` for styles in a component that are for all
@@ -153,15 +157,21 @@ function* wordsFrom(code, at) {
 export function sheetsIn(file, code) {
   if (isSfc(file)) {
     const front = isAstro(file) ? (code.match(FRONT)?.[0].length ?? 0) : 0
-    // One that takes all of its styles from another file has no place for any of its own.
-    return [...code.slice(front).matchAll(BESIDE)].flatMap(({ 0: all, 2: said, 3: css, index }) => (css === undefined || /\ssrc\s*=/.test(said) ? [] : { css, start: front + index + '<style'.length + said.length + 1, isPlain: !/\blang\s*=/.test(said), ...ownIn(file, said), ...(/\blang\s*=\s*["']?(sass|styl)/.test(said) && { isLined: true }) }))
+    return besideIn(code.slice(front), (said) => ({ isPlain: !/\blang\s*=/.test(said), ...ownIn(file, said), ...(/\blang\s*=\s*["']?(sass|styl)/.test(said) && { isLined: true }) })).map((one) => ({ ...one, start: front + one.start }))
   }
+  // Angular may give them to Sass, like all others that are not in a file of their own.
+  if (isTemplate(file)) return besideIn(code, () => ({ isPlain: false }))
   if (!/\.[cm]?ts$/.test(file)) return [{ css: code, start: 0, isPlain: /\.css$/.test(file), ...(/\.(sass|styl)$/.test(file) && { isLined: true }) }]
   if (!hasStyles(file, code)) return []
-  return [...code.matchAll(/\bstyles\s*:\s*(\[(?:\s|\/\/.*|\/\*[^]*?\*\/)*)?/g)].flatMap(({ 0: said, 1: isList, index }) => {
+  const quoted = [...code.matchAll(/\bstyles\s*:\s*(\[(?:\s|\/\/.*|\/\*[^]*?\*\/)*)?/g)].flatMap(({ 0: said, 1: isList, index }) => {
     const all = [...wordsFrom(code, index + said.length)]
     return (isList ? all : all.slice(0, 1)).map(([start, end]) => ({ css: code.slice(start, end), start, isPlain: false, quote: code[start - 1] }))
   })
+  const inTemplates = [...code.matchAll(/\btemplate\s*:\s*(?=["'`])/g)].flatMap(({ 0: said, index }) => {
+    const [[start, end]] = wordsFrom(code, index + said.length)
+    return besideIn(code.slice(start, end), () => ({ isPlain: false, quote: code[start - 1] })).map((one) => ({ ...one, start: start + one.start }))
+  })
+  return [...quoted, ...inTemplates]
 }
 /**
  * Where in the file of a component a rule about one of its own blocks goes: into its last sheet that nobody else has a say in, or else into one that is for all of the site.

@@ -218,7 +218,7 @@ export function writtenOn(doc: Document, { rules, library, homes = [], held = {}
   const places = new Map<SheetRule, PageRule>()
   /** What each component has on its tags, by the file with its styles. One of Angular may have several of them in it. */
   const marks = new Map<string, string>()
-  const componentIn = ({ file, sheet = 0 }: Pick<SheetRule, "file" | "sheet">) => (/\.[cm]?ts$/.test(file) ? `${file}?${sheet}` : file)
+  const componentIn = ({ file, sheet = 0 }: Pick<SheetRule, "file" | "sheet">) => (/\.([cm]?ts|html?)$/i.test(file) ? `${file}?${sheet}` : file)
   /** Who has a sheet: components, by their keys or their files, and `""` for all of the site. Null where nobody knows. */
   const holdersOf = (rule: Pick<SheetRule, "file" | "sheet">) => held[componentIn(rule)] ?? (/\.(vue|svelte|astro)$/.test(rule.file) ? [rule.file] : null)
   /** Whether it is there for one component alone: several may take their styles from the same file. */

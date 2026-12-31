@@ -62,6 +62,11 @@ function bringersOf(project, homes, find, codeOf) {
     for (const sheet of homes) add(sheet, '')
     const keyOf = ({ file, name, template }) => `${template ?? file}#${name}`
     for (const one of classes.values()) for (const sheet of one.sheets) add(sheet, keyOf(one)), take(sheet, keyOf(one))
+    const templates = [...project.selectors.templates].map(([file, by]) => ({ file, by, code: codeOf(file) }))
+    for (const { file, by, code } of templates) {
+      if (!hasStyles(file, code)) continue
+      sheetsIn(file, code).forEach((_, n) => by.forEach((one) => (add(`${file}?${n}`, keyOf(one)), take(`${file}?${n}`, keyOf(one)))))
+    }
     // Those between quotes are counted through all of the file.
     for (const [file, code] of codes) {
       if (!hasStyles(file, code)) continue
@@ -89,7 +94,7 @@ function bringersOf(project, homes, find, codeOf) {
 }
 
 /**
- * Who has which sheet, by the names of the files. One in the class of a component has its number there after the name: `src/card.ts?1`. Those that nobody is known to have are left out.
+ * Who has which sheet, by the names of the files. One in the class or in the template of a component of Angular has its number there after the name: `src/card.ts?1`. Those that nobody is known to have are left out.
  * @param {import('./project.js').Project} project
  * @param {{ sheets: string[], homes: string[], codeOf: (file: string) => string }} known `homes` are there on all of the site
  * @returns {{ held: Record<string, string[]>, takes: Record<string, string[]>, parts: Record<string, string[]> }} `held` has components by their keys or their files, and `''` for all of the site.
@@ -104,7 +109,7 @@ export function holdersOf(project, { sheets, homes, codeOf }) {
   const inside = new Map()
   for (const file of files) {
     broughtIn(file, codeOf(file)).forEach((all, n) => {
-      const by = /\.[cm]?ts$/.test(file) ? `${file}?${n}` : file
+      const by = /\.([cm]?ts|html?)$/i.test(file) ? `${file}?${n}` : file
       for (const part of all.flatMap((source) => find(source, file))) {
         if (!STYLES.test(part) || part === file) continue
         around.set(part, (around.get(part) ?? new Set()).add(by))
