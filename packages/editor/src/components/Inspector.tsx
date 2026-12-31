@@ -35,7 +35,7 @@ import { paintsIn, type Shown } from "@/lib/paints"
 import type { Within } from "@/lib/grips"
 import type { Look } from "@/lib/preview"
 import { useStyle } from "@/lib/style"
-import { neighbours, type Tree, type TreeNode } from "@/lib/tree"
+import { nextTo, type Tree, type TreeNode } from "@/lib/tree"
 import type { ThingDoing, Things } from "@/lib/things"
 import { cn } from "@/lib/utils"
 import { variantEdit } from "@/lib/variants"
@@ -191,9 +191,7 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
   const instance = isComponent(model, el) ? model.components[el.component!] : null
   const custom = model.custom.find((c) => c.id === id)
   const target = custom && model.components[custom.component]
-  const row = neighbours(model, block)
-  const earlier = row.findLast((e) => e.unit < block.unit)
-  const later = row.find((e) => e.unit > block.unit)
+  const [earlier, later] = [true, false].map((isBack) => nextTo(model, [block], isBack))
   const groups = Object.entries(instance?.cva?.groups ?? {})
   const home = instance && lookHome(model, id)
   const look = Object.fromEntries(groups.map(([g]) => [g, String(el.props[g] ?? instance!.cva!.defaults[g])]))

@@ -1,5 +1,6 @@
 // What keeps the blocks of a row apart. In Flutter that stands in the row itself most often, between two of them: an empty box, `SizedBox(height: 16)`, or a line. A person sees blocks with room
 // between them, so the room follows the blocks. Where one goes, the others stay as far apart as they were, and where one comes, it is as far from its neighbours as they are from each other.
+import { isLone } from './lone.js'
 import { librariesNow } from './module.js'
 import { behindIt, mainOf, sizesOf, siteOf, widgetOf } from './room.js'
 import { argOf, bare, madeIn, numberOf, placesOf, textOf } from './values.js'
@@ -98,10 +99,11 @@ const isLess = (a, b) => a.lines < b.lines || (a.lines === b.lines && a.size < b
 const isAlike = (a, b) => !a.lines === !b.lines && !Number.isNaN(a.size + b.size)
 const isMore = (a, b) => isAlike(a, b) && isLess(b, a)
 
-/**
- * A list of the code as a person sees it: blocks, and what keeps them apart.
- * @typedef {{ list: object, way: object[], holder: object | null }} Listed a list, all that is around it with the list itself at the end, and the widget that shows it
- */
+/** @typedef {{ list: object, way: object[], holder: object | null }} Listed a list, all that is around it with the list itself at the end, and the widget that shows it */
+/** The list that a block stands in. @returns {Listed} */
+export const listedAt = ({ way, listNode, holds }) => ({ list: listNode, way: way.slice(0, way.indexOf(listNode) + 1), holder: holds })
+
+/** A list of the code as a person sees it: blocks, and what keeps them apart. */
 export class Spaced {
   #mod
   /** What stands before each of the blocks, and behind the last one. @type {Run[]} */
@@ -139,10 +141,10 @@ export class Spaced {
     const nth = this.blocks.indexOf(goal)
     return nth < 0 ? { nth: this.#runs.findIndex(({ items }) => items.includes(goal)), isEarlier: side === 'before' } : { nth: nth + (side === 'after' ? 1 : 0), isEarlier: side === 'after' }
   }
-  /** Whether a block stands there already. */
-  isThere(block, goal, side) {
-    const [now, { nth }] = [this.blocks.indexOf(block), this.#spotAt(goal, side)]
-    return nth === now || nth === now + 1
+  /** Whether neighbours stand there already. */
+  isThere([first, last], goal, side) {
+    const { nth } = this.#spotAt(goal, side)
+    return nth >= this.blocks.indexOf(first) && nth <= this.blocks.indexOf(last) + 1
   }
   /** Whether something that is put to the room at an end of the list is meant to stand on the outer side of it. */
   isBeyond(goal, side) {
@@ -177,7 +179,7 @@ export class Spaced {
    * The room that goes along with neighbours when they leave: the one that they had to those that they belong to. What has kept them apart from others goes on doing that.
    * @returns {Run}
    */
-  leaving(first, last = first) {
+  leaving([first, last]) {
     const [from, to] = [this.blocks.indexOf(first), this.blocks.indexOf(last) + 1]
     if (from < 0) return NONE
     if (to - from === this.blocks.length) return this.isInner ? this.#runOf([...this.#runs[from].items, ...this.#runs[to].items]) : NONE
@@ -192,17 +194,18 @@ export class Spaced {
   }
 
   /**
-   * Where a block comes to stand, and the room that it gets there.
+   * Where a block or a row of them comes to stand, and the room that it gets there.
    * @param {object} goal the thing that it is put to
    * @param {'before' | 'after'} side
-   * @param {{ kind: string | null, own?: Run | null, isCopy?: boolean }} about `own` is the room that it had among these blocks before, and for a copy the one that the first one has
+   * @param {{ kinds: (string | null)[], own?: Run | null, isCopy?: boolean }} about `kinds` are those of the first and of the last of them, and `own` is the room that they had among these blocks before.
+   * Copies have it from what they are made of
    * @returns {{ at: number, before: Run, after: Run }} its number in the list, and what comes along right before and right after it
    */
-  arriving(goal, side, { kind, own: had = null, isCopy = false }) {
+  arriving(goal, side, { kinds, own: had = null, isCopy = false }) {
     const { nth, isEarlier } = this.#spotAt(goal, side)
     if (this.isBeyond(goal, side)) return { at: side === 'before' ? 0 : this.items.length, before: NONE, after: NONE }
     const [earlier, later] = [this.blocks[nth - 1], this.blocks[nth]]
-    const [isKin, isKinLater] = [earlier, later].map((one) => Boolean(one && kind) && kindOfBlock(one) === kind)
+    const [isKin, isKinLater] = [earlier, later].map((one, i) => Boolean(one && kinds[i]) && kindOfBlock(one) === kinds[i])
     const gap = this.#runBetween(nth)
     // It joins those of its kind, or the one that it is put to. On which side of a line it stands anybody can see.
     const isToEarlier = !gap ? Boolean(earlier) : isKin === isKinLater || gap.lines ? isEarlier : isKin
@@ -227,3 +230,21 @@ export class Spaced {
  * @returns {Spaced | null}
  */
 export const spacedFor = (mod, listed, gap, as) => (gap && !gap.isLine ? null : new Spaced(mod, listed, { areLines: Boolean(gap), ...as }))
+
+const steps = new WeakMap()
+/** The blocks of a list by their numbers, and what is stepped over when one of them goes to another place. That is no line that stands there only once. */
+function stepsIn(mod, listed) {
+  const all = new Spaced(mod, listed)
+  const row = all.isRuled ? all : new Spaced(mod, listed, { areLines: true })
+  return row.blocks.length < row.items.length ? new Map(row.items.map((item) => [item, row.blocks.includes(item) ? { nth: row.blocks.indexOf(item) } : { gap: true }])) : null
+}
+/**
+ * What the editor is told of a block in a list where something keeps the blocks apart.
+ * @returns {{ gap: true } | { nth: number } | null} `gap` for what does that, and for the others which of them it is
+ */
+export function stepOf(mod, element) {
+  const { listNode, whole } = element
+  if (!listNode || isLone(mod, element)) return null
+  if (!steps.has(listNode)) steps.set(listNode, stepsIn(mod, listedAt(element)))
+  return steps.get(listNode)?.get(whole) ?? null
+}

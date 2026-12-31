@@ -60,6 +60,7 @@ const all = async (list, cases, more) => {
   for (const [edits, is] of cases) assert.equal(await row(list, edits, more), is, `${list} → ${is}`)
 }
 const move = (word, side, to, nth) => (at) => ({ type: 'move', id: at(word), place: { [side]: at(to, nth) } })
+const moveAll = (word, last, side, to, nth) => (at) => ({ ...move(word, side, to, nth)(at), last: at(last) })
 const without = (word, nth) => (at) => ({ type: 'remove', id: at(word, nth) })
 const copy = (word, last) => (at) => ({ type: 'duplicate', id: at(word), ...(last && { last: at(last) }) })
 const fresh = (side, to, nth) => (at) => ({ type: 'insert', block: 'text', place: { [side]: at(to, nth) } })
@@ -83,6 +84,22 @@ test('блок на новом месте стоит от соседей так 
   // Cards stay as far from each other as they are, and so does the button from them.
   await all('заголовок 24 К1 8 К2 8 К3 32 кнопка', [[move('К3', 'before', 'К1'), 'заголовок 24 К3 8 К1 8 К2 32 кнопка'], [move('К1', 'after', 'К3'), 'заголовок 24 К2 8 К3 8 К1 32 кнопка'], [move('К3', 'after', 'заголовок'), 'заголовок 24 К3 8 К1 8 К2 32 кнопка'], [copy('К3'), 'заголовок 24 К1 8 К2 8 К3 8 К3 32 кнопка']])
   await all('а б', [[move('б', 'before', 'а'), 'б а'], [fresh('after', 'а'), 'а Текст б']])
+})
+
+test('соседние блоки переставляются вместе, и между ними всё остаётся как было', async () => {
+  await all('а 8 б 16 в 24 г', [
+    [moveAll('а', 'б', 'after', 'в'), 'в 16 а 8 б 24 г'], [moveAll('а', 'б', 'after', 'г'), 'в 24 г 16 а 8 б'], [moveAll('в', 'г', 'before', 'а'), 'в 24 г 16 а 8 б'], [moveAll('б', 'в', 'before', 'а'), 'б 16 в 8 а 24 г'],
+    [[moveAll('а', 'б', 'after', 'в'), moveAll('а', 'б', 'after', 'г')], 'в 24 г 16 а 8 б'],
+  ])
+  assert.equal(lab.project.edits.length, 1)
+  await all('т1 — т2 — т3', [[moveAll('т1', 'т2', 'after', 'т3'), 'т3 — т1 — т2']])
+  await all('а б — в', [[moveAll('а', 'б', 'after', '—'), '— а б в'], [moveAll('а', 'б', 'after', 'в'), 'в — а б']])
+  // They stand there already, or they are put to one of themselves.
+  for (const [side, to] of [['before', 'в'], ['after', '8'], ['before', 'а'], ['after', 'б']]) assert.deepEqual([await row('а 8 б 16 в', moveAll('а', 'б', side, to)), lab.project.edits], ['а 8 б 16 в', []])
+  lab.put(PAGE, pageWith(`Column(children: [Text('а'), SizedBox(height: 8), Text('б'), Row(children: [Text('в')])])`))
+  lab.project.load({ edits: [], sources: {} })
+  const at = (nth) => lab.at(PAGE, 'Text', nth)
+  await assert.rejects(lab.project.stage({ type: 'move', id: at(0), last: at(1), place: { after: at(2) } }), /только в своём ряду/)
 })
 
 test('линия есть у каждой строки списка, а одна линия между двумя частями остаётся одна', async () => {

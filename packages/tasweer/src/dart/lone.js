@@ -67,12 +67,20 @@ export function pickedIn(node) {
   const [list, at] = madeIn(node)?.name === 'IndexedStack' ? ['children', 'index'].map((name) => argOf(node, name)?.value) : []
   return list && at ? { list, at } : null
 }
-/** Whether the code takes things by their number out of what has this name. */
-function isAsked(node, name) {
-  const e = bare(pickedIn(node)?.list)
-  if (e && (e.type === 'Call' ? e.callee.name : e.name) === name) return true
-  for (const child of children(node)) if (isAsked(child, name)) return true
-  return false
+const asked = new WeakMap()
+/** The names of all that a file takes things out of by their number. */
+function askedIn(file) {
+  if (!asked.has(file)) {
+    const names = new Set()
+    const visit = (node) => {
+      const e = bare(pickedIn(node)?.list)
+      if (e) names.add(e.type === 'Call' ? e.callee.name : e.name)
+      for (const child of children(node)) visit(child)
+    }
+    visit(file)
+    asked.set(file, names)
+  }
+  return asked.get(file)
 }
 
 /** Whether there is more room beside a block than under it: at the ends of a tile or of a bar over a page, and in a field to write in. */
@@ -84,5 +92,5 @@ export function isLone(mod, { listNode, way }) {
   const home = homeOf(way, listNode)
   if (home?.type === 'Call' && madeIn(home)) return madeIn(home).name === 'TableRow' || isPicking({ tag: madeIn(home).name ?? '' })
   if (!home?.name) return false
-  return isAsked(mod.ast, home.name) || [...mod.elements.values()].some((one) => isPicking(one) && listOf(mod, one, 'children') === listNode)
+  return askedIn(mod.ast).has(home.name) || [...mod.elements.values()].some((one) => isPicking(one) && listOf(mod, one, 'children') === listNode)
 }

@@ -5,6 +5,7 @@ import path from 'node:path'
 import { knowSizes, tokens } from '../classes.js'
 import { blockOf, unitsIn } from '../dart/change.js'
 import { fieldsIn } from '../dart/fields.js'
+import { stepOf } from '../dart/gaps.js'
 import { wayOf } from '../dart/imports.js'
 import { iconNamed, isIconWidget, isSetOfIcons, placesIn, setBy, shownIn, stylesOf, takesFrom, widgetFor } from '../dart/icons.js'
 import { Libraries, OF_FLUTTER } from '../dart/libraries.js'
@@ -273,6 +274,7 @@ export class FlutterProject extends Project {
       apart: (element.listNode && isLone(mod, element)) || undefined,
       spots: spotsOf(element),
       ...gripOf(element),
+      ...stepOf(mod, element),
     }
   }
 

@@ -97,7 +97,7 @@ export function play(draft, edit) {
     next = parseModule(draft.file, code, true)
   } catch (error) {
     if (error instanceof EditError) throw error
-    throw new EditError('С этой правкой код уже не прочитать, поэтому она не сделана.')
+    throw new EditError('С этой правкой код уже не прочитать, поэтому она не сделана.', { cause: error })
   }
   return Object.assign(marked(next, edit.uid), { disk: draft.disk })
 }

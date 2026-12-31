@@ -2158,7 +2158,8 @@ export class Project {
     const rebuilt = edits.findLastIndex((e) => !['text', 'prop', 'phrase', 'class', 'variant', 'picture', 'icon'].includes(e.type) && (e.id === edit.id || e.id === edit.target || e.type === 'insert' || e.type === 'duplicate'))
     if (at > rebuilt) return at
     // Dragging the same block again just changes where it lands.
-    return edit.type === 'move' && edits.at(-1)?.type === 'move' && edits.at(-1).id === edit.id ? edits.length - 1 : -1
+    const last = edits.at(-1)
+    return edit.type === 'move' && last?.type === 'move' && last.id === edit.id && last.last === edit.last ? edits.length - 1 : -1
   }
 
   /** Fill in what the server knows and the editor does not. */

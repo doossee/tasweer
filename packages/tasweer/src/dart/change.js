@@ -7,7 +7,7 @@ import { setPhrase } from '../locales.js'
 import { children } from '../nodes.js'
 import { brokenBy } from './asserts.js'
 import { inForm, isMany, NOTHING, shownIn } from './forms.js'
-import { gapOf, kindOfBlock, spacedFor } from './gaps.js'
+import { gapOf, kindOfBlock, listedAt, spacedFor } from './gaps.js'
 import { iconNamed, isFixedIcon, placeFor, setBy, widgetFor, widgetOf } from './icons.js'
 import { addImports, isFromFar, lackOf, nameConstants, stringOf } from './imports.js'
 import { MARKED, markOf, written } from './lex.js'
@@ -46,7 +46,8 @@ import { ways } from './ways.js'
  * @property {boolean} [isMany] only a list can hold it
  * @property {(place: import('./narrow.js').Narrow) => boolean} [isFit] whether it is what a place asks for that not every widget can stand in
  * @property {import('./gaps.js').Gap | null} [gap] set where all that it does is to keep others apart
- * @property {string | null} [kind] what it is, whatever only stands around it
+ * @property {(string | null)[]} [kinds] what it is, whatever only stands around it, and for a row of neighbours what the first and the last of them are
+ * @property {{ code: (isFixed: boolean) => string, note: string }[]} [things] all that goes together, where that is more than one thing
  * @property {{ run: import('./gaps.js').Run, things?: { code: Block['code'], note: string }[], as: { areLines: boolean, isRuled: boolean } }} [own] the room that it had among the same blocks, with
  * the `things` of it when they come along, and `as` what these blocks have been then
  */
@@ -72,8 +73,6 @@ const mainBy = (tag) => (tag === 'Row' ? 'x' : 'y')
 const isSliver = ({ tag, thing }) => tag.startsWith('Sliver') || Boolean(thing.parent && librariesNow().isSliver?.(thing))
 
 const holderOf = (mod, { parent }) => (parent ? mod.elements.get(parent) : null)
-/** The list that a block stands in, with all that is around it. */
-const listedAt = ({ way, listNode, holds }) => ({ list: listNode, way: [...above(way, listNode), listNode], holder: holds })
 /** What a thing in a file does when it only keeps others apart. */
 const gapAt = (mod, node, way, abroad) => gapOf({ node, site: siteOf(way, { unit: mod.unit, abroad }) })
 
@@ -154,7 +153,7 @@ export function blockOf(mod, element, { mod: there, place }, names = new Map(), 
     isFit: fits(mod, whole),
     isSliver: all.some(isSliver),
     gap: gapAt(mod, whole, way),
-    kind: kindOfBlock(whole),
+    kinds: [whole, whole].map(kindOfBlock),
   }
 }
 
@@ -189,7 +188,7 @@ function newBlock(mod, code, names, needs = [], isOurs = false) {
     isFit: fits(mod, node, brought),
     isSliver: /^Sliver/.test(madeIn(node)?.name),
     gap: gapAt(mod, node, [], brought),
-    kind: kindOfBlock(node),
+    kinds: [node, node].map(kindOfBlock),
   }
 }
 
@@ -254,15 +253,15 @@ function insertAll(s, mod, row, at, things) {
  * @param {import('./gaps.js').Gap | null} gap what comes, when it only keeps others apart
  * @param {object | null} goal the thing that it is put to
  * @param {'before' | 'after'} side
- * @param {object} [whole] what comes, when it stands in that list already
+ * @param {object[]} [ends] the first and the last of what comes, when it stands in that list already
  */
-function rowFor(mod, listed, gap, goal, side, whole) {
+function rowFor(mod, listed, gap, goal, side, ends) {
   const row = spacedFor(mod, listed, gap)
-  const isOver = row && !gap && goal && !row.isRuled && gapAt(mod, goal, listed.way)?.isLine && (row.isBeyond(goal, side) || (whole && row.isThere(whole, goal, side)))
+  const isOver = row && !gap && goal && !row.isRuled && gapAt(mod, goal, listed.way)?.isLine && (row.isBeyond(goal, side) || (ends && row.isThere(ends, goal, side)))
   return isOver ? spacedFor(mod, listed, gap, { areLines: true }) : row
 }
 /**
- * Puts a block into a list, as far from its new neighbours as they are from each other.
+ * Puts a block or a row of them into a list, as far from its new neighbours as they are from each other.
  * @param {import('./gaps.js').Listed} listed
  * @param {object | null} goal the thing that it is put to, or null for the first one or the last one there
  * @param {'before' | 'after'} side
@@ -273,13 +272,14 @@ function among(s, mod, edit, listed, goal, side, block) {
   const isFixed = fixedFor(s, mod, way, block)
   const row = isLone(mod, { listNode: list, way }) ? null : block.own ? spacedFor(mod, listed, block.gap, block.own.as) : rowFor(mod, listed, block.gap, goal, side)
   const to = goal ?? (side === 'before' ? row?.blocks[0] : row?.blocks.at(-1))
-  const thing = { code: block.code(isFixed, 'one of many'), note: block.note }
-  if (!row || !to) return void insertAll(s, mod, rowOf(list), goal ? list.list.indexOf(goal) + (side === 'after' ? 1 : 0) : side === 'before' ? 0 : list.list.length, [thing])
-  const { at, before, after } = row.arriving(to, side, { kind: block.kind, own: block.own?.run, isCopy: !block.own?.things })
+  const written = (things) => things.map(({ code, note }) => ({ code: code(isFixed), note }))
+  const things = block.things ? written(block.things) : [{ code: block.code(isFixed, 'one of many'), note: block.note }]
+  if (!row || !to) return void insertAll(s, mod, rowOf(list), goal ? list.list.indexOf(goal) + (side === 'after' ? 1 : 0) : side === 'before' ? 0 : list.list.length, things)
+  const { at, before, after } = row.arriving(to, side, { kinds: block.kinds, own: block.own?.run, isCopy: !block.own?.things })
   let n = 0
   const born = () => bornId(mod.file, edit.uid, 2000 + n++)
-  const [first, last] = [before, after].map((run) => ((run === block.own?.run && block.own.things) || roomsOf(mod, listed, run, born)).map(({ code, note }) => ({ code: code(isFixed), note })))
-  insertAll(s, mod, rowOf(list), at, [...first, thing, ...last])
+  const [first, last] = [before, after].map((run) => written((run === block.own?.run && block.own.things) || roomsOf(mod, listed, run, born)))
+  insertAll(s, mod, rowOf(list), at, [...first, ...things, ...last])
 }
 
 /** Puts a block beside another one. What holds only one thing gets something that holds both. */
@@ -382,7 +382,7 @@ const isFilling = ({ tag, node }) => FILLS.test(tag) && node.args.list.length > 
 /** A widget of a package may ask for what it holds only once the app runs, `BlocProvider(create: …)`. */
 const isForeign = ({ thing }) => !OF_FLUTTER.test(thing.unit.path) && !thing.unit.path.startsWith(`${librariesNow().root}/`)
 /** The room that a block has to itself among others, and takes along. */
-const roomAt = (mod, element, as) => (isLone(mod, element) ? null : spacedFor(mod, listedAt(element), gapAt(mod, element.whole, element.way), as))?.leaving(element.whole) ?? { items: [] }
+const roomAt = (mod, element, as) => (isLone(mod, element) ? null : spacedFor(mod, listedAt(element), gapAt(mod, element.whole, element.way), as))?.leaving([element.whole, element.whole]) ?? { items: [] }
 /** Leaves its place in the code. What has to hold something gets something that nobody sees. */
 function takeOut(s, mod, element, isNear = false, as = undefined) {
   const { whole, listNode, slot, way } = element
@@ -400,19 +400,18 @@ function takeOut(s, mod, element, isNear = false, as = undefined) {
 }
 
 /**
- * The room that goes along with a block to another place among the same ones.
- * @param {import('./gaps.js').Gap | null} gap what the block is, when it only keeps others apart itself
- * @param {{ goal: object, side: 'before' | 'after' } | null} to the thing that it is put to
- * @returns {Block['own'] | null} null when it stands there already
+ * The room that goes along with neighbours to another place among the same ones.
+ * @param {import('./gaps.js').Listed} listed
+ * @param {object[]} ends the first and the last of them
+ * @param {import('./gaps.js').Gap | null} gap what goes there, when that only keeps others apart itself
+ * @param {{ goal: object, side: 'before' | 'after' } | null} to the thing that they are put to
+ * @returns {Block['own'] | null} null when they stand there already
  */
-function roomFor(mod, element, gap, to) {
-  if (isLone(mod, element)) return undefined
-  const { whole } = element
-  const listed = listedAt(element)
-  const row = rowFor(mod, listed, gap, to?.goal, to?.side, whole)
+function roomFor(mod, listed, ends, gap, to) {
+  const row = rowFor(mod, listed, gap, to?.goal, to?.side, ends)
   if (!row) return undefined
-  if (to && row.isThere(whole, to.goal, to.side)) return null
-  const run = row.leaving(whole)
+  if (to && row.isThere(ends, to.goal, to.side)) return null
+  const run = row.leaving(ends)
   return { run, things: roomsOf(mod, listed, run), as: row }
 }
 
@@ -477,6 +476,23 @@ function run(first, last) {
   const { listNode } = first
   if (!listNode || listNode !== last.listNode || first.unit > last.unit) throw new EditError('Вместе это можно сделать только с соседними блоками.')
   return listNode.list.slice(first.unit, last.unit + 1)
+}
+
+/** Neighbours go to another place in their own row, with all that stands between them. */
+function moveRow(mod, edit) {
+  const side = edit.place.before ? 'before' : 'after'
+  const [first, last, goal] = [movable(mod, edit.id), movable(mod, edit.last), need(mod, edit.place[side])]
+  const items = run(first, last)
+  if (goal.listNode !== first.listNode || isLone(mod, first)) throw new EditError('Вместе эти блоки переставляются только в своём ряду. В другое место их переносят по одному.')
+  if (items.includes(goal.unitNode)) return mod
+  const [listed, ends] = [listedAt(first), [items[0], items.at(-1)]]
+  const own = roomFor(mod, listed, ends, null, { goal: goal.unitNode, side })
+  if (!own) return mod
+  const block = { isConst: true, things: roomsOf(mod, listed, { items }), gap: null, kinds: ends.map(kindOfBlock), own }
+  return inSteps(mod, (s) => remove(s, mod, rowOf(first.listNode), ...items, ...own.run.items), (s, now) => {
+    const to = need(now, goal.id)
+    among(s, now, edit, listedAt(to), to.unitNode, side, block)
+  })
 }
 
 /** The room that a widget has without being told, side by side, but for the sides that a change takes away. */
@@ -595,6 +611,7 @@ const change = {
   },
   move(mod, edit) {
     const { place } = edit
+    if (edit.last && edit.last !== edit.id) return moveRow(mod, edit)
     const element = withActs(movable(mod, edit.id))
     const { id } = element
     const goal = need(mod, place.into ?? place.before ?? place.after)
@@ -611,7 +628,7 @@ const change = {
     if (isNear && goal.unit - element.unit === (place.before ? 1 : -1)) return mod
     const { names, open } = reach(mod, whole, mod, place)
     const block = blockOf(mod, element, { mod, place }, names, open)
-    if (isNear || goal.node === element.holds?.node) block.own = roomFor(mod, element, block.gap, isNear ? { goal: goal.unitNode, side: place.before ? 'before' : 'after' } : null)
+    if (listNode && !isLone(mod, element) && (isNear || goal.node === element.holds?.node)) block.own = roomFor(mod, listedAt(element), [whole, whole], block.gap, isNear ? { goal: goal.unitNode, side: place.before ? 'before' : 'after' } : null)
     if (block.own === null) return mod
     return inSteps(mod, (s, now) => takeOut(s, now, need(now, id), isNear, block.own?.as), (s, now) => put(s, now, { ...edit, isNear }, block))
   },
@@ -642,7 +659,8 @@ const change = {
       const hasLines = isTall(mod, row) || texts.some((text) => text.includes('\n'))
       const [listed, gap] = [listedAt(last), items.length > 1 ? null : gapAt(mod, items[0], last.way)]
       const spaced = spacedFor(mod, listed, gap)
-      among(s, mod, edit, listed, items.at(-1), 'after', { isConst: true, code: () => texts.join(hasLines ? ',\n' : ', '), note: noteOf(mod, row, items.at(-1)), gap, kind: kindOfBlock(items.at(-1)), own: spaced && { run: spaced.leaving(items[0], items.at(-1)), as: spaced } })
+      // The copy of a row stands to its last one as that does to those of its kind.
+      among(s, mod, edit, listed, items.at(-1), 'after', { isConst: true, code: () => texts.join(hasLines ? ',\n' : ', '), note: noteOf(mod, row, items.at(-1)), gap, kinds: [items.at(-1), items[0]].map(kindOfBlock), own: spaced && { run: spaced.leaving([items[0], items.at(-1)]), as: spaced } })
     })
   },
   wrap(mod, edit) {

@@ -129,6 +129,9 @@ export type ElementInfo = {
   alone?: boolean
   /** It stands in a list, and what is put beside it goes into its own place there: a cell of a table. */
   apart?: true
+  /** In a list where something only keeps the blocks apart: an empty box between two of them. `gap` is set for that, and `nth` tells which of the others a block is. */
+  gap?: true
+  nth?: number
   /** What a widget that Flutter has ready can be told. For those of the project `ComponentInfo` has that. */
   settings?: Prop[]
   /** Small things that it has a place for beside what it says, by `smallName`: the start of a row of a list, the inside of a field, the buttons of a header. */
@@ -312,7 +315,7 @@ export type Around = 'row' | 'column' | 'box'
 export type EditInput =
   | { type: 'text'; id: string; index: number; value: string }
   | { type: 'prop'; id: string; name: string; value: string | number | boolean | null }
-  | { type: 'move'; id: string; place: Place; name: string }
+  | { type: 'move'; id: string; last?: string; place: Place; name: string }
   | { type: 'remove'; id: string; name: string; to?: string }
   | { type: 'duplicate'; id: string; /** The end of a row of neighbours. */ last?: string; name: string }
   /** `ids` are the elements that the words come through, the nearest first. `alone`: only that one gets them, and all others get these back. `aside`: a translation is put right, and the other languages have nothing to follow. */
