@@ -906,10 +906,10 @@ export async function openDesk(host, settings = {}) {
   const change = async (run, title, page, goesOn) => {
     if (!sessions.current) sessions.create()
     const first = unchanged()
-    let told = { select: null, left: null, shared: null }
+    let told = { select: null, left: null, shared: null, isStill: false }
     const files = await project.track(async () => {
       const result = await signed(project, page, run)
-      if (result.files) told = { select: result.select ?? null, left: result.left ?? null, shared: result.shared ?? null }
+      if (result.files) told = { select: result.select ?? null, left: result.left ?? null, shared: result.shared ?? null, isStill: Boolean(result.isStill) }
       return result.files ?? result
     }, goesOn)
     await refresh([...new Set([...files, ...reveal()])])

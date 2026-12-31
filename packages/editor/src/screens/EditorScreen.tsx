@@ -53,7 +53,7 @@ import { alike, copyAll, inOneBox, moveAll, nameAll, nthIn, nthOf, outermost, re
 import { CALLED } from "@/lib/called"
 import { hasRules } from "@/lib/cascade"
 import { wholeChart } from "@/lib/charts"
-import { isBeside, useClip, type Clip } from "@/lib/clip"
+import { isBeside, useClip, type Clip, type ThingClip } from "@/lib/clip"
 import { copyAround, isAbout, likeOthers, missedBy } from "@/lib/copies"
 import { inDesktop, tell, useFrame } from "@/lib/desktop"
 import { canReplace } from "@/lib/drawings"
@@ -1019,6 +1019,17 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     if (to) putInto(to, from)
     else setCarried(from)
   }
+  /** A tab or the like is what is selected, and not the block that shows it. */
+  const whichThing = thing && (thing.inner || thing.outer) ? { list: `${thing.list.file}#${thing.list.path}` } : null
+  /** One that was copied goes right after the selected one of the same list. */
+  const pasteThing = ({ list, index, was, name, isCut }: ThingClip) => {
+    const all = whichThing?.list === list ? thing!.list.things : []
+    const from = all[index]?.was === was ? index : all.findIndex((one) => one.was === was)
+    if (from < 0) return say(`${name}: такое вставляется только в тот же ряд, где было скопировано. Выберите в нём соседа и вставьте ещё раз`)
+    const to = thing!.index + 1
+    if (isCut) onThing.move(from, from < to ? to - 1 : to)
+    else onThing.copy(from, to)
+  }
   const [look, setTaken] = useState<Taken | null>(null)
   /** A block that cannot be taken from its place says why. */
   const take = (edits: () => EditInput[], ask: string) => {
@@ -1494,7 +1505,12 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
 
   const pick = (node: TreeNode) => setSelected(node.id, frame.tree.byId.get(node.id)!.indexOf(node))
   const selectAll = ([id, ...more]: string[]) => setPicked({ id, copy: id === selected ? copy : 0, more })
-  const { clip, ...clipboard } = useClip({ model, tree: frame?.tree, blocks, open: free && !thing?.inner && !thing?.outer, say, seen: (all) => seenNow(all.map((el) => el.id)), onCut: doing.remove, onPaste: paste })
+  const { clip, ...clipboard } = useClip({
+    model, tree: frame?.tree, blocks, open: free, say,
+    thing: whichThing && { ...whichThing, index: thing!.index, was: thing!.list.things[thing!.index].was, name: nameOfThing(thing!, thing!.index) },
+    seen: (all) => seenNow(all.map((el) => el.id)),
+    onCut: doing.remove, onPaste: paste, onThing: pasteThing,
+  })
   const outside = useMemo(() => (chosen ? aroundAll(model, chosen, entered).slice(0, 8) : []), [chosen, model, entered])
   const twins = useMemo(() => (current && frame ? alike(model, frame.tree, current, home) : []), [current, frame?.tree, model, home])
   const shown = chosen ? shownBy(model, frame.tree, chosen, home) : []
