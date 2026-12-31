@@ -5,6 +5,7 @@ import { bornId } from '../ids.js'
 import { markOf } from './lex.js'
 import { redress } from './look.js'
 import { librariesNow } from './module.js'
+import { narrowAt } from './narrow.js'
 import { Pen } from './pen.js'
 import { fateOf, GONE, isEnded, isMeasured, isStretched, mainOf, siteOf, STOPS, UNKNOWN, WANTS, WHOLE, WORSE } from './room.js'
 import { remove, rowOf } from './rows.js'
@@ -145,14 +146,39 @@ function near(mod, ids, isFresh) {
   }
   return [...mod.elements.values()].filter((element) => found.has(element)).flatMap((element) => [element, ...(isFlex(element) && isFresh(element) ? namedIn(mod, element) : [])])
 }
+const isIn = (node, other) => node.start >= other.start && node.end <= other.end
+/** The widget that a new one is a copy of, where that stands beside it: the two have the same room. */
+function twinOf(before, now, element) {
+  const isNew = ({ id }) => !before.elements.has(id)
+  const all = [...now.elements.values()]
+  const within = ({ node }) => all.filter((one) => isIn(one.node, node))
+  for (let top = element; top && isNew(top); top = top.holds) {
+    const list = within(top)
+    const nth = list.indexOf(element)
+    if (!top.listNode || nth < 0) continue
+    for (const other of all) {
+      if (other.listNode !== top.listNode || isNew(other)) continue
+      const twins = within(other)
+      if (twins.length === list.length && twins.every(({ tag }, n) => tag === list[n].tag)) return before.elements.get(twins[nth].id) ?? null
+    }
+  }
+  return null
+}
+/** Whether only things of one kind can stand there, as the items of a menu do. Nothing goes around such a thing, and what holds it knows how large it is. */
+const isNarrow = ({ code, unit }, { way, cover }) => {
+  const up = way.slice(0, way.indexOf(cover))
+  return Boolean(narrowAt([...up, cover], { code, scope: unit, libraries: librariesNow().libraries, way: up }))
+}
 /** @returns {Trouble[]} what has lost its end by an edit. What had none before is not for this edit to put right. */
 function troublesIn(before, now, ids, isFresh) {
   return near(now, ids, isFresh).flatMap((element) => AXES.flatMap((axis) => {
     if (hasEnd(now, element, axis) !== false) return []
     const fate = fateIn(now, element, axis)
-    if (fate < WORSE) return []
+    if (fate < WORSE || isNarrow(now, element)) return []
+    const isLost = (one) => hasEnd(before, one, axis) === false && fateIn(before, one, axis) >= GONE
     const was = before.elements.get(element.id)
-    const isOld = was && hasEnd(before, was, axis) === false && (fate < GONE || fateIn(before, was, axis) >= GONE)
+    const twin = was || fate < GONE ? null : twinOf(before, now, element)
+    const isOld = was ? (fate < GONE ? hasEnd(before, was, axis) === false : isLost(was)) : Boolean(twin) && isLost(twin)
     return isOld ? [] : [{ element, axis, fate }]
   }))
 }

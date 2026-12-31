@@ -628,6 +628,11 @@ const HOLDS = rules(
   ['CupertinoListTile', (_d, axis, slot) => (/^(trailing|additionalInfo)$/.test(slot) ? axis === 'y' && axis : axis === 'x' || slot === 'leading')],
   ['ExpansionTile', (_d, axis, slot) => axis === 'x' || (slot === 'children' ? false : axis)],
   ['SnackBar MaterialBanner', (_d, axis) => axis === 'x' || undefined],
+  // The items of a menu stand in a page that scrolls, which is as wide as the widest of them.
+  ['PopupMenuButton', (_d, axis, slot) => (slot === 'itemBuilder' ? axis === 'x' : axis)],
+  ['MenuAnchor SubmenuButton', (_d, axis, slot) => (slot === 'menuChildren' ? axis === 'x' : axis)], ['MenuBar', (_d, axis) => axis === 'y'],
+  ['SearchAnchor', (_d, axis, slot) => (slot === 'suggestionsBuilder' ? axis === 'x' : slot === 'viewBuilder' || axis)],
+  ['CupertinoContextMenu', (_d, axis, slot) => (slot === 'actions' ? axis === 'x' : axis)], ['CupertinoActionSheet CupertinoAlertDialog', across],
   ['FilledButton ElevatedButton OutlinedButton TextButton', (d, axis, slot) => (axis === 'x' && d.how === 'icon' && slot === 'icon' ? false : axis)],
   ['Row', inRow(() => 'x')], ['Column', inRow(() => 'y')], ['Flex', inRow((d) => alongIn(d, 'direction', 'x'))],
   ['Wrap', (d, axis) => (axis === alongIn(d, 'direction', 'x') ? axis : false)],
@@ -662,6 +667,13 @@ function isElse(node, from, up) {
 const PARTS = /^(TableRow|Step|ExpansionPanel|SliverChild(List|Builder)Delegate|NavigationRailDestination)$/
 /** What opens a page or a window has the whole screen for it. */
 const OPENS = /^(\w*(Route|Router|Page)|OverlayEntry|runApp|runWidget|show\w*(Sheet|Dialog|Popup))$/
+/**
+ * What comes out of a function or a widget of the app: the axis to go on with around it, and how it stands there among others. `Row(children: apart(cards))` may put
+ * each of them into an `Expanded`.
+ * @typedef {Axis | { axis: Axis, share: object }} Out
+ * @returns {Out}
+ */
+const outWith = (axis, share) => (share ? { axis, share } : axis)
 /** What becomes of a list there is another list with the same things. */
 const LISTS = /^(map\w*|expand\w*|generate|from|of|unmodifiable)$/
 
@@ -686,7 +698,7 @@ function asksFor(unit, scan, key) {
  * @param {object | boolean | null} [at.until] the function whose own place nobody asks for here, or true for that of the widget
  * @param {Map<string, Value> | null} [at.told] what the class or the function there is told, where that is known
  * @param {{ way: object[], unit: import('./libraries.js').Unit } | null} [at.copy] the copy of the widget that the way is looked at for
- * @returns {(boolean | undefined | null | Axis)[]} undefined where nobody can tell, the axis to go on with where it has come out of that function, and nothing where it has come back to itself
+ * @returns {(boolean | undefined | null | Out)[]} undefined where nobody can tell, what to go on with where it has come out of that function, and nothing where it has come back to itself
  */
 function endsIn(way, axis, { unit, share = null, until = null, told = null, copy = null }) {
   if (++many > MANY) return [undefined]
@@ -697,7 +709,7 @@ function endsIn(way, axis, { unit, share = null, until = null, told = null, copy
   let arg = null
   for (let i = way.length - 1; i > 0; i--) {
     const node = way[i]
-    if (node === until) return [axis]
+    if (node === until) return [outWith(axis, share)]
     switch (node.type) {
       case 'Arg':
         arg = node
@@ -708,7 +720,8 @@ function endsIn(way, axis, { unit, share = null, until = null, told = null, copy
         // It is called on the widget itself, `Card().animate()`, or it is a function that gives one.
         if (!slot) continue
         const stands = AROUND.has(madeIn(node)?.name) ? node : null
-        return [through(node, slot, axis, share, site)].flat().flatMap((one) => (typeof one === 'string' ? endsIn(way.slice(0, i), one, { unit, share: stands, until, told, copy }) : one))
+        const next = (on, share) => endsIn(way.slice(0, i), on, { unit, share, until, told, copy })
+        return [through(node, slot, axis, share, site)].flat().flatMap((one) => (typeof one === 'string' ? next(one, stands) : one?.axis ? next(one.axis, one.share) : one))
       }
       case 'Made': {
         const home = way.slice(0, i).findLast((one) => madeBy(one).has(node.name))
@@ -722,7 +735,7 @@ function endsIn(way, axis, { unit, share = null, until = null, told = null, copy
       }
       case 'Getter': case 'Method':
         if (node.name !== 'build') return usesOf(node.name)
-        return until ? [axis] : copy ? around(copy, axis, share) : [undefined]
+        return until ? [outWith(axis, share)] : copy ? around(copy, axis, share) : [undefined]
       case 'Choice': case 'IfElement': case 'If': {
         // Nobody sees it in this copy.
         const is = node.shape || way[i + 1] === node.test ? undefined : truth({ node: node.test, site })

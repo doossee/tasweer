@@ -205,6 +205,7 @@ test('он знает, где у места есть граница, а где �
         SizedBox(height: 60, child: CustomScrollView(slivers: [SliverToBoxAdapter(child: Here('x'))])),
         SizedBox(height: 60, child: Stack(children: [Here('xy'), Positioned(top: 0, child: Here('')), Positioned(left: 0, right: 0, child: Here('x')), Positioned(width: 10, top: 0, bottom: 0, child: Here('xy'))])),
         ListTile(leading: Here('x!y'), title: Here('x'), subtitle: Here('x'), trailing: Column(children: [Here('x!')])),
+        ListTile(title: Here('x'), trailing: PopupMenuButton<String>(itemBuilder: (context) => [PopupMenuItem(child: Here('x'))], child: Here('x!y'))),
         Table(children: [TableRow(children: [Here('x')])]),
         ElevatedButton(onPressed: null, child: Here('x')),
         Card(child: InkWell(child: Padding(padding: EdgeInsets.zero, child: Center(child: Here('x'))))),
@@ -273,6 +274,15 @@ class Nowhere extends StatelessWidget {
 
 Widget framed(Widget child, {Widget? before}) => Row(children: [if (before != null) before, Flexible(child: child)]);
 
+List<Widget> shared(double gap, List<Widget> things) => [for (var i = 0; i < things.length; i++) ...[Flexible(child: things[i]), if (i > 0) SizedBox(width: gap)]];
+
+class Share extends StatelessWidget {
+  const Share({super.key, required this.child});
+  final Widget child;
+  @override
+  Widget build(BuildContext context) => Expanded(child: child);
+}
+
 class Page extends StatelessWidget {
   const Page({super.key});
   Widget _line(Widget child) => Row(children: [child]);
@@ -293,6 +303,8 @@ class Page extends StatelessWidget {
         _title,
         ..._many(),
         Row(children: rows),
+        Row(children: shared(8, [Here('x'), Padding(padding: EdgeInsets.zero, child: Here('x'))])),
+        Row(children: [Share(child: Here('x')), Card(child: Here(''))]),
         Row(children: [last]),
         local(),
         SizedBox(height: 20, child: Mixed()),

@@ -123,6 +123,16 @@ test('что было сломано до правки, она не трогае
   const broken = inList(`Column(children: [Text('а'), ListView(children: [Text('б')])])`)
   assert.equal(await shownBy(broken, wrap('Text')), broken.replace(`Text('а')`, `${ROW}[Text('а')])`))
   assert.equal(await shownBy(broken, copy('Text')), broken.replace(`Text('а')`, `Text('а'), Text('а')`))
+  // A copy has the same room as what it is a copy of.
+  const LIST = `ListView(children: [Text('б')])`
+  assert.equal(await shownBy(broken, copy('ListView', 1)), broken.replace(LIST, `${LIST}, ${LIST}`))
+})
+
+test('вокруг пункта меню ничего не ставится: сколько ему места, знает само меню', async () => {
+  const menu = (items) => inList(`ListTile(title: Text('а'), trailing: PopupMenuButton<String>(itemBuilder: (context) => <PopupMenuEntry<String>>[${items}]))`)
+  const [one, two] = ['one', 'two'].map((value) => `PopupMenuItem<String>(value: '${value}', child: ListTile(title: Text('б')))`)
+  assert.equal(await shownBy(menu(`${one}, PopupMenuDivider()`), copy('PopupMenuItem')), menu(`${one}, ${one}, PopupMenuDivider()`))
+  assert.equal(await shownBy(menu(`${one}, ${two}`), move('PopupMenuItem', 1, (at) => ({ before: at('PopupMenuItem') }))), menu(`${two}, ${one}`))
 })
 
 test('размер пишется так, как пишет их проект, и новый блок можно выбрать и изменить', async () => {
