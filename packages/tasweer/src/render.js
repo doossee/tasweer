@@ -11,7 +11,8 @@ import { changeDrawing } from './drawings.js'
 import { changeIcon } from './icons.js'
 import { missing, placeOf, sourceOf, unmarked } from './ids.js'
 import { addImports, tidied } from './imports.js'
-import { around, beside, cut, inside, pair, remove, startOf } from './layout.js'
+import { putInTag } from './inline.js'
+import { around, beside, cut, inside, pair, remove, startOf, stepped } from './layout.js'
 import { EditError } from './errors.js'
 import { libraryPuts } from './library.js'
 import { changeList } from './lists.js'
@@ -299,6 +300,10 @@ const change = {
   rule: (s, mod, edit) => putsFor(mod.file, mod.code, edit).forEach((one) => write(s, one)),
   library: (s, mod, edit) => libraryPuts(mod.file, mod.code, edit).forEach((one) => write(s, one)),
   paint: (s, mod, edit) => changePaint(s, mod.file, mod.code, mod.ast, edit, mod),
+  /** Another look in the tag of the block itself: `style={{ gap: 8 }}`. */
+  inline(s, mod, { id, changes }) {
+    putInTag(s, mod, need(mod.elements, id), Object.assign({}, ...Object.values(changes).map(({ css }) => css)))
+  },
   prop(s, mod, edit) {
     const element = need(mod.elements, edit.id)
     // Without what it is known by, `<button appButton>`, it would be no component any more.
@@ -415,7 +420,8 @@ const change = {
     const locals = addImports(s, mod, edit.needs, edit.place)
     addHooks(s, mod, edit.place, edit.hooks?.map((hook) => ({ ...hook, line: renamed(hook.line, locals) })))
     const at = mod.elements.get(edit.place.into ?? edit.place.before ?? edit.place.after)?.node.start ?? 0
-    put(s, mod, edit.place, s.typed(at, named(mod, edit.place, renamed(edit.code, locals, langOf(mod)), undefined, edit.along)))
+    const code = stepped(renamed(edit.code, locals, langOf(mod)), mod.code, langOf(mod))
+    put(s, mod, edit.place, s.typed(at, named(mod, edit.place, code, undefined, edit.along)))
   },
   /** What a template has come to use, or does no longer, for the class of it in another file. */
   uses(s, mod, edit) {

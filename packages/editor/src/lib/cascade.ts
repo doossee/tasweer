@@ -18,6 +18,8 @@ type Selector = { text: string; weight: number }
 
 /** The line that wins. `rule` is null for what the element says in its own `style`. */
 export type Said = { dom: Element; rule: PageRule | null; by: Selector; name: string; value: string; important: boolean }
+/** Rules that are not asked. Null stands for what an element says itself, in its own tag. */
+export type But = (PageRule | null)[]
 
 const isClosing: Record<string, string> = { "(": ")", "[": "]" }
 /** Cuts a text at signs that stand in no brackets and in no quotes. */
@@ -228,6 +230,14 @@ function partOf(name: string, by: string, value: string): string {
   if (/^border(-\w+)*$/.test(by) && parts.length === 3) return parts[["width", "style", "color"].findIndex((what) => name.endsWith(what))] ?? value
   return value
 }
+/** The line of a style that says `name`, `padding-left`, maybe together with others. */
+export function saidIn(style: CSSStyleDeclaration, name: string) {
+  for (const one of [name, ...(ALSO[name] ?? [])]) {
+    const value = style.getPropertyValue(one).trim()
+    if (value) return { name: one, value: partOf(name, one, value), important: style.getPropertyPriority(one) === "important" }
+  }
+  return null
+}
 /** What an element takes from the one around it when nobody says it about the element itself. */
 const INHERITED = new Set(["color", "font-size", "font-weight", "font-style", "font-family", "line-height", "letter-spacing", "text-align", "text-transform", "white-space", "word-spacing", "visibility", "cursor"])
 
@@ -296,16 +306,9 @@ export function cascadeOn(doc: Document) {
     if (!kept.has(dom)) kept.set(dom, state ? [...about(dom).filter(([rule]) => !lively.has(rule)), ...meet(lively)] : meet(rules))
     return kept.get(dom)!
   }
-  const saidIn = (style: CSSStyleDeclaration, name: string) => {
-    for (const one of [name, ...(ALSO[name] ?? [])]) {
-      const value = style.getPropertyValue(one).trim()
-      if (value) return { name: one, value: partOf(name, one, value), important: style.getPropertyPriority(one) === "important" }
-    }
-    return null
-  }
   /** The line that wins about the element itself, also when that only sends on to the one around it. The rules in `but` are not asked. */
-  const saidOn = (dom: Element, name: string, state = "", but: PageRule[] = []): Said | null => {
-    const own = "style" in dom ? saidIn((dom as HTMLElement).style, name) : null
+  const saidOn = (dom: Element, name: string, state = "", but: But = []): Said | null => {
+    const own = "style" in dom && !but.includes(null) ? saidIn((dom as HTMLElement).style, name) : null
     let best: Said | null = own && { dom, rule: null, by: { text: "", weight: Infinity }, ...own }
     for (const [rule, by] of about(dom, state)) {
       const line = but.includes(rule) ? null : saidIn(rule.style, name)
@@ -315,7 +318,7 @@ export function cascadeOn(doc: Document) {
     return best
   }
   /** The line that says `name`, `padding-left`, about an element in a state, or about the one that it has it from. */
-  const said = (dom: Element, name: string, state = "", but: PageRule[] = []): Said | null => {
+  const said = (dom: Element, name: string, state = "", but: But = []): Said | null => {
     const isPassedOn = name.startsWith("--") || INHERITED.has(name)
     for (let at: Element | null = dom; at; at = at.parentElement) {
       const best = saidOn(at, name, state, but)

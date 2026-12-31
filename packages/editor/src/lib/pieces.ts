@@ -2,7 +2,7 @@
 import { changeClasses, colorName, tokens } from "tasweer/classes"
 
 import type { Changes, EditInput, ElementInfo, Slot, Theme, Way, Wish } from "@/lib/api"
-import { split, type PageRule } from "@/lib/cascade"
+import { split, type But, type PageRule } from "@/lib/cascade"
 import { isClear } from "@/lib/colors"
 import { isAbout, isKept, wornFrom, type Own } from "@/lib/copies"
 import type { Look } from "@/lib/preview"
@@ -280,7 +280,7 @@ type Site = {
   /** The copy that this stands in, `<Button className="!px-0">`. */
   copy?: ElementInfo | null
   /** Rules that only this one goes by, where the look of all others like it is meant. */
-  but?: PageRule[]
+  but?: But
   /** What on the page has a line of CSS from the same place. */
   alikeBy?(name: string): HTMLElement[]
   /** It is a tag of the code, and all that is said of such a one can be said of it. */
@@ -323,13 +323,13 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
   }
   /** What its copy says itself by classes that win over all that a stylesheet says of the part. */
   const own: Own = {}
-  const but: PageRule[] = [...apart]
+  const but: But = [...apart]
   for (const property of copy ? CAN : []) {
     const keys = wornFrom(copy, whose(property), theme)[property]
     const rules = keys && utilitiesOf(property)
     if (rules) (own[property] = keys), but.push(...rules)
   }
-  const isApart = (property: string) => lines(property).every(([, name]) => apart.includes(written.cascade.saidOn(whose(property), name)?.rule as PageRule))
+  const isApart = (property: string) => lines(property).every(([, name]) => apart.includes(written.cascade.saidOn(whose(property), name)?.rule as PageRule | null))
   for (const property of apart.length ? can : []) if (endsOf(property)[0] === property && isApart(property)) own[property] = [`/${property}`]
 
   /** The class that says the same as the project does. Nothing where the project says nothing itself. */
@@ -419,8 +419,9 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
     if (!px || unit === "px") return css
     const by = unit === "rem" ? dom.ownerDocument.documentElement : name === "font-size" ? dom.parentElement! : dom
     const size = Number.parseFloat(lookOf(by).fontSize)
-    const many = Math.round((px / size) * 1000) / 1000
-    return Math.abs(many * size - px) < 0.02 ? `${many}${unit}` : css
+    // Sixteenths need as many places: 19px are 1.1875rem.
+    const many = Math.round((px / size) * 1e4) / 1e4
+    return Math.abs(many * size - px) < 1e-4 ? `${many}${unit}` : css
   }
   const wantOf = (property: string, css: string | null): Want => (PROPERTIES[property].color ? { color: true } : css === null ? null : /^-?[\d.]+px$/.test(css) ? { px: Number.parseFloat(css) } : { text: css })
   /** The edit for a change that was made in these words. Null when a line of it has no place in the code. */

@@ -23,16 +23,15 @@ test('a component that is told no words has those of its own code', () => {
   assert.deepEqual(keys('plain'), [])
 })
 
-test('where classes do nothing the look is not offered, and the panel says why', () => {
+test('where classes do nothing the look is changed on the page itself, and the panel of a component says so', () => {
   const title = element('title', { tag: 'h1', texts: [{ index: 0, value: 'Hi' }], className: { target: 'title', classes: 'big' }, hasClassName: true, dynamic: [] })
   const Card = { key: 'Card', name: 'Card', system: true, slot: { target: 'card', classes: 'card' }, cva: null, takesClass: true, usages: [] }
   const model = (mute) => ({ elements: { title }, components: { Card }, custom: [], theme: { on: !mute, mute } })
   assert.equal(slotOf(model(false), title, undefined).classes, 'big')
   assert.equal(slotOf(model(true), title, undefined), null)
   assert.equal(fixedLook(model(false), Card), null)
-  assert.match(fixedLook(model(true), Card).why, /нет Tailwind/)
-  // What a library draws is not changed by classes, so that it is still changed on the page.
-  assert.match(fixedLook(model(true), { ...Card, slot: null, usages: ['one'] }).why, /прямо на странице/)
+  assert.match(fixedLook(model(true), Card).why, /нигде не стоит/)
+  assert.match(fixedLook(model(true), { ...Card, usages: ['one'] }).why, /прямо на странице/)
   assert.match(giveLook(model(true), { name: 'h1', component: null, classes: '', props: {} }, title, undefined), /нет Tailwind/)
 })
 

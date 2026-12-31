@@ -172,6 +172,19 @@ test('copies and new blocks can be edited like the rest', () => {
   assert.match(next, /<\/p>\n {6}<Card>\n {8}<CardTitle>Title<\/CardTitle>\n {6}<\/Card>\n {6}<Badge/)
 })
 
+test('a new block has its levels as deep as those of the file', () => {
+  const at = (margin, code, more = {}) => {
+    const mod = parseModule('t.tsx', `const A = () => (\n${margin}<main>\n${margin}${margin}<h1>Hi</h1>\n${margin}</main>\n)\n`)
+    const goal = [...mod.elements.values()].find((e) => e.tag === 'h1').id
+    return render(mod, [{ type: 'insert', place: { after: goal }, code, needs: [], ...more }]).code.split('<h1>Hi</h1>\n')[1].split(`\n${margin}</main>`)[0]
+  }
+  const row = '<ul>\n  <li>\n    <b>a</b>\n  </li>\n</ul>'
+  assert.equal(at('\t', row), '\t\t<ul>\n\t\t\t<li>\n\t\t\t\t<b>a</b>\n\t\t\t</li>\n\t\t</ul>')
+  assert.equal(at('    ', '<p>\n  a\n</p>'), '        <p>\n            a\n        </p>')
+  assert.equal(at('  ', '<p>\n\ta\n</p>'), '    <p>\n      a\n    </p>', 'one that was copied from a file with others')
+  assert.equal(at('\t', '<p title={`a\n  b`}>\n  {`c\n    d`}\n</p>'), '\t\t<p title={`a\n  b`}>\n\t\t\t{`c\n    d`}\n\t\t</p>', 'what is text stays as it is')
+})
+
 test('empty and self-closing containers open up', () => {
   const mod = parseModule('t.tsx', 'const A = () => (\n  <main>\n    <div className="a" />\n    <div></div>\n    <p>x</p>\n  </main>\n)\n')
   const [, a, b, p] = [...mod.elements.keys()]

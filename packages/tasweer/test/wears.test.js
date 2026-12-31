@@ -94,6 +94,32 @@ test('класс уходит вместе с последним из прави
   assert.deepEqual([project.edits, project.current('src/App.tsx')], [[], APP])
 })
 
+test('вид, который записан в самом теге, там и меняется, а чего в нём не прочитать, идёт в правило', async () => {
+  const app = APP.replace('<h1>', '<h1 style={{ gap: 8, color: tone }}>')
+  const { project, idOf, stage } = await projectWith({ ...SITE, 'src/App.tsx': app })
+  const [id, tag] = [idOf('src/App.tsx', 'h1'), { to: 'style' }]
+  assert.deepEqual((await project.model()).elements[id].inline, { gap: '8px', color: null })
+  assert.deepEqual((await stage(id, size(40, tag, own('src/App.css')))).files, ['src/App.tsx'])
+  await stage(id, { '/opacity': { css: { opacity: '0.5' }, util: 'opacity-50', ways: [tag] } })
+  assert.equal(project.current('src/App.tsx'), app.replace('color: tone', 'color: tone, fontSize: 40, opacity: 0.5'))
+  assert.deepEqual(project.edits.map(({ type, changes }) => [type, Object.keys(changes)]), [['inline', ['/fontSize', '/opacity']]], 'это одна правка')
+  // Файл поправили рядом, и вид остаётся у своего блока.
+  const next = app.replace('Каждый день', 'Каждое утро').replace("import './App.css'\n", "import './App.css'\nimport './more.css'\n")
+  fs.writeFileSync(path.join(project.root, 'src/App.tsx'), next)
+  await project.model()
+  assert.equal(project.current('src/App.tsx'), next.replace('color: tone', 'color: tone, fontSize: 40, opacity: 0.5'))
+  assert.equal(project.stale().size, 0)
+  // Всё как было, и правки больше нет.
+  await stage(idOf('src/App.tsx', 'h1'), { '/fontSize': { css: { 'font-size': null }, ways: [tag] }, '/opacity': { css: { opacity: null }, ways: [tag] } })
+  assert.deepEqual([project.edits, project.current('src/App.tsx')], [[], next])
+
+  await stage(idOf('src/App.tsx', 'h1'), red(tag, own('src/App.css')))
+  await stage(idOf('src/App.tsx', 'p'), size(20, tag, { to: 'rule', file: 'src/App.css', selector: '.lead' }))
+  assert.equal(project.current('src/App.tsx'), next.replace('<h1 style', '<h1 className="hero-title" style'), 'цвет считает код, а у абзаца в теге ничего нет')
+  assert.match(project.current('src/App.css'), /\.lead \{\n {2}color: gray;\n {2}font-size: 20px;\n\}\n\n\.hero-title \{\n {2}color: #ff0000;/)
+  await assert.rejects(() => stage(idOf('src/App.tsx', 'h1'), red(tag)), /нет места/)
+})
+
 test('правила ждут, когда блока с их классом в коде больше нет', async () => {
   const { project, idOf, stage } = await projectWith(SITE)
   await project.model()

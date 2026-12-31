@@ -1,0 +1,88 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import * as ng from '@angular/compiler'
+import * as svelte from 'svelte/compiler'
+import { readWith as readAngular } from '../src/angularfile.js'
+import { saidInTag } from '../src/inline.js'
+import { parseModule } from '../src/parse.js'
+import { apply } from '../src/render.js'
+import { readWith as readSvelte } from '../src/sveltefile.js'
+
+readAngular(ng)
+readSvelte(svelte)
+
+const FILES = {
+  jsx: ['a.tsx', (style) => `export const A = ({ w, more }) => <p style=${style}>Hi</p>\n`],
+  vue: ['a.vue', (style) => `<template>\n  <p ${style}>Hi</p>\n</template>\n`],
+  svelte: ['a.svelte', (style) => `<script>\n  let c = 1\n</script>\n\n<p ${style}>Hi</p>\n`],
+  astro: ['a.astro', (style) => `---\nconst c = 1\n---\n\n<p ${style}>Hi</p>\n`],
+  angular: ['a.component.html', (style) => `<p ${style}>Hi</p>\n`],
+}
+const open = (lang, style) => {
+  const [file, around] = FILES[lang]
+  const mod = parseModule(file, around(style))
+  const [before, behind] = around('|').split('|')
+  return { mod, element: [...mod.elements.values()][0], bare: (code) => code.slice(before.length, -behind.length) }
+}
+const says = (lang, style) => { const { mod, element } = open(lang, style); return saidInTag(mod, element) }
+/** The same style with other lines, as the tag has it afterwards. */
+const after = (lang, style, css) => {
+  const { mod, element, bare } = open(lang, style)
+  return bare(apply(mod, { type: 'inline', uid: 'x', id: element.id, changes: { '/x': { css } } }))
+}
+
+test('what a tag says of its look is read by the names of CSS', () => {
+  assert.deepEqual(says('jsx', `{{ padding: 8, 'z-index': 2, lineHeight: 1.5, WebkitLineClamp: 2, marginTop: -4, color: w, ...more, '--gap': 3, width: \`10%\` }}`), {
+    padding: '8px', 'z-index': '2', 'line-height': '1.5', '-webkit-line-clamp': '2', 'margin-top': '-4px', color: null, '--gap': '3', width: '10%',
+  })
+  assert.equal(says('jsx', '{more}'), null, 'only the code knows')
+  assert.equal(parseModule('a.jsx', 'export const A = () => <p>Hi</p>').elements.values().map((element) => saidInTag(null, element)).next().value, undefined, 'it says nothing')
+  assert.deepEqual(says('vue', `style="gap: 1rem; color: red" :style="{ color: c, 'font-size': '12px' }"`), { gap: '1rem', color: null, 'font-size': '12px' })
+  assert.equal(says('vue', ':style="[a, { gap: 1 }]"'), null)
+  assert.deepEqual(says('svelte', 'style="gap: 1rem"'), { gap: '1rem' })
+  assert.equal(says('svelte', 'style="color: {c}; gap: 2px"'), null)
+  assert.deepEqual(says('astro', `style={{ display: 'flex' }}`), { display: 'flex' })
+  assert.deepEqual(says('angular', 'style="gap: 1rem"'), { gap: '1rem' })
+  assert.deepEqual(says('angular', `[ngStyle]="{ 'color': c, gap: '2px' }"`), { color: null, gap: '2px' })
+})
+
+test('another look is written the way that the code has it there', () => {
+  assert.equal(after('jsx', `{{ display: 'flex', gap: '1rem' }}`, { 'row-gap': '8px', 'column-gap': '8px' }), `{{ display: 'flex', gap: '8px' }}`)
+  assert.equal(after('jsx', '{{ gap: 16, opacity: 0.5 }}', { 'row-gap': '8px', 'column-gap': '8px', opacity: '1' }), '{{ gap: 8, opacity: 1 }}')
+  assert.equal(after('jsx', '{{ padding: 16 }}', { 'padding-left': '4px' }), `{{ padding: "16px 16px 16px 4px" }}`)
+  assert.equal(after('jsx', '{{ padding: 16 }}', { 'font-size': '13px' }), '{{ padding: 16, fontSize: 13 }}')
+  assert.equal(after('jsx', `{{ padding: '1em' }}`, { 'font-family': '"Inter", serif', 'font-weight': '600' }), `{{ padding: '1em', fontFamily: '"Inter", serif', fontWeight: 600 }}`)
+  assert.equal(after('jsx', `{{ padding: '16px' }}`, { opacity: '0.5', 'font-size': '13px' }), `{{ padding: '16px', opacity: 0.5, fontSize: '13px' }}`)
+  assert.equal(after('jsx', `{{ display: 'flex', gap: '1rem' }}`, { 'font-size': '13px' }), `{{ display: 'flex', gap: '1rem', fontSize: '13px' }}`)
+  assert.equal(after('jsx', `{{ margin: '0 0 8px', width: '100%', gap: 8 }}`, { 'font-size': '13px' }), `{{ margin: '0 0 8px', width: '100%', gap: 8, fontSize: 13 }}`)
+  assert.equal(after('jsx', '{{ ...more }}', { color: 'red' }), '{{ ...more, color: "red" }}')
+  assert.equal(after('jsx', '{{}}', { color: 'red' }), '{{ color: "red" }}')
+  assert.equal(after('jsx', `{{ display: 'flex' as const, gap: 4 }}`, { display: 'grid' }), `{{ display: 'grid' as const, gap: 4 }}`)
+  assert.equal(after('vue', 'style="gap: 1rem"', { color: 'red' }), 'style="gap: 1rem; color: red"')
+  assert.equal(after('vue', 'style="color: red !important; gap: 1rem"', { color: 'blue', opacity: '1' }), 'style="color: blue !important; gap: 1rem; opacity: 1"')
+  assert.equal(after('vue', 'style="gap: 1rem;"', { color: 'red', 'font-family': '"Inter"' }), `style="gap: 1rem; color: red; font-family: 'Inter';"`)
+  assert.equal(after('vue', `:style="{ 'font-size': '12px', color: c }"`, { 'font-size': '14px', 'text-align': 'center' }), `:style="{ 'font-size': '14px', color: c, 'text-align': 'center' }"`)
+  assert.equal(after('vue', `:style="{ gap: '4px' }"`, { 'font-family': '"Inter", serif' }), `:style="{ gap: '4px', fontFamily: '\\'Inter\\', serif' }"`)
+  assert.equal(after('astro', `style={{ gap: '4px' }}`, { 'row-gap': '8px', 'column-gap': '4px' }), `style={{ gap: '8px 4px' }}`)
+  assert.equal(after('angular', `[style]="{ gap: '4px' }"`, { 'font-size': '13px' }), `[style]="{ gap: '4px', fontSize: '13px' }"`)
+})
+
+test('each line of a style that is told line by line stays on a line of its own', () => {
+  const many = `{{\n    display: 'flex',\n    gap: 8, // between them\n    padding: 4,\n  }}`
+  assert.equal(after('jsx', many, { color: 'red' }), many.replace('padding: 4,', `padding: 4,\n    color: 'red',`))
+  assert.equal(after('jsx', many, { 'padding-top': null, 'padding-right': null, 'padding-bottom': null, 'padding-left': null }), many.replace('\n    padding: 4,', ''))
+  assert.equal(after('vue', 'style="\n    gap: 8px;\n    color: red;\n  "', { opacity: '0.5' }), 'style="\n    gap: 8px;\n    color: red;\n    opacity: 0.5;\n  "')
+})
+
+test('what is not said any more goes, and an empty style goes with its attribute', () => {
+  assert.equal(after('jsx', '{{ gap: 8, color: w, order: 1 }}', { order: null }), '{{ gap: 8, color: w }}')
+  assert.equal(after('jsx', '{{ gap: 8, color: w, order: 1 }}', { 'row-gap': null, 'column-gap': null }), '{{ color: w, order: 1 }}')
+  const { mod, element } = open('vue', 'id="a" style="gap: 8px" class="b"')
+  assert.match(apply(mod, { type: 'inline', uid: 'x', id: element.id, changes: { '/gap': { css: { 'row-gap': null, 'column-gap': null } } } }), /<p id="a" class="b">/)
+})
+
+test('what only the running page knows is not written over', () => {
+  assert.throws(() => after('jsx', '{{ color: w }}', { color: 'red' }), /вычисляется/)
+  assert.throws(() => after('jsx', '{{ padding: w }}', { 'padding-left': '4px' }), /вычисляется/)
+  assert.throws(() => after('jsx', '{more}', { color: 'red' }), /собирается в коде/)
+})

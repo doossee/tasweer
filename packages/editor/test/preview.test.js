@@ -20,6 +20,12 @@ test('a look is taken off again, but not what the page itself has written meanwh
   preview([], null)
   assert.deepEqual(read(), ['url("/new.jpg")', ''])
   assert.deepEqual(without(read), read(), 'nothing is tried any more')
+
+  // The page may write the very same, `style={{ backgroundImage }}`, and then it is its own.
+  preview([card], { backgroundImage: 'url("/tried.jpg")' })
+  card.style.setProperty('background-image', 'url("/tried.jpg")')
+  preview([], null)
+  assert.equal(card.style.backgroundImage, 'url("/tried.jpg")')
 })
 
 /** An element of a page that says a colour and a size by itself, or what is laid over that. With `10px!` a class wins over all that is not important. */

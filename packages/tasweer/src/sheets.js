@@ -309,7 +309,7 @@ const isPaint = (value) => wordsOf(value).length === 1 && !/^(url|image|image-se
  * @param {Map<string, string | null>} wanted by the names of CSS, null for what is not said any more
  * @returns {{ puts: Map<Said, string>, gone: Set<Said>, more: [string, string][] }}
  */
-function tell({ says }, wanted) {
+export function tell({ says }, wanted) {
   const [puts, gone, more] = [new Map(), new Set(), []]
   const last = (names) => says.findLast((one) => names.includes(one.name) && !gone.has(one))
   const boxes = new Map()
@@ -403,7 +403,7 @@ function withoutRule(code, rule, gone) {
 
 const isBorder = (name) => /^border-.*(width|style|color)$/.test(name)
 /** Whether a line says something of what goes by this name. */
-function speaks(line, name) {
+export function speaks(line, name) {
   const box = boxOf(name)
   if (line === name || (box && (boxOf(line) === box || LOGICAL[line]?.some((one) => boxOf(one) === box)))) return true
   return (line === 'background' && name === 'background-color') || (isBorder(name) && /^border(-(top|right|bottom|left))?$/.test(line))

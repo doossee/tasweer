@@ -6,6 +6,7 @@ import { EditError } from './errors.js'
 import { holdersOf } from './holders.js'
 import { libraryEdit, libraryOf } from './library.js'
 import { isSfc } from './nodes.js'
+import { apply } from './render.js'
 import { alikeIn, hasStyles, roomIn, ruleAt, rulesIn, selectorOf, sheetsIn } from './sheets.js'
 import { STYLES } from './skin.js'
 import { classFor, sourceOf } from './wears.js'
@@ -14,8 +15,8 @@ const newId = () => randomBytes(4).toString('hex')
 
 /**
  * @typedef {{ file: string, sheet?: number, line: number, selector: string, at: string[], nth: number, says: [name: string, value: string, important?: true][], applies: string }} SheetRule
- * @typedef {{ to: 'rule', file: string, selector: string, at?: string[], nth?: number } | { to: 'new', selector: string, after?: string, file?: string, sheet?: number } | { to: 'library', component: string, token: string, px?: number, text?: string | number } | { to: 'own', selector: string, after?: string, file: string, sheet?: number }} Way
- *   `own` is a rule for the block alone, which gets a class for that: the sign `&` in its selector, `h1&`, stands for this class
+ * @typedef {{ to: 'rule', file: string, selector: string, at?: string[], nth?: number } | { to: 'new', selector: string, after?: string, file?: string, sheet?: number } | { to: 'library', component: string, token: string, px?: number, text?: string | number } | { to: 'own', selector: string, after?: string, file: string, sheet?: number } | { to: 'style' }} Way
+ *   `own` is a rule for the block alone, which gets a class for that: the sign `&` in its selector, `h1&`, stands for this class. `style` is the attribute of its tag
  * @typedef {{ css: Record<string, string | null>, util?: string | null, color?: string, ways: Way[] }} Wish `css` has the lines, and `color` is the name of a colour of the site that stands in them
  */
 
@@ -59,6 +60,16 @@ function homeFor(project, selector) {
   return project.commonSheets().toSorted((a, b) => count(b) - count(a))[0] ?? null
 }
 
+/** Whether the code has a place for an edit. */
+function fits(live, edit) {
+  try {
+    apply(live, { ...edit, uid: 'trial' })
+    return true
+  } catch (error) {
+    if (!(error instanceof EditError)) throw error
+    return false
+  }
+}
 const isAbout = (selector, name) => new RegExp(`\\.${name}(?![\\w-])`).test(selector)
 const isSameRule = (e, { file, sheet, selector, at = [], nth = 0 }) => e.type === 'rule' && e.file === file && e.sheet === sheet && e.selector === selector && String(e.at ?? []) === String(at) && (e.nth ?? 0) === nth
 const isSameToken = (e, { file, component, token }) => e.type === 'library' && e.file === file && e.component === component && e.token === token
@@ -106,6 +117,13 @@ export async function stagePiece(project, { name, piece, id, changes }) {
     const done = ways.some((given) => {
       const way = given.to === 'own' ? ownPlace(given) : given
       if (!way) return false
+      if (way.to === 'style') {
+        const { live, element } = project.find(id)
+        const change = { type: 'inline', id, changes: { [key]: { css: lines, util } } }
+        if (!element || !fits(live, change)) return false
+        add((e) => e.type === 'inline' && e.id === id && e.file === live.file, (last) => ({ ...change, ...told, file: live.file, changes: { ...last?.changes, [key]: { css: { ...last?.changes[key]?.css, ...lines }, util } } }))
+        return true
+      }
       if (way.to === 'library') {
         const token = color !== undefined && color === colorName(color) && !color.startsWith('[') ? { token: color } : null
         const value = isGone ? null : color !== undefined ? (token ?? (color.startsWith('[') ? { color: paint } : null)) : way.px !== undefined ? { px: way.px } : { text: way.text }

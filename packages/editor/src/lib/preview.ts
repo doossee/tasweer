@@ -11,15 +11,17 @@ let waiting: Shown[] = []
 let tried: Shown | null = null
 const all = () => (tried ? [...waiting, tried] : waiting)
 
+const called = (name: string) => name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`).replace(/^webkit/, "-webkit")
 /** Ours is seen whatever else dresses the element, also over what says that it is important. Returns it the way the browser writes it. */
 function lay(style: CSSStyleDeclaration, name: string, value: string) {
-  style.setProperty(name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`).replace(/^webkit/, "-webkit"), value, "important")
+  style.setProperty(called(name), value, "important")
   return style[name as "color"]
 }
 
-/** Takes the look off, but not where the page has written something of its own since then. Returns how to put it back. */
+/** Takes the look off, but not where the page has written something of its own since then, which may be the same: only ours is important there. Returns how to put it back. */
 function take({ elements, names, was, set }: Shown) {
-  const ours = elements.flatMap(({ style }, i) => names.flatMap(([name, value], j) => (style[name as "color"] === set[i][j] ? [{ style, name: name as "color", value, i, j }] : [])))
+  const isOurs = (style: CSSStyleDeclaration, name: string, value: string | null) => style[name as "color"] === value && (!value || style.getPropertyPriority(called(name)) === "important")
+  const ours = elements.flatMap(({ style }, i) => names.flatMap(([name, value], j) => (isOurs(style, name, set[i][j]) ? [{ style, name: name as "color", value, i, j }] : [])))
   for (const { style, name, i, j } of ours) style[name] = was[i][j]
   return () => {
     for (const { style, name, value, i, j } of ours) {

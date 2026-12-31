@@ -2,7 +2,7 @@
 import { propertyOf, splitClass } from "tasweer/classes"
 
 import type { Library, SheetRule, Sheets, Way } from "@/lib/api"
-import { cascadeOn, isStronger, posed, split, weigh, type PageRule, type Said } from "@/lib/cascade"
+import { cascadeOn, isStronger, posed, split, weigh, type But, type PageRule, type Said } from "@/lib/cascade"
 
 type Token = { component: string | null; token: string }
 
@@ -129,7 +129,7 @@ type Lines = Reach & {
   names: string[]
   state: string
   /** Rules that only this copy of the component goes by. The place is found as if they were not there, so that it is a place for all the others. */
-  but?: PageRule[]
+  but?: But
 }
 type Goal = Lines & { want: Want }
 /** What makes a rule be about nothing else: a class, or the tag that a component stands in, and the element that has it. One with a `mark` is only good in the styles of the component itself, and needs no more than that. */
@@ -176,6 +176,8 @@ export const isForState = ({ dom, rule, by }: Said, state: string) => !state || 
 export const strongest = (lines: (Said | null)[]) => lines.filter((line) => line !== null).reduce<Said | null>((best, line) => (!best || isStronger(line, best) ? line : best), null)
 export const place = ({ file, selector, at, nth }: SheetRule): Way => ({ to: "rule", file, selector, at, nth })
 
+/** What says a line: a rule of the project, a name in the theme of its library, or neither where the tag of the element does. */
+export type SaidBy = { line: Said; source: SheetRule | null; theme: Library["said"][number] | null }
 export type Written = ReturnType<typeof writtenOn>
 /** Reads the page together with the code that dresses it. Once one of them has changed, it has to be read anew. */
 export function writtenOn(doc: Document, { rules, library, homes = [], held = {}, takes = {}, rooms = {}, isSigned = false }: Sheets) {
@@ -284,6 +286,7 @@ export function writtenOn(doc: Document, { rules, library, homes = [], held = {}
     const look = win.getComputedStyle(dom)
     const lines = upheld.map((name) => cascade.said(dom, name, state, but))
     for (const { style } of slow) style.setProperty("transition", "none", "important")
+    if (but.includes(null)) for (const name of upheld) dom.style.removeProperty(name)
     for (const line of lines) if (line) dom.style.setProperty(line.name, line.value, "important")
     try {
       return test((text) => (at.style.setProperty(variable, text), names.map((name) => look.getPropertyValue(name))), look)
@@ -297,7 +300,7 @@ export function writtenOn(doc: Document, { rules, library, homes = [], held = {}
     }
   }
   /** Whether the look of an element changes with a name of the theme: a line may go by several of them, of which each says something else. */
-  const moves = (one: Named, dom: HTMLElement, name: string, state: string, but?: PageRule[]) =>
+  const moves = (one: Named, dom: HTMLElement, name: string, state: string, but?: But) =>
     trying(one, { dom, names: [name], state, but }, (tryOut) => {
       const [now] = tryOut(one.value)
       const size = one.value.match(/^(-?[\d.]+)(px)?$/)
@@ -305,7 +308,7 @@ export function writtenOn(doc: Document, { rules, library, homes = [], held = {}
     })
 
   /** What the project says of it by itself: a rule of its own, or a name in the theme. */
-  const saidBy = (dom: HTMLElement, name: string, tops: Element[], state = "", but?: PageRule[]) => {
+  const saidBy = (dom: HTMLElement, name: string, tops: Element[], state = "", but?: But): SaidBy | null => {
     const line = cascade.said(dom, name, state, but)
     if (!line || !isForState(line, state)) return null
     const source = sourceOf(line.rule)
@@ -317,7 +320,7 @@ export function writtenOn(doc: Document, { rules, library, homes = [], held = {}
   }
 
   /** What an element would have without some of its rules, which is what the others like it have. */
-  const without = (dom: HTMLElement, names: string[], but: PageRule[]) => trying({ variable: "--tasweer-none", at: dom }, { dom, names, state: "", but }, (_, look) => names.map((name) => look.getPropertyValue(name)))
+  const without = (dom: HTMLElement, names: string[], but: But) => trying({ variable: "--tasweer-none", at: dom }, { dom, names, state: "", but }, (_, look) => names.map((name) => look.getPropertyValue(name)))
 
   /** Tries on the page what a name of the theme has to be for that. Null when it does not decide it. */
   const solve = (one: Named, goal: Goal): { px: number } | { text: string | number } | object | null => {

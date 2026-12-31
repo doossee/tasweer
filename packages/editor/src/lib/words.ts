@@ -184,8 +184,8 @@ export function seenAt(model: Model, e: Edit): { id?: string; key?: string; look
 }
 
 /** Another look that no class of the code says. */
-type RuleEdit = Extract<Edit, { type: "rule" | "library" }>
-const isRuleEdit = (e: Edit): e is RuleEdit => e.type === "rule" || e.type === "library"
+type RuleEdit = Extract<Edit, { type: "rule" | "library" | "inline" }>
+const isRuleEdit = (e: Edit): e is RuleEdit => e.type === "rule" || e.type === "library" || e.type === "inline"
 /** One for a part that no tag of the code shows: it is known by its name in the component that holds it. */
 export type PieceEdit = RuleEdit & { piece: string }
 export const isPieceEdit = (e: Edit): e is PieceEdit => isRuleEdit(e) && e.piece !== ""
@@ -277,6 +277,7 @@ function describe(model: Model, e: Edit): string {
     case "wear":
       return `Свой вид: ${name(e.id)}`
     case "rule":
+    case "inline":
       return changesOf(Object.fromEntries(Object.entries(e.changes).map(([key, { util = null }]) => [key, util]))).map(([key, value]) => describeChange(key, value, model.theme)).join(", ")
     case "library":
       return describeChange(e.key, e.util, model.theme)

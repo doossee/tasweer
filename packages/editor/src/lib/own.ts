@@ -3,7 +3,7 @@ import { useMemo, useState } from "react"
 import { classKey, propertyOf, splitClass, tokens } from "tasweer/classes"
 
 import type { Changes, EditInput, ElementInfo, Model, SheetRule, Way } from "@/lib/api"
-import { isStronger, posed, split, STATES, stepsOf, weigh, type PageRule, type Said, type Step } from "@/lib/cascade"
+import { isStronger, posed, saidIn, split, STATES, stepsOf, weigh, type But, type PageRule, type Said, type Step } from "@/lib/cascade"
 import { inWords, useHeld, wordsIn } from "@/lib/design"
 import { quickOf, usualOf, wearerOf } from "@/lib/kinds"
 import { readPiece } from "@/lib/pieces"
@@ -188,6 +188,20 @@ export function ownOn(written: Written, model: Model, { el, dom, doms }: Block) 
     return list.toSorted((a, b) => Number(a.source.at.length > 0) - Number(b.source.at.length > 0) || long(a) - long(b) || b.source.says.length - a.source.says.length)
   }
   const mine = [...kinds].filter(([, { isMine }]) => isMine)
+  /** What its tag says of its look in plain words. */
+  const inTag = (() => {
+    if (!el.inline) return null
+    const { style } = dom.ownerDocument.createElement("div")
+    for (const [name, value] of Object.entries(el.inline)) if (value !== null) style.setProperty(name, value)
+    return style
+  })()
+  /** Code may have put something else there since. */
+  const saysItself = (name: string) => {
+    const said = inTag && saidIn(inTag, name)
+    return said !== null && said.value === saidIn(dom.style, name)?.value
+  }
+  /** All that is about the block alone. */
+  const apart: But = [...mine.map(([rule]) => rule), ...(el.inline === undefined ? [] : [null])]
   const shared = ranked([...kinds.values()].filter(({ isMine, source }) => !isMine && !/:(hover|active|focus|disabled)/.test(source.selector)))
   const main = shared[0] ?? null
 
@@ -237,11 +251,11 @@ export function ownOn(written: Written, model: Model, { el, dom, doms }: Block) 
 
   /** The places for another look, the best one first. With `isAll` it is one of all that go by the same rule, and otherwise of this block alone. */
   const waysTo = (isAll: boolean, { names: lines, state, want }: Parameters<Written["waysTo"]>[0]): Way[] => {
-    const but = isAll ? mine.map(([rule]) => rule) : []
+    const but = isAll ? apart : []
     const isIts = (rule: PageRule | null | undefined) => Boolean(rule && kinds.get(rule)?.isMine === !isAll)
     const rival = strongest(lines.map((name) => cascade.saidOn(dom, name, state, but)))
-    // What stands in the `style` of the element itself wins over everything.
-    if (rival && !rival.rule) return []
+    // What stands in the tag itself wins over everything, but it says nothing of states.
+    if (rival && !rival.rule) return !state && lines.every((name) => !saidIn(dom.style, name) || saysItself(name)) ? [{ to: "style" }] : []
     const now = rival && isIts(rival.rule) && isForState(rival, state) ? sourceOf(rival.rule) : null
     if (want && "gone" in want) return now ? [place(now)] : []
     if (rival?.important && !now) return []
@@ -268,7 +282,9 @@ export function ownOn(written: Written, model: Model, { el, dom, doms }: Block) 
     const rooms = homes()
     const called = names.flatMap(({ name, file, last }) => made(`.${CSS.escape(name)}`, last ? [behind(last)] : file ? rooms.filter((at) => at.file === file) : rooms.filter((at) => !isByName(at.file!))))
     const own = made("&", rooms).flatMap((way): Way[] => (way.to === "new" ? [{ to: "own", selector: way.selector, file: way.file!, ...(way.sheet && { sheet: way.sheet }) }] : []))
-    return [...known, ...called.slice(0, 2), ...own.slice(0, 3)]
+    // Where the code dresses it in its tag alone, the rest goes there too.
+    const tag: Way[] = inTag && !state && !mine.length && !names.some(({ last }) => last) ? [{ to: "style" }] : []
+    return [...tag, ...known, ...called.slice(0, 2), ...own.slice(0, 3)]
   }
 
   /** All on the page that go by a rule. */
@@ -276,10 +292,11 @@ export function ownOn(written: Written, model: Model, { el, dom, doms }: Block) 
   const mains = [...kinds].flatMap(([rule, kind]) => (kind === main ? [rule] : []))
   /** The look of the block alone, or of all that go by the same rule. */
   const read = (isAll: boolean) => {
-    const but = isAll ? mine.map(([rule]) => rule) : []
+    const but = isAll ? apart : []
     const isIts = (rule: PageRule | null) => rule !== null && kinds.get(rule)?.isMine === !isAll
     const saidBy: Written["saidBy"] = (_, name, _tops, state = "", without) => {
       const line = cascade.saidOn(dom, name, state, without)
+      if (line && !line.rule) return !isAll && !state && saysItself(name) ? { line, source: null, theme: null } : null
       const source = line && isIts(line.rule) && isForState(line, state) ? sourceOf(line.rule) : null
       return source && { line: line!, source, theme: null }
     }
@@ -304,7 +321,7 @@ export function ownOn(written: Written, model: Model, { el, dom, doms }: Block) 
     /** Others look the same by the same rules, in so many places of the site. */
     places: main ? Math.max(2, [...new Set([...main.whom, el.id])].reduce((sum, id) => sum + timesSeen(model, model.elements[id].owner), 0)) : 0,
     /** Something is said of the block alone already. */
-    hasOwn: mine.length > 0 || names.some(({ last }) => last !== null),
+    hasOwn: mine.length > 0 || names.some(({ last }) => last !== null) || Boolean(inTag?.length),
   }
 }
 

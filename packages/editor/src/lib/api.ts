@@ -113,6 +113,8 @@ export type ElementInfo = {
   hasClassName: boolean
   /** Classes that it asks for by the names of their sheets, `src/card.module.css#title`. A star is any of them, and with a question mark at the end it is not there at all times. */
   byName?: string[]
+  /** What its tag says of its look itself, by the names of CSS. Null for a value that only the running page knows, or for all of it. */
+  inline?: Record<string, string | null> | null
   texts: { index: number; value: string }[]
   hasElements: boolean
   dynamicText: boolean
@@ -367,6 +369,8 @@ export type Way =
   | { to: 'library'; component: string; token: string; px?: number; text?: string | number }
   /** A rule for a block of the code alone. It gets a class for that, and the sign `&` in the selector stands for this class. */
   | { to: 'own'; selector: string; file: string; sheet?: number }
+  /** The tag of the block itself: `style="gap: 8px"`. */
+  | { to: 'style' }
 /** What a property is to be: `css` has the lines for it, `util` is the class that means the same, and `color` a colour of the site that goes into the lines. The first of the places that has words for it gets it. */
 export type Wish = { css: Record<string, string | null>; util?: string | null; color?: string; ways: Way[] }
 
@@ -395,6 +399,8 @@ type ServerEdit =
   /** What has become of another look for a part of a component: lines of a rule, or a name of the theme. With `made` the rule is a new one. */
   | { type: 'rule'; name: string; piece: string; id?: string; file: string; selector: string; at: string[]; nth: number; made?: true; after?: string; changes: Record<string, Pick<Wish, 'css' | 'util'>> }
   | { type: 'library'; name: string; piece: string; id?: string; key: string; file: string; component: string; token: string; value: string | null; css: Record<string, string | null>; util: string | null }
+  /** The same for a block whose own tag says it. */
+  | { type: 'inline'; id: string; name: string; piece: string; changes: Record<string, Pick<Wish, 'css' | 'util'>> }
   /** A block has got a class, so that a rule can be about it alone. */
   | { type: 'wear'; id: string; name: string; sheet: string; nth?: number; from?: string }
 

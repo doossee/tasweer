@@ -19,6 +19,7 @@ import { HEAD } from './head.js'
 import { apartIn, changeIconIn, findIcon, fromSet, hasFiles, iconOf, isSet, knowPackages, needOf, setsOf, tagOf } from './icons.js'
 import { Images, isAdding, placesFor } from './images.js'
 import { isTyped } from './imports.js'
+import { saidInTag } from './inline.js'
 import { cut, startOf } from './layout.js'
 import { findLiterals, literalsBy, plainText, rarest, stringsIn, writeLiteral } from './literals.js'
 import { findSaid, isProse, mayTell, proseAt, writeProse } from './prose.js'
@@ -1163,6 +1164,8 @@ export class Project {
     info.className = className && plainSlot(className)
     const asks = classesAsked(mod).blocks.get(el.id)
     if (asks) info.byName = await this.askedIn(mod, asks)
+    const inline = saidInTag(mod, el)
+    if (inline !== undefined) info.inline = inline
     info.line = lineOnDisk(el)
     return info
   }

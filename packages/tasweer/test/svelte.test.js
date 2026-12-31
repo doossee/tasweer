@@ -174,7 +174,7 @@ test('блок Svelte переезжает, копируется и оборач
 
 test('новый блок приносит свой импорт в скрипт Svelte', () => {
   const block = { type: 'insert', code: '<Badge>\n  <b>New</b>\n</Badge>', needs: [{ component: 'Badge', imported: 'default', importPath: './Badge.svelte' }], place: { after: 'h1' } }
-  assert.equal(edited(PAGE, block), PAGE.replace("\timport Card from './Card.svelte';", "\timport Badge from './Badge.svelte';\n\timport Card from './Card.svelte';").replace('Hi &amp; bye</h1>', 'Hi &amp; bye</h1>\n\t<Badge>\n\t  <b>New</b>\n\t</Badge>'))
+  assert.equal(edited(PAGE, block), PAGE.replace("\timport Card from './Card.svelte';", "\timport Badge from './Badge.svelte';\n\timport Card from './Card.svelte';").replace('Hi &amp; bye</h1>', 'Hi &amp; bye</h1>\n\t<Badge>\n\t\t<b>New</b>\n\t</Badge>'))
   assert.equal(edited('<h1>Hi</h1>\n<p>1</p>\n', block), "<script>\n  import Badge from './Badge.svelte'\n</script>\n\n<h1>Hi</h1>\n<Badge>\n  <b>New</b>\n</Badge>\n<p>1</p>\n")
   assert.equal(edited('<script module>\n\texport const a = "1";\n</script>\n\n<h1>Hi</h1>\n<p>1</p>\n', { ...block, code: '<Badge />' }), '<script module>\n\texport const a = "1";\n</script>\n\n<script>\n\timport Badge from "./Badge.svelte";\n</script>\n\n<h1>Hi</h1>\n<Badge />\n<p>1</p>\n')
 })
