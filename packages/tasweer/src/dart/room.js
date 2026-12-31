@@ -482,7 +482,7 @@ const RULES = rules(
   ['FractionallySizedBox AnimatedFractionallySizedBox', (d, axis) => (d.value(`${sideBy(axis)}Factor`) ? STOPS : inside(d, axis))],
   ['IntrinsicWidth', (d, axis) => (axis === 'x' ? FINE : inside(d, axis))], ['IntrinsicHeight', (d, axis) => (axis === 'y' ? FINE : inside(d, axis))],
   ['AnimatedCrossFade', (d, axis) => worst(['firstChild', 'secondChild'].map((name) => (d.value(name) ? without(d.value(name), axis) : FINE)))],
-  ['RotatedBox', (d, axis) => inside(d, d.sizes('quarterTurns').every((n) => n % 2 === 0) ? axis : other[axis])],
+  ['RotatedBox', (d, axis) => inside(d, isEven(d) ? axis : other[axis])],
   ['LayoutBuilder', (d, axis) => worst([WORSE, inside(d, axis)])],
   ['Text SelectableText AutoSizeText RichText', spoken],
   ['Image FadeInImage RawImage CachedNetworkImage ExtendedImage', pictured], ['SvgPicture VectorGraphic', drawn],
@@ -612,6 +612,11 @@ const inRow = (main) => (d, axis, _slot, share) => (axis === main(d) && !share ?
 const inList = (d, axis) => axis !== alongIn(d, 'scrollDirection', 'y') || ['itemExtent', 'itemExtentBuilder', 'prototypeItem'].some((name) => d.value(name))
 const across = (_d, axis) => axis === 'x'
 const has = () => true
+/** Things that stand above each other in something that is as wide as what is around it. */
+const above = (_d, axis) => axis === 'x' && axis
+/** What these names tell stands in a line there, beside something that takes the room that is left. */
+const beside = (names, other = (_d, axis) => axis) => (d, axis, slot) => (axis === 'x' && names.test(slot) ? false : other(d, axis, slot))
+const isEven = (d) => d.sizes('quarterTurns').every((n) => n % 2 === 0)
 
 /**
  * What the widgets of Flutter give to those in them, by the name that they are told them by: an end or none, or what they have themselves along an axis. With null there is
@@ -622,21 +627,34 @@ const HOLDS = rules(
   ['MaterialApp CupertinoApp WidgetsApp Scaffold CupertinoPageScaffold CupertinoTabScaffold CupertinoTabView PageView TabBarView CarouselView ListWheelScrollView GridView AspectRatio', has],
   ['Drawer Dialog BottomSheet DrawerHeader FlexibleSpaceBar NavigationBar CircleAvatar SliverGrid SliverFillRemaining SliverFillViewport SliverPersistentHeader SliverFixedExtentList SliverPrototypeExtentList', has],
   ['AppBar SliverAppBar', (_d, axis, slot) => (axis === 'y' ? slot !== 'title' && slot !== 'bottom' : slot !== 'actions')],
+  ['CupertinoNavigationBar CupertinoSliverNavigationBar', (_d, axis, slot) => (/^(leading|middle|trailing)$/.test(slot) ? axis === 'y' || axis : undefined)],
+  ['BottomAppBar UserAccountsDrawerHeader', (_d, axis) => axis === 'y' || axis], ['NavigationToolbar', (_d, axis) => axis],
+  ['NavigationRail', above], ['NavigationDrawer', across], ['NavigationDrawerDestination', (_d, axis) => axis === 'y'],
   ['FloatingActionButton', (d) => d.how !== 'extended'],
   ['TabBar', (d, axis) => (axis === 'x' ? !d.isOn('isScrollable') : axis)], ['Tab', (_d, axis) => axis === 'y' || axis],
   ['AlertDialog', (_d, axis, slot) => axis === 'x' || slot === 'content'],
-  ['SimpleDialog Table Stepper CupertinoListSection CupertinoFormSection ExpansionPanelList PopupMenuItem', across],
-  ['DropdownMenuItem', () => false], ['Chip ActionChip ChoiceChip FilterChip InputChip', has],
+  ['SimpleDialog AboutDialog Table Stepper CupertinoListSection CupertinoFormSection ExpansionPanelList PopupMenuItem', across],
+  ['Chip ActionChip ChoiceChip FilterChip InputChip DropdownMenu CupertinoSegmentedControl CupertinoSlidingSegmentedControl Placeholder', has],
+  ['Badge', (_d, axis, slot) => slot === 'label' || axis],
+  ['ToggleButtons', (d, axis) => axis !== alongIn(d, 'direction', 'x')],
+  ['DropdownMenuItem', () => false],
+  ['DropdownButton DropdownButtonFormField', (d, axis, slot) => (slot === 'decoration' ? axis : axis === 'y' ? slot !== 'icon' || axis : d.isOn('isExpanded') && slot !== 'icon' && axis)],
+  // Fields hand on how high they may be, and the width goes to what is written in them.
+  ['TextField TextFormField InputDecorator', (_d, axis, slot) => (slot === 'decoration' ? axis : undefined)], ['SearchBar', beside(/^(leading|trailing)$/)],
+  ['CupertinoTextField CupertinoSearchTextField', beside(/^(prefix|suffix)(Icon)?$/)], ['CupertinoTextFormFieldRow CupertinoFormRow', beside(/^prefix$/, above)],
   // What stands at the ends of a tile may not take all of its width.
   ['ListTile CheckboxListTile SwitchListTile RadioListTile', (_d, axis, slot) => (/^(leading|trailing|secondary)$/.test(slot) ? axis === 'y' || null : axis === 'x' || axis)],
   ['CupertinoListTile', (_d, axis, slot) => (/^(trailing|additionalInfo)$/.test(slot) ? axis === 'y' && axis : axis === 'x' || slot === 'leading')],
-  ['ExpansionTile', (_d, axis, slot) => axis === 'x' || (slot === 'children' ? false : axis)],
-  ['SnackBar MaterialBanner', (_d, axis) => axis === 'x' || undefined],
+  ['ExpansionTile', (_d, axis, slot) => (/^(leading|trailing)$/.test(slot) ? axis === 'y' || null : axis === 'x')], ['CupertinoExpansionTile', above],
+  ['GridTile', (_d, axis, slot) => (/^(header|footer)$/.test(slot) ? above(_d, axis) : axis)],
+  ['GridTileBar', beside(/^(leading|trailing)$/, (d, axis, slot) => (axis === 'x' ? axis : /^(leading|trailing)$/.test(slot) || !d.value('subtitle')))],
+  ['SnackBar', (_d, axis) => axis === 'x' || undefined], ['MaterialBanner', beside(/^(leading|actions)$/, across)],
   // The items of a menu stand in a page that scrolls, which is as wide as the widest of them.
   ['PopupMenuButton', (_d, axis, slot) => (slot === 'itemBuilder' ? axis === 'x' : axis)],
-  ['MenuAnchor SubmenuButton', (_d, axis, slot) => (slot === 'menuChildren' ? axis === 'x' : axis)], ['MenuBar', (_d, axis) => axis === 'y'],
+  ['MenuAnchor SubmenuButton', (_d, axis, slot) => (slot === 'menuChildren' ? axis === 'x' : axis)], ['MenuBar', has],
+  ['MenuItemButton CheckboxMenuButton RadioMenuButton', beside(/^(child|leadingIcon|trailingIcon)$/)],
   ['SearchAnchor', (_d, axis, slot) => (slot === 'suggestionsBuilder' ? axis === 'x' : slot === 'viewBuilder' || axis)],
-  ['CupertinoContextMenu', (_d, axis, slot) => (slot === 'actions' ? axis === 'x' : axis)], ['CupertinoActionSheet CupertinoAlertDialog', across],
+  ['CupertinoContextMenu', (_d, axis, slot) => (slot === 'actions' ? axis === 'x' : axis)], ['CupertinoActionSheet CupertinoAlertDialog CupertinoDialogAction', across],
   ['FilledButton ElevatedButton OutlinedButton TextButton', (d, axis, slot) => (axis === 'x' && d.how === 'icon' && slot === 'icon' ? false : axis)],
   ['Row', inRow(() => 'x')], ['Column', inRow(() => 'y')], ['Flex', inRow((d) => alongIn(d, 'direction', 'x'))],
   ['Wrap', (d, axis) => (axis === alongIn(d, 'direction', 'x') ? axis : false)],
@@ -650,7 +668,8 @@ const HOLDS = rules(
   ['FittedBox', () => false], ['UnconstrainedBox', (d, axis) => (alongIn(d, 'constrainedAxis', null) === axis ? axis : false)],
   ['FractionallySizedBox AnimatedFractionallySizedBox', (d, axis) => (d.value(`${sideBy(axis)}Factor`) ? true : axis)],
   ['IntrinsicWidth', (_d, axis) => axis === 'x' || axis], ['IntrinsicHeight', (_d, axis) => axis === 'y' || axis],
-  ['RotatedBox', (d, axis) => (d.sizes('quarterTurns').every((n) => n % 2 === 0) ? axis : other[axis])],
+  ['InteractiveViewer', (d, axis) => (d.value('constrained') && !d.isOn('constrained') ? false : axis)],
+  ['RotatedBox', (d, axis) => (isEven(d) ? axis : other[axis])],
 )
 /** By these names a widget is told what it only stands around. */
 const HELD = /^(child|children|\w*[iI]con|\w*[bB]uilder|firstChild|secondChild|replacement)$/
@@ -669,6 +688,10 @@ function isElse(node, from, up) {
 }
 /** Things that are no widgets, and hold some of a widget around them. */
 const PARTS = /^(TableRow|Step|ExpansionPanel|SliverChild(List|Builder)Delegate|NavigationRailDestination)$/
+/** Of these the widget around them says how large it is by itself. @type {Record<string, (axis: Axis, slot: string) => boolean | Axis>} */
+const PIECES = {
+  InputDecoration: (axis) => axis === 'x' || axis, DataCell: () => true, DataColumn: (axis) => axis === 'y', ButtonSegment: (axis, slot) => axis === 'y' || slot !== 'icon',
+}
 /** What opens a page or a window has the whole screen for it. */
 const OPENS = /^(\w*(Route|Router|Page)|OverlayEntry|runApp|runWidget|show\w*(Sheet|Dialog|Popup))$/
 /**
@@ -788,7 +811,7 @@ function through(call, arg, axis, share, site) {
     const name = madeIn(call)?.name ?? callee.name
     if (PARTS.test(name) || (callee.type === 'Member' && [LISTS, CASES, SAME].some((one) => one.test(callee.name))) || ways(call).some((one) => one.start >= arg.start && one.end <= arg.end)) return axis
     if (OPENS.test(name)) return true
-    if (name === 'InputDecoration') return axis === 'x' || undefined
+    if (Object.hasOwn(PIECES, name)) return PIECES[name](axis, arg.name ?? '')
     // A function of the app that puts something around it.
     const near = callee.type === 'Name' || callee.value?.type === 'This' ? site.scan?.made.get(nameIn(site, callee))?.[0]?.node : null
     const thing = near || callee.type !== 'Name' ? null : libraries.find(site.unit, callee.name)

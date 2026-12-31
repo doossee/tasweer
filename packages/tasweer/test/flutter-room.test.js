@@ -227,6 +227,10 @@ test('он знает, где у места есть граница, а где �
         ElevatedButton(onPressed: null, child: Here('x')),
         Card(child: InkWell(child: Padding(padding: EdgeInsets.zero, child: Center(child: Here('x'))))),
         CircleAvatar(child: Here('xy')),
+        TextField(decoration: InputDecoration(prefixIcon: Here('x'))),
+        SizedBox(height: 60, child: TextField(decoration: InputDecoration(suffix: Card(child: Here('xy'))))),
+        ToggleButtons(isSelected: [true, false], children: [Here('y'), Here('y')]),
+        DropdownButton<int>(items: [DropdownMenuItem(value: 1, child: Here(''))], onChanged: null),
         LayoutBuilder(builder: (context, limits) => Here('x')),
       ]),
     )`
