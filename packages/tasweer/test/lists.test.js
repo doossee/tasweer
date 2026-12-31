@@ -270,6 +270,23 @@ test('a copy gets a name of its own in every language', async (t) => {
   assert.equal(new Set(edits().map((e) => e.pair)).size, 1)
 })
 
+test('a copy may go to another place at once, also into another list', async (t) => {
+  const { find, stage, edits, code } = project(t, { 'src/Page.tsx': PAGE, 'src/Table.tsx': TABLE, 'src/Menu.tsx': MENU })
+  const [{ file, path: way, things }] = await find([row(0, 'Имя', 'Почта', 'Статус', 'Ещё')])
+  const heads = () => [...code(file).matchAll(/\{ key: '(\w+)'/g)].map(([, key]) => key)
+  const copy = (to) => stage({ type: 'list', file, path: way, index: 0, was: things[0].was, act: 'copy', to, said: 'Имя', name: 'Колонка «Имя»' })
+  await copy(2)
+  assert.deepEqual(heads(), ['name', 'mail', 'name2', 'status', 'more'])
+  await copy(0)
+  assert.deepEqual(heads(), ['name3', 'name', 'mail', 'name2', 'status', 'more'])
+  assert.equal(edits().filter((e) => e.type === 'list').length, 2)
+
+  const menu = 'src/Menu.tsx'
+  const [own] = await find([row(0, 'Машины', 'Въезды')], [menu])
+  await stage({ type: 'list', file: menu, path: own.path, index: 0, was: own.things[0].was, act: 'copy', to: 1, into: 'NAV/owner/1/1', said: 'Машины', name: 'Пункт «Машины»' })
+  assert.match(code(menu), /owner: \[\n {4}\['menu\.park', \['\/cars', '\/gates'\]\],\n {4}\['menu\.money', \['\/bills', '\/cars'\]\],/)
+})
+
 const GRID = `import type { ReactNode } from 'react'
 import type { Side } from './sides'
 export type Column<T> = {

@@ -41,7 +41,8 @@ export type ThingDoing = {
   move(index: number, to: number, into?: Among): void
   /** Other lists on the page that its things may go to as well, like the other sections of a menu. */
   beside(): Promise<Among[]>
-  copy(index: number): void
+  /** Right after it, or in another place, also `into` another list. */
+  copy(index: number, to?: number, into?: Among): void
   remove(index: number): void
   /** It is told something else, like how wide it is. */
   set(index: number, key: string, value: Setting): void
@@ -433,7 +434,7 @@ export function useThings({ model, frame, chosen, touched, open, onTouch, onGone
       if (act === "copy" && named) return onStuck()
       const isGone = act === "remove" && index === things!.index
       if (into) aim({ file, path: into.list.path, index: to!, count: into.list.things.length + 1, unseen: false, away: true })
-      else if (act !== "remove") aim({ file, path, index: act === "copy" ? index + 1 : to!, count: all.length, unseen: !shownAt(index) })
+      else if (act !== "remove") aim({ file, path, index: to ?? index + 1, count: all.length, unseen: !shownAt(index) })
       const done = await onStage(listEdit(things!, chosen!.id, act, index, { to, into: into?.list.path }))
       if (!done) goal.current = null
       else if (isGone) things!.at === null ? leave() : onGone(things!)
@@ -457,7 +458,7 @@ export function useThings({ model, frame, chosen, touched, open, onTouch, onGone
       },
       move: (index, to, into) => void change("move", index, to, into),
       beside: async () => (things?.list.ordered ? besideOf(things) : []),
-      copy: (index) => void change("copy", index),
+      copy: (index, to, into) => void change("copy", index, to, into),
       remove: (index) => void change("remove", index),
       set: (index, key, value) => void onStage(listEdit(things!, chosen!.id, "set", index, { key, value })),
       async rename(index, value) {

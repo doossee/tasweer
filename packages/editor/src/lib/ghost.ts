@@ -3,7 +3,7 @@ import { isClear } from "@/lib/colors"
 import { liken, outerOf, paperUnder, quietTag } from "@/lib/samples"
 import { lookOf } from "@/lib/tree"
 
-export type Ghost = { go(x: number, y: number): void; leave(): void }
+export type Ghost = { go(x: number, y: number): void; /** Whether the block itself stays, and only a copy of it goes. */ stay(on: boolean): void; leave(): void }
 
 /** More of it is not copied, and it is carried as it stands: pale. */
 const MOST = 1500
@@ -41,7 +41,15 @@ function copyOf(dom: Element): HTMLElement | null {
 /** Lifts a block off its page at the point where it is held. It stays pale in its place until it is let go. */
 export function lift(doms: Element[], held: { x: number; y: number }): Ghost {
   const doc = doms[0].ownerDocument
-  const pale = doms.map((dom) => dom.animate({ opacity: [PALE, PALE] }, { duration: 1, fill: "forwards" }))
+  let pale: Animation[] = []
+  let stays: boolean | null = null
+  const stay = (on: boolean) => {
+    if (on === stays) return
+    stays = on
+    pale.forEach((one) => one.cancel())
+    pale = on ? [] : doms.map((dom) => dom.animate({ opacity: [PALE, PALE] }, { duration: 1, fill: "forwards" }))
+  }
+  stay(false)
   const holder = doc.createElement("tasweer-carried")
   const style = doc.createElement("style")
   // What appears by itself would begin to appear once more.
@@ -66,8 +74,9 @@ export function lift(doms: Element[], held: { x: number; y: number }): Ghost {
   const flight = holder.animate({ translate: ["0 0", "0 0"] }, { duration: 1, fill: "forwards" })
   return {
     go: (x, y) => (flight.effect as KeyframeEffect).setKeyframes({ translate: Array(2).fill(`${x - held.x}px ${y - held.y}px`) }),
+    stay,
     leave() {
-      pale.forEach((one) => one.cancel())
+      stay(true)
       if (!holder.isConnected) return
       holder.animate({ opacity: [0.85, 0] }, { duration: SOON, fill: "forwards" }).onfinish = () => holder.remove()
     },

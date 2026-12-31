@@ -1,6 +1,6 @@
 // Maps what is on screen to source ids by walking the tree of React inside a frame, or that of another framework in the same shape, or what stands for the widgets of Flutter.
 import type { ElementInfo, Model, Place } from './api'
-import { isTile, mirrorRoot, placedLook, smallName, widgetsAt } from './flutter'
+import { isFlutter, isTile, mirrorRoot, placedLook, smallName, widgetsAt } from './flutter'
 import { beyond, isDoorway, markedFiberOf, markedRoot, reactIn } from './marks'
 import { vueFiberOf, vueRoots } from './vue'
 
@@ -495,7 +495,7 @@ export function whyFixed(els: ElementInfo[]): string | null {
   const el = els.find((e) => !e.moves)
   if (!el) return null
   if (el.loop) return 'Этот блок повторяется из списка данных: сколько их и в каком порядке, решают данные. А вид меняется сразу у всех.'
-  return el.list ? 'Этот блок код собирает вместе с соседними, и отдельно его не взять. А вид у него меняется как обычно.' : 'Это основа страницы или компонента, на ней держится всё внутри. Выберите блок внутри неё.'
+  return el.list && !el.page ? 'Этот блок код собирает вместе с соседними, и отдельно его не взять. А вид у него меняется как обычно.' : 'Это основа страницы или компонента, на ней держится всё внутри. Выберите блок внутри неё.'
 }
 
 const fills = (n: TreeNode, { doms }: TreeNode) => {
@@ -523,11 +523,14 @@ export function wholeOf(model: Model, tree: Tree | undefined, id: string, entere
   let whole = bearerOf(model, id)
   const node = tree?.byId.get(whole)?.[0]
   if (!node?.doms.length) return whole
-  for (let n = node.parent; n && fills(n, node); n = n.parent) {
+  for (let n = node.parent; n && fills(n, node) && !model.elements[whole].page; n = n.parent) {
     const el = model.elements[n.id]
     if (!el?.list || !isOpenNode(model, n, entered)) continue
-    // A page has no neighbours where the router shows it, and must not be taken out of there.
-    if (el.owner === model.elements[whole].owner || neighbours(model, el).length > 1) whole = el.id
+    const { owner } = model.elements[whole]
+    // What shows a page shows all the others as well: with one of them they would all be gone.
+    if (el.owner !== owner && (el.page || isPlaceOfPage(model, n))) break
+    const isAmong = neighbours(model, el).length > 1 || (el.parent !== null && model.elements[el.parent].units > 1)
+    if (el.owner === owner || isAmong || (el.alone && el.component === owner && !isFlutter(model))) whole = el.id
   }
   return whole
 }
@@ -671,7 +674,8 @@ function insideOf(model: Model, tree: Tree, box: TreeNode, entered: string | nul
       // The bar over a page has room for something small, and is not what is meant by the page.
       else if (alone && spots) continue
       else if (alone && isBox(model, n)) pages.push(n)
-      else if (row) list(n)
+      // A cell of a table is no place to stop at on the way over it: what is put there would be in all of its rows.
+      else if (row && !(alone && node.children.some((c) => c !== n && c.id === n.id))) list(n)
       else if (isBox(model, n)) pages.push(n)
     }
   }

@@ -199,6 +199,18 @@ export function reach(from, node, to, place) {
   return { uses, hooks }
 }
 
+/**
+ * A block that has its place for itself, `if (canEdit) actions = <Button />`, leaves behind what the code around it asks before it is shown.
+ * Nothing on the page would tell that, and what only some may see would be there for everyone.
+ */
+export function checkGuards(from, { slot, unitNode }, to, place) {
+  if (!slot?.seat) return
+  const [here, there] = [wayTo(from.ast, unitNode), wayToPlace(to, place)]
+  const held = guardsOf(to, there)
+  if (here.some((n) => n.type === 'SwitchCase' && !there.includes(n)) || [...guardsOf(from, here).keys()].some((guard) => !held.has(guard)))
+    throw new EditError('Этот блок виден не всегда: условие стоит в коде отдельно от него и на новое место с ним не перейдёт.')
+}
+
 /** Gives a component the hooks that a block has come with and that it does not have yet, before all that it does itself. */
 export function addHooks(s, mod, place, hooks = []) {
   const there = wayToPlace(mod, place)
