@@ -392,6 +392,15 @@ export const neighbours = (model: Model, el: ElementInfo) => (el.list ? (listsOf
 
 /** What cannot be done by hand can be asked of Claude, and the request begins so. */
 export const ASK = { move: 'Перенеси этот блок ', copy: 'Сделай рядом копию этого блока', remove: 'Убери этот блок', text: 'Измени текст' }
+/** What stands in line with a block that the code has once for a whole list: its own line first, and then the others. */
+export function linesOf(node: TreeNode): TreeNode[] {
+  for (const line of chainOf(node)) {
+    const all = line.parent?.children.filter((n) => n.id === line.id && !n.of) ?? []
+    if (all.length > 1) return [line, ...all.filter((n) => n !== line)]
+  }
+  return []
+}
+export const FROM_DATA = 'Эти строки повторяются из списка данных: в каком порядке они стоят, решают данные. А вид меняется сразу у всех.'
 /** The first reason why these cannot be taken from their places. */
 export function whyFixed(els: ElementInfo[]): string | null {
   const el = els.find((e) => !e.moves)

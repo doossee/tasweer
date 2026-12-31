@@ -23,6 +23,8 @@ export type Things = {
   own: boolean
   /** It is a part of the block that is selected. */
   inner: boolean
+  /** It is more than that block: a line of a menu around the words that it is called by. */
+  outer: boolean
 }
 export type Thing = Things & { index: number }
 /** What can be done with the things of a list. */
@@ -39,6 +41,12 @@ export type ThingDoing = {
 /** What a thing is called, with dots for what the page puts into its name. */
 export const calledOf = ({ name }: { name: string }) => name.replace(/\{\{[^}]*\}\}/g, "…")
 export const nameOfThing = ({ kind, list }: Things, index: number) => `${kind.one} «${calledOf(list.things[index])}»`
+/** What is done with one of them in the code, for the block `id` that shows it. */
+export function listEdit(things: Things, id: string, act: "move" | "copy" | "remove", index: number, to?: number): EditInput {
+  const { file, path, things: all } = things.list
+  const { name, was } = all[index]
+  return { type: "list", file, path, index, was, act, to, said: name, name: nameOfThing(things, index), id }
+}
 /** What there is of it on the page. */
 export const itemOf = (thing: Things | null) => (thing && thing.at !== null ? thing.items[thing.at] : null)
 
@@ -205,6 +213,15 @@ export function gapAt(items: Element[], { x, y }: { x: number; y: number }): { g
 /** So far from a list it is not aimed at any more. */
 const FAR = 48
 
+/** Whether a point is at one of the others in a line of things, or between them. */
+export function isAtOthers([own, ...others]: Element[], { x, y }: { x: number; y: number }) {
+  const isIn = (r: Rect | null) => Boolean(r && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom)
+  const mine = rectOfThing(own)
+  const all = [mine, ...others.map(rectOfThing)].filter((r) => r !== null)
+  const [left, top, right, bottom] = [Math.min(...all.map((r) => r.left)), Math.min(...all.map((r) => r.top)), Math.max(...all.map((r) => r.right)), Math.max(...all.map((r) => r.bottom))]
+  return !isIn(mine) && all.length > 1 && isIn({ left, top, right, bottom })
+}
+
 /** So long a change of the code is on its way to the page. */
 const PATIENCE = 10_000
 /** And so long its new words, while nothing there is like the list. */
@@ -311,9 +328,9 @@ export function useThings({ model, frame, chosen, touched, open, onTouch, onGone
         const { items, at, closed } = rows[list.group]
         const place = !wanted ? at! : closed ? -1 : list.items.indexOf(index!)
         if (place >= 0 && place !== at) touch(items[place])
-        thing = { ...thingsOf(list), index: wanted ? index! : list.index, ...(place < 0 ? { at: null, own: true, inner: at === null } : { at: place, ...relation(items[place], chosen) }) }
+        thing = { ...thingsOf(list), index: wanted ? index! : list.index, ...(place < 0 ? { at: null, own: true, inner: at === null, outer: false } : { at: place, ...relation(items[place], chosen) }) }
       }
-      const next = { thing, shown: held ? { ...thingsOf(held), at: null, index: null, own: false, inner: true } : null }
+      const next = { thing, shown: held ? { ...thingsOf(held), at: null, index: null, own: false, inner: true, outer: false } : null }
       if (list || held || Date.now() - changed.current > WORDS_LATE) setFound(next)
       else late = window.setTimeout(() => setFound(next), WORDS_LATE)
     })
@@ -333,11 +350,11 @@ export function useThings({ model, frame, chosen, touched, open, onTouch, onGone
   }
   const change = async (act: "move" | "copy" | "remove", index: number, to?: number) => {
     const { file, path, things: all } = things!.list
-    const { name, was, named } = all[index]
+    const { named } = all[index]
     if (act === "copy" && named) return onStuck(nameOfThing(things!, index))
     const isGone = act === "remove" && index === things!.index
     if (act !== "remove") aim({ file, path, index: act === "copy" ? index + 1 : to!, count: all.length, unseen: !shownAt(index) })
-    const done = await onStage({ type: "list", file, path, index, was, act, to, said: name, name: nameOfThing(things!, index), id: chosen!.id })
+    const done = await onStage(listEdit(things!, chosen!.id, act, index, to))
     if (!done) goal.current = null
     else if (isGone) things!.at === null ? leave() : onGone(things!)
   }
@@ -347,7 +364,7 @@ export function useThings({ model, frame, chosen, touched, open, onTouch, onGone
       if (item) return onTouch(item)
       const { file, path, things: all } = things!.list
       aim({ file, path, index, count: all.length, unseen: true })
-      setFound((found) => ({ ...found, thing: { ...things!, at: null, index, own: true } }))
+      setFound((found) => ({ ...found, thing: { ...things!, at: null, index, own: true, outer: false } }))
       touch(null)
     },
     leave,
@@ -379,10 +396,25 @@ function indexOf({ index, was, count }: Goal, { things }: ThingList): number | n
 
 const nearest = (tree: Tree, dom: Element | null): TreeNode | null => (dom ? (tree.byDom.get(dom) ?? nearest(tree, dom.parentElement)) : null)
 
+/** What a person sees in an element, and what they read in it. */
+const SEEN = "svg, img, picture, video, canvas, input, select, textarea"
+function contentOf(item: Element) {
+  const walker = item.ownerDocument.createTreeWalker(item, NodeFilter.SHOW_TEXT)
+  const words: Element[] = []
+  const signs: Element[] = [...item.querySelectorAll(SEEN)]
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) if (node.nodeValue!.trim() && node.parentElement!.getClientRects().length) (/\p{L}/u.test(node.nodeValue!) ? words : signs).push(node.parentElement!)
+  return { words, signs }
+}
+
 /** How a thing stands to the block that is selected. */
-function relation(item: Element, { doms, parent }: TreeNode) {
-  const isPart = doms.some((dom) => dom !== item && dom.contains(item))
+export function relation(item: Element, { doms, parent }: Pick<TreeNode, "doms"> & { parent?: { doms: Element[] } | null }) {
+  const inner = doms.some((dom) => dom !== item && dom.contains(item))
+  if (inner || !doms.length || !doms.every((dom) => item.contains(dom))) return { own: inner, inner, outer: false }
   // The block may be all that there is of the thing.
-  const isAll = doms.every((dom) => item.contains(dom)) && !parent?.doms.every((dom) => item.contains(dom))
-  return { own: isPart || isAll, inner: isPart }
+  if (!parent?.doms.every((dom) => item.contains(dom))) return { own: true, inner, outer: false }
+  const isIn = (el: Element) => doms.some((dom) => dom.contains(el))
+  const { words, signs } = contentOf(item)
+  const isName = words.length > 0 && words.every(isIn)
+  // Whoever takes a line of a menu by its words means the line. A card says more than one thing, and each is a block of its own.
+  return { own: isName || (!words.length && signs.length > 0 && signs.every(isIn)), inner, outer: isName && !signs.every(isIn) }
 }

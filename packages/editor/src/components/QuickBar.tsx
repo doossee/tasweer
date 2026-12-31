@@ -184,7 +184,7 @@ type Props = {
   made: boolean
   /** The component that it is a part of, when that is not only here. */
   part: Part | null
-  /** The thing of a list that is selected: a part of the element, or all of it. */
+  /** The thing of a list that is selected: a part of the element, all of it, or what it is the name of. */
   thing: Thing | null
   onThing: ThingDoing
   /** Not the thing is meant, but the whole element. */
@@ -252,6 +252,12 @@ export function QuickBar({ model, id, dom, copies, width, match, made, part, thi
         </>
       ) : (
         <>
+          {thing && (
+            <>
+              <ThingBar thing={thing} name={nameOfThing(thing, thing.index)} doing={onThing} />
+              <span className="mx-1 h-5 w-px shrink-0 bg-border" />
+            </>
+          )}
           <Popover>
             <Tooltip label="Выбрать блок вокруг" keys="⇧Enter">
               <PopoverTrigger asChild>
@@ -277,7 +283,7 @@ export function QuickBar({ model, id, dom, copies, width, match, made, part, thi
             </PopoverContent>
           </Popover>
 
-          {part && (
+          {part && !thing?.outer && (
             <Tooltip label={`Часть ${part.name}: вид изменится ${part.reach}. Нажмите, чтобы выбрать ${part.name} целиком`}>
               <Button variant="ghost" size="sm" className="px-1.5 text-xs text-component" onClick={() => onSelect(part.place)}>
                 {part.reach}
@@ -338,7 +344,7 @@ export function QuickBar({ model, id, dom, copies, width, match, made, part, thi
 
           {slot && (
             <QuickFields
-              properties={instance && !isOwn ? ["radius"] : quickOf(wearer, dom).filter((property) => !isElsewhere(slot, property) && !slot.own?.[property])}
+              properties={instance && !isOwn ? ["radius"] : quickOf(wearer, dom).filter((property) => !isElsewhere(slot, property) && !slot.own?.[property] && !(thing?.outer && property === "align"))}
               slot={slot}
               style={style}
               width={width}
@@ -348,7 +354,6 @@ export function QuickBar({ model, id, dom, copies, width, match, made, part, thi
               onChange={(changes) => actions.stage({ type: "class", target: slot.target, picked: slot.picked, changes })}
             />
           )}
-          {thing && <ThingBar thing={thing} name={`${thing.index + 1} из ${thing.list.things.length}`} doing={onThing} />}
         </>
       )}
 

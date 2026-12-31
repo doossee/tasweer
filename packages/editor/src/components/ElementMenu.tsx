@@ -112,12 +112,16 @@ export function ElementMenu({ model, blocks, outside, alike, thing, onThing, cli
       ),
     ],
     [
-      <MenuItem key="copy" keys={nameKeys("Mod+KeyC")} onSelect={doing.copy}>
-        Копировать
-      </MenuItem>,
-      <MenuItem key="cut" keys={nameKeys("Mod+KeyX")} onSelect={doing.cut}>
-        Вырезать
-      </MenuItem>,
+      !own?.outer && (
+        <MenuItem key="copy" keys={nameKeys("Mod+KeyC")} onSelect={doing.copy}>
+          Копировать
+        </MenuItem>
+      ),
+      !own?.outer && (
+        <MenuItem key="cut" keys={nameKeys("Mod+KeyX")} onSelect={doing.cut}>
+          Вырезать
+        </MenuItem>
+      ),
       paste,
       duplicate(own ? () => onThing.copy(own.index) : doing.duplicate),
     ],

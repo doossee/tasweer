@@ -70,7 +70,7 @@ import { attend, CLOSED, hide, inSight, show as put, toggle, type Dock, type Tab
 import { CLOSED as SHUT, isForeign, isMade, useDesign, type At, type Open } from "@/lib/design"
 import { giveLook, takeLook, type Taken } from "@/lib/look"
 import { bestMatch, samples, type Match } from "@/lib/match"
-import { ASK, aroundAll, blockOf, chainOf, homeIn, homeOf, homesOf, isBox, isOpen, neighbours, reachable, rectOf, shownBy, step, whyFixed, wholeOf, wordsOn, type Tree, type TreeNode } from "@/lib/tree"
+import { ASK, aroundAll, blockOf, chainOf, homeIn, homeOf, homesOf, isBox, isOpen, linesOf, neighbours, reachable, rectOf, shownBy, step, whyFixed, wholeOf, wordsOn, type Tree, type TreeNode } from "@/lib/tree"
 import { fileName, holderOf, pictureIn, sourceOf, spotOf, usePhotos, type Goal, type Spot } from "@/lib/photos"
 import { askClipboard, canAsk, isOpen as isClipboardOpen, SVG } from "@/lib/pasted"
 import { keep, usePictures } from "@/lib/pictures"
@@ -83,7 +83,7 @@ import { withRoom } from "@/lib/sides"
 import { paintSkin, SkinContext, type Trial } from "@/lib/skin"
 import { isGliding, useGlide, useMovingSite } from "@/lib/glide"
 import { hasLooks, useStage, type Look } from "@/lib/stage"
-import { itemOf, nameOfThing, stepsOf, useThings } from "@/lib/things"
+import { calledOf, itemOf, listEdit, nameOfThing, stepsOf, useThings } from "@/lib/things"
 import { keepState, ORDER, STATES, type PageState } from "@/lib/states"
 import { gist, isOver, isWorking, newsOf, requestsOf } from "@/lib/talks"
 import { cn } from "@/lib/utils"
@@ -871,7 +871,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       const at = item ? copies.findIndex(({ doms }) => doms.some((dom) => dom.contains(item) || item.contains(dom))) : -1
       if (at >= 0) setNow((now) => ({ ...now, copy: at }))
     },
-    onGone: ({ inner }) => (inner ? setTouched(null) : setSelected(target?.parent && model.elements[target.parent] ? target.parent : null)),
+    onGone: ({ inner, outer }) => (inner ? setTouched(null) : outer ? setSelected(null) : setSelected(target?.parent && model.elements[target.parent] ? target.parent : null)),
     onStage: async (edit) => !busy && (await actions.stage(edit)),
     onStuck: (name) => say(`${name}: в списке только имя, а всё остальное описано в другом месте кода`, false, { label: "Поручить Claude", run: () => askClaude("Сделай рядом копию и назови её ") }),
   })
@@ -885,15 +885,22 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   /** A block that cannot be taken from its place says why. */
   const take = (edits: () => EditInput[], ask: string) => {
     const why = whyFixed(blocks)
-    if (why) locked(why, ask)
-    else actions.stage(edits())
+    if (!why) return actions.stage(edits())
+    locked(why, ask)
+  }
+  const takeAway = async () => {
+    const lines = chosen && blocks.length === 1 && linesOf(chosen).length ? times.length : 0
+    const one = thing && target && !thing.own ? { edit: listEdit(thing, target.id, "remove", thing.index), name: gist(calledOf(thing.list.things[thing.index])) } : null
+    if (!(await take(() => removeAll(model, blocks), ASK.remove)) || !lines) return
+    // Whoever has pressed on one line may have meant only that one.
+    say(`Убрано у всех ${lines}: они сделаны по одному образцу`, false, one ? { label: `Убрать только «${one.name}»`, run: async () => void ((await send("undo")) && actions.stage(one.edit)) } : undefined)
   }
   const doing = {
     wrap: (direction: Around) => void actions.stage(wrapAll(model, blocks, direction)),
-    duplicate: () => take(() => copyAll(model, blocks), ASK.copy),
-    remove: () => take(() => removeAll(model, blocks), ASK.remove),
+    duplicate: () => void take(() => copyAll(model, blocks), ASK.copy),
+    remove: () => void takeAway(),
     move(place: Place) {
-      if (!blocks.some((el) => el.id === addressOf(place))) take(() => moveAll(model, blocks, place), ASK.move)
+      if (!blocks.some((el) => el.id === addressOf(place))) void take(() => moveAll(model, blocks, place), ASK.move)
     },
     copyLook() {
       if (!target) return
@@ -1335,7 +1342,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
 
   const pick = (node: TreeNode) => setSelected(node.id, frame.tree.byId.get(node.id)!.indexOf(node))
   const selectAll = ([id, ...more]: string[]) => setPicked({ id, copy: id === selected ? copy : 0, more })
-  const { clip, ...clipboard } = useClip({ model, tree: frame?.tree, blocks, open: free && !thing?.inner, say, onCut: doing.remove, onPaste: paste })
+  const { clip, ...clipboard } = useClip({ model, tree: frame?.tree, blocks, open: free && !thing?.inner && !thing?.outer, say, onCut: doing.remove, onPaste: paste })
   const outside = useMemo(() => (chosen ? aroundAll(model, chosen, entered).slice(0, 8) : []), [chosen, model, entered])
   const twins = useMemo(() => (current && frame ? alike(model, frame.tree, current, home) : []), [current, frame?.tree, model, home])
   const shown = chosen ? shownBy(model, frame.tree, chosen, home) : []
@@ -1419,7 +1426,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const isChoosing = Boolean(model.choice)
   useEffect(() => (isChoosing ? leave : undefined), [isChoosing])
   /** What is pulled by the mouse is written there. A part of the block that is selected by itself is not the block. */
-  const slot = target && picks.length === 1 && !thing?.inner && !choosingNow ? slotOf(model, target, chosen?.doms[0]) : null
+  const slot = target && picks.length === 1 && !thing?.inner && !thing?.outer && !choosingNow ? slotOf(model, target, chosen?.doms[0]) : null
 
   /** A component is changed in the properties. Leaving it brings back what stood there. */
   const wasOpen = useRef(dock)
@@ -1451,7 +1458,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const core = component && isStaged(model, entered) ? rootOf(model, component) : null
   const isOpened = Boolean(at && (design.label || component))
   const partOfDesign = at && isOpened ? { id: core && model.elements[at.id]?.component ? core.id : at.id, name: [component?.name, design.label].filter(Boolean).join(": "), reach: component && component.usages.length > 1 ? `в ${places(component.usages.length)}` : null, where: { ...where(), ...(design.label && { piece: { name: design.label, code: design.selector } }) } } : null
-  const subject = partOfDesign ? partOfDesign : apart && core ? { id: core.id, name: apart.name, reach: apart.usages.length > 1 ? `в ${places(apart.usages.length)}` : null, where: where() } : current ? { id: current, name: thing?.inner ? nameOfThing(thing, thing.index) : labelAll(model, picks), reach: (picks.length === 1 && !thing?.inner && part?.reach) || null, where: where() } : page ? { id: page, name: "Вся страница", reach: null, where: where() } : null
+  const subject = partOfDesign ? partOfDesign : apart && core ? { id: core.id, name: apart.name, reach: apart.usages.length > 1 ? `в ${places(apart.usages.length)}` : null, where: where() } : current ? { id: current, name: thing?.inner || thing?.outer ? nameOfThing(thing, thing.index) : labelAll(model, picks), reach: (picks.length === 1 && !thing?.inner && part?.reach) || null, where: where() } : page ? { id: page, name: "Вся страница", reach: null, where: where() } : null
   const reachOf = (c: ComponentInfo) => (c.usages.length ? `изменится в ${places(c.usages.length)}` : "пока нигде не стоит")
   const askClaude = (text?: string) => {
     enter("chat")
@@ -1519,7 +1526,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     askClaude(`Верни пропорции картинкам, которые страница растягивает: ${[...new Set(doms.map((dom) => fileName(sourceOf(dom)!)))].join(", ")}. Пусть они заполняют своё место, а лишнее обрезается.`)
   }
   latestUnbend.current = unbend
-  const icon = useIcon(more.length ? null : chosen, thing?.inner ? itemOf(thing) : null, model, frame?.tree, entered)
+  const icon = useIcon(more.length ? null : chosen, thing?.inner || thing?.outer ? itemOf(thing) : null, model, frame?.tree, entered)
   /** Where another icon is being chosen, and for which block. */
   const [picking, setPicking] = useState<{ id: string | null; at: "bar" | "panel" } | null>(null)
   useEffect(() => void (picking && picking.id !== current && setPicking(null)), [current])
@@ -2012,7 +2019,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                     way={at?.path ?? null}
                     copy={at ? at.copy : copy}
                     more={model.showOriginal ? NONE : more}
-                    thing={thing?.own ? thing : null}
+                    thing={thing}
                     isAsking={isAsking}
                     onThing={onThing}
                     pins={tool === "view" ? [] : busyTasks.flatMap((t) => t.element ?? [])}
