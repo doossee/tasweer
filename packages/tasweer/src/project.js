@@ -37,7 +37,7 @@ import { freeNames, topNames } from './names.js'
 import { calledAs, namesTogether } from './ownnames.js'
 import { outOfQuotes, penFor } from './pen.js'
 import { codeAt, editsAt, fileOf, isCalledSo, moves, otherwise, relativeImport, takenBy } from './renames.js'
-import { classesOf, EditError, missing, present, sourceOf, unmarked } from './render.js'
+import { classesOf, EditError, missing, movable, present, sourceOf, unmarked } from './render.js'
 import { fileKey, keyIn, settle } from './settle.js'
 import { besideOld, isColor, isSameWay, rawFor, readSkin, saysColors, STYLES, valueAt } from './skin.js'
 import { isPicture, names } from './sources.js'
@@ -1503,6 +1503,7 @@ export class Project {
   /** Move a block to another file: gone from one, born in the other, together with what it imports. */
   async carry(input, mod, mods, along) {
     const live = this.live(mod)
+    movable(live, input.id)
     const ready = await this.packed(live, input.id, input.place, mods, { along })
     const pair = newId()
     // What is changed in it here later has not gone there, so it has to stay then.

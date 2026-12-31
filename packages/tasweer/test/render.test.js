@@ -516,6 +516,15 @@ test('several blocks move to another file in their order', async () => {
   assert.equal(p.past.length, 1)
 })
 
+test('основа компонента в другой файл не уходит', async () => {
+  const { root, p } = project({ ...files, 'src/parts/Side.tsx': 'export const Side = () => (\n  <aside>\n    <p>x</p>\n  </aside>\n)\n' })
+  const { elements } = await p.model()
+  const of = (tag) => Object.values(elements).find((e) => e.tag === tag).id
+  await assert.rejects(stage(p, { type: 'move', id: of('aside'), place: { after: of('h1') } }), /Это основа страницы или компонента, отдельно её не взять/)
+  assert.deepEqual(p.edits, [])
+  fs.rmSync(root, { recursive: true })
+})
+
 test('a place is tried without a trace', async () => {
   const { root, p } = project({ ...files, 'src/parts/Side.tsx': 'export function Side({ name }) {\n  return (\n    <aside>\n      <p>{name}</p>\n    </aside>\n  )\n}\n' })
   const { elements } = await p.model()
@@ -670,14 +679,14 @@ test('в таблице место только для её строк и яче
 test('в рисунке место только для его частей, а им самим только в рисунке', () => {
   readAngularWith(angularCompiler)
   const drawing = '<svg viewBox="0 0 9 9"><g><path d="M0 0"/></g><circle r="2"/><foreignObject><div><i>1</i></div></foreignObject></svg>'
-  const body = `<main><p>3</p><a href="#">4</a>${drawing}<button><svg viewBox="0 0 1 1"><rect width="1"/></svg></button></main>`
+  const body = `<main><p>3</p><mark>5</mark><a href="#">4</a>${drawing}<button><svg viewBox="0 0 1 1"><rect width="1"/></svg></button></main>`
   for (const [file, code] of Object.entries({ 'Page.tsx': `export const Page = () => ${body}\n`, 'Page.vue': `<template>${body}</template>\n`, 'Page.svelte': `${body}\n`, 'Page.astro': `${body}\n`, 'page.html': `${body}\n` })) {
     const mod = parseModule(file, code)
     const by = (tag, n = 0) => [...mod.elements.values()].filter((el) => (el.node.said ?? el.tag) === tag)[n].id
     const move = (id, place) => apply(mod, { type: 'move', id, place })
     const wrap = (tag) => apply(mod, { type: 'wrap', id: by(tag), classes: 'flex' })
     for (const place of [{ into: by('p') }, { after: by('p') }, { into: by('a') }, { into: by('main') }, { into: by('div') }]) for (const tag of ['path', 'circle']) assert.throws(() => move(by(tag), place), /Это часть рисунка/, `${file} ${tag}`)
-    for (const place of [{ into: by('g') }, { after: by('circle') }, { into: by('svg') }]) for (const tag of ['p', 'button']) assert.throws(() => move(by(tag), place), /Внутрь рисунка другой блок не положить/, `${file} ${tag}`)
+    for (const place of [{ into: by('g') }, { after: by('circle') }, { into: by('svg') }]) for (const tag of ['p', 'button', 'mark']) assert.throws(() => move(by(tag), place), /Внутрь рисунка другой блок не положить/, `${file} ${tag}`)
     for (const tag of ['circle', 'path', 'g']) assert.throws(() => wrap(tag), /Часть рисунка в ряд или колонку не обернуть/, file)
     assert.throws(() => apply(mod, { type: 'replace', id: by('circle'), component: 'Star', importPath: './Star', props: {} }), /Часть рисунка на компонент не заменить/, file)
     assert.match(move(by('circle'), { into: by('g') }), /<path d="M0 0"\/>\s*<circle r="2"\/>\s*<\/g>/)
@@ -690,6 +699,42 @@ test('в рисунке место только для его частей, а �
     assert.match(wrap('i'), /<foreignObject><div><div class(Name)?="flex"><i>/)
     assert.match(apply(mod, { type: 'duplicate', id: by('circle') }), /(<circle r="2"\/>\s*){2}/)
   }
+})
+
+test('чего нет вокруг блока, о том говорит его сосед: строка таблицы и часть рисунка в отдельном компоненте', () => {
+  const code = `const Row = () => (
+  <>
+    <td>1</td>
+    <td>2</td>
+  </>
+)
+const Star = () => (
+  <>
+    <path d="M0 0" />
+    <circle r="2" />
+  </>
+)
+const Page = () => (
+  <Card>
+    <p>3</p>
+    <b>4</b>
+  </Card>
+)
+const Table = () => <table><tbody><tr><th>5</th></tr></tbody></table>
+const Mark = () => <g><rect width="1" /></g>
+`
+  const mod = parseModule('Parts.tsx', code)
+  const by = (tag, n = 0) => [...mod.elements.values()].filter((el) => el.tag === tag)[n].id
+  const move = (tag, place) => apply(mod, { type: 'move', id: by(tag), place })
+  assert.throws(() => move('p', { after: by('td') }), /Положите его в ячейку/)
+  for (const place of [{ after: by('circle') }, { into: by('g') }]) assert.throws(() => move('p', place), /Внутрь рисунка другой блок не положить/)
+  for (const place of [{ after: by('p') }, { into: by('Card') }]) {
+    assert.throws(() => move('path', place), /Это часть рисунка/)
+    assert.throws(() => move('th', place), /живут только в таблице/)
+  }
+  assert.match(move('th', { after: by('td') }), /<td>1<\/td>\s*<th>5<\/th>/)
+  assert.match(move('rect', { after: by('path') }), /<path d="M0 0" \/>\s*<rect width="1" \/>/)
+  assert.throws(() => apply(mod, { type: 'wrap', id: by('path'), classes: 'flex' }), /Часть рисунка в ряд или колонку не обернуть/)
 })
 
 test('новый вариант называет и тип в другом файле, чьё бы имя он там ни носил', async () => {

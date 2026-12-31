@@ -107,7 +107,7 @@ export function present(mod, id) {
   return element
 }
 /** The block has a place of its own among other blocks. */
-function movable(mod, id) {
+export function movable(mod, id) {
   const element = need(mod.elements, id)
   if (!element.list) throw isBase()
   if (!element.whole) throw new EditError(element.loop ? 'Этот блок повторяется из списка в коде.' : 'Этот блок собирается в коде, отдельно его не взять.')
@@ -140,21 +140,33 @@ const tagIn = ({ node, tag }) => node.said ?? tag
 
 /** What a drawing is made of, and what a page is made of. A browser shows none of the one in the other. */
 const DRAWN = /^(animate(Motion|Transform)?|circle|clipPath|defs|desc|ellipse|fe[A-Z]\w+|filter|foreignObject|g|image|line(arGradient)?|marker|mask|mpath|path|pattern|poly(gon|line)|radialGradient|rect|stop|symbol|text(Path)?|tspan|use)$/
-const SHOWN = /^(article|aside|b|blockquote|button|code|dd|details|dialog|div|dl|dt|em|fieldset|figcaption|figure|footer|form|h[1-6]|header|hr|i|img|input|label|li|main|nav|ol|p|pre|section|select|small|span|strong|summary|table|t[dh]|textarea|ul|[a-z]\w*-[\w-]*)$/
+const SHOWN = /^(abbr|address|article|aside|audio|b|bdi|bdo|blockquote|br|button|canvas|cite|code|data|datalist|dd|del|details|dfn|dialog|div|dl|dt|em|embed|fieldset|figcaption|figure|footer|form|h[1-6]|header|hgroup|hr|i|iframe|img|input|ins|kbd|label|legend|li|main|map|mark|menu|meter|nav|object|ol|optgroup|option|output|p|picture|pre|progress|q|ruby|s|samp|search|section|select|small|span|strong|sub|summary|sup|table|t[dh]|textarea|time|u|ul|var|video|wbr|[a-z]\w*-[\w-]*)$/
+/** These are nowhere but in a drawing, also when the drawing itself is in another file. */
+const SURELY = /^(circle|ellipse|g|path|poly(gon|line)|rect|tspan)$/
 /** Whether a block is a drawing, or something in one. */
-const isDrawing = (mod, element) => Boolean(element) && tagIn(element) !== 'foreignObject' && (tagIn(element) === 'svg' || isDrawing(mod, mod.elements.get(element.parent)))
+const isDrawing = (mod, element) => {
+  const tag = element && tagIn(element)
+  return Boolean(tag) && tag !== 'foreignObject' && (tag === 'svg' || isDrawn(mod, element))
+}
+/** Whether it is a part of one. */
+const isDrawn = (mod, element) => SURELY.test(tagIn(element)) || isDrawing(mod, mod.elements.get(element.parent))
 
-/** Refuses a place where a browser has no room for these blocks. */
-function checkRoom(mod, parent, text) {
-  if (!parent) return
-  const own = tagIn(parent)
-  const isDrawn = isDrawing(mod, parent)
-  const isTable = own in IN_TABLE
-  if (!isDrawn && !isTable && ![...text.matchAll(/<([a-z]\w*)/gi)].some(([, tag]) => PART.test(tag) || DRAWN.test(tag))) return
+/**
+ * Refuses a place where a browser has no room for these blocks.
+ * @param {object} [parent] what they come into
+ * @param {object} [beside] what is there already. Of a place in a component, or in none at all, this one tells what it is for.
+ */
+function checkRoom(mod, parent, text, beside) {
+  const own = parent ? tagIn(parent) : ''
+  const next = beside && !PLAIN.test(own) ? tagIn(beside) : ''
+  const isInDrawing = isDrawing(mod, parent) || SURELY.test(next)
+  const isTable = own in IN_TABLE || PART.test(next)
+  if (!isInDrawing && !isTable && ![...text.matchAll(/<([a-z]\w*)/gi)].some(([, tag]) => PART.test(tag) || DRAWN.test(tag))) return
   const tags = outermost(readMarkup(text, langOf(mod)).program).map((node) => node.said ?? tagName(node.openingElement.name))
-  if (tags.some((tag) => isStray(tag, own))) throw new EditError(isTable ? 'Между строками и ячейками таблицы другому блоку места нет: браузер его оттуда уберёт. Положите его в ячейку.' : 'Строка и ячейка живут только в таблице: в другом месте браузер их не покажет.')
-  if (isDrawn && tags.some((tag) => SHOWN.test(tag))) throw new EditError('Внутрь рисунка другой блок не положить: браузер его там не покажет.')
-  if (!isDrawn && (own === 'a' || SHOWN.test(own)) && tags.some((tag) => DRAWN.test(tag))) throw new EditError('Это часть рисунка, и живёт она только в нём: в другом месте браузер её не покажет.')
+  const isElsewhere = (tag) => isStray(tag, own) || (PLAIN.test(tag) && PLAIN.test(next) && PART.test(tag) !== PART.test(next))
+  if (tags.some(isElsewhere)) throw new EditError(isTable ? 'Между строками и ячейками таблицы другому блоку места нет: браузер его оттуда уберёт. Положите его в ячейку.' : 'Строка и ячейка живут только в таблице: в другом месте браузер их не покажет.')
+  if (isInDrawing && tags.some((tag) => SHOWN.test(tag))) throw new EditError('Внутрь рисунка другой блок не положить: браузер его там не покажет.')
+  if (!isInDrawing && (own === 'a' || SHOWN.test(own) || SHOWN.test(next)) && tags.some((tag) => DRAWN.test(tag))) throw new EditError('Это часть рисунка, и живёт она только в нём: в другом месте браузер её не покажет.')
 }
 
 /** Neighbours from the first to the last, with all that stands between them, as one piece of markup. */
@@ -206,14 +218,14 @@ function put(s, mod, place, text) {
     const holder = need(mod.elements, place.into)
     const { openingElement: open, closingElement: close, isRaw } = holder.node
     if (holder.takes === false) throw new EditError('Внутрь этого блока ничего не положить: его текст целиком приходит из кода.')
-    checkRoom(mod, holder, text)
+    checkRoom(mod, holder, text, [...mod.elements.values()].find((one) => one.parent === holder.id))
     if (VOID.has(holder.tag) || isRaw || (!close && !open.selfClosing)) throw new EditError('Внутрь этого элемента ничего не положить.')
     return inside(s, mod, childrenOf(holder), place.first ? 'first' : 'last', text)
   }
   const goal = need(mod.elements, place.before ?? place.after)
   if (goal.node.slot) throw new EditError('Рядом с местом для содержимого компонента ничего не поставить. Выберите блок внутри него.')
   if (!goal.list) throw new EditError('Рядом с основой страницы или компонента ничего не поставить. Выберите место внутри неё.')
-  if (goal.listNode) checkRoom(mod, mod.elements.get(goal.parent), text)
+  if (goal.listNode) checkRoom(mod, mod.elements.get(goal.parent), text, goal)
   putBeside(s, mod, goal, place.before ? 'before' : 'after', text)
 }
 
@@ -365,7 +377,7 @@ const change = {
     const seat = langOf(mod) === 'astro' ? (element.node.seat?.raw ?? null) : null
     const tag = isInParagraph(mod, element) ? 'span' : 'div'
     const holder = mod.elements.get(element.parent)
-    if (isDrawing(mod, holder)) throw new EditError('Часть рисунка в ряд или колонку не обернуть: браузер её там не покажет.')
+    if (isDrawn(mod, element)) throw new EditError('Часть рисунка в ряд или колонку не обернуть: браузер её там не покажет.')
     if (isStray(tagIn(element), tag) || (holder && isStray(tag, tagIn(holder)))) throw new EditError('Части таблицы в ряд или колонку не обернуть: в таблице место только для её строк и ячеек.')
     const { classWord, bound } = dialectOf(mod)
     around(s, mod, node, `<${tag} ${edit.style ? bound('style', edit.style) : `${classWord}="${edit.classes}"`}${seat ? ` ${seat}` : ''}>`, `</${tag}>`, (text) => (seat ? seated(text, null) : text))
@@ -382,7 +394,7 @@ const change = {
   },
   replace(s, mod, edit) {
     const element = present(mod, edit.id)
-    if (isDrawing(mod, mod.elements.get(element.parent))) throw new EditError('Часть рисунка на компонент не заменить.')
+    if (isDrawn(mod, element)) throw new EditError('Часть рисунка на компонент не заменить.')
     const local = addImports(s, mod, [edit], { after: edit.id }).get(edit.component)
     const keep = element.className ? layoutClasses(element.className.classes) : ''
     setAttr(s, mod, element, 'className', keep || null, edit.kind)
