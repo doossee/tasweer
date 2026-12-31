@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { forPage } from '../src/next/marks.js'
-import { isMute, readCss, tailwindOf, withDrafts } from '../src/styles.js'
+import { isMute, readCss, tailwindColors, tailwindOf, withDrafts } from '../src/styles.js'
 
 const STYLES = '@tailwind base;\n@tailwind utilities;\n'
 
@@ -26,7 +26,7 @@ function project(config, version = '3.4.17') {
   const classFile = path.join(root, 'node_modules/.vite/tasweer-classes.txt')
   return {
     root, write, classFile,
-    drafts: (code = STYLES, file = 'src/styles.css') => withDrafts(code, path.join(root, file), { root, classFile, classes: () => ['p-40', 'mt-2'] }),
+    drafts: (code = STYLES, file = 'src/styles.css', homes = root) => withDrafts(code, path.join(root, file), { homes, classFile, classes: () => ['p-40', 'mt-2'] }),
     /** The config that a stylesheet names, and what it says. */
     named(code, from = 'src/styles.css') {
       const file = path.resolve(root, path.dirname(from), code.match(/@config "(.+?)"/)[1])
@@ -62,6 +62,19 @@ test('конфиг, который назвали сами стили, оста�
   // It counts its files from its own folder.
   assert.deepEqual(content.files.slice(0, 2), [`${root}/styles/../src/**/*.jsx`, `!${root}/styles/../src/old.jsx`])
   assert.deepEqual([content.relative, content.extract], [false, { md: 1 }])
+  remove()
+})
+
+test('из нескольких сайтов одного проекта у каждого может быть свой конфиг Tailwind 3', async () => {
+  const { root, write, drafts, named, remove } = project('{ content: ["./projects/shop/**/*.html"], theme: { extend: { colors: { brand: "#0f766e" } } } }')
+  write('projects/admin/tailwind.config.js', 'module.exports = { content: ["./projects/admin/**/*.html"], theme: { colors: { brand: { DEFAULT: "#7c3aed", soft: "#ede9fe" } } } }')
+  const looked = async (name) => {
+    const homes = [path.join(root, 'projects', name), root]
+    const sheet = `projects/${name}/src/styles.css`
+    return [await tailwindColors(homes), named(await drafts(STYLES, sheet, homes), sheet).content.files[0]]
+  }
+  assert.deepEqual(await looked('admin'), [{ brand: '#7c3aed', 'brand-soft': '#ede9fe' }, './projects/admin/**/*.html'])
+  assert.deepEqual(await looked('shop'), [{ brand: '#0f766e' }, './projects/shop/**/*.html'])
   remove()
 })
 

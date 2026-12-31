@@ -7,7 +7,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { addedAt, changedAt, changedNow } from '../copies.js'
 
-const { root, index, assets, classFile, touchFile } = JSON.parse(process.env.TASWEER_SITE)
+const { root, homes, index, assets, classFile, touchFile } = JSON.parse(process.env.TASWEER_SITE)
 const need = createRequire(import.meta.url)
 const { readFileSync, readFile, statSync, stat, existsSync, promises } = fs
 const own = { readFile: promises.readFile, stat: promises.stat, access: promises.access }
@@ -55,7 +55,7 @@ async function sheetOf(file, full) {
   if (!version) return text
   sheets.add(file)
   if (version === 4) return withSource(text, full, { classFile, touchFile })
-  return withDrafts(text, full, { root, classFile, classes: () => readFileSync(classFile, 'utf8').split('\n').filter(Boolean) })
+  return withDrafts(text, full, { homes, classFile, classes: () => readFileSync(classFile, 'utf8').split('\n').filter(Boolean) })
 }
 
 const as = (text, how) => {
@@ -94,11 +94,13 @@ function copyOf(given) {
   const changed = there?.isFile() ? statOf(beside(changedAt(file))) : undefined
   return changed && changed.mtimeMs >= there.mtimeMs ? beside(changedAt(file)) : null
 }
-/** Whether only the drafts have it. */
-export const isBorn = (given) => {
+const bornAt = (given) => {
   const file = placeOf(given)
-  return Boolean(file) && !existsSync(beside(file)) && existsSync(beside(addedAt(file)))
+  return file && !existsSync(beside(file)) ? statOf(beside(addedAt(file))) : undefined
 }
+/** Whether only the drafts have it: a file, or a folder with such files. */
+export const isBorn = (given) => Boolean(bornAt(given))
+export const isBornFile = (given) => bornAt(given)?.isFile() ?? false
 fs.statSync = function (given, ...rest) {
   return statSync.call(this, copyOf(given) ?? given, ...rest)
 }
@@ -113,6 +115,21 @@ fs.existsSync = function (given) {
 }
 promises.access = async function (given, ...rest) {
   return own.access.call(this, copyOf(given) ?? given, ...rest)
+}
+/** What stands in a folder. Sass looks for `_buttons.scss` among all of its names when it is asked for `buttons`. */
+const { readdirSync } = fs
+fs.readdirSync = function (given, how) {
+  const all = readdirSync.bind(this)
+  const file = typeof given === 'string' && path.resolve(given) === root ? '' : placeOf(given)
+  const added = file === null ? null : beside(addedAt(file))
+  if (how?.recursive || !statOf(added ?? '')?.isDirectory()) return all(...arguments)
+  const nameOf = (one) => String(one.name ?? one)
+  const there = statOf(beside(file)) ? all(...arguments) : []
+  const known = new Set(there.map(nameOf))
+  // While a file is being written it has another name, which begins with a dot.
+  const more = all(added, how).filter((one) => !known.has(nameOf(one)) && !nameOf(one).startsWith('.'))
+  for (const one of more) if (one.parentPath) one.parentPath = given
+  return [...there, ...more]
 }
 const { realpathSync } = fs
 const real = (find) =>

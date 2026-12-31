@@ -7,7 +7,7 @@ import { stripVTControlCharacters } from 'node:util'
 import { isHeard, taken } from './tools.js'
 import { plainly } from './wrong.js'
 
-const { root, config, name, configuration, builder, base, given, hosts, cache } = JSON.parse(process.env.TASWEER_SITE)
+const { root, config, name, configuration, builder, base, given, hosts, allowed, cache } = JSON.parse(process.env.TASWEER_SITE)
 const NOT_BUILT = 'Сайт не собрался.'
 const say = (message) => process.send?.(message)
 // Nobody could stop it any more.
@@ -42,7 +42,7 @@ async function start() {
   })
 
   // A page that is made on the server is made only for these names, and Angular knows of none but the address that it listens at.
-  const allowedHosts = given.allowedHosts === true || [...(given.allowedHosts ?? []), 'localhost', ...hosts]
+  const allowedHosts = allowed === true || [...allowed, 'localhost', ...hosts]
   // Where the site stands may be said only on its first page, and Angular does not look there.
   const options = { ...given, ...(base !== '/' && { servePath: base.slice(0, -1) }), port: 0, host: '127.0.0.1', open: false, ssl: false, watch: true, liveReload: true, hmr: true, allowedHosts }
   const run = await new Architect(new WorkspaceNodeModulesArchitectHost(workspace, root), registry).scheduleTarget({ project: name, target: 'serve', configuration }, options, { logger })

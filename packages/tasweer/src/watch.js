@@ -4,7 +4,7 @@ import path from 'node:path'
 
 const posix = (file) => file.split(path.sep).join('/')
 /** Nothing in there is a part of the site. */
-const isAside = (rel) => /(^|\/)(node_modules|\.[^/]+)(\/|$)/.test(rel)
+const ASIDE = /(^|\/)(node_modules|\.[^/]+)(\/|$)/
 /** An editor of code may write a file in several steps. */
 const SETTLED = 30
 /** When to look at all files once more after a folder has been taken in. The system of a Mac begins to tell some time after it was asked to, and is silent about all folders while it takes in one more. */
@@ -22,9 +22,11 @@ const stampOf = (file) => {
 /**
  * @param {string} root
  * @param {(event: 'add' | 'change' | 'unlink', file: string) => void} seen
+ * @param {{ besides?: RegExp }} [how] `besides` are names of files that are told of although a dot stands before them, `.postcssrc.json`
  * @returns {{ files(): string[], close(): void }} `files` are those that are there now
  */
-export function watch(root, seen) {
+export function watch(root, seen, { besides } = {}) {
+  const isAside = (rel) => ASIDE.test(rel) && !besides?.test(rel)
   const known = new Map()
   const add = (file, tell) => {
     if (isAside(posix(path.relative(root, file)))) return

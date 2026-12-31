@@ -243,11 +243,15 @@ export class Selectors {
    * @param {string} root
    * @param {Map<string, string>} codes the files that make classes, by their names from the project
    * @param {{ source: string, imported: string }[]} more what the drafts have brought into templates from packages before any class takes it, and what they have taken out of classes: the templates on the disk still have it
+   * @param {Map<string, string>} drafted other files of the code that the drafts have changed or added, `index.ts` that hands classes on
+   * @param {() => string[]} [configs] the settings of TypeScript that count here
    */
-  constructor(root, codes = new Map(), more = []) {
+  constructor(root, codes = new Map(), more = [], drafted = new Map(), configs = undefined) {
     this.root = root
     this.codes = codes
-    this.find = resolver(root)
+    this.drafted = drafted
+    const isThere = (full) => [codes, drafted].some((files) => files.has(path.relative(root, full).split(path.sep).join('/')))
+    this.find = resolver(root, { isThere, configs })
     /** @type {Map<string, object>} files of templates, each with the class that shows it */
     this.templates = new Map()
     /** Classes of the project: `src/app/ui/card.ts#Card`. */
@@ -343,7 +347,7 @@ export class Selectors {
   }
   read(file) {
     try {
-      return readFile(file, this.codes.get(file) ?? fs.readFileSync(path.join(this.root, file), 'utf8'))
+      return readFile(file, this.codes.get(file) ?? this.drafted.get(file) ?? fs.readFileSync(path.join(this.root, file), 'utf8'))
     } catch (error) {
       if (!error.code) throw error
       return null

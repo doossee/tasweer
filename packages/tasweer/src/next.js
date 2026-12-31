@@ -10,7 +10,7 @@ import MagicString from 'magic-string'
 import { aside, built } from './aside.js'
 import { TOLD, toldOf } from './answers.js'
 import { LINE, notePage } from './apart.js'
-import { launch } from './child.js'
+import { latest, launch } from './child.js'
 import { readConfig } from './config.js'
 import { addedAt, changedAt, Copies, revOf } from './copies.js'
 import { openDesk } from './desk.js'
@@ -396,7 +396,7 @@ export async function openNext(root, { bundler, port: wanted = FIRST, isOnly = f
   /** Tells the desk that the site answers. It may take more than one start until then. */
   let arrived = () => {}
   /** Starts Next, in the place of the one that runs. */
-  const begin = async () => {
+  const begin = latest(async () => {
     const { src = 'src' } = readConfig(root, {}, srcOf(root))
     running?.stop()
     proxy = null
@@ -419,7 +419,7 @@ export async function openNext(root, { bundler, port: wanted = FIRST, isOnly = f
     proxy = proxyTo(nextPort, (error) => `Next.js не отвечает. ${error.message}`)
     front.opened({ desk, head: () => scriptsOf([...runs(), { children: states(`${config.basePath}/`) }, { children: launcher(`${config.basePath}/`) }]) })
     return url
-  }
+  })
   /** The same while somebody may be waiting for a page. */
   const start = () => {
     failure = null

@@ -69,9 +69,10 @@ async function shop(t, files = {}) {
   }
   fs.mkdirSync(path.join(root, 'node_modules/@angular'), { recursive: true })
   fs.symlinkSync(COMPILER, path.join(root, 'node_modules/@angular/compiler'), 'dir')
-  const find = resolver(root)
   const site = siteIn(root)
-  const project = new Project({ root, resolve: async (source, importer) => find(source, importer), options: { ...detect(root), src: site.src }, known: { shares: sharesOf(site), head: site.index, relative: site.relative, made: () => site.made, addressed: /^/ } })
+  const configs = () => site.configs
+  const find = resolver(root, { configs })
+  const project = new Project({ root, resolve: async (source, importer) => find(source, importer), options: { ...detect(root), src: site.src }, known: { configs, shares: sharesOf(site), head: site.index, relative: site.relative, made: () => site.made, addressed: /^/ } })
   let model = await project.model()
   return {
     root, project,
@@ -237,6 +238,53 @@ test('в проекте на модулях компонент подключа�
   await site.edit({ type: 'insert', componentKey: 'src/app/shared/tag.component.ts#TagComponent', name: 'Tag', place: { after: site.id('src/app/app.component.html', 'h1') } })
   assert.deepEqual((await site.changes())['src/app/app.module.ts'].at(-1), '+ imports: [BrowserModule, SharedModule, BadgeComponent],')
 })
+/** What Claude has written, as a draft: whole files, null for one that was not there. */
+const wrote = (site, files) => {
+  const changes = Object.entries(files).map(([file, after]) => ({ file, before: site.project.exists(file) || site.project.created().includes(file) ? site.project.current(file) : null, after }))
+  return site.project.track(() => site.project.stagePatches(changes, 'talk', 'Claude'))
+}
+test('новый компонент от Claude, который объявлен в своём модуле, второй раз ему не достаётся', async (t) => {
+  const site = await shop(t, MODULES)
+  const note = MODULES['src/app/shared/tag.component.ts'].replaceAll('Tag', 'Note').replaceAll('app-tag', 'app-note')
+  const module = MODULES['src/app/shared/shared.module.ts'].replace("import { TagComponent } from './tag.component';", "$&\nimport { NoteComponent } from './note.component';").replaceAll('[TagComponent]', '[TagComponent, NoteComponent]')
+  const app = MODULES['src/app/app.module.ts'].replace("import { AppComponent }", "import { SharedModule } from './shared/shared.module';\n$&").replace('[BrowserModule]', '[BrowserModule, SharedModule]')
+  await wrote(site, {
+    'src/app/shared/note.component.ts': note,
+    'src/app/shared/shared.module.ts': module,
+    'src/app/app.module.ts': app,
+    'src/app/app.component.html': '<main>\n  <h1>Чай</h1>\n  <app-note>Новинка</app-note>\n</main>\n',
+  })
+  const texts = Object.fromEntries((await site.project.output()).map(({ file, after }) => [file, after]))
+  assert.equal(texts['src/app/app.module.ts'], app)
+  assert.equal(texts['src/app/shared/shared.module.ts'], module)
+  // Right in the module of the page, and by way of a new file that hands it on.
+  const own = MODULES['src/app/app.module.ts'].replace("import { AppComponent }", "import { NoteComponent } from './notes';\n$&").replace('[AppComponent],\n  imports', '[AppComponent, NoteComponent],\n  imports')
+  const other = await shop(t, MODULES)
+  await wrote(other, {
+    'src/app/notes/note.component.ts': note,
+    'src/app/notes/index.ts': "export * from './note.component';\n",
+    'src/app/app.module.ts': own,
+    'src/app/app.component.html': '<main>\n  <h1>Чай</h1>\n  <app-note>Новинка</app-note>\n</main>\n',
+  })
+  assert.equal(Object.fromEntries((await other.project.output()).map(({ file, after }) => [file, after]))['src/app/app.module.ts'], own)
+})
+
+test('компонент находится и по пути, который назван только в настройках самого сайта', async (t) => {
+  const config = JSON.parse(SHOP['angular.json'])
+  config.projects.shop.architect.build.options.tsConfig = 'tsconfig.app.json'
+  const site = await shop(t, {
+    'angular.json': JSON.stringify(config),
+    'tsconfig.json': '{ "compilerOptions": {} }',
+    'tsconfig.app.json': '{ "extends": "./tsconfig.json", "compilerOptions": { "paths": { "@ui/*": ["./src/app/ui/*"] } } }',
+    'src/app/home.ts': SHOP['src/app/home.ts'].replace("from './ui/card';", "from '@ui/card';\nimport { BadgeComponent } from '@ui/badge.component';").replace('[Card]', '[Card, BadgeComponent]'),
+  })
+  await site.edit({ ...BADGE, place: { after: site.id('src/app/home.html', 'h1') } })
+  assert.deepEqual(Object.keys(await site.changes()), ['src/app/home.html'], 'этот класс его уже знает')
+  // Another one gets it by the same way.
+  await site.edit({ ...BADGE, place: { after: site.id('src/app/about.ts', 'h1') } })
+  assert.ok((await site.changes())['src/app/about.ts'].includes("+ import { BadgeComponent } from '@ui/badge.component';"))
+})
+
 test('страницы одного модуля просят одно и то же, а получает он это один раз', async (t) => {
   const pages = Object.fromEntries(['home', 'about'].flatMap((name) => {
     const made = `${name[0].toUpperCase()}${name.slice(1)}Component`

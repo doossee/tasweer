@@ -180,7 +180,9 @@ test('свойства получают имена и значения по пр
 })
 
 test('когда уходит одна из веток, условие остаётся верным', () => {
-  change("@if (on()) {\n        <app-card title=\"A\">One</app-card>\n      } @else if (size() === 'lg') {", "@if (size() === 'lg') {", { type: 'remove', id: 'Card' })
+  // It was the only card, so its import goes too.
+  const bare = PAGE.replace("import { Card } from './ui/card';\n", '').replace('  imports: [Card],\n', '')
+  assert.equal(edited('src/app/page.ts', PAGE, { type: 'remove', id: 'Card' }), bare.replace("@if (on()) {\n        <app-card title=\"A\">One</app-card>\n      } @else if (size() === 'lg') {", "@if (size() === 'lg') {"))
   change("} @else if (size() === 'lg') {\n        <p>Page {{ size() }}</p>\n      }", '}', { type: 'remove', id: 'p' })
   change("        @case ('sm') {\n          <em>Small</em>\n        }\n", '', { type: 'remove', id: 'em' })
   changeFile('  <img src="a.png" alt="A">\n', '', { type: 'remove', id: 'img' })

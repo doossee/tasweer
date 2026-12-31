@@ -31,7 +31,7 @@ export async function forPage(loader, code) {
   if (version === 4) return { code: withSource(made.code, full, { classFile, touchFile }) }
   if (version !== 3) return made
   loader.addDependency(classFile)
-  return { code: await withDrafts(made.code, full, { root, classFile, classes: () => fs.readFileSync(classFile, 'utf8').split('\n').filter(Boolean) }) }
+  return { code: await withDrafts(made.code, full, { homes: root, classFile, classes: () => fs.readFileSync(classFile, 'utf8').split('\n').filter(Boolean) }) }
 }
 
 function marked(file, code, full) {

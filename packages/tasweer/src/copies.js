@@ -52,7 +52,7 @@ export function changedNow(root, file, code) {
   }
 }
 
-const filesIn = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => path.join(e.parentPath ?? e.path, e.name)) : [])
+const allIn = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir, { recursive: true, withFileTypes: true }).map((e) => ({ full: path.join(e.parentPath ?? e.path, e.name), isFile: e.isFile() })) : [])
 
 /** The file of the project that a copy is of. */
 const fileOf = (name) => (name.startsWith(ADDED) ? name.slice(ADDED.length + 1) : name.slice(CHANGED.length + 1, -'.json'.length))
@@ -61,22 +61,35 @@ const fileOf = (name) => (name.startsWith(ADDED) ? name.slice(ADDED.length + 1) 
 export class Copies {
   /**
    * @param {string} root
-   * @param {{ isExact?: boolean }} [how] whether what is not needed any more goes at once. A framework that makes a page anew only when it is asked for may still ask for it
+   * @param {{ isExact?: boolean }} [how] whether what is not needed any more goes at once, and the folders that it leaves empty. A framework that makes a page anew only when it is asked for may still ask for it
    */
   constructor(root, { isExact = false } = {}) {
     this.root = root
     this.isExact = isExact
     /** What is there, by the name from the project. */
     this.there = new Map()
-    for (const file of [CHANGED, ADDED].flatMap((dir) => filesIn(path.join(root, dir)))) this.there.set(path.relative(root, file).split(path.sep).join('/'), null)
+    const all = [CHANGED, ADDED].flatMap((dir) => allIn(path.join(root, dir)))
+    for (const { full, isFile } of all) if (isFile) this.there.set(path.relative(root, full).split(path.sep).join('/'), null)
+    if (isExact) for (const { full, isFile } of all.toReversed()) if (!isFile) this.leave(full)
+  }
+
+  /** Takes a folder away that nothing is in any more. Somebody may look for `tea.ts` by the name of `tea`, and must not find it there. */
+  leave(folder) {
+    try {
+      fs.rmdirSync(folder)
+    } catch {
+      return false // There is something in it.
+    }
+    return true
   }
 
   /**
    * Makes the folder hold these files and no others.
    * @param {Map<string, string | Buffer>} wanted
+   * @param {{ isBusy?: boolean }} [now] while a site is being put together nothing goes that has only been here: whoever has just been sent for it may never get over that. It is among those `leaving` until the next look
    * @returns {string[]} the files of the project that the page gets otherwise now
    */
-  keep(wanted) {
+  keep(wanted, { isBusy = false } = {}) {
     this.fresh = new Set()
     // What is asked for has to be there before anybody asks.
     for (const name of [...wanted.keys()].sort((a, b) => b.startsWith(ADDED) - a.startsWith(ADDED))) this.put(name, wanted.get(name))
@@ -85,8 +98,12 @@ export class Copies {
       if (wanted.has(name)) this.leaving.delete(name)
       else if (!this.isExact && name.startsWith(CHANGED) && this.there.get(name) !== null) this.put(name, NOTHING)
       else if (!this.isExact && this.there.get(name) !== null && !this.leaving.has(name)) this.leaving.add(name)
+      else if (isBusy && this.isBorn(name)) this.leaving.add(name)
       else {
-        fs.rmSync(path.join(this.root, name), { force: true })
+        const file = path.join(this.root, name)
+        if (this.isBorn(name)) this.dropped.add(fileOf(name))
+        fs.rmSync(file, { force: true })
+        if (this.isExact) for (let dir = path.dirname(file); path.relative(this.root, dir).split(path.sep).length > 2 && this.leave(dir); ) dir = path.dirname(dir)
         this.fresh.add(fileOf(name))
         this.there.delete(name)
         this.leaving.delete(name)
@@ -96,6 +113,12 @@ export class Copies {
   }
 
   leaving = new Set()
+  /** Files that have been here, and are nowhere now. */
+  dropped = new Set()
+  /** Whether a copy is all that there is of a file. */
+  isBorn(name) {
+    return name.startsWith(ADDED) && !fs.existsSync(path.join(this.root, fileOf(name)))
+  }
 
   put(name, text) {
     const was = this.there.get(name) ?? null
@@ -108,5 +131,6 @@ export class Copies {
     fs.renameSync(half, file)
     this.there.set(name, text)
     this.fresh.add(fileOf(name))
+    this.dropped.delete(fileOf(name))
   }
 }

@@ -1,54 +1,15 @@
-// Tools that Angular works with, and what they have to know of the drafts. The one that puts the code together looks at the disk by itself, and has
-// to be told of files that are only in the drafts, the one that waits for changes of those that nobody has saved, and the one that says whether a
-// page can take them in as it is of the sheets that they are painted with. What makes the pages has something to learn too, see making.js.
-import fs from 'node:fs'
+// Tools that Angular works with, and what they have to know of the drafts. The one that puts the code together has to be told of files that are only
+// there, see bundler.js, the one that waits for changes of those that nobody has saved, and the one that says whether a page can take them in as it
+// is of the sheets that they are painted with. What makes the pages has something to learn too, see making.js.
 import Module from 'node:module'
 import path from 'node:path'
 import { isMainThread } from 'node:worker_threads'
-import { addedAt, changedAt } from '../copies.js'
-import { resolver } from '../resolve.js'
-import { isBorn, isGiven, isSheet, placeOf, sheets } from './files.js'
+import { drafts, look, withWorkers } from './bundler.js'
+import { isGiven, isSheet, placeOf, sheets } from './files.js'
 import { leaving } from './making.js'
 
 const { root } = JSON.parse(process.env.TASWEER_SITE)
 const ASIDE = path.join(root, '.tasweer') + path.sep
-const beside = (file) => [addedAt(file), changedAt(file)].map((at) => path.join(root, at)).some((at) => fs.existsSync(at))
-
-const resolve = resolver(root, { isThere: isBorn, names: () => ({}) })
-/** Whether there are such files at all: most of the time there is none, and thousands of names to look at. */
-let hasBorn = false
-const look = () => {
-  const dir = path.join(root, addedAt(''))
-  hasBorn = fs.existsSync(dir) && fs.readdirSync(dir).length > 0
-}
-/** What esbuild would read by itself. The rest comes from Angular, and that has asked Node. */
-const PLAIN = /\.(json|txt|md|svg|png|jpe?g|gif|webp|avif|ico|woff2?)$/i
-
-/** @type {import('esbuild').Plugin} */
-const drafts = {
-  name: 'tasweer',
-  setup(build) {
-    look()
-    build.onResolve({ filter: /./ }, async ({ path: source, importer, resolveDir, kind, namespace, pluginData }) => {
-      if (!hasBorn || !resolveDir) return undefined
-      // The sheet of a component is put together by itself, and is where that begins.
-      const full = kind === 'entry-point' ? path.resolve(resolveDir, source) : resolve(source, placeOf(importer) ? importer : path.join(resolveDir, 'index.ts'))
-      if (full && isBorn(full)) return { path: full }
-      if (!isBorn(resolveDir)) return undefined
-      // Nothing is found from a folder that is not there, not even a package.
-      let dir = resolveDir
-      while (isBorn(dir)) dir = path.dirname(dir)
-      const found = await build.resolve(source.startsWith('.') ? `./${path.relative(dir, path.resolve(resolveDir, source)).split(path.sep).join('/')}` : source, { importer, resolveDir: dir, kind, namespace, pluginData })
-      return found.errors.length ? { errors: found.errors, warnings: found.warnings } : found
-    })
-    build.onLoad({ filter: PLAIN, namespace: 'file' }, async ({ path: full }) => {
-      const file = placeOf(full)
-      if (!file || !beside(file)) return undefined
-      const end = path.extname(full).toLowerCase()
-      return { contents: await fs.promises.readFile(full), loader: build.initialOptions.loader?.[end] ?? (end === '.json' ? 'json' : end === '.txt' ? 'text' : 'file'), watchFiles: [full] }
-    })
-  },
-}
 
 /** Those who wait for changes, and changes that nobody has waited for yet. */
 const waiting = new Set()
@@ -102,7 +63,8 @@ Module._load = function (name) {
   if (!isMainThread) return made
   if (/(^|\/)middlewares(\/index(\.js)?)?$/.test(name) && made.createAngularSsrInternalMiddleware) return instead(made, leaving(made))
   if (name === 'esbuild' && made.context) {
-    const withDrafts = (make) => (options) => make({ ...options, plugins: [drafts, ...(options.plugins ?? [])] })
+    const own = withWorkers(made, Module._resolveFilename(...arguments))
+    const withDrafts = (make) => (options) => make({ ...options, plugins: [drafts(), ...(options.plugins ?? []).map(own)] })
     return instead(made, { context: withDrafts(made.context), build: withDrafts(made.build) })
   }
   if (!/(^|\/)watcher(\.js)?$/.test(name) || typeof made?.ChangedFiles !== 'function') return made

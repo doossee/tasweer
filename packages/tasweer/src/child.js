@@ -51,3 +51,21 @@ export function launch(file, { title, settings, env, before = [], heard }) {
   const say = (message) => void (child.connected && child.send(message, () => {}))
   return { config, ready, gone, say, stop }
 }
+
+/**
+ * Something that may be begun anew while the last beginning is not over: settings are saved while the site starts. Whoever waits for one that has made room
+ * for another gets what comes of that.
+ * @template T
+ * @param {() => Promise<T>} begin
+ * @returns {() => Promise<T>}
+ */
+export function latest(begin) {
+  let last = null
+  return () => {
+    const mine = begin().catch((error) => {
+      if (last === mine) throw error
+      return last
+    })
+    return (last = mine)
+  }
+}

@@ -239,7 +239,7 @@ export default function tasweer(given = {}, chosen = false, site = null) {
         const version = isSheet(file) ? tailwindOf(code, path.normalize(file), root) : null
         if (version) sheets.add(path.normalize(file))
         if (version === 4) return { code: withSource(code, file, { classFile, touchFile }), map: null }
-        if (version === 3) return site?.tailwind?.() ? undefined : { code: await withDrafts(code, path.normalize(file), { root, classFile, classes: () => project.draftClasses() }), map: null }
+        if (version === 3) return site?.tailwind?.() ? undefined : { code: await withDrafts(code, path.normalize(file), { homes: root, classFile, classes: () => project.draftClasses() }), map: null }
         if (!project.isSource(path.normalize(file))) return void phrases.take(project.rel(path.normalize(file)), code)
         const from = desk.page
         let mod

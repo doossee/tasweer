@@ -25,19 +25,22 @@ export const readCss = (file) => (fs.existsSync(file) ? withParts(fs.readFileSyn
 
 const CONFIGS = ['js', 'cjs', 'mjs', 'ts', 'cts', 'mts'].map((ext) => `tailwind.config.${ext}`)
 
-/** The project's own Tailwind 3 with its config, or null. */
-export function tailwind3(root) {
-  const file = CONFIGS.map((name) => path.join(root, name)).find((f) => fs.existsSync(f))
+/**
+ * The project's own Tailwind 3 with its config, or null.
+ * @param {string | string[]} homes the folders that the config may be in, the one that matters most first: one project may hold several sites
+ */
+export function tailwind3(homes) {
+  const file = [homes].flat().flatMap((home) => CONFIGS.map((name) => path.join(home, name))).find((f) => fs.existsSync(f))
   if (!file) return null
-  const require = createRequire(path.join(root, 'package.json'))
+  const require = createRequire(file)
   const { version } = require('tailwindcss/package.json')
   if (!version.startsWith('3.')) return null
   return { require, version, file, config: require('tailwindcss/loadConfig')(file) }
 }
 
 /** Colours the project adds or defines itself; Tailwind's stock palette is not a design system. */
-export async function tailwindColors(root) {
-  const tw = tailwind3(root)
+export async function tailwindColors(homes) {
+  const tw = tailwind3(homes)
   if (!tw) return {}
   const presets = (tw.config.presets ?? []).filter((p) => typeof p === 'object')
   const colors = {}
@@ -107,7 +110,8 @@ const nameFrom = (dir, file) => posix(path.relative(dir, file)).replace(/^(?!\.\
 /** The config of the project that looks for classes in one more file. It is written once, next to that file. */
 function configWith(classFile, config) {
   const dir = path.dirname(classFile)
-  const file = path.join(dir, `tasweer-${path.basename(config).replace(/\W+/g, '-')}.cjs`)
+  // One project may have several, each in a folder of its own.
+  const file = path.join(dir, `tasweer-${nameFrom(dir, config).replace(/^\W+/, '').replace(/\W+/g, '-')}.cjs`)
   const code = `const found = require(${JSON.stringify(nameFrom(dir, config))})
 const own = found.default ?? found
 const content = Array.isArray(own.content) ? { files: own.content } : { ...own.content }
@@ -125,10 +129,10 @@ module.exports = { ...own, content: { ...content, relative: false, files: [...(c
  * is another one, and that takes a second or more for every edit. So it stays the same, and only the file with the classes changes.
  * @param {string} code
  * @param {string} file the stylesheet
- * @param {{ root: string, classFile: string, classes(): string[] }} drafts
+ * @param {{ homes: string | string[], classFile: string, classes(): string[] }} drafts
  */
-export async function withDrafts(code, file, { root, classFile, classes }) {
-  const tw = tailwind3(root)
+export async function withDrafts(code, file, { homes, classFile, classes }) {
+  const tw = tailwind3(homes)
   if (!tw) return code
   // "@config" came with 3.2, and what is left of Tailwind 2 in a config has the last word on where to look.
   if (Number(tw.version.split('.')[1]) < 2 || tw.config.purge) return `${code}\n${await rulesFor(tw, classes())}`

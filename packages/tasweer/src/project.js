@@ -208,6 +208,8 @@ const ASIDE = /(^|\/)(node_modules|\.[^/]+)\//
  * @property {(address: string) => string} [plain] a picture may come through a service that makes it smaller: its address without that
  * @property {() => string[]} [made] folders of the project that the framework puts what it makes of the site in
  * @property {Share[]} [shares] all folders that the site gives out as they are, where that is more than a public one. New files come to the first
+ * @property {() => string[]} [configs] the settings of TypeScript that say what the code calls folders, the ones that count first
+ * @property {string[]} [homes] folders that the config of Tailwind 3 may be in, the one that matters most first. The project itself by default
  * @property {string} [head] the page that says what the site is called and looks like from outside, index.html by default
  * @property {boolean} [relative] whether addresses in the code count from where the site stands, so that they do without its base
  */
@@ -221,6 +223,8 @@ export class Project {
     this.root = root
     this.base = base
     this.known = known
+    /** Folders that the settings of the styles may be in. */
+    this.homes = known.homes ?? [root]
     /** @type {Share[]} what the site gives out as it is */
     this.given = known.shares ?? (publicDir && publicDir !== root ? [{ folder: this.rel(publicDir), at: '' }] : [])
     /** Those of the project itself, and the one that new files come to. */
@@ -358,14 +362,20 @@ export class Project {
     const more = [...this.edits.flatMap(({ takes }) => takes ?? []), ...written.flatMap((file) => (codes.has(file) ? takenIn(file, codes.get(file)) : []))]
     const keyOf = (file) => hash(JSON.stringify([this.disk(file), this.edits.filter((e) => e.file === file)]))
     const fresh = []
+    /** Those of them that make no class may hand others on. */
+    const drafted = new Map()
+    const know = (file, code) => {
+      const [its, other] = hasClasses(code) ? [codes, drafted] : [drafted, codes]
+      other.delete(file)
+      its.set(file, code)
+    }
     for (const file of written) {
       const known = this.classed.get(file)
-      if (known?.key !== keyOf(file)) fresh.push(file)
-      else if (hasClasses(known.code)) codes.set(file, known.code)
-      else codes.delete(file)
+      if (known?.key === keyOf(file)) know(file, known.code)
+      else fresh.push(file)
     }
     const meet = () => {
-      this.selectors = new Selectors(this.root, codes, more)
+      this.selectors = new Selectors(this.root, codes, more, drafted, this.known.configs)
       knowTags(this.selectors)
     }
     meet()
@@ -373,14 +383,15 @@ export class Project {
     for (const file of fresh) {
       const code = this.codeWith(file)
       this.classed.set(file, { key: keyOf(file), code })
-      if (hasClasses(code)) codes.set(file, code)
-      else codes.delete(file)
+      know(file, code)
     }
     meet()
   }
 
-  /** The code of a class with its drafts. When it cannot be read, it is as it is on the disk. */
+  /** The code of a class with its drafts, or of a file that hands classes on. When it cannot be read, it is as it is on the disk. */
   codeWith(file) {
+    const own = this.edits.filter((e) => e.file === file)
+    if (own.some(({ rev }) => !rev)) return foldText(file, this.disk(file), own).code
     try {
       const mod = this.read(file)
       return unmarked(this.live(mod).code)
@@ -1191,7 +1202,7 @@ export class Project {
     const on = Boolean(file || this.known.tailwind?.())
     const mute = !on && this.isMute()
     if (this.steps?.css !== css || this.steps.value.on !== on || this.steps.value.mute !== mute) {
-      const value = { ...themeOf(this.root, css), on, mute }
+      const value = { ...themeOf(this.root, css, this.homes), on, mute }
       knowSizes(Object.keys(value.text))
       // With other names of sizes a class may mean something else.
       seen.clear()
@@ -1236,7 +1247,7 @@ export class Project {
 
   /** What has to be known before the first edit is played: Tailwind 3 keeps its colours in a config file, and a size of text may have a name of its own. */
   async loadPalette() {
-    this.palette = await tailwindColors(this.root).catch(() => ({}))
+    this.palette = await tailwindColors(this.homes).catch(() => ({}))
     this.theme()
   }
 

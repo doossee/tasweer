@@ -10,7 +10,7 @@ import { Stage } from './angular/stage.js'
 import { configOf, fileOf, sharesOf, siteIn } from './angular/workspace.js'
 import { BARE, LINE, notePage } from './apart.js'
 import { aside, built } from './aside.js'
-import { launch } from './child.js'
+import { latest, launch } from './child.js'
 import { readConfig } from './config.js'
 import { addedAt, changedAt, Copies, revOf } from './copies.js'
 import { openDesk } from './desk.js'
@@ -37,10 +37,15 @@ const [TOGETHER, AGAIN] = [20, 5]
 const REST = 10_000
 /** So long it may take to learn that Angular has ended, once nobody answers there. */
 const MOMENT = 2000
-/** Angular reads these only when it starts. */
+/** Angular reads these only when it starts, in the project itself or in the folder of the site. */
 const SETTINGS = /^(\.?angular\.json|tsconfig[\w.-]*\.json|\.?postcss(rc)?(\.config)?\.json|\.browserslistrc|proxy\.conf\.\w+)$/
+/** For these it looks only then too, but Tailwind itself takes note of what is in them. */
+const FOUND = /^tailwind\.config\.\w+$/
+const HIDDEN = /(^|\/)\.(angular\.json|postcssrc\.json|browserslistrc)$/
 
 const isCode = (file) => /\.(?:[cm]?ts|html?)$/.test(file)
+/** Whether what Angular says is about one of these files. It leaves the end of a name out where the code does. */
+const namesAny = (why, files) => [...files].some((file) => new RegExp(`(^|["'\\s(])${file.replace(/\.[cm]?[jt]s$/, '').replace(/[^\w/]/g, '\\$&')}(\\.[cm]?[jt]s)?(?=["':\\s)]|$)`).test(why))
 /** So long Angular may take to put the site together once more. */
 const PATIENCE = 60_000
 
@@ -103,9 +108,12 @@ export async function openAngular(root, { port: given, isOnly = false, env }) {
   let watcher = null
   /** @type {Stage | null} */
   let stage = null
-  /** How often Angular has been told of something, and who waits for what it makes of that. */
+  /** How often Angular has been told of something, what of that it has made something of, and who waits for that. */
   let turn = 0
+  let made = 0
   let askers = []
+  /** Whether it puts the site together just now. */
+  const isBusy = () => running !== null && made < turn
 
   const bare = (req) => (req.headers[BARE] = '1')
   const front = frontOf({ base: () => site.base, bare })
@@ -163,12 +171,14 @@ export async function openAngular(root, { port: given, isOnly = false, env }) {
   const ours = Object.values(os.networkInterfaces()).flat().filter(({ internal }) => !internal).map(({ address }) => address)
   const servers = [server, ...hosts.filter((host) => ours.includes(host)).map((host) => serve().on('error', (error) => console.error(`  Tasweer: сайт не открыть по адресу ${host}: ${error.message}`)).listen(port, host))]
 
+  /** Where Angular looks for the settings of the styles: in the folder of the site first. */
+  const homesOf = ({ home }) => [...(home ? [path.join(root, home)] : []), root]
   /** What is in the project, with what the drafts add to it. */
   const filesNow = () => {
     const { page: project } = desk
     return [...new Set([...(watcher?.files().map((file) => project.rel(file)) ?? []), ...project.edits.map((e) => e.file)])]
   }
-  const resolve = resolver(root, { isThere: (file) => desk?.page.created().includes(desk.page.rel(file)) ?? false, names: () => ({}) })
+  const resolve = resolver(root, { isThere: (file) => desk?.page.created().includes(desk.page.rel(file)) ?? false, configs: () => site.configs })
   /**
    * Puts down what is to be on the page, and tells Angular of all that is another one now.
    * @returns {Promise<string | null>} what is wrong with the site, once it has been built like that
@@ -178,7 +188,7 @@ export async function openAngular(root, { port: given, isOnly = false, env }) {
     const classes = project.draftClasses().join('\n')
     const isNew = fs.readFileSync(classFile, 'utf8') !== classes
     if (isNew) fs.writeFileSync(classFile, classes)
-    const changed = copies.keep(copiesOf(project, stage.isOn ? stage : null, site.main))
+    const changed = copies.keep(copiesOf(project, stage.isOn ? stage : null, site.main), { isBusy: isBusy() })
     if (!running || !(changed.length || isNew)) return Promise.resolve(null)
     running.say({ changed, classes: isNew, turn: ++turn })
     return new Promise((done) => {
@@ -187,8 +197,16 @@ export async function openAngular(root, { port: given, isOnly = false, env }) {
     })
   }
   const answered = ({ turn, why }) => {
+    made = turn
     for (const one of askers) if (one.turn <= turn) one.done(why)
     askers = askers.filter((one) => one.turn > turn)
+  }
+  /** What Angular has made of the site, and of all that it has been told until then. */
+  const rebuilt = (about) => {
+    answered(about)
+    // It never forgets that something could not be found, not even when nobody asks for it any more.
+    if (about.why && namesAny(about.why, copies.dropped)) return again()
+    if (copies.leaving.size && !isBusy()) layLater()
   }
   /** Ends the Angular that runs. Whoever waits for an answer of it gets none. */
   const leave = () => {
@@ -230,7 +248,7 @@ export async function openAngular(root, { port: given, isOnly = false, env }) {
       root,
       base: site.base,
       src: site.src,
-      known: { made: () => site.made, shares: sharesOf(site), head: site.index ?? undefined, relative: site.relative, addressed: /^/, behind },
+      known: { made: () => site.made, homes: homesOf(site), configs: () => site.configs, shares: sharesOf(site), head: site.index ?? undefined, relative: site.relative, addressed: /^/, behind },
       logger: { info: console.log, error: console.error },
       listening,
       resolve: async (source, importer) => resolve(source, importer),
@@ -249,13 +267,15 @@ export async function openAngular(root, { port: given, isOnly = false, env }) {
     stage = new Stage({ project: () => desk.page, about: () => ({ main: site.main, packages: needed(root) }), lay })
     lay()
     watcher ??= watch(root, (event, file) => {
-      const rel = desk.project.rel(file)
-      if (SETTINGS.test(rel)) return again()
+      const rel = path.relative(root, file).split(path.sep).join('/')
+      const name = rel.startsWith(`${site.home}/`) ? rel.slice(site.home.length + 1) : rel
+      if (SETTINGS.test(name) || (event !== 'change' && FOUND.test(name))) return again()
+      if (!desk) return // Another one is about to take a look at everything.
       desk.seen(event, file)
       if (isPicture(rel)) desk.renew([rel])
       if (isCode(rel)) stage.renew(rel, layLater)
       layLater()
-    })
+    }, { besides: HIDDEN })
   }
 
   /** What every page of the site runs before its own code. `staged` tells one with components on their own what is to be around them. */
@@ -270,26 +290,31 @@ export async function openAngular(root, { port: given, isOnly = false, env }) {
     failure = null
     proxy = proxyTo(at, (error) => `Angular не отвечает. ${error.message}`)
   }
+  /** What the desk has to know of the site from the beginning. */
+  const about = () => JSON.stringify([site.base, site.home, site.src, site.index, site.relative, site.assets])
   /** Starts Angular, in the place of the one that runs. */
-  const begin = async () => {
-    const was = site.base
+  const begin = latest(async () => {
+    const was = about()
     // Settings that cannot be read would stop "ng serve" too. The page says what is wrong with them.
     leave()
     site = siteIn(root, settings().project)
     const url = `http://localhost:${port}${site.base}`
-    if (desk && was !== site.base) front.closed(), (desk = null)
+    if (desk && was !== about()) front.closed(), (desk = null)
     // The drafts have to lie there before Angular looks at the first file.
     if (!desk) await openHere(new Promise((done) => (arrived = done)))
     front.opened({ desk, head: () => head() })
     const { name, configuration, builder, index } = site
+    // This one counts from the beginning, and has the site to put together first.
+    ;[turn, made] = [0, -1]
+    copies.dropped.clear()
     const mine = (running = launch(RUN, {
       title: 'Angular',
-      before: ['--require', HOOK],
-      settings: { root, config: configOf(root), name, configuration, builder, base: site.base, given: site.given, hosts, index, assets: sharesOf(site).filter(({ fits }) => !fits).map(({ folder }) => folder), classFile, touchFile, cache: built(root, 'angular') },
+      before: [...(site.heap ? [`--max-old-space-size=${site.heap}`] : []), '--require', HOOK],
+      settings: { root, homes: homesOf(site), configs: site.configs, config: configOf(root), name, configuration, builder, base: site.base, given: site.given, hosts, allowed: site.allowed, index, assets: sharesOf(site).filter(({ fits }) => !fits).map(({ folder }) => folder), classFile, touchFile, cache: built(root, 'angular') },
       env: { ...env, NG_CLI_ANALYTICS: 'false', PORT: '' },
       heard(what, about) {
         if (running !== mine) return
-        if (what === 'built') return answered(about)
+        if (what === 'built') return rebuilt(about)
         if (what !== 'ready') return
         // What was wrong in the code is mended now.
         opened(about)
@@ -297,7 +322,10 @@ export async function openAngular(root, { port: given, isOnly = false, env }) {
       },
     }))
     mine.gone.then((isLost) => {
-      if (running === mine && isLost) leave()
+      if (running !== mine || !isLost) return
+      leave()
+      // Nobody waits any more for the code to be mended.
+      if (failure?.waits) failure = null
     })
     try {
       opened(await mine.ready)
@@ -308,7 +336,7 @@ export async function openAngular(root, { port: given, isOnly = false, env }) {
     }
     arrived(url)
     return url
-  }
+  })
   /** The same while somebody may be waiting for a page. */
   const start = () => {
     failure = null

@@ -99,5 +99,24 @@ export function scriptsIn(root) {
   }
 }
 
+/**
+ * The commands of a line, each by its words the way that a shell reads them. One that stands in quotes, for somebody who runs several at once, is a command
+ * too: `concurrently "npm run api" "ng serve --open"`.
+ * @returns {string[][]}
+ */
+export function commandsIn(line) {
+  const [all, inner] = [[[]], []]
+  for (const [, sign, word] of line.matchAll(/(\d?[<>]+&?\s*[^\s;|&()]*|[;|&()\n]+)|((?:\\.|"(?:\\.|[^"\\])*"|'[^']*'|[^\s;|&()<>"'\\])+)/g)) {
+    if (sign) {
+      if (!/[<>]/.test(sign)) all.push([])
+      continue
+    }
+    const text = word.replace(/\\(.)|"((?:\\.|[^"\\])*)"|'([^']*)'/g, (_, one, double, single) => one ?? double?.replace(/\\(["\\$`])/g, '$1') ?? single)
+    all.at(-1).push(text)
+    if (/^(["'])[^]*\s[^]*\1$/.test(word)) inner.push(...commandsIn(text))
+  }
+  return [...all.filter((words) => words.length), ...inner]
+}
+
 /** Whether a command starts one of these programs: `next dev`, `PORT=4000 next`, `node_modules/.bin/next build`, but neither `next-sitemap` nor `--from next.js`. */
 export const starts = (line, ...programs) => new RegExp(`(?:^|[\\s;&|("'/])(?:${programs.join('|')})(?=$|[\\s;&|)"'])`).test(line)

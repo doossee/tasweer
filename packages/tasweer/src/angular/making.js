@@ -24,36 +24,36 @@ console.error = function (...said) {
  * @returns {() => void} for the one that says nothing at all
  */
 function orElse(res, next, isLost, instead) {
-  const { writeHead, write, end, flushHeaders } = res
+  const own = { writeHead: res.writeHead, write: res.write, end: res.end, flushHeaders: res.flushHeaders }
   const had = new Set(res.getHeaderNames())
-  const open = () => Object.assign(res, { writeHead, write, end, flushHeaders })
-  const shut = () => Object.assign(res, { writeHead: () => res, write: () => true, end: () => res, flushHeaders() {} })
+  /** Null until it is known, then whether what is said goes on to the browser. */
+  let isHeard = null
+  // Who the visitor is may have been found out all the same.
+  const start = () => {
+    for (const name of res.getHeaderNames()) if (!had.has(name) && name !== 'set-cookie') res.removeHeader(name)
+    Object.assign(res, { statusCode: 200, statusMessage: '' })
+  }
   const turn = () => {
-    shut()
+    isHeard = false
     const headers = {}
-    const start = () => {
-      open()
-      for (const name of res.getHeaderNames()) if (!had.has(name)) res.removeHeader(name)
-      Object.assign(res, { statusCode: 200, statusMessage: '' })
-    }
     const say = (page) => {
       start()
-      res.writeHead(200, headers)
-      res.end(page)
-      shut()
+      own.writeHead.call(res, 200, headers)
+      own.end.call(res, page)
     }
-    instead({ setHeader: (name, value) => (headers[name] = value), end: say }, (error) => (start(), next(error)))
+    instead({ setHeader: (name, value) => (headers[name] = value), end: say }, (error) => (start(), (isHeard = true), next(error)))
   }
   const lets = (status = res.statusCode) => {
-    open()
-    const isIt = !isLost(status)
-    if (!isIt) turn()
-    return isIt
+    if (isHeard !== null) return isHeard
+    if (!isLost(status)) return (isHeard = true)
+    turn()
+    return false
   }
-  res.writeHead = (status, ...rest) => (lets(status) ? res.writeHead(status, ...rest) : res)
-  res.write = (...said) => !lets() || res.write(...said)
-  res.end = (...said) => (lets() ? res.end(...said) : res)
-  res.flushHeaders = () => lets() && res.flushHeaders()
+  // These stay where they are. The server of the site may put its own over them, to send a cookie along with the first words and to keep the session after the last ones.
+  res.writeHead = (status, ...rest) => (lets(status) ? own.writeHead.call(res, status, ...rest) : res)
+  res.write = (...said) => !lets() || own.write.apply(res, said)
+  res.end = (...said) => (lets() ? own.end.apply(res, said) : res)
+  res.flushHeaders = () => void (lets() && own.flushHeaders.call(res))
   return turn
 }
 
