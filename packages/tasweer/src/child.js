@@ -1,5 +1,6 @@
 // A framework in a process of its own. It is started anew whenever its settings change, and the editor stays where it is meanwhile.
 import { fork } from 'node:child_process'
+import { createInterface } from 'node:readline'
 import { StartError } from './errors.js'
 
 /**
@@ -9,12 +10,15 @@ import { StartError } from './errors.js'
  * @param {{ root: string }} how.settings what the file is told
  * @param {NodeJS.ProcessEnv} how.env
  * @param {string[]} [how.before] what Node is told besides
+ * @param {(line: string) => string | null} [how.line] what it writes comes here line by line, and goes on as this gives it back. The process then does not take the window of the person for its own
  * @param {(what: string, about: any) => void} how.heard what it tells of the pages that it makes
  * @returns {{ config: Promise<object>, ready: Promise<number>, gone: Promise<boolean>, say(message: object): void, stop(): void }} `config` is what the framework makes of the settings of the site, `ready` the port that it answers at,
  *   and `gone` tells whether it has ended by itself. Where the site has a mistake that the framework waits to see mended, `ready` fails, and the port comes to `heard` once there is one
  */
-export function launch(file, { title, settings, env, before = [], heard }) {
-  const child = fork(file, [], { cwd: settings.root, execArgv: before, env: { ...env, TASWEER_SITE: JSON.stringify(settings) }, stdio: ['ignore', 'inherit', 'inherit', 'ipc'] })
+export function launch(file, { title, settings, env, before = [], line, heard }) {
+  const out = line ? 'pipe' : 'inherit'
+  const child = fork(file, [], { cwd: settings.root, execArgv: before, env: { ...env, TASWEER_SITE: JSON.stringify(settings) }, stdio: ['ignore', out, out, 'ipc'] })
+  if (line) for (const [from, to] of [[child.stdout, process.stdout], [child.stderr, process.stderr]]) createInterface({ input: from }).on('line', (text) => { const own = line(text); if (own !== null) to.write(`${own}\n`) })
   const told = {}
   const hear = (name) => {
     const promise = new Promise((done, fail) => (told[name] = { done, fail }))

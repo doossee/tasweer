@@ -71,16 +71,16 @@ function folderOf(source, importer) {
 
 /**
  * @param {string} root
- * @param {{ isThere?(file: string): boolean, names?(): Record<string, string>, configs?: () => string[] }} [told] `isThere` knows of files that are not on the disk, `configs` are the settings of TypeScript that may count, and `names` are those that the settings of the framework give to folders and files of the project
+ * @param {{ isThere?(file: string): boolean, names?(): Record<string, string>, configs?: () => string[], ends?: string[] }} [told] `isThere` knows of files that are not on the disk, `ends` are those that an import may leave out, `configs` are the settings of TypeScript that may count, and `names` are those that the settings of the framework give to folders and files of the project
  * @returns {((source: string, importer: string) => string | null) & { renew(): void }} `renew` reads the settings of TypeScript again
  */
-export function resolver(root, { isThere = () => false, names = () => ({}), configs = () => ['tsconfig.json', 'jsconfig.json'] } = {}) {
+export function resolver(root, { isThere = () => false, names = () => ({}), configs = () => ['tsconfig.json', 'jsconfig.json'], ends = ENDS } = {}) {
   let known = null
   const settings = () => (known ??= pathsIn(configs().map((name) => path.join(root, name)).find((file) => fs.existsSync(file)) ?? ''))
   const isFile = (file) => isThere(file) || (fs.statSync(file, { throwIfNoEntry: false })?.isFile() ?? false)
   const fileAt = (at) => {
     const end = path.extname(at)
-    return [at, ...(MADE[end] ?? []).map((other) => at.slice(0, -end.length) + other), ...ENDS.map((one) => at + one), ...ENDS.map((one) => path.join(at, `index${one}`))].find(isFile) ?? null
+    return [at, ...(MADE[end] ?? []).map((other) => at.slice(0, -end.length) + other), ...ends.map((one) => at + one), ...ends.map((one) => path.join(at, `index${one}`))].find(isFile) ?? null
   }
   const resolve = (source, importer) => {
     const [plain] = source.split('?')
