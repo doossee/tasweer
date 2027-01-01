@@ -118,7 +118,8 @@ export function SkinPanel({ model, page, asked, onTry, onChange, onDrop, onLeave
   useEffect(() => {
     if (!asked || !opened || open !== asked.name) return
     const find = (...places: string[]) => places.map((place) => box.current?.querySelector<HTMLElement>(place)).find(Boolean)
-    if (opened.startsWith(TYPE)) return find("[data-type]:has([aria-expanded=true])", "[data-types]")?.scrollIntoView({ block: "start" })
+    // A browser may have more to say of a scroll, and that is nothing to end this effect with.
+    if (opened.startsWith(TYPE)) return void find("[data-type]:has([aria-expanded=true])", "[data-types]")?.scrollIntoView({ block: "start" })
     const row = opened.startsWith(SHAPE) ? find("[data-shape].bg-accent", "[data-shapes]") : find(`[data-token="${CSS.escape(opened)}"]`)
     row?.scrollIntoView({ block: "nearest" })
     if (opened.startsWith(SHAPE)) row?.querySelector("input")?.focus({ preventScroll: true })
