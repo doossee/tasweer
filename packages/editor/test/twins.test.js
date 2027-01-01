@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import './alias.js'
 
-const { canDetach, canMark, reachIn, wayTo } = await import('../src/lib/twins.ts')
+const { canDetach, canMark, reachIn, sayReach, SITEWIDE, wayTo } = await import('../src/lib/twins.ts')
 
 /** Two pages show Money, which shows two cards. A Dialog is all that a Notice and a Question show, and the notice stands on both pages. */
 const el = (id, owner, component = null) => [id, { id, owner, component, tag: component ?? 'div' }]
@@ -39,6 +39,7 @@ test('the way to one place begins at a block that is seen nowhere else', () => {
 test('it is told how many places see what is changed in one', () => {
   assert.deepEqual(['PageA', 'Money', 'Menu', 'Card', null].map((key) => reachIn(model, key)), ['только в этом месте', 'изменится в 2 местах', 'только в этом месте', 'изменится в 5 местах', 'только в этом месте'])
   assert.equal(reachIn(model, 'Card', 3), 'изменится в 3 местах')
+  assert.deepEqual([reachIn(model, 'Menu'), reachIn(model, 'Card'), SITEWIDE].map(sayReach), ['Изменится только в этом месте', 'Изменится в 5 местах', 'Вид меняется на всём сайте'])
 })
 
 test('a component that only hands another one on is on the page as that', () => {

@@ -1,5 +1,6 @@
 // One place of a component that is to look different from all the others: what it takes to change only that one.
 import type { ElementInfo, Model } from "@/lib/api"
+import { capital } from "@/lib/called"
 import { hasFrame } from "@/lib/colors"
 import { isFlutter } from "@/lib/flutter"
 import { slotOf } from "@/lib/kinds"
@@ -9,10 +10,14 @@ import { places, timesSeen } from "@/lib/words"
 export const HERE = "только в этом месте"
 export const ALONE = "Меняется только это место, а остальные останутся как есть"
 
+export const SITEWIDE = "вид меняется на всём сайте"
+
 /** Where something is seen that is changed in the code of a component: in this place alone, or wherever the component stands. */
 export function reachIn(model: Model, key: string | null, uses = timesSeen(model, key)): string {
   return uses > 1 ? `изменится в ${places(uses)}` : HERE
 }
+/** The same as a sentence of its own. */
+export const sayReach = (reach: string) => capital(reach === HERE ? `изменится ${HERE}` : reach)
 
 /** Whether there is anything to tell apart: it stands in other places too. A copy is made beside it in its file, and only a file of React can hold both. */
 export function canDetach(model: Model, key: string | null | undefined): boolean {

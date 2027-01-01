@@ -12,6 +12,7 @@ import { OutcomeFields } from "@/components/OutcomeFields"
 import { PaintFields } from "@/components/PaintFields"
 import { PropFields, propsOf } from "@/components/PropFields"
 import type { Doing } from "@/components/Selection"
+import { ReachNote } from "@/components/ReachNote"
 import { ThingFields } from "@/components/ThingFields"
 import { ThingRows } from "@/components/ThingRows"
 import { StyleFields } from "@/components/StyleFields"
@@ -471,14 +472,17 @@ type ComponentProps = {
   look: Record<string, string>
   actions: Actions
   /** It is seen where it stands, and its parts are pressed there. */
-  onSite: Pick<Design, "dress" | "decider" | "width"> | null
+  onSite: Pick<Design, "dress" | "decider" | "width" | "mark"> | null
+  /** Where a change of it will be seen there. */
+  reach?: string
+  onAlone?(): void
   /** Shows a line of one of its places on the page while it is being chosen. */
   onPreview?(slot: Slot, key: string, look: Look | null): void
   /** The list of what it is made of. */
   parts?: ReactNode
 }
 
-export function ComponentInspector({ model, component, look, actions, onSite, onPreview, parts }: ComponentProps) {
+export function ComponentInspector({ model, component, look, actions, onSite, reach, onAlone, onPreview, parts }: ComponentProps) {
   const { cva } = component
   const own = onSite?.dress?.own ?? {}
   const usages = component.usages.map((id) => model.elements[id])
@@ -507,23 +511,33 @@ export function ComponentInspector({ model, component, look, actions, onSite, on
       onChange={(changes) => actions.stage({ type: "class", target: slot.target, changes })}
     />
   )
+  const header = <InspectorHeader title={component.name} kind="component" file={component.file} line={component.line} />
+  const toPress = (
+    <PanelSection>
+      <PanelNote>Нажмите на любую часть {component.name}, и здесь появятся её цвет, размер, отступы и скругление.</PanelNote>
+    </PanelSection>
+  )
+  // What its code says of the look is for all places.
+  if (onSite?.mark)
+    return (
+      <>
+        {header}
+        <ReachNote>{reach!}</ReachNote>
+        {toPress}
+        {parts}
+      </>
+    )
   return (
     <>
-      <InspectorHeader title={component.name} kind="component" file={component.file} line={component.line} />
+      {header}
       {fixed && !onSite ? (
         <PanelSection>
           <FixedLook {...fixed} actions={actions} onChange={usages.length ? () => actions.find(component.key) : undefined} />
         </PanelSection>
       ) : (
-        <PanelSection className="mx-2 rounded-xl bg-component-muted px-2">
-          <p className="text-component">{usages.length ? `Изменится в ${places(usages.length)}, в ${plural(files, "файле", "файлах", "файлах")}` : "Пока нигде не используется"}</p>
-        </PanelSection>
+        <ReachNote onAlone={onAlone}>{usages.length ? `Изменится в ${places(usages.length)}, в ${plural(files, "файле", "файлах", "файлах")}` : "Пока нигде не используется"}</ReachNote>
       )}
-      {fixed && onSite && (
-        <PanelSection>
-          <PanelNote>Нажмите на любую часть {component.name}, и здесь появятся её цвет, размер, отступы и скругление.</PanelNote>
-        </PanelSection>
-      )}
+      {fixed && onSite && toPress}
       {Object.keys(own).length > 0 && (
         <PanelSection>
           <OwnNote own={own} slot={base ?? {}} onReset={actions.likeOthers} />
