@@ -1072,11 +1072,19 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   useEffect(() => {
     if (open.mark && chosen && frame && design.holds(frame.tree, chosen)) pickIn(chosen, null, open)
   }, [open.mark, chosen])
+  const wearerOf = (mark: string | undefined) => (mark ? Object.values(model.elements).find((el) => (tokens(el.className?.classes ?? "") as string[]).includes(mark)) : undefined)
   /** The block of the code that has the class of the one place that is open. */
-  const wearer = useMemo(() => (open.mark ? Object.values(model.elements).find((el) => (tokens(el.className?.classes ?? "") as string[]).includes(open.mark!)) : undefined), [open.mark, model])
-  // Once the class is taken back there is no such place any more.
+  const wearer = useMemo(() => wearerOf(open.mark), [open.mark, model])
+  /** The class that has been taken back while its place was open. */
+  const lost = useRef<string>(undefined)
+  useEffect(() => void (lost.current = undefined), [open.key, open.block, open.stage])
+  // Without its class there is no such place any more, and with the class it is there again.
   useEffect(() => {
-    if (open.mark && !coming && !wearer) setOpen((now) => ({ ...now, mark: undefined }))
+    if (coming) return
+    if (open.mark ? wearer : !wearerOf(lost.current)) return
+    const mark = open.mark ? undefined : lost.current
+    lost.current = open.mark
+    setOpen((now) => ({ ...now, mark }))
   }, [open.mark, model])
 
   /** The part of a component that is to be selected, by its name, once the component is open. */
