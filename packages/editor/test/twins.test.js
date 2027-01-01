@@ -8,6 +8,7 @@ const { canDetach, canMark, reachIn, sayReach, sharing, SITEWIDE, wayTo } = awai
 const el = (id, owner, component = null) => [id, { id, owner, component, tag: component ?? 'div' }]
 const comp = (key, usages, more) => [key, { key, name: key, file: `src/${key}.tsx`, usages, ...more }]
 const model = {
+  theme: {},
   elements: Object.fromEntries([
     el('a:1', 'PageA'), el('a:money', 'PageA', 'Money'), el('a:notice', 'PageA', 'Notice'), el('b:money', 'PageB', 'Money'), el('b:notice', 'PageB', 'Notice'), el('b:menu', 'PageB', 'Menu'),
     el('money:1', 'Money'), el('money:card', 'Money', 'Card'), el('money:more', 'Money', 'Card'), el('card:1', 'Card'),
@@ -27,6 +28,7 @@ test('one place is told apart only where there are others, and where a file can 
   assert.deepEqual(['Card', 'Menu', 'PageA', 'Styled', null].map((key) => canDetach(model, key)), [true, false, false, false, false])
   const app = { ...model, platform: 'flutter', components: Object.fromEntries(Object.entries(model.components).map(([key, one]) => [key, { ...one, file: `lib/${key}.dart` }])) }
   assert.deepEqual(['Card', 'Menu', 'Styled'].map((key) => canDetach(app, key)), [true, false, true], 'in an app every widget of the project can have a copy')
+  assert.equal(canDetach({ ...model, theme: { mute: true } }, 'Card'), false, 'without Tailwind a copy would go by the same rules')
   assert.deepEqual([['src/a.tsx', 'Form.Item'], ['src/a.tsx', 'div'], ['src/a.vue', 'Select']].map(([file, tag]) => canMark(model, { file, tag })), [true, false, false])
 })
 
@@ -40,7 +42,10 @@ test('the way to one place begins at a block that is seen nowhere else', () => {
 test('it is told how many places see what is changed in one', () => {
   assert.deepEqual(['PageA', 'Money', 'Menu', 'Card', null].map((key) => reachIn(model, key)), ['только в этом месте', 'изменится в 2 местах', 'только в этом месте', 'изменится в 5 местах', 'только в этом месте'])
   assert.equal(reachIn(model, 'Card', 3), 'изменится в 3 местах')
-  assert.deepEqual([reachIn(model, 'Menu'), reachIn(model, 'Card'), SITEWIDE].map(sayReach), ['Изменится только в этом месте', 'Изменится в 5 местах', 'Вид меняется на всём сайте'])
+  const said = [reachIn(model, 'Menu'), reachIn(model, 'Card'), SITEWIDE]
+  assert.deepEqual(said.map((one) => sayReach(one)), ['Изменится только в этом месте', 'Изменится в 5 местах', 'Вид меняется на всём сайте'])
+  // Some of the look may come from a rule for all of the site.
+  assert.deepEqual(said.map((one) => sayReach(one, 'фон меняется')), ['Изменится только в этом месте, но фон меняется сразу у всех таких частей на сайте', 'Изменится в 5 местах, но фон меняется сразу у всех таких частей на сайте', 'Вид меняется на всём сайте'])
 })
 
 test('a component that only hands another one on is on the page as that', () => {

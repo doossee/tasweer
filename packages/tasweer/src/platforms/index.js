@@ -3,6 +3,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { scriptsIn, starts } from '../packages.js'
+import { angular } from './angular.js'
 import { astro } from './astro.js'
 import { flutter } from './flutter.js'
 import { kit } from './kit.js'
@@ -31,7 +32,7 @@ import { vite } from './vite.js'
  */
 
 /** Those that are told by more than others come first: a site of theirs may have the marks of others too. @type {Platform[]} */
-export const PLATFORMS = [flutter, nuxt, next, kit, astro, vite]
+export const PLATFORMS = [flutter, nuxt, next, kit, angular, astro, vite]
 
 /** What can be opened, in a sentence. */
 export const FITS = PLATFORMS.toReversed().map(({ fits }) => fits).join(', ')

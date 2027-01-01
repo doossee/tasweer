@@ -2,7 +2,7 @@
 import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import { knowSizes, sizesOf, tokens } from '../classes.js'
+import { knowSteps, sizesOf, tokens } from '../classes.js'
 import { inHand, namesOf, ownFor, sourceWith } from '../dart/along.js'
 import { blockOf, linesWith, unitsIn } from '../dart/change.js'
 import { fieldsIn } from '../dart/fields.js'
@@ -571,7 +571,7 @@ export class FlutterProject extends Project {
     const hasMaterial = Boolean(this.drawn('TextTheme')) && this.goesByRoles('styles')
     if (this.steps?.constants !== constants || this.steps.hasMaterial !== hasMaterial) {
       const value = themeOf(constants, { hasMaterial })
-      knowSizes(Object.keys(value.text))
+      knowSteps(value)
       this.steps = { constants, hasMaterial, value }
     }
     return this.steps.value
@@ -690,7 +690,7 @@ export class FlutterProject extends Project {
     }[kind]?.() ?? readyCode(kind, { style, size: (px, of) => sized(this.nameOfRoom(px), of) })
   }
 
-  async packed(live, id, place, mods, bare = false) {
+  async packed(live, id, place, mods, { bare = false } = {}) {
     const element = standing(live.elements.get(id))
     if (!element) throw missing(id)
     const target = fileOf(addressOf(place))

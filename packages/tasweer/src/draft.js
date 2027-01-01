@@ -2,7 +2,7 @@
 // Ids stay with their elements all the way, whatever moves around them, because every element
 // carries its id as an attribute while it is a draft.
 import { applyPatch } from 'diff'
-import MagicString from 'magic-string'
+import { isAngular } from './angularfile.js'
 import { mark } from './attrs.js'
 import { applyDart } from './dart/change.js'
 import { dropImports as dropDartImports, partsOf } from './dart/imports.js'
@@ -11,7 +11,7 @@ import { openGate } from './gate.js'
 import { setHead } from './head.js'
 import { changeIconIn } from './icons.js'
 import { bornId, bornIn } from './ids.js'
-import { dropImports } from './imports.js'
+import { tidied } from './imports.js'
 import { sameEnds } from './layout.js'
 import { libraryPuts } from './library.js'
 import { changeText } from './lists.js'
@@ -19,17 +19,22 @@ import { setPhrase } from './locales.js'
 import { changePaint } from './paints.js'
 import { createHash } from 'node:crypto'
 import { MARK, parseModule } from './parse.js'
+import { penFor } from './pen.js'
 import { lineMap } from './rebase.js'
 import { apply, EditError, unmarked } from './render.js'
-import { putAll, setRule } from './sheets.js'
+import { hasStyles, putAll, setRule, signsFor } from './sheets.js'
 import { setValue } from './skin.js'
 import { isSince } from './sveltefile.js'
+import { giveUses, ownAsks } from './uses.js'
 
 export { bornId }
 
+/** Reads a file with what the drafts have brought into its templates, which its classes may not have taken yet. */
+const read = (file, code, brought = [], isDraft = false) => Object.assign(parseModule(file, code, isDraft, brought.map(({ key }) => key)), brought.length > 0 && { brought })
+
 /** Give every element its id. `uid` names the edit that made the elements without one. */
 function marked(mod, uid) {
-  const s = new MagicString(mod.code)
+  const s = penFor(mod)
   const next = bornIn(mod, uid)
   let changed = false
   for (const el of mod.elements.values()) {
@@ -37,7 +42,7 @@ function marked(mod, uid) {
     mark(s, el, uid ? next() : el.id)
     changed = true
   }
-  return changed ? parseModule(mod.file, s.toString()) : mod
+  return changed ? read(mod.file, s.toString(), mod.brought) : mod
 }
 
 /** The file that edits begin with. A draft is one already. */
@@ -52,8 +57,8 @@ const patched = (code, patch) => {
 /** The code that a patch is for. It was made of what goes into the file, and from there the imports are gone that nothing needs any more. */
 function baseFor(draft, patch) {
   const fits = (mod) => applyPatch(mod.code, patch) !== false
-  const plain = parseModule(draft.file, unmarked(draft.code))
-  const next = fits(plain) || !draft.disk ? plain : parseModule(draft.file, output(draft.disk, draft))
+  const plain = read(draft.file, unmarked(draft.code), draft.brought)
+  const next = fits(plain) || !draft.disk ? plain : read(draft.file, output(draft.disk, draft), draft.brought)
   return fits(next) ? next : plain
 }
 
@@ -63,7 +68,7 @@ function baseFor(draft, patch) {
  */
 function rewrite(draft, edit) {
   const before = baseFor(draft, edit.patch)
-  const after = parseModule(draft.file, patched(before.code, edit.patch))
+  const after = read(draft.file, patched(before.code, edit.patch), broughtBy(draft, edit))
   const ids = [...draft.elements.keys()]
   const old = [...before.elements.values()].map((el, i) => ({ id: ids[i], tag: el.tag, line: el.node.loc.start.line, column: el.node.loc.start.column }))
   const lines = new Map([...lineMap(before.code, after.code)].map(([a, b]) => [b, a]))
@@ -86,13 +91,18 @@ function rewrite(draft, edit) {
       if (next) keep(el, next)
     }
   }
-  const s = new MagicString(after.code)
+  const s = penFor(after)
   for (const [el, id] of kept) mark(s, el, id)
   return s.toString()
 }
 
 /** What the last edit has made of each draft. An edit is tried first, and then it goes to the list of the others. */
 const played = new WeakMap()
+/** What Svelte and Angular say of a tag that HTML ends early: where a `<div>` begins, a `<p>` is over. */
+const ENDED = /`<\/([\w-]+)>` attempted to close|Unexpected closing tag "([\w-]+)"/
+
+const broughtBy = (draft, edit) => [...(draft.brought ?? []), ...(edit.brings ?? [])]
+
 /** One edit over a draft. Throws EditError and changes nothing when it does not fit. */
 export function play(draft, edit, json = JSON.stringify(edit)) {
   // A change of Dart may take several steps, and each of them looks for its blocks anew.
@@ -103,11 +113,13 @@ export function play(draft, edit, json = JSON.stringify(edit)) {
   try {
     const made = from.dart && edit.type !== 'patch' ? applyDart(from, edit) : null
     const code = made ? made.code : edit.type === 'patch' ? rewrite(draft, edit) : apply(from, edit)
-    next = code === draft.code || code === from.code ? from : Object.assign(marked(made ?? parseModule(draft.file, code, true), edit.uid), { disk: from.disk })
+    next = code === draft.code || code === from.code ? from : Object.assign(marked(made ?? read(draft.file, code, broughtBy(draft, edit), true), edit.uid), { disk: from.disk })
     if (next.dart) dressed(next)
   } catch (error) {
     if (error instanceof EditError) throw error
-    throw new EditError('С этой правкой код уже не прочитать, поэтому она не сделана.', { cause: error })
+    const [, ...tags] = (edit.type !== 'patch' && String(error.message).match(ENDED)) || []
+    const tag = tags.find(Boolean)
+    throw new EditError(tag ? `Внутрь <${tag}> такой блок не положить: для браузера <${tag}> на нём кончается.` : 'С этой правкой код уже не прочитать, поэтому она не сделана.', { cause: error })
   }
   played.set(from, { json, next })
   return next === from ? draft : next
@@ -197,12 +209,14 @@ const EMPTY_SCRIPT = {
   astro: /^\uFEFF?---\s*---\n\n/,
 }
 function written(mod, draft) {
-  const plain = parseModule(mod.file, unmarked(draft.code))
-  const s = new MagicString(plain.code)
+  const plain = read(mod.file, unmarked(draft.code), draft.brought)
+  const s = penFor(plain)
+  const asks = ownAsks(plain, mod)
   if (mod.dart) dropDartImports(s, plain, mod)
-  else dropImports(s, plain, mod)
+  else giveUses(s, plain, asks)
+  const next = mod.dart ? s.toString() : asks.length ? tidied(mod, s.toString()) : tidied(mod, plain.code, plain)
   // A script that came for a block goes with it.
-  const code = mod.sfc && !mod.sfc.setup ? s.toString().replace(EMPTY_SCRIPT[mod.sfc.lang], '') : s.toString()
+  const code = mod.sfc && !mod.sfc.setup && EMPTY_SCRIPT[mod.sfc.lang] ? next.replace(EMPTY_SCRIPT[mod.sfc.lang], '') : next
   return sameEnds(code, mod.code)
 }
 
@@ -213,8 +227,8 @@ function written(mod, draft) {
 const markOf = (id) => `${MARK}-${createHash('sha1').update(id).digest('hex').slice(0, 10)}`
 
 /** Values among words, as a file shows them. */
-const VALUE = { vue: /^\{\{/, svelte: /^\{[^@#]/, astro: /^\{/ }
-/** Words and a value next to them come to a page of Vue, of Svelte and of Astro as one text, in which nobody can tell what is written in the code. A comment keeps them apart. */
+const VALUE = { vue: /^\{\{/, svelte: /^\{[^@#]/, astro: /^\{/, angular: /^\{\{/ }
+/** Words and a value next to them come to a page of Vue, Svelte, Astro and Angular as one text, in which nobody can tell what is written in the code. A comment keeps them apart. */
 function partTexts(s, { sfc, code }, { tag, node: { children, isComponent, unmarked } }) {
   if (!sfc || /^(textarea|title|option)$/.test(tag)) return
   const isSvelte = sfc.lang === 'svelte'
@@ -235,12 +249,15 @@ const shellOf = ({ id, tag }) => [`{@html '<!--tsv:${id.replace(/[%\\'>\s-]/g, (
 
 /**
  * What the browser runs: the module with ids on everything that can carry one, and with the place where a component may stand alone.
- * @param {(s: MagicString) => void} [alter] what else is to be another in it
+ * @param {(s: import('magic-string').default) => void} [alter] what else is to be another in it
  */
 export function preview(mod, gate = null, alter = () => {}) {
-  const s = new MagicString(mod.code)
+  const s = penFor(mod)
   openGate(s, mod, gate)
   alter(s)
+  if (isAngular(mod.file, mod.code) && hasStyles(mod.file, mod.code)) for (const { start, text } of signsFor(mod.file, mod.code)) s.appendLeft(start, text)
+  // Its templates need it on the page as well.
+  if (mod.disk) giveUses(s, mod, ownAsks(mod, mod.disk).filter(({ add }) => add.length).map((ask) => ({ ...ask, drop: [] })))
   for (const el of mod.elements.values()) {
     partTexts(s, mod, el)
     if (el.marked && el.node.isComponent && mod.sfc.lang === 'svelte') {
@@ -250,7 +267,7 @@ export function preview(mod, gate = null, alter = () => {}) {
       s.appendRight(el.node.start, head).prependLeft(el.node.end, tail)
       continue
     }
-    if (el.marked && el.node.isComponent && mod.sfc?.lang !== 'astro') {
+    if (el.marked && el.node.isComponent && !/^(astro|angular)$/.test(mod.sfc?.lang)) {
       if (el.mark) s.overwrite(el.mark.start, el.mark.end, `${markOf(el.id)}="${el.id}"`)
       else mark(s, el, el.id, markOf(el.id))
       continue

@@ -1,7 +1,9 @@
 // Adds and drops imports the way a person would: in the right group, in alphabetical order.
+import MagicString from 'magic-string'
 import { EditError } from './errors.js'
 import { indentAt, lineStart, step } from './layout.js'
 import { parts } from './names.js'
+import { parseModule } from './parse.js'
 import { hiddenAt } from './reach.js'
 import { isPicture } from './sources.js'
 
@@ -27,10 +29,10 @@ function rename(name, taken) {
 
 /**
  * Make names of other files available in this module, at one place of it at least.
- * @param {{ component: string, imported?: string, importPath: string | null, local?: string, other?: string, resolved?: string[], typeOnly?: boolean, whole?: string, part?: string }[]} wanted `other` is what it goes by where its own name is taken.
+ * @param {{ component: string, key?: string, imported?: string, importPath: string | null, local?: string, other?: string, resolved?: string[], typeOnly?: boolean, whole?: string, part?: string }[]} wanted `other` is what it goes by where its own name is taken.
  *   One with a `part` comes with all others of its family: `import * as Card` for `<Card.Header>`, where `whole` is "Card"
  * @param {Set<string>} [taken] names that mean something else here. A component called Error or Map would take the place of the built-in one this file uses
- * @returns {Map<string, string>} the local name of each
+ * @returns {Map<string, string>} the local name of each, by its `key` where several have the same one
  */
 export function addImports(s, mod, wanted, place, taken = new Set([...mod.names, ...used(mod.ast)])) {
   const locals = new Map()
@@ -38,21 +40,21 @@ export function addImports(s, mod, wanted, place, taken = new Set([...mod.names,
   const missing = new Map()
   const fresh = []
   const families = new Map()
-  for (const { component, imported = component, importPath, local: own = component, other, resolved = [], typeOnly = false, whole, part } of wanted) {
+  for (const { component, key: called = component, imported = component, importPath, local: own = component, other, resolved = [], typeOnly = false, whole, part } of wanted) {
     if (part && families.has(importPath)) {
-      locals.set(component, `${families.get(importPath)}.${part}`)
+      locals.set(called, `${families.get(importPath)}.${part}`)
       continue
     }
     const sources = [importPath, ...resolved]
     const alone = /^(\*|default)$/.test(imported)
     // React is the same by either of its two names.
     const same = (i) => i.imported === imported || (importPath === 'react' && alone && /^(\*|default)$/.test(i.imported))
-    const known = mod.imports.find((i) => same(i) && sources.includes(i.source) && (typeOnly || !i.typeOnly) && !hidden(i.local))
+    const known = mod.imports.find((i) => !i.meant && same(i) && sources.includes(i.source) && (typeOnly || !i.typeOnly) && !hidden(i.local))
     // Without a path the component lives in this very file.
     if (!importPath && hidden(own)) throw new EditError(`Здесь именем ${own} названо другое, и блок показал бы не то.`)
     const local = known?.local ?? (!importPath ? own : [whole ?? component, other].find((name) => name && !taken.has(name)) ?? rename(whole ?? component, taken))
     if (part) families.set(importPath, local)
-    locals.set(component, part ? `${local}.${part}` : local)
+    locals.set(called, part ? `${local}.${part}` : local)
     if (known || !importPath) continue
     taken.add(local)
     if (!typeOnly) fresh.push(local)
@@ -65,13 +67,13 @@ export function addImports(s, mod, wanted, place, taken = new Set([...mod.names,
     missing.set(key, from)
   }
   const lines = [...missing.values()].sort((a, b) => rank(a.importPath) - rank(b.importPath) || compare(a.importPath, b.importPath)).map((from) => addLine(s, mod, from)).filter(Boolean)
-  if (lines.length) (mod.sfc ? addScript : addFirst)(s, mod, lines.join('\n'))
+  if (lines.length) (mod.sfc && mod.sfc.lang !== 'angular' ? addScript : addFirst)(s, mod, lines.join('\n'))
   if (mod.sfc?.lang === 'vue' && !mod.sfc.setup) tellOptions(s, mod, fresh)
   return locals
 }
 
 /** Whether the script of a component is one of TypeScript, or would be if it had any. */
-export const isTyped = ({ code, sfc }) => Boolean(sfc.typed) || sfc.lang === 'astro' || [sfc.setup, sfc.plain].some((block) => block && /\blang=["']tsx?["']/.test(code.slice(code.lastIndexOf('<script', block.start - 1), block.start)))
+export const isTyped = ({ code, sfc }) => Boolean(sfc.typed) || /^(astro|angular)$/.test(sfc.lang) || [sfc.setup, sfc.plain].some((block) => block && /\blang=["']tsx?["']/.test(code.slice(code.lastIndexOf('<script', block.start - 1), block.start)))
 
 /** The first imports of a file that is one component go to its script. One that is all markup gets one. */
 function addScript(s, mod, lines) {
@@ -115,7 +117,7 @@ function addFirst(s, { code, ast: { program } }, lines) {
 }
 
 /** Markup and styles beside a script say nothing about how that one is written. */
-const scriptOf = ({ code, sfc }) => (sfc ? [sfc.plain, sfc.setup].flatMap((block) => (block ? code.slice(block.start, block.end) : [])).join('\n') : code)
+const scriptOf = ({ code, sfc }) => (sfc && sfc.lang !== 'angular' ? [sfc.plain, sfc.setup].flatMap((block) => (block ? code.slice(block.start, block.end) : [])).join('\n') : code)
 /** The quotes that a file is written with: those of its imports, or of its first string when it has none. */
 export const quoteOf = (mod) => (mod.code.match(/\bfrom\s+(["'])/) ?? scriptOf(mod).match(/(["'])/))?.[1] ?? (mod.sfc ? "'" : '"')
 const endOf = (mod) => ((/\bfrom\s+["']/.test(mod.code) ? /\bfrom\s+["'][^"']+["'];/ : /;[^\S\n]*$/m).test(scriptOf(mod)) ? ';' : '')
@@ -156,12 +158,14 @@ function addLine(s, mod, { importPath, typeOnly, base, named, sources }) {
 
 const usedIn = new WeakMap()
 /** Names used anywhere outside the import lines. */
-function used(ast) {
+export function used(ast) {
   if (usedIn.has(ast)) return usedIn.get(ast)
   const names = new Set()
   usedIn.set(ast, names)
   const visit = (node) => {
     if (node.type === 'ImportDeclaration') return
+    // A class of Angular stands here as a function, and what it is told in `@Component({ … })` and by its members, `@ViewChild(Card) card`, is known from the class itself.
+    if (node.whole) visit(node.whole)
     // <time> is a tag, and <time.Zone> begins with a name of the code.
     const { name } = node.type === 'JSXMemberExpression' ? node.object : node
     if (node.type === 'Identifier' || node.type === 'JSXMemberExpression' || (node.type === 'JSXIdentifier' && /^[A-Z]/.test(name))) names.add(name)
@@ -205,4 +209,11 @@ export function dropImports(s, mod, before) {
     if (named.length && gone.includes(other[0])) s.remove(other[0].start, code.indexOf('{', other[0].end))
     else for (const x of other) if (gone.includes(x)) cutName(s, code, other, gone, x)
   }
+}
+
+/** New code of a file without the imports that nobody in it needs any more. They go when what has come instead is there: both may stand in one line. */
+export function tidied(before, code, now = parseModule(before.file, code)) {
+  const s = new MagicString(code)
+  dropImports(s, now, before)
+  return s.toString()
 }

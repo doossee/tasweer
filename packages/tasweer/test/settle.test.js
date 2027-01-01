@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import * as ofAngular from '@angular/compiler'
 import * as ofSvelte from 'svelte/compiler'
+import { readWith as readAngularWith } from '../src/angularfile.js'
+import { plainDisputes } from '../src/disputes.js'
 import { outline, unitsOf } from '../src/outline.js'
 import { keyIn, settle } from '../src/settle.js'
 import { readWith as readSvelteWith } from '../src/sveltefile.js'
 
+readAngularWith(ofAngular)
 readSvelteWith(ofSvelte)
 
 /** Joins two versions. `told` are the questions: what each is about, and what each version has there. */
@@ -408,8 +412,13 @@ test('порядок собирается из перестановок обеи
 })
 
 test('в шаблонах условия и повторы соединяются целиком, со своими «иначе»', () => {
+  const inClass = (template, quote = '`') => `import { Component } from '@angular/core';\n\n@Component({\n  selector: 'app-root',\n  template: ${quote}${template}${quote},\n})\nexport class App {}\n`
+  const html = (yes, no, more = '') => `<h1>One</h1>${more}\n@if (on) {\n  <b>${yes}</b>\n  <i>two</i>\n} @else if (off) {\n  <u>${no}</u>\n} @else {\n  three\n}\n<p>Hi {{ name }}!</p>\n`
   const svelte = (yes, no, more = '') => `<h1>One</h1>${more}\n{#if on}\n  <b>${yes}</b>\n  <i>two</i>\n{:else}\n  <u>${no}</u>\n{/if}\nHi {name}, <em>all</em>!\n`
   const cases = [
+    ['a.html', html],
+    ['a.ts', (...said) => inClass(html(...said))],
+    ['a.ts', (...said) => inClass(html(...said).replace(/\n\s*/g, ' '), "'")],
     ['A.svelte', svelte],
     ['A.astro', (yes, no, more = '') => `---\nconst on = true\n---\n<h1>One</h1>${more}{on ? <b>${yes}</b> : <u>${no}</u>} Hi {name}!\n`],
   ]
@@ -417,6 +426,70 @@ test('в шаблонах условия и повторы соединяютс�
     const all = joined(of('yes', 'no'), of('Yes', 'no', '<hr />'), of('yes', 'No'), undefined, file)
     assert.deepEqual([all.text, all.told], [of('Yes', 'No', '<hr />'), []], file)
   }
+  const [base, mine, theirs] = [html('yes', 'no'), html('yes', 'no').replace('<b>yes</b>\n  <i>two</i>', '<i>two</i>\n  <b>Yes</b>'), html('yes', 'no').replace(' @else {\n  three\n}', '')]
+  assert.equal(joined(base, mine, theirs, undefined, 'a.html').text, mine.replace(' @else {\n  three\n}', ''))
   // A new block of each side at the beginning, where nothing stands before a block to go along with it.
-  assert.equal(joined('<p>A</p>\n', '<h1>B</h1>\n<p>A</p>\n', '<section>\n  <p>A</p>\n</section>\n', undefined, 'A.svelte').text, '<h1>B</h1>\n<section>\n  <p>A</p>\n</section>\n')
+  assert.equal(joined('<p>A</p>\n', '<h1>B</h1>\n<p>A</p>\n', '<section>\n  <p>A</p>\n</section>\n', undefined, 'a.html').text, '<h1>B</h1>\n<section>\n  <p>A</p>\n</section>\n')
+})
+
+test('стили внутри компонента соединяются построчно, и вопрос есть только о строках, которые изменили оба', () => {
+  const [a, b, c] = ['.a {\n  color: teal;\n}\n', '.b {\n  margin: 1px;\n}\n', '.c {\n  padding: 2px;\n}\n']
+  const cases = [
+    ['A.vue', (css, word = 'Чай') => `<script setup>\nconst tea = 1\n</script>\n\n<template>\n  <p>${word}</p>\n</template>\n\n<style scoped>\n${css}</style>\n`],
+    ['A.vue', (css, word = 'Чай') => `<style>\n${css}</style>\n\n<template>\n  <p>${word}</p>\n</template>\n`],
+    ['A.svelte', (css, word = 'Чай') => `<p>${word}</p>\n\n<style>\n${css}</style>\n`],
+    ['A.astro', (css, word = 'Чай') => `---\nconst tea = 1\n---\n<html>\n  <head>\n    <style>\n${css}    </style>\n  </head>\n  <body><p>${word}</p></body>\n</html>\n`],
+  ]
+  for (const [file, of] of cases) {
+    const join = (base, mine, theirs) => joined(base, mine, theirs, undefined, file)
+    const next = join(of(a), of(a + c), of(a.replace('teal', 'brown'), 'Кофе'))
+    assert.deepEqual([next.text, next.told], [of(a.replace('teal', 'brown') + c, 'Кофе'), []], file)
+    const first = join(of(a + b), of(c + a + b), of(a + b.replace('1px', '3px')))
+    assert.deepEqual([first.text, first.told], [of(c + a + b.replace('1px', '3px')), []], file)
+    const less = join(of(a + b), of(a), of(a.replace('teal', 'brown') + b))
+    assert.deepEqual([less.text, less.told], [of(a.replace('teal', 'brown')), []], file)
+    const both = join(of(a), of(a + b), of(a + c))
+    assert.deepEqual([both.text, both.told], [of(a + c + b), [['added', b, c]]], file)
+    const mine = of(a + b.replace('1px', '9px'))
+    const same = join(of(a + b), mine, of(a + b.replace('1px', '3px')))
+    assert.deepEqual([same.text, same.told], [of(a + b.replace('1px', '3px')), [['lines', '  margin: 9px;\n', '  margin: 3px;\n']]], file)
+    assert.equal(mine.split('\n')[same.disputes[0].line - 1], '  margin: 9px;', file)
+    assert.equal(joined(of(a + b), mine, of(a + b.replace('1px', '3px')), always('mine'), file).text, mine, file)
+  }
+
+  const page = (word = 'Чай') => `<template>\n  <p>${word}</p>\n</template>\n`
+  const styles = (css, more = '') => `\n<style${more}>\n${css}</style>\n`
+  const join = (base, mine, theirs, file = 'A.vue') => {
+    const { text, told } = joined(base, mine, theirs, undefined, file)
+    return [text, told.map(([kind]) => kind)]
+  }
+  // Styles that one of them has begun or taken away, and those that both have begun.
+  assert.deepEqual(join(page(), page() + styles(a), page('Кофе')), [page('Кофе') + styles(a), []])
+  assert.deepEqual(join(page(), page('Кофе'), page() + styles(a)), [page('Кофе') + styles(a), []])
+  assert.deepEqual(join(page() + styles(a), page(), page('Кофе') + styles(a)), [page('Кофе'), []])
+  assert.deepEqual(join(page() + styles(a), page(), page() + styles(a.replace('teal', 'brown'))), [page() + styles(a.replace('teal', 'brown')), ['gone']])
+  assert.deepEqual(join(page(), page() + styles(a), page() + styles(b)), [page() + styles(b + a), ['added']])
+  assert.deepEqual(join('<p>A</p>\n', `<p>A</p>\n${styles(a)}`, `<p>A</p>\n${styles(b)}`, 'A.svelte'), [`<p>A</p>\n${styles(b + a)}`, ['added']])
+  // Each of several styles stays by itself, also when another one has come before it.
+  const scss = ' lang="scss"'
+  assert.deepEqual(join(page() + styles(a, scss) + styles(b), page() + styles(a.replace('teal', 'red'), scss) + styles(b), page() + styles(a, scss) + styles(b.replace('1px', '3px'))), [page() + styles(a.replace('teal', 'red'), scss) + styles(b.replace('1px', '3px')), []])
+  assert.deepEqual(join(page() + styles(b), page() + styles(a, scss) + styles(b), page() + styles(b.replace('1px', '3px'))), [page() + styles(a, scss) + styles(b.replace('1px', '3px')), []])
+  // The margin of a line means something in Sass, and one side may have changed only the tag.
+  const sass = (css) => page() + styles(css, ' lang="sass"')
+  assert.deepEqual(join(sass('.a\n  top: 0\n.b\n  top: 0\n'), sass('.a\n  top: 1px\n.b\n  top: 0\n'), sass('.a\n  top: 0\n  .b\n    top: 0\n')), [sass('.a\n  top: 1px\n  .b\n    top: 0\n'), []])
+  assert.deepEqual(join(page() + styles(a), page() + styles(a, scss), page() + styles(a + b)), [page() + styles(a + b, scss), []])
+  // Whatever else is no code here: words in a block of their own, a template in another language, settings of the compiler.
+  const words = (hi, bye) => `<i18n>\n{\n  "hi": "${hi}",\n  "tea": "Чай",\n  "bye": "${bye}"\n}\n</i18n>\n\n${page()}`
+  assert.deepEqual(join(words('Привет', 'Пока'), words('Здравствуйте', 'Пока'), words('Привет', 'До встречи')), [words('Здравствуйте', 'До встречи'), []])
+  const pug = (one, two) => `<template lang="pug">\np ${one}\np Чай\np ${two}\n</template>\n`
+  assert.deepEqual(join(pug('A', 'B'), pug('C', 'B'), pug('A', 'D')), [pug('C', 'D'), []])
+  assert.deepEqual(join('<svelte:options runes={true} />\n\n<p>A</p>\n', '<svelte:options runes={false} />\n\n<p>A</p>\n', '<svelte:options runes={true} />\n\n<p>B</p>\n', 'A.svelte'), ['<svelte:options runes={false} />\n\n<p>B</p>\n', []])
+})
+
+test('вопрос о строке стилей стоит среди остальных там, где она в файле', () => {
+  const of = (word, color, end) => `<template>\n  <p>${word}</p>\n</template>\n\n<style>\n.a {\n  color: ${color};\n}\n</style>\n\n<docs>\n${end}\n</docs>\n`
+  const texts = { base: of('Чай', 'teal', 'один'), mine: of('Кофе', 'red', 'два'), theirs: of('Какао', 'brown', 'три') }
+  const disputes = settle('A.vue', texts).disputes.map((d) => ({ ...d, file: 'A.vue', texts }))
+  const plain = plainDisputes(disputes.toReversed(), () => ({ live: null, words: null }), new Map(), () => false, () => null)
+  assert.deepEqual(plain.map(({ kind, line, mine }) => [kind, line, mine.said ?? mine.code]), [['text', 2, 'Кофе'], ['lines', 7, 'color: red;'], ['lines', 12, 'два']])
 })
