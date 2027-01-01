@@ -140,6 +140,9 @@ test('папка web из шаблона ещё не значит, что при
   // A program has written this one, whatever the app is made for.
   assert.equal(isForBrowsers(page, ['class DefaultFirebaseOptions {\n  static get currentPlatform { if (kIsWeb) return web; }\n}']), false)
   for (const code of ['if (kIsWeb) {}', "import 'dart:html';", "import 'a.dart' if (dart.library.js_interop) 'b.dart';", "import 'package:web/web.dart';", 'usePathUrlStrategy();']) assert.equal(isForBrowsers(page, [code]), true, code)
+  // Claude lets an app for phones do without something here by that question, and then it is still one for phones the next time.
+  assert.equal(isForBrowsers(page, ['if (!kIsWeb) start();'], true), false)
+  assert.equal(isForBrowsers(page, ['if (kIsWeb) usePathUrlStrategy();'], true), true)
   assert.equal(isForBrowsers(page.replace('A new Flutter project.', 'Honey and bread'), []), true)
   assert.equal(isForBrowsers(page.replace('</head>', '<script src="https://maps.example/api.js"></script></head>'), []), true)
   assert.equal(isForBrowsers(page.replace('</head>', '<script src="splash/splash.js"></script></head>'), []), false)
@@ -568,6 +571,90 @@ void write() {
   assert.match(made('tasweer_ffi/lib/structs.dart'), /^import 'package:isar_community\/src\/core\.dart' as part0;$/m)
   // One that is made for browsers too has the part for those.
   assert.equal(stands(t, isar, { others: ['isar_community'] }).all.put().size, 0)
+})
+
+test('база objectbox складывает свои объекты в памяти Dart, а числа в них такие, какие бывают в браузере', (t) => {
+  // Some versions of the package have the ends of lines of Windows.
+  const lines = (code) => code.replaceAll('\n', '\r\n')
+  const box = {
+    'app/lib/main.dart': "import 'package:objectbox/objectbox.dart';\nvoid main() => openStore();\n",
+    'objectbox/lib/objectbox.dart': "export 'src/store.dart';\nexport 'src/model.dart';\n",
+    'objectbox/lib/src/model.dart': "export 'native/model.dart'\n    if (dart.library.html) 'web/model.dart';\n",
+    'objectbox/lib/src/web/model.dart': '',
+    'objectbox/lib/src/native/model.dart': 'class Model {}\n',
+    'objectbox/lib/src/store.dart': lines(`import 'dart:collection';
+import 'dart:ffi';
+import 'dart:isolate';
+import 'package:flat_buffers/flat_buffers.dart' as fb;
+/// Absolute paths of the stores that are open.
+final _openStoreDirectories = HashSet<String>();
+void openStore() => lib.lookupFunction<Uint32 Function(), int Function()>('obx_store_open')();
+class Builder {
+  Pointer<Void> get bufPtr => Pointer<Void>.fromAddress(
+      _allocator._dataPtr.address + _fbb.lengthInBytes - _fbb.size());
+}
+class Allocator extends fb.Allocator {
+  Pointer<Uint8>? _ptr;
+  @override
+  ByteData allocate(int size) {
+    return ByteData.view(_ptr!.asTypedList(size).buffer);
+  }
+}
+`),
+    'flat_buffers/lib/flat_buffers.dart': 'int widthOf(int v) => v >> 8 == 0 ? 1 : v >> 16 == 0 ? 2 : 4;\nint roomOf(int byteWidth) => (1 << (byteWidth * 8));\nvoid add(Object value) {\n  if (value is int) {\n    addInt(value);\n  }\n}\n',
+    'sdk/bin/cache/dart-sdk/lib/ffi/ffi.dart': 'library dart.ffi;\nabstract final class NativeType {}\n',
+    'sdk/bin/cache/dart-sdk/lib/libraries.json': JSON.stringify({ dartdevc: { libraries: { html: {} } }, vm_common: { libraries: { ffi: {}, isolate: {} } } }),
+  }
+  const { all, read, again } = stands(t, box, { phone: 'android', others: ['objectbox', 'flat_buffers'] })
+  all.put()
+  assert.deepEqual(all.engines, ['objectbox'])
+  const made = (file) => read(`copy/.dart_tool/tasweer/${file}`)
+  // What the package has for browsers is empty.
+  assert.equal(made('objectbox/lib/src/model.dart'), "export 'native/model.dart';\n")
+  const store = made('objectbox/lib/src/store.dart')
+  assert.match(store, /^final Expando<Set<String>> _openOf = .* Set<String> get _openStoreDirectories => _openOf\[Isolate\.current\] \?\?= HashSet<String>\(\);\r$/m)
+  assert.match(store, /^ {2}Pointer<Void> get bufPtr => _allocator\._lend\(_fbb\.size\(\)\);\r$/m)
+  assert.match(store, /^class Allocator extends fb\.Allocator \{\n {2}ByteData _built = /m)
+  assert.ok(!store.includes('ByteData.view('))
+  assert.equal(made('flat_buffers/lib/flat_buffers.dart'), 'int widthOf(int v) => v < 256 ? 1 : v < 65536 ? 2 : 4;\nint roomOf(int byteWidth) => <int>[0, 0x100, 0x10000, 0, 0x100000000][byteWidth];\nvoid add(Object value) {\n  if (value is int && value.abs() < 0x8000000000000000) {\n    addInt(value);\n  }\n}\n')
+  // The store itself is for phones alone, so there is no app with it for browsers.
+  assert.equal(again({ phone: null }).isRefused, true)
+  assert.equal(stands(t).all.isRefused, false)
+})
+
+test('приложение, которое для браузера и не собрать, сделано для телефона, что бы в его коде ни говорилось о браузере', (t) => {
+  const LIBRARIES = { dartdevc: { libraries: { js_interop: {} } }, vm_common: { libraries: { ffi: {}, io: {} } } }
+  const mainWith = (more) => `import 'package:flutter/foundation.dart';\n${more}\nvoid main() => print(${more.startsWith('//') ? 1 : 'kIsWeb'});\n`
+  const made = (main, more = {}, later = []) => {
+    const { at, put, read } = folder(t, {
+      'app/pubspec.yaml': 'name: app\nenvironment:\n  sdk: ">=3.9.0 <4.0.0"\n',
+      'app/web/index.html': '<head><meta name="description" content="A new Flutter project."></head><body></body>',
+      ...more,
+      'sdk/bin/cache/dart-sdk/lib/libraries.json': JSON.stringify(LIBRARIES),
+      'sdk/bin/cache/dart-sdk/lib/ffi/ffi.dart': 'library dart.ffi;\n',
+      'sdk/packages/flutter/pubspec.yaml': 'name: flutter\n',
+      'sdk/packages/flutter/lib/foundation.dart': 'const bool kIsWeb = true;\n',
+      'app/.dart_tool/package_config.json': JSON.stringify({ configVersion: 2, packages: [{ name: 'flutter', rootUri: '../../sdk/packages/flutter', packageUri: 'lib/', languageVersion: '3.8' }, { name: 'app', rootUri: '../', packageUri: 'lib/', languageVersion: '3.9' }] }),
+    })
+    return [main, ...later].map((next) => {
+      put({ 'app/lib/main.dart': mainWith(next) })
+      const shadow = new Shadow({ root: at('app'), dir: at('copy'), sdk: at('sdk'), name: 'app', entry: 'lib/main.dart', scripts: [] })
+      shadow.make({ takesArgs: false })
+      assert.match(read('copy/web/index.html'), /A new Flutter project/)
+      return shadow.stands.phone
+    }).at(-1)
+  }
+  assert.equal(made(''), null)
+  assert.equal(made('', {}, ["import 'dart:html';"]), null)
+  assert.equal(made("import 'store.dart';", { 'app/lib/store.dart': "import 'dart:ffi';\n" }), 'android')
+  assert.equal(made("import 'store.dart';", { 'app/lib/store.dart': '// An id that somebody has written by a program.\nconst int id = -1234567890123456789;\n' }), 'android')
+  // One for phones stays one, until more than that question is there for browsers.
+  assert.equal(made('// A beginning.'), 'android')
+  assert.equal(made('// A beginning.', {}, ['']), 'android')
+  assert.equal(made('// A beginning.', {}, ['', "import 'dart:html';"]), null)
+  // A browser takes another file here, or has the number.
+  assert.equal(made("import 'store.dart' if (dart.library.js_interop) 'page.dart';", { 'app/lib/store.dart': "import 'dart:ffi';\n", 'app/lib/page.dart': '' }), null)
+  assert.equal(made("import 'store.dart';", { 'app/lib/store.dart': 'const int mask = 0x8000000000000000;\n' }), null)
 })
 
 test('плагины прошлых лет находят то, чем они кладут на экран карту или страницу, в новой библиотеке Flutter', () => {

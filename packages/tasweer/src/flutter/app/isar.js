@@ -1,8 +1,9 @@
 // The library of the database isar, as its package for phones calls it: functions that are told numbers, and places in the memory where texts, objects and what comes of them lie. What they do is in isarbase.js and
 // isarquery.js. What is asked within a transaction that the app waits for is done at once, and the answer comes over a line; what is asked in another one is answered right there. An answer is 0, or the number of
 // what went wrong, and the package asks for its words.
+import { bytesOf, textOf } from './bytes.js'
 import { Base, Transaction } from './isarbase.js'
-import { bytesOf, elementOf, illegal, KEYS, keyOfSum, sumOfText, sumOfTexts, textOf, Thing, toJson, Wrong } from './isarobject.js'
+import { elementOf, illegal, KEYS, keyOfSum, sumOfText, sumOfTexts, Thing, toJson, Wrong } from './isarobject.js'
 import { clauses, filters, Query, reckon } from './isarquery.js'
 import { FIRST, LAST, readLong, writeLong } from './longs.js'
 import { xxh3 } from './xxh3.js'

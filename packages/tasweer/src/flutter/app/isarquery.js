@@ -1,5 +1,6 @@
 // What an app asks the database isar for, see isarbase.js: places to look at, filters and an order. All of it answers as the database of a phone does, where that is odd too.
-import { asFloat, elementOf, illegal, inBytes, inOrder, keysOf, lowered, marksOf, textOf, Thing } from './isarobject.js'
+import { inBytes, textOf } from './bytes.js'
+import { asFloat, elementOf, illegal, inOrder, keysOf, lowered, marksOf, Thing } from './isarobject.js'
 import { FIRST } from './longs.js'
 
 /** @typedef {import('./isarobject.js').Property} Property */

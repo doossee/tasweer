@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import { shortened, withViews } from './browser.js'
+import { hasLong, shortened, withViews } from './browser.js'
 import { FFI, ffiOf, isNative, shapesIn, structsOf, withNative } from './ffi.js'
 import { Plugins } from './plugins.js'
 import { quieted, tried } from './quiet.js'
@@ -47,8 +47,8 @@ export function forPhone(code) {
  * @param {(file: string) => string | null} read the files of the app itself, with its drafts
  * @param {(name: string) => boolean} isAsThere which packages are to have what they have on a phone
  * @param {Map<string, { file: string }>[]} parts of plugins by the names of their packages, each with the name of its file in those
- * @returns {{ files: Map<string, { name: string, text: string, code: string, next: string[] }>, parts: Map<string, string>[], isBehind(): boolean }} files by their places, each with the package that it is in, its own
- *   code and the one that it has here, and those files that it asks for. And the places of the parts. `isBehind`: by now the code of the app asks for something of a package that is not among these files
+ * @returns {{ files: Map<string, { name: string, text: string, code: string, next: string[], isForProcessors: boolean }>, parts: Map<string, string>[], isBehind(): boolean }} files by their places, each with the
+ *   package that it is in, its own code and the one that it has here, those files that it asks for, and whether it asks for the library that no browser has. And the places of the parts. `isBehind`: by now the code of the app asks for something of a package that is not among these files
  */
 function filesOf(start, own, packages, read, isAsThere, parts) {
   const { sdk, dirs, resolve } = packages
@@ -71,9 +71,10 @@ function filesOf(start, own, packages, read, isAsThere, parts) {
   }
   /** The one of several files that the code gets. */
   const chosen = (plain, cases, isThere) => [...cases.matchAll(CASE)].find(([, library]) => isThere(library))?.[4] ?? plain
+  const wordsIn = (code) => [...code.matchAll(NEXT)].map(([, , plain, cases]) => chosen(plain, cases, has.browser))
   /** The places that a file asks for. */
-  const askedBy = (code, file, name) => [...code.matchAll(NEXT)].flatMap(([, , plain, cases]) => {
-    const place = placeOf(chosen(plain, cases, has.browser), file, name)
+  const askedBy = (code, file, name) => wordsIn(code).flatMap((uri) => {
+    const place = placeOf(uri, file, name)
     return place ? [place] : []
   })
   const textOf = (file, name) => (name === own ? read(file) : null) ?? (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null)
@@ -90,7 +91,7 @@ function filesOf(start, own, packages, read, isAsThere, parts) {
       return whole.slice(0, whole.length - cases.length).replace(`${quote}${plain}${quote}`, () => `${quote}${other}${quote}`)
     })
     const next = askedBy(code, file, name).map((place) => take(...place))
-    files.set(file, { name, text, code, next })
+    files.set(file, { name, text, code, next, isForProcessors: code.includes('dart:ffi') && wordsIn(code).includes('dart:ffi') })
   }
   for (const [file, about] of files) if (!about) files.delete(file)
   /** What the files of the app ask for, each as it was when somebody wanted to know that. */
@@ -125,7 +126,7 @@ function broughtBy(from, files) {
  */
 const AS_THERE = new Set(['http', 'dio', 'dio_cookie_manager', 'cookie_jar', 'web_socket', 'web_socket_channel', 'socket_io_client', 'universal_io', 'grpc', 'sqflite_common', 'sembast', 'logger'])
 /** Those that call a library for processors by themselves, and have an engine here for it: see ffi.js. They do their work on other threads too. */
-const ON_MACHINE = new Set(['sqlite3', 'drift', 'drift_flutter', 'sqlite_async', 'sqflite_common_ffi', 'isar', 'isar_community'])
+const ON_MACHINE = new Set(['sqlite3', 'drift', 'drift_flutter', 'sqlite_async', 'sqflite_common_ffi', 'isar', 'isar_community', 'objectbox'])
 
 /** Each thing that the compiler has found wrong begins with its place. Those in the code of the app itself, and not in what is added to it here. */
 const ERRORS = /^(?=\S.*?\.dart:\d+:\d+: Error:)/m
@@ -133,7 +134,7 @@ const OWN_CODE = /^(?:org-dartlang-app:\/*)?lib[\\/](?!tasweer_bridge[\\/])/
 
 /** What stands behind that library in the page, and by what code shows that it has use for it: the engines are those of app/native.js. */
 const PART = new URL('./app/native.dart', import.meta.url)
-const ENGINES = { sqlite: /\bsqlite3_open_v2\b/, isar: /\bisar_instance_create\b/ }
+const ENGINES = { sqlite: /\bsqlite3_open_v2\b/, isar: /\bisar_instance_create\b/, objectbox: /\bobx_store_open\b/ }
 
 const written = (text) => JSON.stringify(text).replaceAll('$', '\\$')
 /** What a phone says of the place that it is in, for a plugin that asks in a language of its own. */
@@ -168,6 +169,60 @@ const ISAR = {
   ],
 }
 
+const FLEXIBLE = {
+  swaps: [
+    // Shifting leaves a page with 32 bits of a number, and each whole number is one without a point there, however great it is.
+    [/\bv >> (\d+) == 0\b/g, (_, bits) => `v < ${2 ** bits}`],
+    [/\(1 << \(byteWidth \* 8\)\)/, '<int>[0, 0x100, 0x10000, 0, 0x100000000][byteWidth]'],
+    [/\bvalue is int\)(?= \{\s*(?:\w+\.)?addInt\(value\))/, 'value is int && value.abs() < 0x8000000000000000)'],
+  ],
+}
+const OBJECTBOX = {
+  swaps: [
+    ...FLEXIBLE.swaps,
+    // Here too each thread has its own list of what it has open.
+    [/\bfinal _openStoreDirectories = HashSet<String>\(\);/, 'final Expando<Set<String>> _openOf = Expando<Set<String>>(); Set<String> get _openStoreDirectories => _openOf[Isolate.current] ??= HashSet<String>();'],
+    // The memory of the engine is another one each time that it grows. So an object is put together in that of Dart, and lent to the engine when that is asked to keep it. It is read from there too.
+    [/(\bPointer<Void> get bufPtr\s*=>)[^;]*;/, '$1 _allocator._lend(_fbb.size());'],
+    [/(\bclass Allocator extends fb\.Allocator \{)[^]*?\n\}/, `$1
+  ByteData _built = ByteData(0);
+  Pointer<Uint8>? _ptr;
+  int _room = 0;
+  int get _capacity => _built.lengthInBytes;
+  Pointer<Void> _lend(int size) {
+    if (_room < size) {
+      freeAll();
+      _ptr = malloc<Uint8>(_room = _capacity);
+    }
+    _ptr!.asTypedList(size).setAll(0, Uint8List.sublistView(_built, _capacity - size));
+    return _ptr!.cast<Void>();
+  }
+
+  @override
+  ByteData allocate(int size) {
+    _ptr ??= malloc<Uint8>(_room = size);
+    return _built = ByteData(size);
+  }
+
+  @override
+  void deallocate(ByteData data) {}
+
+  void freeAll() {
+    if (_ptr != null) malloc.free(_ptr!);
+    _ptr = null;
+    _room = 0;
+  }
+}`],
+    [/\bdata\.asTypedList\(size\)(?=;\s*final byteData\b)/, 'Uint8List.fromList($&)'],
+    // A thread that looks for objects tells where they lie, and waits with what it has found until they have been read. Here nothing waits, so they go along with what it says.
+    [/\bdataPtrBatch = List<int>\.filled\(maxBatchSize, 0\)/, 'dataPtrBatch = List<Uint8List>.filled(maxBatchSize, Uint8List(0))'],
+    [/\bdataPtrBatch\[batchSize\] = data\.address;/, 'dataPtrBatch[batchSize] = Uint8List.fromList(data.asTypedList(size));'],
+    [/\bdataPtrBatch\.fillRange\(0, dataPtrBatch\.length, 0\);/, ''],
+    [/\b_StreamIsolateMessage\(dataPtrBatch, sizeBatch\)/g, '_StreamIsolateMessage(List<Uint8List>.of(dataPtrBatch), List<int>.of(sizeBatch))'],
+    [/\bfinal List<int> dataPtrAddresses;/, 'final List<Uint8List> dataPtrAddresses;'],
+    [/\bobjectFromData\(\s*_store, Pointer\.fromAddress\(dataPtrAddress\), size\)/, 'objectFromFB(_store, ByteData.sublistView(dataPtrAddress))'],
+  ],
+}
 /**
  * What some packages need beside that, by their names. `swaps` are words for others, and `own` is what the functions of a class do here, null for nothing. `isOnlyThere` says that the Firebase of the app is
  * for phones alone, and `phone` that all of it is.
@@ -243,6 +298,8 @@ const MORE = {
   firebase_app_check_web: ({ isOnlyThere }) => isOnlyThere && { own: { FirebaseAppCheckWeb: silent('activate getToken getLimitedUseToken setTokenAutoRefreshEnabled onTokenChange') } },
   isar: ({ phone }) => phone && ISAR,
   isar_community: ({ phone }) => phone && ISAR,
+  objectbox: ({ phone }) => phone && OBJECTBOX,
+  flat_buffers: ({ phone }) => phone && FLEXIBLE,
 }
 
 /** The part of a plugin for browsers that does nothing. */
@@ -417,6 +474,11 @@ export class Stands {
     const { files, parts: [web, there] } = this.whole
     const used = broughtBy([this.start, ...[...web].flatMap(([name, file]) => (this.mute.has(name) ? [] : file)), ...there.values()], files)
     return new Map([...files].filter(([file]) => used.has(file)))
+  }
+
+  /** Whether a browser would refuse the app as it is: something that it takes there is for processors, or has a number that no browser has. So nobody has ever made it for them, whatever else it says. */
+  get isRefused() {
+    return [...this.#used().values()].some(({ isForProcessors, code }) => isForProcessors || hasLong(code))
   }
 
   /** What others call a file of a package by. A part has no address of its own, and goes by that of its library. */

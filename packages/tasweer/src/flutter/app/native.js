@@ -75,6 +75,8 @@ const PLACES = { sqlite3_temp_directory: 4 }
  * @property {(at: number) => void} free
  * @property {(line: number, said: unknown) => void} tell says something over a line to a thread of the app
  * @property {(line: number) => void} hangUp
+ * @property {(at: number, ...told: number[]) => number} call asks a function of the app, by the number that the library has been given for it
+ * @property {() => number} thread the number of the thread of the app that asks the library now
  */
 /**
  * @typedef {object} Library
@@ -88,8 +90,9 @@ const PLACES = { sqlite3_temp_directory: 4 }
  * @param {{ wasm: any }} engine see sqlite.js
  * @param {((floor: Floor) => Library)[]} [makers] libraries that are written for the page
  * @param {import('./shelf.js').Shelf} [files] for these to keep something in
+ * @param {() => number} [thread] the one of the app that calls
  */
-export function machineOf(engine, makers = [], files) {
+export function machineOf(engine, makers = [], files, thread = () => 0) {
   const { wasm } = engine
   const { exports } = wasm
   const own = more(wasm)
@@ -123,7 +126,7 @@ export function machineOf(engine, makers = [], files) {
   }
   const lines = new Map()
   let last = 0
-  const libraries = makers.map((make) => make({ files, bytes: () => wasm.heap8u(), view: memory, alloc, free: (at) => wasm.dealloc(at), tell: (line, said) => lines.get(line)?.(said), hangUp: (line) => lines.delete(line) }))
+  const libraries = makers.map((make) => make({ files, thread, bytes: () => wasm.heap8u(), view: memory, alloc, free: (at) => wasm.dealloc(at), tell: (line, said) => lines.get(line)?.(said), hangUp: (line) => lines.delete(line), call: (at, ...told) => wasm.functionEntry(at)(...told) }))
   let isOver = false
   /** What comes out of the engine, for Dart. */
   const plain = (value, { name, letter }) => {

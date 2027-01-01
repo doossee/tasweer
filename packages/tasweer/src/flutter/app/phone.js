@@ -303,6 +303,8 @@
         put(all, { writable: true, value(...told) { run(this); return was.apply(this, told) } })
       } else home[name] = function (...told) { return run(...told) }
     },
+    /** Bytes that one thread hands to another. Dart has a class for them of which nobody can make one. */
+    handed: (materialize) => Object.assign(Object.create(libraryOf('dart:isolate').TransferableTypedData.prototype), { materialize }),
     /** Asks the database of a plugin, in its own words. @returns {Promise<{ said?: unknown, failed?: { code: string, message: string, details: unknown } }>} */
     async askBase(channel, name, told) {
       try {
@@ -320,7 +322,7 @@
     async haveMachine(names) {
       const [{ machineOf }, { begin }, ...more] = await Promise.all(['native', 'sqlite', ...names].map((name) => import(`/__tasweer/flutter/${name}.js`)))
       window.tasweerPhone.machine?.end()
-      window.tasweerPhone.machine = machineOf(await begin(files), more.map(({ libraryOn }) => libraryOn), files)
+      window.tasweerPhone.machine = machineOf(await begin(files), more.map(({ libraryOn }) => libraryOn), files, () => this.threadNow())
     },
     /** Lets Dart read and write numbers of eight bytes. See longs.js. */
     openLongs() {

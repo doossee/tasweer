@@ -5,6 +5,7 @@
 import 'dart:async';
 import 'dart:isolate';
 import 'dart:js_interop';
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 typedef Put = void Function(String library, String owner, Map<String, Object> all, {String how});
@@ -13,11 +14,20 @@ typedef Put = void Function(String library, String owner, Map<String, Object> al
 @JS('tasweerPhone.soon')
 external void _soon(JSFunction run);
 
+/// The libraries of the page ask for the thread that calls them, by its number.
+@JS('tasweerPhone.threadNow')
+external set _threadNow(JSFunction run);
+
+/// A thing of a class that lets nobody make one. It can do only this. See phone.js.
+@JS('tasweerPhone.handed')
+external ExternalDartReference<Object> _makeHanded(JSFunction materialize);
+
 void openThreads(Put put) {
   const String library = 'dart:isolate';
   put(library, 'Isolate', <String, Object>{'run': _run, 'spawn': _spawn, 'exit': _exit, 'resolvePackageUri': (Uri _) async => null, 'resolvePackageUriSync': (Uri _) => null});
-  final Isolate main = Isolate(_Port().sendPort);
-  put(library, 'Isolate', how: 'read', <String, Object>{'current': () => Zone.current[_Thread] ?? main, 'packageConfig': () async => null, 'packageConfigSync': () => null});
+  final Isolate main = Isolate(_Port(null).sendPort);
+  _threadNow = (() => _Thread.now?._number ?? 0).toJS;
+  put(library, 'Isolate', how: 'read', <String, Object>{'current': () => _Thread.now?.its ?? main, 'packageConfig': () async => null, 'packageConfigSync': () => null});
   put(library, 'Isolate', how: 'readOfEach', <String, Object>{'debugName': (Isolate it) => _threads[it] == null ? 'main' : _threads[it]!.name});
   put(library, 'Isolate', how: 'each', <String, Object>{
     'kill': (Isolate it, {int priority = Isolate.beforeNextEvent}) => _threads[it]?.end(),
@@ -25,16 +35,17 @@ void openThreads(Put put) {
     'removeOnExitListener': (Isolate it, SendPort port) => _threads[it]?.ends.remove(port),
     'addErrorListener': (Isolate it, SendPort port) => _threads[it]?.errors.add(port),
     'removeErrorListener': (Isolate it, SendPort port) => _threads[it]?.errors.remove(port),
-    'ping': (Isolate _, SendPort port, {Object? response, int priority = Isolate.immediate}) => port.send(response),
+    'ping': (Isolate it, SendPort port, {Object? response, int priority = Isolate.immediate}) => _threads[it]?.isOver ?? false ? null : port.send(response),
     'setErrorsFatal': (Isolate it, bool isSo) => _threads[it]?.endsAtErrors = isSo,
     '_pause': (Isolate _, Capability _) {},
     'resume': (Isolate it, Capability _) => _threads[it]?.begin(),
   });
   // What `ReceivePort()` stands for in the Dart of browsers.
-  put(library, '_ReceivePort', <String, Object>{'new': ([String debugName = '']) => _Port()});
-  put(library, 'ReceivePort', <String, Object>{'fromRawReceivePort': (RawReceivePort port) => port is _RawPort ? port.port : _Port()});
+  put(library, '_ReceivePort', <String, Object>{'new': ([String debugName = '']) => _Port(_Thread.now)});
+  put(library, 'ReceivePort', <String, Object>{'fromRawReceivePort': (RawReceivePort port) => port is _RawPort ? port.port : _Port(_Thread.now)});
   put(library, 'RawReceivePort', <String, Object>{'new': ([Function? handler, String debugName = '']) => _RawPort()..handler = handler});
   put(library, 'Capability', <String, Object>{'new': _Token.new});
+  put(library, 'TransferableTypedData', <String, Object>{'fromList': _handed});
   put('package:flutter/src/foundation/_isolates_web.dart', '', <String, Object>{'compute': _compute});
 
   final Map<String, dynamic> named = <String, dynamic>{};
@@ -71,31 +82,85 @@ class _End implements Exception {}
 /// The threads that the app has begun.
 final Expando<_Thread> _threads = Expando<_Thread>();
 
-/// One of them, with those who are told of its end and of its errors.
+/// What may still call a thread: a line on which it listens, or a time that it has set for itself.
+abstract interface class _Call {
+  /// Nothing comes of it any more, and nobody is told.
+  void stop();
+}
+
+/// One of them, with those who are told of its end and of its errors. It ends by itself when all is done and nothing calls it any more.
 class _Thread {
   _Thread(this.name, this._does, {this.endsAtErrors = true}) {
     _threads[its] = this;
   }
+  static int _last = 0;
+  final int _number = ++_last;
   final String? name;
   final void Function() _does;
   bool endsAtErrors;
-  final Isolate its = Isolate(_Port().sendPort, pauseCapability: _Token(), terminateCapability: _Token());
+  final Isolate its = Isolate(_Port(null).sendPort, pauseCapability: _Token(), terminateCapability: _Token());
 
-  /// By this it is known to what is done in it.
-  late final Map<Object?, Object?> zone = <Object?, Object?>{_Thread: its};
+  /// The one in which something is done now, and null for that of the app itself.
+  static _Thread? get now => Zone.current[_Thread] as _Thread?;
+
   final Map<SendPort, Object?> ends = <SendPort, Object?>{};
   final Set<SendPort> errors = <SendPort>{};
+  final Set<_Call> _calls = <_Call>{};
   bool _hasBegun = false;
+  bool _isDone = false;
+  bool isOver = false;
+
+  /// Does something in it. What goes wrong there and is not awaited is told to [fails].
+  R? inside<R>(R Function() run, [void Function(Object error, StackTrace stack)? fails]) => runZoned(
+    run,
+    zoneValues: <Object?, Object?>{_Thread: this},
+    zoneSpecification: ZoneSpecification(
+      handleUncaughtError: fails == null ? null : (_, _, _, Object error, StackTrace stack) => fails(error, stack),
+      createTimer: (_, ZoneDelegate parent, Zone zone, Duration after, void Function() run) => _Time(
+        this,
+        (_Time it) => parent.createTimer(zone, after, () {
+          it.cancel();
+          run();
+        }),
+      ),
+      createPeriodicTimer: (_, ZoneDelegate parent, Zone zone, Duration every, void Function(Timer it) run) => _Time(this, (_Time it) => parent.createPeriodicTimer(zone, every, (_) => run(it))),
+    ),
+  );
 
   /// One that has been made to wait begins when it is let go.
   void begin() {
     if (_hasBegun) return;
     _hasBegun = true;
-    runZonedGuarded(() => Timer.run(_does), _fail, zoneValues: zone);
+    inside(() => Timer.run(_work), _fail);
+  }
+
+  Future<void> _work() async {
+    try {
+      // What it does may take its time, though nobody was to wait for that.
+      await (_does as dynamic Function())();
+    } finally {
+      _isDone = true;
+      _look();
+    }
+  }
+
+  void add(_Call call) => _calls.add(call);
+  void drop(_Call call) {
+    if (_calls.remove(call)) _look();
+  }
+
+  /// What has just come may still lead to something, so it is looked at once more when all that is done.
+  void _look() {
+    bool isIdle() => _isDone && _calls.isEmpty;
+    if (isIdle()) _soon((() => isIdle() ? end() : null).toJS);
   }
 
   void end() {
-    _hasBegun = true;
+    _hasBegun = isOver = true;
+    for (final _Call call in _calls) {
+      call.stop();
+    }
+    _calls.clear();
     ends
       ..forEach((SendPort port, Object? response) => port.send(response))
       ..clear();
@@ -111,7 +176,37 @@ class _Thread {
   }
 }
 
-Future<R> _run<R>(FutureOr<R> Function() computation, {String? debugName}) async => runZoned(computation, zoneValues: _Thread(debugName, () {}).zone);
+/// A time that a thread has set for itself.
+class _Time implements Timer, _Call {
+  _Time(this._thread, Timer Function(_Time it) set) {
+    _timer = set(this);
+    _thread.add(this);
+  }
+  final _Thread _thread;
+  late final Timer _timer;
+
+  @override
+  void stop() => _timer.cancel();
+  @override
+  void cancel() {
+    stop();
+    _thread.drop(this);
+  }
+
+  @override
+  int get tick => _timer.tick;
+  @override
+  bool get isActive => _timer.isActive;
+}
+
+Future<R> _run<R>(FutureOr<R> Function() computation, {String? debugName}) async {
+  final _Thread thread = _Thread(debugName, () {});
+  try {
+    return await thread.inside(computation) as R;
+  } finally {
+    thread.end();
+  }
+}
 
 Future<R> _compute<M, R>(FutureOr<R> Function(M message) callback, M message, {String? debugLabel}) async {
   // What is on the screen by now is drawn before.
@@ -132,21 +227,33 @@ Future<Isolate> _spawn<T>(void Function(T message) entryPoint, T message, {bool 
   return thread.its;
 }
 
-/// One end of a line between threads, and the other one is its [sendPort].
-class _Port extends Stream<dynamic> implements ReceivePort {
-  final StreamController<dynamic> _heard = StreamController<dynamic>();
+/// One end of a line between threads, and the other one is its [sendPort]. Who does not want to hear more of it has closed it by that.
+class _Port extends Stream<dynamic> implements ReceivePort, _Call {
+  _Port(this._thread) {
+    _thread?.add(this);
+  }
+  final _Thread? _thread;
+  late final StreamController<dynamic> _heard = StreamController<dynamic>(sync: true, onCancel: close);
+  bool _isOpen = true;
 
   @override
-  late final SendPort sendPort = _Mouth((Object? message) => _heard.isClosed ? null : _heard.add(message));
+  late final SendPort sendPort = _Mouth((Object? message) => _isOpen ? _heard.add(message) : null);
   @override
-  void close() => unawaited(_heard.close());
+  void stop() => _isOpen = false;
+  @override
+  void close() {
+    stop();
+    unawaited(_heard.close());
+    _thread?.drop(this);
+  }
+
   @override
   StreamSubscription<dynamic> listen(void Function(dynamic message)? onData, {Function? onError, void Function()? onDone, bool? cancelOnError}) =>
       _heard.stream.listen(onData, onError: onError, onDone: onDone, cancelOnError: cancelOnError);
 }
 
 class _RawPort implements RawReceivePort {
-  final _Port port = _Port();
+  final _Port port = _Port(_Thread.now);
   Function? _handler;
 
   @override
@@ -172,4 +279,21 @@ class _Mouth implements SendPort {
   /// The other thread hears it when its turn has come.
   @override
   void send(Object? message) => _soon(Zone.current.bindCallbackGuarded(() => _say(message)).toJS);
+}
+
+/// Bytes that are handed from one thread to another. Only one of them can take them.
+Object _handed(List<TypedData> parts) {
+  final BytesBuilder all = BytesBuilder();
+  for (final TypedData part in parts) {
+    all.add(Uint8List.sublistView(part));
+  }
+  ByteBuffer? bytes = Uint8List.fromList(all.takeBytes()).buffer;
+  JSArrayBuffer take() {
+    final ByteBuffer? taken = bytes;
+    if (taken == null) throw ArgumentError('Attempt to materialize object that was transferred already.');
+    bytes = null;
+    return taken.toJS;
+  }
+
+  return _makeHanded(take.toJS).toDartObject;
 }

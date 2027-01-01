@@ -1,9 +1,8 @@
-// The file that a database isar is kept in, see isarbase.js. It has all that has been done to it, one thing after another: so a change only goes to its end, and nothing before that is written again. When it
-// has become twice as long by that, it is written anew with what is still there. A phone has another kind of file, and only its own engine can read that one.
-import { bytesOf, textOf, Wrong } from './isarobject.js'
+// The file that a database is kept in, see isarbase.js and boxbase.js. It has all that has been done to it, one thing after another: so a change only goes to its end, and nothing before that is written again.
+// When it has become twice as long by that, it is written anew with what is still there. A phone has another kind of file, and only its own engine can read that one.
+import { bytesOf, textOf } from './bytes.js'
 
-const HEAD = bytesOf('Tasweer: isar 1\n')
-/** What has been done, by its first byte. Each store of objects has a number, and so has each link: see storesOf. */
+/** What has been done, by its first byte. Each store of objects has a number, and so has each link. */
 export const DONE = { SCHEMA: 0, PUT: 1, DROP: 2, LINK: 3, UNLINK: 4, CLEAR: 5 }
 const { SCHEMA, PUT, DROP, LINK, UNLINK, CLEAR } = DONE
 /** So much is never too much, in bytes. */
@@ -57,19 +56,13 @@ function written(pen, changes) {
   }
   return pen.done()
 }
-/** All that there is, as a file. @param {Iterable<Change>} all */
-export function wholeOf(all) {
-  const pen = new Pen()
-  pen.bytes(HEAD)
-  return written(pen, all)
-}
 
-/** What is there after all that has been done. @param {Uint8Array} bytes */
-function read(bytes) {
+/** What is there after all that has been done. @param {Uint8Array} bytes @param {number} at where that begins */
+function read(bytes, at) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length)
   /** For objects their bytes by their ids, and for links all that they go to by what they begin at. @type {Map<number, any>[]} */
   const stores = []
-  let [schema, at] = [null, HEAD.length]
+  let schema = null
   const count = () => view.getUint32((at += 4) - 4)
   const id = () => view.getFloat64((at += 8) - 8)
   const part = (size) => bytes.subarray((at += size) - size, at)
@@ -102,15 +95,25 @@ function sizeOf(stores) {
 export class Book {
   #files
   #path
+  #head
+  #strange
   /** Who has a file open goes on with it, also when its name is gone. */
   #file
   /** How long it was when there was nothing in it that is of no use. */
   #size = 0
 
-  /** @param {import('./shelf.js').Shelf} files @param {string} path */
-  constructor(files, path) {
+  /**
+   * @param {import('./shelf.js').Shelf} files
+   * @param {string} path
+   * @param {object} about
+   * @param {string} about.head the line that the file begins with
+   * @param {() => Error} about.strange what goes wrong when it begins with something else
+   */
+  constructor(files, path, { head, strange }) {
     this.#files = files
     this.#path = path
+    this.#head = bytesOf(head)
+    this.#strange = strange
     this.#file = files.known(path)
   }
 
@@ -118,14 +121,20 @@ export class Book {
   read() {
     if (!this.#file?.size) return null
     const bytes = this.#file.bytes.subarray(0, this.#file.size)
-    if (HEAD.some((one, i) => bytes[i] !== one)) throw new Wrong('Cannot open Environment: Tasweer cannot read a database file that was made on a phone.')
-    const was = read(bytes)
+    if (this.#head.some((one, i) => bytes[i] !== one)) throw this.#strange()
+    const was = read(bytes, this.#head.length)
     this.#size = sizeOf(was.stores)
     return was
   }
+  /** All that there is, as such a file. @param {Iterable<Change>} all */
+  whole(all) {
+    const pen = new Pen()
+    pen.bytes(this.#head)
+    return written(pen, all)
+  }
   /** Writes the file anew. @param {Iterable<Change>} all */
   write(all) {
-    const bytes = wholeOf(all)
+    const bytes = this.whole(all)
     this.#size = bytes.length
     this.#file ??= this.#files.write(this.#path)
     this.#files.cutOff(this.#file, 0)
