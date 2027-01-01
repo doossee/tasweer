@@ -1287,7 +1287,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     const shared = tag && model.components[model.elements[tag.id].component!]
     const parted = shared && sharing(model, shared).length > 1 ? labelOf(model, tag.id) : parting.current
     // An icon in a variable, say, has no line of its own that could go, and is only taken out of sight.
-    const held = why && !tag && node && !el.loop && !el.page && isHeld(model, node) ? node.doms[0] : undefined
+    const held = why && !tag && node && !isFlutter(model) && !el.loop && !el.page && isHeld(model, node) ? node.doms[0] : undefined
     const slot = held && slotOf(model, el, held)
     const hiding: EditInput | null = slot ? { type: "class", target: slot.target, changes: { [DISPLAY]: "hidden" } } : held && held === own?.dom ? own.editHere({ [DISPLAY]: "hidden" }) : null
     if (hiding) {
