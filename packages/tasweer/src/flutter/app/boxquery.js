@@ -119,6 +119,11 @@ const product = (one, other) => summed(one, other, (a, b) => a * b)
 const turns = (degrees) => (degrees * Math.PI) / 180
 /** In kilometers. */
 const EARTH = 6371
+/** Something small for a number above zero, however great it is. */
+function stepOf(value) {
+  const power = Math.floor(Math.log2(value))
+  return (power + value / 2 ** power - 1) / 256
+}
 /** How far two places are from each other, by the number of the way to reckon that. */
 const DISTANCES = {
   1: (one, other) => summed(one, other, (a, b) => fround(a - b) ** 2),
@@ -139,19 +144,24 @@ const DISTANCES = {
   10(one, other) {
     const near = product(one, other)
     if (!near) return 1
-    const power = Math.floor(Math.log2(Math.abs(near)))
-    const step = (power + Math.abs(near) / 2 ** power - 1) / 256
-    return near > 0 ? 0.5 - step : 1.5 + step
+    return near > 0 ? 0.5 - stepOf(near) : 1.5 + stepOf(-near)
   },
+}
+/** How far it is from one list of numbers to the other. @param {number} way @param {number[]} one @param {number[]} other */
+export const distance = (way, one, other) => fround(DISTANCES[way]?.(one, other) ?? NaN)
+/** The same as a number between zero, that is very far, and one. @param {number} way @param {number} far */
+export function relevance(way, far) {
+  if (way === 1) return fround(far <= 0 ? 1 : far ? 0.5 - stepOf(far) : 0)
+  return way === 6 ? NaN : fround(Math.min(1, Math.max(0, 1 - far / 2)))
 }
 /** The nearest objects and how far they are. One with fewer numbers than the others is not found. @param {Condition} condition @param {Iterable<Thing>} things @returns {Map<number, number>} */
 function nearest({ property, values, most }, things) {
-  const { size, distance } = property.near
+  const { size, distance: way } = property.near
   const count = Math.min(size, values.length)
   const far = []
   for (const thing of things) {
     const place = thing.numbers(property)
-    if (place && place.length >= size) far.push([thing.id, fround(DISTANCES[distance](place.slice(0, count), values))])
+    if (place && place.length >= size) far.push([thing.id, distance(way, place.slice(0, count), values)])
   }
   return new Map(far.sort(([a, one], [b, other]) => one - other || a - b).slice(0, most))
 }
@@ -293,6 +303,8 @@ export class Level {
     const place = this.#placeOf(property)
     // One that leads to nobody is in no index.
     if (!place || (property.target && values.includes(0))) return null
+    // In its index a phone never finds a number below zero that has one or two bytes.
+    if (kindOf(property.type).size < 4 && values[0] < 0) return []
     return values.flatMap((value) => idsAt(tables[place.table], typeof value === 'number' ? value : letters(value)))
   }
   /** @param {Link} link @param {Tables} tables @returns {{ is(thing: Thing): boolean, ids: number[] | null }} whether an object leads to what is asked for, and which ones can */
@@ -316,14 +328,19 @@ export class Level {
       inner(one)
     }
     const all = tables[this.entity.table]
-    const near = new Map(sure.filter(({ sign }) => sign === NEAR).map((one) => [one, nearest(one, all)]))
+    const nears = sure.filter(({ sign }) => sign === NEAR)
+    // Since the sixth edition the first of them only looks among the objects that fit all the rest. Before, those that are the nearest of all had to fit the rest.
+    const last = this.base.edition > 5 ? nears.shift() : undefined
+    const near = new Map(nears.map((one) => [one, nearest(one, all)]))
     const leads = this.links.map((link) => this.#leads(link, tables))
     const tests = [...roots.map((one) => this.#test(one, tables, near)), ...leads.map(({ is }) => is)]
     const [few] = [...sure.map((one) => this.#indexed(one, tables)), ...leads.map(({ ids }) => ids)].filter((ids) => ids && ids.length * MORE < all.size).sort((one, other) => one.length - other.length)
     const those = few ? [...new Set(few)].sort((one, other) => one - other).flatMap((id) => all.get({ id }) ?? []) : all
     const things = []
     for (const thing of those) if (tests.every((is) => is(thing))) things.push(thing)
-    return { things, scores: [...near.values()].at(-1) ?? null }
+    if (!last) return { things, scores: [...near.values()].at(-1) ?? null }
+    const scores = nearest(last, things)
+    return { things: things.filter(({ id }) => scores.has(id)), scores }
   }
 
   /** All levels from this one on, in the order in which the database goes through them. @returns {Generator<Level>} */
@@ -346,14 +363,14 @@ export class Level {
 /** How an order may be asked for. */
 const [DOWN, CASE, PLAIN, LAST, ZERO] = [1, 2, 4, 8, 16]
 const [LEAST, MOST] = [{ 4: 1.1754943508222875e-38, 8: 2.2250738585072014e-308 }, { 4: 3.4028234663852886e38, 8: Number.MAX_VALUE }]
-/** The least or the greatest number that a property may have. It is what stands for none in an order. */
-function edge({ size, isWhole }, isSigned, isMost) {
-  if (!isWhole) return (isMost ? MOST : LEAST)[size]
+/** The least or the greatest number that a property may have. It is what stands for none in an order. Before the sixth edition of the database that was the least one above zero where a number has a fraction. */
+function edge({ size, isWhole }, isSigned, isMost, edition) {
+  if (!isWhole) return isMost ? MOST[size] : edition > 5 ? -MOST[size] : LEAST[size]
   if (isSigned) return isMost ? 2 ** (8 * size - 1) - 1 : -(2 ** (8 * size - 1))
   return isMost ? 2 ** (8 * size) - 1 : 0
 }
-/** @param {Thing[]} things @param {{ property: Property, flags: number }} order */
-function sorted(things, { property, flags }) {
+/** @param {Thing[]} things @param {{ property: Property, flags: number }} order @param {number} edition */
+function sorted(things, { property, flags }, edition) {
   const kind = kindOf(property.type)
   const turn = flags & DOWN ? -1 : 1
   const compare = (one, other) => (one < other ? -turn : one > other ? turn : 0)
@@ -366,7 +383,7 @@ function sorted(things, { property, flags }) {
     return lines.sort(({ key: one }, { key: other }) => (one === null || other === null ? edge * ((one === null) - (other === null)) : compare(one, other))).map(({ thing }) => thing)
   }
   const isSigned = !(flags & PLAIN) && !has(property, FLAG.UNSIGNED) && kind.name !== 'Bool'
-  const none = flags & ZERO ? 0 : edge(kind, isSigned, flags & LAST)
+  const none = flags & ZERO ? 0 : edge(kind, isSigned, flags & LAST, edition)
   const lines = things.map((thing) => {
     const value = thing.number(property)
     return { thing, isNone: value === null, key: value === null ? none : Number.isNaN(value) ? Infinity : isSigned || !kind.isWhole ? value : unsigned(value, kind.size) }
@@ -409,7 +426,7 @@ export class Query {
   /** @param {Tables} tables @returns {Thing[]} */
   find(tables) {
     const { things } = this.level.find(tables)
-    return this.#part(this.orders.reduceRight(sorted, things))
+    return this.#part(this.orders.reduceRight((all, order) => sorted(all, order, this.level.base.edition), things))
   }
   /** What is nearest comes first. @param {Tables} tables @returns {{ thing: Thing, score: number }[]} */
   scored(tables) {

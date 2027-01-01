@@ -3,7 +3,7 @@
 import { Base, idsAt, isNew } from './boxbase.js'
 import { Model } from './boxmodel.js'
 import { CODE, FLAG, has, Wrong } from './boxobject.js'
-import { Level, Query, Reckoned } from './boxquery.js'
+import { distance, Level, Query, Reckoned, relevance } from './boxquery.js'
 import { bytesOf, textOf } from './bytes.js'
 import { readLong, writeLong } from './longs.js'
 import { Shelf } from './shelf.js'
@@ -21,6 +21,13 @@ const MEMORY = 'memory:'
 const LIST = 8
 /** An object and how far it is: the place of its bytes or its id, their number, and that. */
 const SCORED = { size: 16, count: 4, score: 8 }
+
+/** How much is said of what goes on, when nobody has asked for more or less. */
+const LOUD = 4
+/** How closely a phone looks for what is nearest. It does not look at all objects, and a page does. */
+const SEARCH = ['search_level', 'brute_force_max_candidates', 'filtered_search_max_nodes', 'oversample_factor', 'rescore_factor', 'rescore', 'quantization_oversample']
+/** Functions that have nothing to do in a page. */
+const idle = (about, names) => Object.fromEntries(names.map((name) => [`obx_${about}_${name}`, () => 0]))
 
 /** Memory that objects are handed over in, one after another: whoever reads one is done with the one before. */
 class Room {
@@ -66,6 +73,10 @@ export function libraryOn(floor) {
   /** Databases that are open, by their places. @type {Map<string, Base>} */
   const open = new Map()
   let opened = 0
+  /** The package says which one it needs at least, before anything else. */
+  let edition = 0
+  /** How much it would say of what it does. It says nothing here. */
+  let loud = LOUD
   /** The files of those that are only in the memory. They are there until somebody takes them away. */
   const memory = new Shelf()
 
@@ -165,12 +176,16 @@ export function libraryOn(floor) {
 
   const placeOf = (path) => (path.startsWith(MEMORY) ? path : whole(path))
   const filesOf = (path) => (path.startsWith(MEMORY) ? memory : files)
+  function sizeOf(dir) {
+    const size = filesOf(dir).size(`${dir}/data.mdb`)
+    return size < 0 ? 0 : PAGE * Math.max(PAGES, Math.ceil(size / PAGE))
+  }
   function openOne({ path = 'objectbox', model, most = Infinity, mostData = 0 }) {
     const dir = placeOf(path)
     if (open.has(dir)) throw new Wrong(CODE.STATE, `Cannot open store: another store is still open using the same path: "${dir}"`)
     if (mostData > most) throw new Wrong(CODE.ARGUMENT, 'Maximum data size option must not exceed the maximum DB size')
     if (!model) throw new Wrong(CODE.STATE, 'No DB catalog present')
-    const base = new Base(filesOf(dir), { id: ++opened, dir, model, thread })
+    const base = new Base(filesOf(dir), { id: ++opened, dir, model, thread, edition })
     open.set(dir, base)
     return give({ base })
   }
@@ -319,7 +334,7 @@ export function libraryOn(floor) {
       },
       obx_version_string: () => keep('version', VERSION),
       obx_version_core_string: () => keep('version', VERSION),
-      obx_version_is_at_least: () => true,
+      obx_version_is_at_least: (major) => !!(edition = major),
       obx_has_feature: (feature) => FEATURES.includes(feature),
       obx_dart_init_api: () => 0,
       obx_last_error_code: () => errors.get(thread())?.code ?? 0,
@@ -329,6 +344,11 @@ export function libraryOn(floor) {
       },
       obx_last_error_clear: clear,
       obx_posix_sem_prefix_set: () => 0,
+      obx_sync_close: () => 0,
+      obx_log_level_get: () => loud,
+      obx_log_level_set: (level) => void (loud = level),
+      obx_vector_distance_float32: (way, one, other, size) => distance(way, floats(one, size), floats(other, size)),
+      obx_vector_distance_to_relevance: relevance,
 
       // --- The model -----------------------------------------------------------------------------------------------------------------
 
@@ -346,7 +366,7 @@ export function libraryOn(floor) {
       obx_model_property_index_id: () => 0,
       obx_model_property_index_hnsw_dimensions: (at, size) => done(() => get(at).near({ size })),
       obx_model_property_index_hnsw_distance_type: (at, distance) => done(() => get(at).near({ distance })),
-      ...Object.fromEntries(['neighbors_per_node', 'indexing_search_count', 'flags', 'reparation_backlink_probability', 'vector_cache_hint_size_kb'].map((name) => [`obx_model_property_index_hnsw_${name}`, () => 0])),
+      ...idle('model_property_index_hnsw', ['neighbors_per_node', 'indexing_search_count', 'flags', 'reparation_backlink_probability', 'vector_cache_hint_size_kb', 'build_level', 'random_seed', 'quantization', 'quantization_rescore_factor', ...SEARCH]),
       obx_model_property_external_name: () => 0,
       obx_model_property_external_type: () => 0,
       obx_model_relation: (at, id, uid, target) => done(() => get(at).relation(id, uid, target)),
@@ -365,9 +385,7 @@ export function libraryOn(floor) {
       obx_opt_directory: (at, path) => done(() => void (get(at).path = text(path))),
       obx_opt_max_db_size_in_kb: (at, size) => void (get(at).most = size),
       obx_opt_max_data_size_in_kb: (at, size) => void (get(at).mostData = size),
-      obx_opt_file_mode() {},
-      obx_opt_max_readers() {},
-      obx_opt_debug_flags() {},
+      ...idle('opt', ['file_mode', 'max_readers', 'debug_flags', 'read_only', 'use_previous_commit', 'validate_on_open_kv', 'validate_on_open_pages']),
       obx_store_open: (at) => made(() => openOne(use(at))),
       obx_store_attach: (path) => share(open.get(placeOf(text(path)))),
       obx_store_attach_id: (id) => share([...open.values()].find((base) => base.id === id)),
@@ -383,11 +401,11 @@ export function libraryOn(floor) {
       }),
       obx_store_await_async_completion: (at) => baseOf(at).settle(),
       obx_store_await_async_submitted: () => true,
-      obx_db_file_size(path) {
-        const dir = placeOf(text(path))
-        const size = filesOf(dir).size(`${dir}/data.mdb`)
-        return size < 0 ? 0 : PAGE * Math.max(PAGES, Math.ceil(size / PAGE))
-      },
+      obx_store_prepare_to_close: () => 0,
+      obx_store_opened_with_previous_commit: () => false,
+      obx_store_size: (at) => sizeOf(baseOf(at).dir),
+      obx_store_size_on_disk: (at) => (baseOf(at).dir.startsWith(MEMORY) ? 0 : sizeOf(baseOf(at).dir)),
+      obx_db_file_size: (path) => sizeOf(placeOf(text(path))),
       obx_remove_db_files: (path) => done(() => {
         const dir = placeOf(text(path))
         for (const name of ['data', 'lock']) filesOf(dir).drop(`${dir}/${name}.mdb`)
@@ -520,6 +538,7 @@ export function libraryOn(floor) {
       obx_qb_param_alias: (at, name) => done(() => get(at).level.call(text(name))),
       obx_qb_order: (at, id, flags) => done(() => void get(at).orders.push({ property: get(at).level.property(id), flags })),
       obx_qb_nearest_neighbors_f32: building((level, id, from, most) => level.near(id, floats(from, level.property(id).near?.size ?? 0), most)),
+      ...idle('qb_vector', SEARCH),
       obx_qb_relation_count_property: building((level, entity, property, count) => level.count(entity, property, count)),
       obx_qb_link_property: lead((level, id) => ({ property: level.property(id), entity: level.property(id).target, isBack: false })),
       obx_qb_backlink_property: lead(({ base }, entity, id) => ({ property: base.entity(entity).properties.find((one) => one.id === id), entity, isBack: true })),
@@ -583,6 +602,8 @@ export function libraryOn(floor) {
         return code
       },
       ...changed,
+      ...idle('query_param_vector', SEARCH),
+      ...idle('query_param_alias_vector', SEARCH),
 
       // --- What is reckoned of a property --------------------------------------------------------------------------------------------
 

@@ -98,10 +98,10 @@ export class Base {
   /**
    * Opens a database, or makes one.
    * @param {import('./shelf.js').Shelf} files
-   * @param {{ id: number, dir: string, model: import('./boxmodel.js').Told, thread: () => number }} about
+   * @param {{ id: number, dir: string, model: import('./boxmodel.js').Told, thread: () => number, edition: number }} about `edition` is the one that the package goes with: some things are others since the sixth
    */
-  constructor(files, { id, dir, model, thread }) {
-    Object.assign(this, { id, dir, thread })
+  constructor(files, { id, dir, model, thread, edition }) {
+    Object.assign(this, { id, dir, thread, edition })
     this.model = model
     this.#book = new Book(files, `${dir}/data.mdb`, { head: 'Tasweer: objectbox 1\n', strange: () => new Wrong(CODE.STORAGE, 'Tasweer cannot read a database file that was made on a phone') })
     const was = this.#book.read()

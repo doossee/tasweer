@@ -10,7 +10,7 @@ import { Shelf } from '../src/flutter/app/shelf.js'
 import { begin } from '../src/flutter/app/sqlite.js'
 
 const DIR = '/phone/documents/objectbox'
-const KIND = { bool: 1, byte: 2, char: 4, int: 5, long: 6, float: 7, double: 8, text: 9, date: 10, relation: 11, bytes: 23, floats: 28, texts: 30 }
+const KIND = { bool: 1, byte: 2, short: 3, char: 4, int: 5, long: 6, float: 7, double: 8, text: 9, date: 10, relation: 11, bytes: 23, floats: 28, texts: 30 }
 const FLAG = { id: 1, indexed: 8, unique: 32, assignable: 128, unsigned: 8192, replace: 32768 }
 const ORDER = { down: 1, exact: 2, unsigned: 4, last: 8, zero: 16 }
 /** A property as `name: [kind, { flags, target, near }]`. Their numbers go on by themselves. */
@@ -60,7 +60,7 @@ function bytesOf(entity, values) {
     else if (kind === 'double') all.setFloat64(at, value, true)
     else if (kind === 'float') all.setFloat32(at, value, true)
     else if (kind === 'int') all.setInt32(at, value, true)
-    else if (kind === 'char') all.setInt16(at, value, true)
+    else if (kind === 'char' || kind === 'short') all.setInt16(at, value, true)
     else if (kind === 'bool' || kind === 'byte') all.setInt8(at, Number(value))
     else writeLong(all, at, value)
   })
@@ -303,7 +303,7 @@ async function engine(files = new Shelf()) {
       close: () => well(ask('store_close', store)),
     }
   }
-  return { machine, ask, well, made, words, read, out, told, long, longs, listAt, open, baseAt, files, inThread }
+  return { machine, ask, floats, well, made, words, read, out, told, long, longs, listAt, open, baseAt, files, inThread }
 }
 
 const names = (all) => all.map(({ name }) => name)
@@ -667,6 +667,17 @@ test('среди многих объектов индекс находит те 
   assert.deepEqual(found((level) => level.on('name', 'equals', 'сорт 3')), those(({ name }) => name === 'сорт 3').slice(1))
 })
 
+test('маленькое число меньше нуля по индексу не находится, как и на телефоне', async () => {
+  const { open } = await engine()
+  const sizes = ['byte', 'short', 'int', 'long']
+  const base = open([{ id: 1, name: 'Count', properties: { id: ['long', { flags: FLAG.id }], ...Object.fromEntries(sizes.flatMap((name) => [[name, [name, { flags: FLAG.indexed }]], [`${name}Free`, [name]]])) } }])
+  for (const value of [-1, 5]) base.put('Count', Object.fromEntries(sizes.flatMap((name) => [[name, value], [`${name}Free`, value]])))
+  const found = (build) => base.query('Count', build).ids()
+  const equals = (name, value) => found((level) => level.on(name, 'equals', value))
+  assert.deepEqual(sizes.map((name) => [equals(name, -1), equals(`${name}Free`, -1), equals(name, 5)]), [[[], [1], [2]], [[], [1], [2]], [[1], [1], [2]], [[1], [1], [2]]])
+  assert.deepEqual([found((level) => level.on('byte', 'less_than', 0)), found((level) => level.any(level.on('byte', 'equals', -1), level.on('int', 'equals', 7)))], [[1], [1]], 'but it is when it is looked for in another way')
+})
+
 test('подсчёты по одному полю', async () => {
   const { open } = await engine()
   const base = filled(open())
@@ -725,6 +736,20 @@ test('ближайшие: сначала столько ближайших, по
   assert.throws(() => base.query('Tea', (level) => level.near('light', [1], 1)), /^Error: 10002 Property "light" of Tea is expected to have an HNSW index$/)
 })
 
+test('с шестой версии ближайших ищут среди тех, кто подходит под остальные условия, а пустое стоит перед всеми числами', async () => {
+  const { ask, open } = await engine()
+  ask('version_is_at_least', 6, 0, 0)
+  const base = open([{ ...TEA, properties: { ...TEA.properties, other: ['floats', { near: { size: 2, distance: 1 } }] } }, SHOP, TAG])
+  for (let i = 1; i <= 8; i++) base.put('Tea', { count: i, place: [i, 0], other: [9 - i, 0], price: i % 3 ? (i - 6) / 2 : null })
+  const near = (...asks) => base.query('Tea', (level) => asks.forEach((ask) => ask(level)))
+  const place = (most) => (level) => level.near('place', [0, 0], most), other = (most) => (level) => level.near('other', [0, 0], most), late = (level) => level.on('count', 'greater_than', 3)
+  assert.deepEqual([near(place(3)).ids(), near(place(3), late).scores(), near(late, place(3)).ids()], [[1, 2, 3], [[4, 16], [5, 25], [6, 36]], [4, 5, 6]])
+  assert.deepEqual([near(place(2), other(4)).scores(), near(other(4), place(2)).scores()], [[[5, 25], [6, 36]], [[2, 49], [1, 64]]], 'the first of two looks among those that the other one has found')
+  assert.deepEqual([near(place(2), late).count(), near(place(2), late).remove(), base.count('Tea')], [2, 2, 6])
+  const by = (flags) => base.query('Tea', (level) => level.order('price', flags)).ids()
+  assert.deepEqual([by(0), by(ORDER.down), by(ORDER.last)], [[3, 6, 1, 2, 7, 8], [8, 7, 2, 1, 3, 6], [1, 2, 7, 8, 3, 6]])
+})
+
 test('базу открывают снова, с новыми полями и без старых, а две сразу в одном месте не бывают', async () => {
   const files = new Shelf()
   const { open, ask, words, baseAt, made, well, files: same } = await engine(files)
@@ -781,10 +806,19 @@ test('база, которая только в памяти, живёт до т�
 })
 
 test('что приложение спросит ещё: версия, умения, и чего у функций нет', async () => {
-  const { ask, read, machine } = await engine()
+  const { ask, read, machine, open, floats } = await engine()
   assert.ok(machine.has('libobjectbox-jni.so') && machine.has(''))
   assert.equal(ask('version_is_at_least', 5, 3, 2), true)
   assert.ok('5.3.2-2026-05-05'.localeCompare(read(ask('version_core_string'))) < 0)
   assert.deepEqual([3, 5, 14].map((one) => ask('has_feature', one)), [false, false, true])
   assert.deepEqual([ask('dart_init_api', 0), ask('last_error_code'), ask('last_error_message')], [0, 0, 0])
+  const levels = [ask('log_level_get'), ask('log_level_set', 5), ask('log_level_get')]
+  assert.deepEqual(levels, [4, undefined, 5])
+  const { store } = open()
+  assert.deepEqual([ask('store_size', store), ask('store_size_on_disk', store), ask('store_opened_with_previous_commit', store)], [24576, 24576, false])
+  // How far one place is from another, and how near that is as a number up to one.
+  const far = (way, one, other) => Number(ask('vector_distance_float32', way, floats(one), floats(other), one.length).toFixed(4))
+  assert.deepEqual([far(1, [1, 2], [3, 5]), far(2, [0.6, 0.8], [0.8, 0.6]), far(6, [1, 2], [3, 5]), far(7, [1], [1])], [13, 0.04, 400.7358, NaN])
+  const near = (way, ...all) => all.map((one) => Number(ask('vector_distance_to_relevance', way, one).toFixed(5)))
+  assert.deepEqual([near(1, -1, 0, 0.1, 1, 10, 20000, NaN), near(2, -1, 0.5, 3), near(6, 1)], [[1, 1, 0.51328, 0.5, 0.4873, 0.44445, 0], [1, 0.75, 0], [NaN]])
 })
