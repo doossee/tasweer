@@ -256,6 +256,18 @@ test('виджет из библиотеки, части которой назв
   assert.deepEqual(lab.elements('lib/kit/box.dart').map(({ tag, className }) => [tag, className?.can?.includes('bg')]), [['Container', true]])
 })
 
+test('в части библиотеки другие библиотеки зовутся так же, как в её главном файле', async () => {
+  const box = 'lib/kit/box.dart'
+  lab.put('lib/tones.dart', `import 'package:flutter/material.dart';\n\nconst kCalm = Color(0xFF00FF00);\nconst kLoud = Color(0xFFFF0000);\n\n${widget('Dot', 'Color tone', `Container(color: tone)`)}`)
+  lab.put('lib/kit.dart', `import 'package:flutter/material.dart';\nimport 'tones.dart' as tones;\n\npart 'kit/box.dart';\n`)
+  lab.put(box, `part of '../kit.dart';\n\n${widget('KitBox', '', `Container(color: tones.kCalm, child: tones.Dot(tone: tones.kCalm))`)}`)
+  lab.project.load({ edits: [], sources: {} })
+  await lab.project.model()
+  assert.deepEqual(lab.elements(box).map(({ tag, className }) => [tag, className.classes]), [['Container', 'bg-lib__tones.kCalm'], ['Dot', 'bg-lib__tones.kCalm']])
+  await lab.project.stage({ type: 'class', target: lab.at(box, 'Dot'), changes: { '/bg': 'bg-lib__tones.kLoud' } })
+  assert.ok(lab.code(box).includes(`Container(color: tones.kCalm, child: tones.Dot(tone: tones.kLoud))`), lab.code(box))
+})
+
 test('импорт с оператором остаётся, пока в файле есть такой знак', async () => {
   const own = `import 'package:flutter/material.dart';\n\nextension Sum on Widget {\n  Widget operator +(Widget other) => Column(children: [this, other]);\n  Widget operator [](int nth) => this;\n}\n`
   const page = (body) => `import 'package:flutter/material.dart';\nimport 'sum.dart';\n\nclass Page extends StatelessWidget {\n  const Page({super.key});\n\n  @override\n  Widget build(BuildContext context) => ${body};\n}\n`

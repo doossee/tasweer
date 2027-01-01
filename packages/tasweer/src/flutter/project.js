@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { knowSizes, sizesOf, tokens } from '../classes.js'
-import { inHand, namesOf, ownFor, sourceWith } from '../dart/along.js'
+import { inHand, mayBeOn, namesOf, ownFor, sourceWith } from '../dart/along.js'
 import { blockOf, linesWith, unitsIn } from '../dart/change.js'
 import { fieldsIn } from '../dart/fields.js'
 import { stepOf } from '../dart/gaps.js'
@@ -716,11 +716,13 @@ export class FlutterProject extends Project {
   needed(name, live, there, goal) {
     const { libraries } = this
     const { unit } = live
-    const line = unit.imports.find((i) => i.as === name)
-    const isSame = live.file === there.file || libraries.libraryOf(unit)[0].path === libraries.libraryOf(there.unit)[0].path
+    // What a part knows from other files it has from the one that it belongs to.
+    const [head, goalHead] = [unit, there.unit].map((one) => libraries.headOf(one))
+    const line = head.imports.find((i) => i.as === name)
+    const isSame = live.file === there.file || head.path === goalHead.path
     if (line) {
-      const uri = this.wholeUri(line.uri, unit.path)
-      const known = there.unit.imports.some((i) => i.as === name && libraries.where(i.uri, there.unit.path) === libraries.where(uri, unit.path))
+      const uri = this.wholeUri(line.uri, head.path)
+      const known = goalHead.imports.some((i) => i.as === name && libraries.where(i.uri, goalHead.path) === libraries.where(uri, head.path))
       return isSame || known ? [] : [{ component: name, importPath: uri, isPrefix: true, isLater: line.isLater }]
     }
     const thing = libraries.find(unit, name)
@@ -728,25 +730,25 @@ export class FlutterProject extends Project {
     if (isSame || !thing) return []
     if (thing.unit.path === there.unit.path) return [{ component: name, importPath: null }]
     if (name.startsWith('_')) throw new EditError('Часть этого блока есть только на прежнем месте, поэтому сам он не переносится.')
-    const own = libraries.libraryOf(unit).some(({ things }) => things.get(name)?.unit.path === thing.unit.path) ? this.uriOf(this.rel(libraries.libraryOf(unit)[0].path)) : null
-    const from = own ?? libraries.gives(unit, name)?.line.uri
+    const own = libraries.libraryOf(unit).some(({ things }) => things.get(name)?.unit.path === thing.unit.path) ? this.uriOf(this.rel(head.path)) : null
+    const from = own ?? libraries.gives(head, name)?.line.uri
     // Words such as `String` come with the language itself.
-    return from ? [{ component: name, importPath: own ?? this.wholeUri(from, unit.path) }] : []
+    return from ? [{ component: name, importPath: own ?? this.wholeUri(from, head.path) }] : []
   }
   /** Extensions that a block uses: their own names are nowhere in it, and `context.l10n` works only where they are known. */
   extended(live, pieces, there) {
     if (live.file === there.file) return []
     const { libraries } = this
     const asked = new Map()
-    for (const piece of pieces) for (const [name, of] of askedOf(piece)) asked.set(name, new Set([...(asked.get(name) ?? []), ...of]))
-    // What is written out tells what it is, and an extension is on one thing.
-    const KIN = { num: /^(num|int|double)$/, String: /^String$/, List: /^(List|Iterable)$/, Map: /^Map$/, BuildContext: /^BuildContext$/ }
-    const isUsed = ({ members, on }) => members.some((name) => [...(asked.get(name) ?? [])].some((of) => !of || !on || !Object.values(KIN).some((kin) => kin.test(on.name)) || KIN[of].test(on.name)))
-    const own = [...live.unit.things.values()].flatMap((thing) => (thing.sort === 'extension' && !thing.name.startsWith('_') ? { thing, line: { uri: this.uriOf(live.file) } } : []))
-    const used = [...own, ...libraries.extensionsIn(live.unit)].filter(({ thing }) => isUsed(thing))
-    if (!used.length) return []
-    const known = new Set([...there.unit.things.values(), ...libraries.extensionsIn(there.unit).map(({ thing }) => thing)].map((thing) => `${thing.unit.path}#${thing.name}`))
-    return used.filter(({ thing }) => !known.has(`${thing.unit.path}#${thing.name}`)).map(({ thing, line }) => ({ component: thing.name, importPath: this.wholeUri(line.uri, live.unit.path) }))
+    for (const piece of pieces) for (const [name, values] of askedOf(piece)) asked.set(name, [...(asked.get(name) ?? []), ...values])
+    const isUsed = (thing) => thing.members.some((name) => asked.get(name)?.some((value) => mayBeOn(thing, value, live.unit)))
+    const keyOf = ({ unit, name }) => `${unit.path}#${name}`
+    const known = new Set(libraries.extensionsFor(there.unit).map(keyOf))
+    const used = libraries.extensionsFor(live.unit).filter((thing) => isUsed(thing) && !known.has(keyOf(thing)))
+    if (used.some(({ name }) => !name || name.startsWith('_'))) throw new EditError('Часть этого блока есть только на прежнем месте, поэтому сам он не переносится.')
+    const { path: head } = libraries.headOf(live.unit)
+    const lines = new Map(libraries.extensionsIn(live.unit).map(({ line, thing }) => [thing, this.wholeUri(line.uri, head)]))
+    return used.map((thing) => ({ component: thing.name, importPath: lines.get(thing) ?? this.uriOf(this.rel(head)) }))
   }
   /** The same address from anywhere: a way from one file to another is good for one of them only. */
   wholeUri(uri, from) {
@@ -760,7 +762,7 @@ export class FlutterProject extends Project {
     try {
       const [was, is] = [before, after].map((code) => parseModule(file, code))
       const known = new Set(freeNames(was.ast))
-      return freeNames(is.ast).every((name) => known.has(name) || is.unit.imports.some((line) => line.as === name) || this.libraries.find(is.unit, name))
+      return freeNames(is.ast).every((name) => known.has(name) || this.libraries.isPrefix(is.unit, name) || this.libraries.find(is.unit, name))
     } catch (error) {
       if (!(error instanceof SyntaxError)) throw error
       return false

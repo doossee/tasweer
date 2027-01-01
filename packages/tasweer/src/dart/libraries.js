@@ -275,6 +275,14 @@ export class Libraries {
     for (const { path: file } of parts) this.mains.set(file, main.path)
     return [main, ...parts]
   }
+  /** The file that has the imports of this one: of a part it is the file that it belongs to. */
+  headOf(scope) {
+    return (scope.of && this.mainOf(scope)) || scope
+  }
+  /** Whether a file calls another library by this name, `import 'colors.dart' as colors;`. */
+  isPrefix(scope, name) {
+    return Boolean(this.headOf(scope).imports?.some((line) => line.as === name))
+  }
 
   /**
    * What a library lets others use by this name, its own or that of a library that it hands on.
@@ -327,7 +335,7 @@ export class Libraries {
       const thing = scope.things?.get(name) ?? own.map(({ things }) => things.get(name)).find(Boolean)
       if (thing) return thing
     }
-    return this.gives(own[0] && own[0] !== unit ? own[0] : scope, name, prefix)?.thing ?? (prefix ? null : (this.named(this.host.resolve('dart:core'), name) ?? this.fileBy(name)))
+    return this.gives(this.headOf(scope), name, prefix)?.thing ?? (prefix ? null : (this.named(this.host.resolve('dart:core'), name) ?? this.fileBy(name)))
   }
   /**
    * A file by the name that stands before its constants in a look, as if it were a class of them.
@@ -379,8 +387,15 @@ export class Libraries {
    * Those that a file has from others.
    * @returns {{ line: Brought, thing: Thing }[]}
    */
-  extensionsIn({ path: from, imports }) {
+  extensionsIn(scope) {
+    const { path: from, imports } = this.headOf(scope)
     return imports.filter(({ uri }) => !OWN.test(uri)).flatMap((line) => this.extensionsOf(this.fileOf(line, from)).flatMap((thing) => (isLet(line, thing.name) ? { line, thing } : [])))
+  }
+  /** All that a file knows, those of its own library first. @returns {Thing[]} */
+  extensionsFor(scope) {
+    const unit = this.unit(scope.path)
+    const own = [scope, ...(unit ? this.libraryOf(unit).filter(({ path: file }) => file !== scope.path) : [])].flatMap(({ things }) => [...(things?.values() ?? [])])
+    return [...own.filter(({ sort }) => sort === 'extension'), ...this.extensionsIn(scope).map(({ thing }) => thing)]
   }
   /**
    * What the extensions of a file say of the context, by names: `context.colors` may be the colours of the theme.
@@ -389,12 +404,9 @@ export class Libraries {
   ofContext(scope) {
     const known = this.contexts.get(scope)
     if (known?.version === this.version) return known.said
-    const unit = this.unit(scope.path)
-    const own = unit ? this.libraryOf(unit) : []
-    const far = this.extensionsIn(own[0] && own[0] !== unit ? own[0] : scope).map(({ thing }) => thing)
     const said = new Map()
-    for (const thing of [scope, ...own].flatMap(({ things }) => [...(things?.values() ?? [])]).concat(far)) {
-      if (thing.sort !== 'extension' || thing.on?.name !== 'BuildContext') continue
+    for (const thing of this.extensionsFor(scope)) {
+      if (thing.on?.name !== 'BuildContext') continue
       for (const [name, one] of thing.says) if (!said.has(name)) said.set(name, { ...one, thing })
     }
     this.contexts.set(scope, { version: this.version, said })
@@ -444,12 +456,9 @@ export class Libraries {
   ofStyle(scope) {
     const known = this.styles.get(scope)
     if (known?.version === this.version) return known.found
-    const unit = this.unit(scope.path)
-    const own = unit ? this.libraryOf(unit) : []
-    const far = this.extensionsIn(own[0] && own[0] !== unit ? own[0] : scope).map(({ thing }) => thing)
     const found = new Map()
-    for (const thing of [scope, ...own].flatMap(({ things }) => [...(things?.values() ?? [])]).concat(far)) {
-      if (thing.sort !== 'extension' || thing.on?.name !== 'TextStyle') continue
+    for (const thing of this.extensionsFor(scope)) {
+      if (thing.on?.name !== 'TextStyle') continue
       for (const [name, told] of thing.styles ?? []) if (!found.has(name)) found.set(name, { told })
       for (const [name, one] of thing.says) if (!found.has(name)) found.set(name, { ...one, unit: thing.unit })
     }
@@ -471,6 +480,12 @@ export class Libraries {
   /** The class that a class is made of. */
   parentOf(thing) {
     return thing.parent ? this.find(thing.unit, thing.parent.name, thing.parent.prefix) : null
+  }
+  /** Whether the things of a class are also things of another one. */
+  isKindOf(thing, goal, deep = 0) {
+    if (!thing || deep > 20) return false
+    if (thing.name === goal.name && thing.unit.path === goal.unit.path) return true
+    return [thing.parent, ...(thing.also ?? [])].some((kind) => kind && this.isKindOf(this.find(thing.unit, kind.name, kind.prefix), goal, deep + 1))
   }
   /** Whether a class is a widget, or the state of one, whatever stands between them. */
   sortOf(thing) {

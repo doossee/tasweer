@@ -199,7 +199,7 @@ export function calledIn(path, at) {
   const { libraries, scope, way, home } = at
   if (!libraries || isTaken(path[0], way)) return path
   if (home?.fixed.has(path[0])) return [home.name, ...path]
-  const prefix = scope.imports?.some(({ as }) => as === path[0]) ? path[0] : null
+  const prefix = libraries.isPrefix(scope, path[0]) ? path[0] : null
   const names = prefix ? path.slice(1) : path
   const thing = names.length ? libraries.find(scope, names[0], prefix) : null
   if (thing?.sort !== 'value') return thing ? names : path

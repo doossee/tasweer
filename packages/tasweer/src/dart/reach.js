@@ -153,7 +153,7 @@ export function reach(from, node, to, place, own = []) {
   const check = (piece, { outer, there, names, context }) => {
     const [ours, theirs] = [outer, there].map((way) => way.findLast((n) => n.type === 'Class'))
     /** What a class has from the one that it is made of, `query` of a search, is written nowhere in its file. */
-    const isHeir = (name) => /^_?[a-z]/.test(name) && Boolean(ours?.parent) && !(isHome && ours.name === theirs?.name) && !libraries.find(from.unit, name)
+    const isHeir = (name) => /^_?[a-z]/.test(name) && Boolean(ours?.parent) && !(isHome && ours.name === theirs?.name) && !libraries.find(from.unit, name) && !libraries.isPrefix(from.unit, name)
     /** Names of the whole file, and of what it imports. */
     const take = (name) => {
       if (isLocal(homeOf(there, name))) throw new EditError(`Здесь именем ${name} названо другое, и блок показал бы не то.`)

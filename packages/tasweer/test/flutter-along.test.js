@@ -177,6 +177,51 @@ test('значение, которое на новом месте стоит в�
   assert.equal(lab.code(OTHER), other('Card(child: Text(context.hello))').replace("material.dart';\n", "material.dart';\n\nimport 'words.dart';\n"))
 })
 
+test('расширение едет с блоком, только если стоит на том, что в блоке есть', async () => {
+  const kit = `import 'package:flutter/material.dart';\n\nclass User {\n  const User();\n}\n\nextension UserCopy on User {\n  User copyWith() => this;\n}\n\nextension Loud on TextStyle {\n  TextStyle get loud => this;\n}\n`
+  const text = `import 'package:flutter/material.dart';\n\nclass AppText {\n  static const TextStyle title = TextStyle(fontSize: 20);\n}\n`
+  const moved = async (style) => {
+    const page = file(widget('Trial', `Column(children: [Card(child: Text('а', style: ${style})), Text('б')])`)).replace("material.dart';\n", "material.dart';\nimport 'kit.dart';\nimport 'text.dart';\n")
+    const lab = await edited(page, [], { files: { [OTHER]: EMPTY, 'lib/kit.dart': kit, 'lib/text.dart': text } })
+    await carry('Card')(lab)
+    return [...lab.code(OTHER).matchAll(/^import '(\w+)\.dart';$/gm)].map(([, name]) => name)
+  }
+  // Each of these styles is changed by a function of its own class, and a user has one by that name too.
+  assert.deepEqual(await moved('Theme.of(context).textTheme.bodyLarge!.copyWith(fontSize: 21)'), [])
+  assert.deepEqual(await moved('AppText.title.copyWith(fontSize: 21)'), ['text'])
+  assert.deepEqual(await moved('AppText.title.loud'), ['kit', 'text'])
+  assert.deepEqual(await moved('const TextStyle().loud'), ['kit'])
+})
+
+test('из файла, который сам часть другого, блок уходит со всем, что тот файл подключает', async () => {
+  const kit = `import 'package:flutter/material.dart';\n\nextension Loud on Text {\n  Text get loud => this;\n}\n`
+  const words = `const title = 'а';\n\nclass Words {\n  static const end = 'я';\n}\n`
+  const moved = async (block, to = EMPTY) => {
+    const files = { 'lib/kit.dart': kit, 'lib/words.dart': words, 'lib/pages.dart': `import 'package:flutter/material.dart';\n\nimport 'kit.dart';\nimport 'words.dart' as words;\nimport 'words.dart' show Words;\n\npart 'trial.dart';\n\nextension Calm on Text {\n  Text get calm => this;\n}\n`, [OTHER]: to }
+    const lab = await edited(`part of 'pages.dart';\n\n${widget('Trial', `Column(children: [Card(child: ${block}), Text('б')])`)}`, [], { files })
+    await carry('Card')(lab)
+    return lab.code(OTHER).match(/^import .*$/gm).slice(1)
+  }
+  assert.deepEqual(await moved(`Text('а').loud`), [`import 'kit.dart';`])
+  assert.deepEqual(await moved(`Text(words.title)`), [`import 'words.dart' as words;`])
+  assert.deepEqual(await moved(`Text(Words.end).calm`), [`import 'pages.dart';`, `import 'words.dart';`])
+  // Another part of the same library has all of it already.
+  const files = { 'lib/kit.dart': kit, 'lib/words.dart': words, 'lib/pages.dart': `import 'package:flutter/material.dart';\n\nimport 'kit.dart';\nimport 'words.dart' as words;\n\npart 'trial.dart';\npart 'other.dart';\n`, [OTHER]: EMPTY.replace(/^import .*$/m, `part of 'pages.dart';`) }
+  const lab = await edited(`part of 'pages.dart';\n\n${widget('Trial', `Column(children: [Card(child: Text(words.title).loud), Text('б')])`)}`, [], { files })
+  await carry('Card')(lab)
+  assert.match(lab.code(OTHER), /^part of 'pages\.dart';\n\nclass Other [^]*Card\(child: Text\(words\.title\)\.loud\)/)
+  assert.equal(lab.code('lib/pages.dart'), files['lib/pages.dart'])
+})
+
+test('блок, которому нужно расширение без имени или только своего файла, остаётся в нём', async () => {
+  const message = 'Часть этого блока есть только на прежнем месте, поэтому сам он не переносится.'
+  const page = (name, block) => file(widget('Trial', `Column(children: [Card(child: ${block}), Text('б')])`), `extension ${name}on Text {\n  Text get loud => this;\n}\n`)
+  for (const name of ['', '_Loud ']) {
+    await assert.rejects(both(page(name, `Text('а').loud`), EMPTY, carry('Card')), { message })
+    assert.match((await both(page(name, `Text('а')`), EMPTY, carry('Card')))[1], /Card\(child: Text\('а'\)\)/)
+  }
+})
+
 test('блок, который показывают из двух мест, в другой файл не уходит, и об этом говорится прямо', async () => {
   const page = file(widget('Trial', 'Column(children: [_row(), _row()])', "Widget _row() => Row(children: [Text('а')]);"))
   await assert.rejects(both(page, EMPTY, carry('Row')), { message: 'Это основа страницы или компонента, отдельно её не взять.' })

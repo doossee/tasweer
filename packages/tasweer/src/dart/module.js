@@ -155,7 +155,6 @@ export function parseDart(file, code, draft = false) {
   }
   /** What is known where a widget stands. */
   const placeAs = (way) => ({ code, scope: unit, libraries, way, abroad })
-  const prefixes = new Set(unit.imports.map((i) => i.as).filter(Boolean))
   const things = new Map()
   const thingOf = (name, prefix) => {
     const key = `${prefix ?? ''}.${name}`
@@ -170,7 +169,7 @@ export function parseDart(file, code, draft = false) {
     let isTyped = false
     for (; (node.type === 'Member' && node.sign === '.') || node.type === 'Typed'; node = node.value) node.type === 'Typed' ? (isTyped = true) : path.unshift(node)
     if (node.type !== 'Name') return null
-    const prefix = prefixes.has(node.name) && path.length ? node.name : null
+    const prefix = path.length && libraries.isPrefix(unit, node.name) ? node.name : null
     const [name, way, ...more] = prefix ? [path[0], path[1], ...path.slice(2)] : [node, path[0], ...path.slice(1)]
     if (more.length || !/^[_$]*[A-Z]/.test(name.name)) return null
     let thing = thingOf(name.name, prefix)

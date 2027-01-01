@@ -171,7 +171,7 @@ class Eye {
       const i = spot.way.findLastIndex((node) => node.type === 'Class')
       return i < 0 ? [] : this.inClass({ ...spot, way: spot.way.slice(0, i + 1) }, name)
     }
-    if (e.type === 'Name' && spot.mod.unit.imports.some((line) => line.as === e.name)) {
+    if (e.type === 'Name' && this.libraries.isPrefix(spot.mod.unit, e.name)) {
       const mod = this.modOf(this.libraries.find(spot.mod.unit, name, e.name))
       return mod ? this.atTop({ mod, way: [mod.ast] }, name) : []
     }

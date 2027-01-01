@@ -527,7 +527,7 @@ function calledOn(mod, { node, way }, kind) {
   const { libraries } = librariesNow()
   const thing = libraries.find(mod.unit, kind)
   const own = new Set(thing ? libraries.toldBy(thing).map(({ name }) => name) : [])
-  const added = [...mod.unit.things.values(), ...libraries.extensionsIn(mod.unit).map((one) => one.thing)].filter(({ sort, on }) => sort === 'extension' && on?.name === 'Widget')
+  const added = libraries.extensionsFor(mod.unit).filter(({ on }) => on?.name === 'Widget')
   const isForAll = (name) => !own.has(name) && added.some(({ members }) => members.includes(name))
   let piece = node
   for (let i = way.indexOf(node); way[i - 1]?.type === 'Member' && way[i - 1].value === piece && way[i - 2]?.callee === way[i - 1] && !isForAll(way[i - 1].name); i -= 2) piece = way[i - 2]
