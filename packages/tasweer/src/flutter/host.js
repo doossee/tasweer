@@ -473,7 +473,7 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     await keep(runner.address, () => runner.isOpen)
   } catch (error) {
     stopWatching()
-    const known = unmade(error.message)
+    const known = unmade(error.message, { root, packages: shadow.stands.packages })
     if (known) throw new StartError(known.text, known.code)
     const [first] = problemsIn(error.message)
     throw new StartError(first ? `приложение не собирается: ${firstOf(error.message)}.` : `приложение не запустилось. Flutter пишет: ${error.message.slice(0, 600)}`)

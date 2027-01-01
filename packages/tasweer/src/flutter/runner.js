@@ -23,14 +23,20 @@ const AFTER = 50
 /** A phrase that cannot be read, `[app_ru.arb:title] ICU Lexing Error: …`: the app goes on with the words that it had. */
 const PHRASE = /^\[(\S+\.arb):(\S+)\] (?:ICU )?(.+)$/gm
 
+/** What is wrong with a constant comes only some lines further on: `…: Context: The key 'FontWeight {value: 400.0}' does not have a primitive operator '=='.` */
+function wholeOf(message, text, end) {
+  const more = /evaluation error:$/.test(message) && /^.+?: (?:Context|Info): (.+)$/m.exec(text.slice(end))
+  return more ? `${message} ${more[1]}` : message
+}
+
 /**
  * What is wrong with the code, out of all that the tool has said: `lib/a.dart:3:7: Error: …`.
  * @returns {{ file: string, line: number | null, message: string, phrase?: string }[]} `phrase` is the key of one that cannot be read
  */
 export function problemsIn(text) {
-  const found = [...text.matchAll(/^(?:org-dartlang-app:\/*|package:[^/\s]+\/|file:\/\/)?(\S+?\.dart):(\d+):\d+: Error: (.+)$/gm)]
+  const found = [...text.matchAll(/^(?:org-dartlang-app:\/*|package:[^/\s]+\/|file:\/\/)?(\S+?\.dart|(?:\/|[A-Z]:\\)[^:]+?\.dart):(\d+):\d+: Error: (.+)$/gm)]
   const phrases = [...text.matchAll(PHRASE)].map(([, file, phrase, message]) => ({ file, line: null, message, phrase }))
-  return [...phrases, ...found.map(([, file, line, message]) => ({ file, line: Number(line), message }))]
+  return [...phrases, ...found.map((one) => ({ file: one[1], line: Number(one[2]), message: wholeOf(one[3], text, one.index + one[0].length) }))]
 }
 
 export class Runner {

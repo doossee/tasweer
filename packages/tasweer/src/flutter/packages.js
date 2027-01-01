@@ -75,6 +75,11 @@ export function packagesOf(root, file = configOf(root)) {
       for (let dir = path.dirname(file); dir !== path.dirname(dir); dir = path.dirname(dir)) if (homes.has(dir)) return homes.get(dir)
       return null
     },
+    /** The version of Dart that the package of a file is written for. */
+    languageOf(file) {
+      const name = this.homeOf(file)
+      return config.packages.find((one) => one.name === name)?.languageVersion ?? null
+    },
     /** The folder of a package with all that others may take from it, by any file in there. An address like `/pages/home.dart` begins in it. */
     libOf: (file) => [...dirs.values()].find(({ lib }) => file.startsWith(lib + path.sep))?.lib ?? null,
   }
