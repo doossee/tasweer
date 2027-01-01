@@ -1444,6 +1444,11 @@ export class Project {
     return [...out]
   }
 
+  /** Whether an element is only the room between others. What becomes of it is told by the row that it stands in. */
+  isRoom() {
+    return false
+  }
+
   /**
    * Add an edit to the drafts, or update the one it continues. Edits that change nothing vanish.
    * @returns {Promise<{ files: string[], select: string | null, shared?: { uses: number, was: string | null } }>} `shared` when more than one place has changed
@@ -1510,7 +1515,7 @@ export class Project {
     const born = bornId(mod.file, edit.uid)
     // What a block has left behind in its old place is not what the person has in hand.
     const isNew = !/^(move|remove)$/.test(edit.type) && after.draft.elements.has(born)
-    const uses = edit.type === 'class' ? restyled(live, after.draft) : 0
+    const uses = edit.type === 'class' ? restyled(live, after.draft, (element) => !this.isRoom(after.draft, element)) : 0
     return { files: [mod.file], select: isNew ? born : null, ...(uses > 1 && { shared: { uses, was: null } }) }
   }
 
@@ -2775,7 +2780,8 @@ export class Project {
     const rebuilt = edits.findLastIndex((e) => !['text', 'prop', 'phrase', 'class', 'variant', 'picture', 'icon'].includes(e.type) && (e.id === edit.id || e.id === edit.target || e.type === 'insert' || e.type === 'duplicate'))
     if (at > rebuilt) return at
     // Dragging the same block again just changes where it lands.
-    return edit.type === 'move' && edits.at(-1)?.type === 'move' && edits.at(-1).id === edit.id ? edits.length - 1 : -1
+    const last = edits.at(-1)
+    return edit.type === 'move' && last?.type === 'move' && last.id === edit.id && last.last === edit.last ? edits.length - 1 : -1
   }
 
   /** What a template of Angular gets from a package. How that is written there has to be known before any class takes it. */
@@ -3292,10 +3298,10 @@ export class Project {
 }
 
 /** How many blocks have other classes now. Those that take them from the same line of the code change together. */
-const restyled = (before, after) =>
-  [...after.elements].filter(([id, { className }]) => {
-    const was = before.elements.get(id)?.className
-    return was && className && String(everyClass(was)) !== String(everyClass(className))
+const restyled = (before, after, isMeant) =>
+  [...after.elements].filter(([id, element]) => {
+    const [was, now] = [before.elements.get(id)?.className, element.className]
+    return was && now && String(everyClass(was)) !== String(everyClass(now)) && isMeant(element)
   }).length
 
 /** `parts` are there when the code picks from several looks: words that stand always, and lists of those that it picks from. Null is one that comes from elsewhere. */

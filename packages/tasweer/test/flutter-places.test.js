@@ -5,6 +5,8 @@ import { copy, dress, edited, move, PAGE, pageWith, remove, shop, shownBy, wrap 
 
 process.env.TASWEER_OFFLINE = '1'
 
+const LACKS = { message: 'Этот блок показывает данные, которых здесь нет.' }
+
 const MENU = `Column(children: [
       Text('текст'),
       PopupMenuButton<int>(
@@ -21,6 +23,12 @@ test('в меню, таблицу и на место сообщения вход
   await assert.rejects(edited(MENU, move('Text', 0, (at) => ({ before: at('PopupMenuItem') }))), onlyThis('PopupMenuEntry'))
   await assert.rejects(edited(MENU, wrap('PopupMenuItem')), noWrap('PopupMenuEntry'))
   await assert.rejects(edited(MENU, (at) => ({ type: 'insert', place: { after: at('PopupMenuItem') }, block: 'text' })), onlyThis('PopupMenuEntry'))
+  // Functions ask for something too, those of Flutter and those that a class of the app has for everybody.
+  await assert.rejects(edited(`ElevatedButton(onPressed: () => showMenu(context: context, items: [PopupMenuItem(value: 1, child: Text('а'))]), child: Text('меню'))`, wrap('PopupMenuItem')), noWrap('PopupMenuEntry'))
+  const toast = { files: { 'lib/toast.dart': `import 'package:flutter/material.dart';\n\nclass Toast {\n  static void show(String text, {Icon? icon, Widget? more}) {}\n}\nvoid warn(Icon icon) {}\n` }, imports: `import 'toast.dart';` }
+  const said = `ElevatedButton(onPressed: () { Toast.show('а', icon: Icon(Icons.home), more: Text('да')); warn(Icon(Icons.home)); }, child: Text('ещё'))`
+  for (const nth of [0, 1]) await assert.rejects(edited(said, wrap('Icon', nth), toast), noWrap('Icon'))
+  assert.match((await edited(said, wrap('Text'), toast)).code(PAGE), /more: Row\(/)
   // What is of the same kind goes in, and what is in an item is a widget like others.
   assert.match(await shownBy(MENU, move('PopupMenuItem', 1, (at) => ({ before: at('PopupMenuItem') }))), /убрать.*изменить/)
   assert.match(await shownBy(MENU, wrap('Text', 1)), /PopupMenuItem\(value: 1, child: Row\([^()]*\[Text\('изменить'\)\]\)\)/)
@@ -42,6 +50,86 @@ test('в меню, таблицу и на место сообщения вход
   await assert.rejects(edited(cards, move('Text', 0, (at) => ({ after: at('Card') }))), onlyThis('Card'))
   await assert.rejects(edited(cards, wrap('Card')), noWrap('Card'))
   assert.match(await shownBy(cards, move('Card', 0, (at) => ({ after: at('Card', 1) }))), /<Card>\[Card\(\), Card\(child: Text\('б'\)\)\]/)
+})
+
+test('обёртка берёт с собой то, что вызвано у блока, если у неё самой есть поле с таким именем', async () => {
+  const files = { 'lib/wraps.dart': `import 'package:flutter/material.dart';\n\nextension Wraps on Widget {\n  Widget padding({double all = 0}) => Padding(padding: EdgeInsets.all(all), child: this);\n  Widget center() => Center(child: this);\n}\n\nextension Loud on Text {\n  Widget loud() => this;\n}\n` }
+  const wrapped = async (widget, kind) => (await edited(widget, wrap('Text', 0, kind), { files, imports: "import 'wraps.dart';" })).code(PAGE).match(/return ([\s\S]*?);\n/)[1].replace(/\s*\n\s*/g, ' ')
+  // A `Container` has a `padding` of its own, which nobody can call.
+  assert.equal(await wrapped(`Text('а').padding(all: 8)`, 'box'), `Container( padding: const EdgeInsets.all(AppSpacing.md), child: Text('а').padding(all: 8), )`)
+  assert.equal(await wrapped(`Text('а').center().padding(all: 8)`, 'box'), `Container(padding: const EdgeInsets.all(AppSpacing.md), child: Text('а')).center().padding(all: 8)`)
+  assert.equal(await wrapped(`Text('а').padding(all: 8)`, 'row'), `Row(mainAxisSize: MainAxisSize.min, spacing: AppSpacing.md, children: [Text('а')]).padding(all: 8)`)
+  // What only texts can do, a row cannot.
+  assert.equal(await wrapped(`Text('а').loud().center()`, 'row'), `Row( mainAxisSize: MainAxisSize.min, spacing: AppSpacing.md, children: [ Text('а').loud(), ], ).center()`)
+})
+
+test('страницу можно обернуть и там, где файл только говорит, какая страница где', async () => {
+  const after = async (code, direction) => {
+    const lab = await shop({ 'lib/ways.dart': code })
+    await lab.project.stage({ type: 'wrap', id: lab.at('lib/ways.dart', 'HomePage'), direction })
+    return lab.code('lib/ways.dart').replace(/\s+/g, ' ')
+  }
+  const ways = `import 'pages/home_page.dart';\n\nfinal ways = {'/': (context) => const HomePage()};\n`
+  // The page takes all the room that there is, and a row has to give it that.
+  assert.match(await after(ways, 'row'), /^import 'package:flutter\/material\.dart'; .*\(context\) => Row\( mainAxisSize: MainAxisSize\.min, spacing: AppSpacing\.md, children: \[ const Expanded\(child: HomePage\(\)\), \], \)/)
+  assert.match(await after(ways, 'box'), /\(context\) => Container\(\s?padding: const EdgeInsets\.all\(AppSpacing\.md\), child: const HomePage\(\),?\s?\)/)
+})
+
+test('функция, которая обещает колонку, после правки обещает любой виджет, если его и ждут', async () => {
+  const page = (body, more) => `import 'package:flutter/material.dart';\n\nclass Trial extends StatelessWidget {\n  const Trial({super.key});\n\n  @override\n  Widget build(BuildContext context) => ${body};\n\n  ${more}\n}\n`
+  const put = async (code, makes) => (await edited(code, makes)).code(PAGE)
+  const turn = (nth = 0) => dress('Column', { '/direction': 'flex-row' }, nth)
+  const top = "Column _top() => Column(children: [Text('а'), Text('б')]);"
+  const turned = "Widget _top() => Row(children: [Text('а'), Text('б')]);"
+  assert.equal(await put(page('Center(child: _top())', top), turn()), page('Center(child: _top())', turned))
+  assert.equal(await put(page('Column(children: [if (names.isEmpty) _top() else this._top()])', top), turn(1)), page('Column(children: [if (names.isEmpty) _top() else this._top()])', turned))
+  // The same with what goes around it, and for a function in a block and one that only says what it gives.
+  const boxed = (code) => code.replace("material.dart';\n", "material.dart';\n\nimport 'theme/colors.dart';\n")
+  assert.equal(await put(page('AnimatedBuilder(animation: hand, builder: (context, child) => _top(context))', "Text _top(BuildContext context) {\n    return Text('а');\n  }"), wrap('Text', 0, 'row')), boxed(page('AnimatedBuilder(animation: hand, builder: (context, child) => _top(context))', "Widget _top(BuildContext context) {\n    return Row(mainAxisSize: MainAxisSize.min, spacing: AppSpacing.md, children: [Text('а')]);\n  }")))
+  assert.equal(await put(page('AnimatedBuilder(animation: hand, builder: _top)', "Text _top(BuildContext context, Widget? child) => Text('а');"), wrap('Text', 0, 'row')), boxed(page('AnimatedBuilder(animation: hand, builder: _top)', "Widget _top(BuildContext context, Widget? child) => Row(mainAxisSize: MainAxisSize.min, spacing: AppSpacing.md, children: [Text('а')]);")))
+  assert.equal(await put(page('Center(child: _top)', "Text? get _top => Text('а');"), wrap('Text', 0, 'row')), boxed(page('Center(child: _top)', "Widget? get _top => Row(mainAxisSize: MainAxisSize.min, spacing: AppSpacing.md, children: [Text('а')]);")))
+  const inside = (type, value) => page('_top()', `Widget _top() {\n    ${type} line() => ${value};\n    return Center(child: line());\n  }`)
+  assert.equal(await put(inside('Column', 'Column()'), turn()), inside('Widget', 'Row()'))
+  // Whoever takes it may count on what it is, and what others can ask for is asked for in other files too.
+  const onlyThis = { message: 'Здесь в коде может стоять только Column.' }
+  await assert.rejects(put(page('Center(child: _top())', `${top}\n  final names = <Column>[];\n  void add() => names.add(_top());`), turn()), onlyThis)
+  await assert.rejects(put(page('Center(child: Text(_top().children.length.toString()))', top), turn()), onlyThis)
+  await assert.rejects(put(page('Center(child: top())', top.replace('_top', 'top')), turn()), onlyThis)
+})
+
+test('у вещи, которую код берёт из списка по номеру, рядом не встанет ничего другого', async () => {
+  const tabs = classOf(`  final List<Tab> tabs = <Tab>[Tab(text: 'а'), Tab(text: 'б')];\n\n${BUILD(`    if (count > 0) tabs[1] = Tab(text: 'в');\n    return Column(children: [tabs[1], Text('г')]);`)}\n  int count = 0;`)
+  await assert.rejects(edited(tabs, copy('Tab')), { message: 'Здесь в коде может стоять только Tab, поэтому рядом с ним ничего не поставить.' })
+  for (const nth of [0, 2]) await assert.rejects(edited(tabs, wrap('Tab', nth, 'column')), { message: 'Здесь в коде может стоять только Tab, поэтому обернуть его нельзя.' })
+  // Nothing else can stand for one that is gone, and without it the others would have other numbers.
+  await assert.rejects(edited(tabs, remove('Tab')), { message: 'Здесь в коде должен стоять Tab, поэтому убрать его нельзя.' })
+  // Where the list only says so itself, it can say another thing.
+  const pages = classOf(`  int count = 0;\n\n${BUILD(`    return IndexedStack(index: count, children: <Text>[Text('а'), Text('б')]);`)}`)
+  assert.equal(await shownBy(pages, copy('Text')), `IndexedStack(index: count, children: <Widget>[Column(mainAxisSize: MainAxisSize.min, children: [Text('а'), Text('а')]), Text('б')])`)
+  assert.equal(await shownBy(pages, remove('Text')), `IndexedStack(index: count, children: <Widget>[const SizedBox.shrink(), Text('б')])`)
+})
+
+test('виджет, у которого только спрашивают размер, не блок страницы', async () => {
+  const lab = await shop({ [PAGE]: pageWith(`Container(height: AppBar(title: Text('а')).preferredSize.height, child: Text('б'))`) })
+  assert.deepEqual(Object.values((await lab.project.model()).elements).filter((e) => e.file === PAGE).map((e) => e.tag), ['Container', 'Text'])
+})
+
+test('список, из которого ушёл последний блок, сам говорит, для чего он, если этого не говорит код вокруг', async () => {
+  const menu = `PopupMenuButton<int>(itemBuilder: (context) => items)`
+  for (const [line, widget, tag, after] of [
+    [`final items = [Text('а')];`, 'Column(children: items)', 'Text', 'final items = <Widget>[];'],
+    [`final items = const [Text('а')];`, 'Column(children: items)', 'Text', 'final items = const <Widget>[];'],
+    [`final items = [PopupMenuItem(value: 1, child: Text('а'))];`, menu, 'PopupMenuItem', 'final items = <PopupMenuEntry>[];'],
+    [`final List<Widget> items = [Text('а')];`, 'Column(children: items)', 'Text', 'final List<Widget> items = [];'],
+    [`final items = <Widget>[Text('а')];`, 'Column(children: items)', 'Text', 'final items = <Widget>[];'],
+    ['', `Column(children: [Text('а')].toList())`, 'Text', 'Column(children: <Widget>[].toList())'],
+    ['', `Column(children: ['а'].expand((one) => [Text(one)]).toList())`, 'Text', 'expand((one) => <Widget>[]).toList()'],
+    ['', `Column(children: [...['а'].expand((one) => [Text(one)])])`, 'Text', 'expand((one) => [])'],
+    [`items() => [Text('а')];`, 'Column(children: items())', 'Text', 'items() => <Widget>[];'],
+    [`List<Widget> items() => [Text('а')];`, 'Column(children: items())', 'Text', 'List<Widget> items() => [];'],
+    [`final items = [...[Text('а')], Icon(Icons.home)];`, 'Column(children: items)', 'Text', 'final items = [...<Widget>[], Icon(Icons.home)];'],
+    ['', `Column(children: [Text('а')])`, 'Text', 'Column(children: [])'],
+  ]) assert.ok((await edited(widget, remove(tag), { before: `    ${line}\n` })).code(PAGE).includes(after), `${line}${widget}`)
 })
 
 test('часть прокручиваемой страницы остаётся её частью, а пункт нижней панели стоит только в ней', async () => {
@@ -72,6 +160,11 @@ test('то же видно и там, где блок стоит отдельн�
     [page('', `    final names = ['а', 'б'];\n    return TabBar(tabs: names.map<Tab>((name) => Tab(text: name)).toList());`), 'Tab', 'Tab'],
     [page('', `    final bar = AppBar(title: Text('верх'));\n    return Scaffold(appBar: bar, body: Text('низ'));`), 'AppBar', sized],
     [page('', `    final tabs = <Tab>[];\n    tabs.add(Tab(text: 'а'));\n    return TabBar(tabs: tabs);`), 'Tab', 'Tab'],
+    // The list of Dart itself says only that it takes whatever is in it.
+    [`${page('', `    List<Tab> tabs = [];\n    for (var i = 0; i < 3; i++) tabs.add(Tab(text: 'а'));\n    return TabBar(tabs: tabs);`)}\nclass List<E> {\n  void add(E value) {}\n}\n`, 'Tab', 'Tab'],
+    [page('', `    final items = [PopupMenuItem(value: 1, child: Text('а'))];\n    return PopupMenuButton<int>(itemBuilder: (context) => items);`), 'PopupMenuItem', 'PopupMenuEntry'],
+    [page(`  final Color? tint = null;\n  factory Page.red() => Page();`, `    return Text('а');`), 'Page', 'Page'],
+    [page(`  factory Page.red() {\n    return const Page();\n  }`, `    return Text('а');`), 'Page', 'Page'],
   ]) await assert.rejects(edited(code, wrap(tag)), noWrap(name), code)
   // Nobody says here that it has to be a tab.
   assert.equal(await shownBy(`TabBar(tabs: [Tab(text: 'а')])`, wrap('Tab')), `TabBar(tabs: [Row(mainAxisSize: MainAxisSize.min, spacing: AppSpacing.md, children: [Tab(text: 'а')])])`)
@@ -80,6 +173,17 @@ test('то же видно и там, где блок стоит отдельн�
   for (const bar of ['AppBar()', 'isNew ? AppBar() : AppBar(title: Text(\'б\'))']) {
     await assert.rejects(edited(`Column(children: [Shell(bar: ${bar})])`, remove('AppBar'), { files, imports: `import 'shell.dart';\n`, before: '    final isNew = context == null;\n' }), { message: 'Здесь в коде должен стоять AppBar, поэтому убрать его нельзя.' }, bar)
   }
+})
+
+test('то, что собирается на экране, постоянным не становится и в начале конструктора', async () => {
+  const route = (start, call) => `import 'package:flutter/material.dart';\n\nclass Slide extends PageRouteBuilder {\n  ${start}Slide({this.page}) : super(${call});\n  final Widget? page;\n}\n`
+  const wrapped = async (code, tag) => (await edited(code, wrap(tag))).code(PAGE).match(/super\((.*?)\);\n  final/s)[1].replace(/\s+/g, ' ').replace(/, (?=[\])])/g, '').replace(/(?<=[[(]) /g, '')
+  const row = (inside) => `Row(mainAxisSize: MainAxisSize.min, spacing: AppSpacing.md, children: [${inside}])`
+  const moving = `Align(child: Icon(Icons.home, size: animation.value))`
+  assert.equal(await wrapped(route('', `transitionsBuilder: (context, animation, second, child) {\n    return ${moving};\n  }`), 'Align'), `transitionsBuilder: (context, animation, second, child) { return ${row(moving)}; }`)
+  assert.equal(await wrapped(route('', `page: Text('а')`), 'Text'), `page: ${row(`Text('а')`)}`)
+  // What stands there with nothing said about it has to be known before the app runs only where the whole is.
+  assert.equal(await wrapped(route('const ', `page: const Text('а')`), 'Text'), `page: const ${row(`Text('а')`)}`)
 })
 
 const SOME = `Column(children: [if (count > 0) Text('1'), Text('2'), Center(child: Text('3')), Container(child: count > 1 ? Text('4') : null), SizedBox(), ...[Text('5'), Text('6')]])`
@@ -108,34 +212,57 @@ test('чего может не быть, то в списке стоит под 
     ['item.title', 'item.title'],
     ["item.more['а']", "item.more['а'] ?? const SizedBox.shrink()"],
   ]) assert.equal(await shownBy(page(value), move('Text', 0, (at) => ({ into: at('Center') })), { files }), `Column(children: [Center(child: Column(mainAxisSize: MainAxisSize.min, children: [${inside}, Text('а')]))])`, value)
+  // A builder tells no types, and may be handed no child.
+  const built = (code) => page(`AnimatedBuilder(animation: null, builder: (context, child) => Center(child: ${code}), child: Icon(Icons.home))`)
+  assert.match((await edited(built('child'), (at) => ({ type: 'insert', block: 'text', place: { into: at('Center', 1) } }), { files })).code(PAGE), /children: \[\s*if \(child != null\) child,\s*const Text\('Текст'\),/)
+  // Nor does one that a method of an own class takes, or of the class that this is made of.
+  const swipe = `import 'package:flutter/material.dart';\n\nclass Base {\n  Widget above({required Widget Function(double by, Widget? child) builder, Widget? child}) => builder(1, child);\n}\n\nclass Swipe extends Base {\n  Widget listen({required Widget Function(double by, Widget? child) builder, Widget? child}) => builder(1, child);\n}\n`
+  for (const way of ['listen', 'above']) {
+    const own = await edited(`Container(child: swipe.${way}(builder: (by, child) => Center(child: child), child: Icon(Icons.home)))`, (at) => ({ type: 'insert', block: 'text', place: { into: at('Center') } }), { files: { 'lib/swipe.dart': swipe }, imports: "import 'swipe.dart';", before: '    final swipe = Swipe();\n' })
+    assert.match(own.code(PAGE), /children: \[\s*if \(child != null\) Flexible\(child: child\),\s*const Text\('Текст'\),/, way)
+  }
+  // So does a copy of it, which is one of two then.
+  const either = '(item.badge != null ? item.badge : Icon(Icons.home)) ?? const SizedBox.shrink()'
+  assert.equal(await shownBy(page('item.badge != null ? item.badge : Icon(Icons.home)'), copy('Icon'), { files }), `Column(children: [Center(child: Column(mainAxisSize: MainAxisSize.min, children: [${either}, ${either}])), Text('а')])`)
 })
 
 const classOf = (members, { before = '', name = 'Page' } = {}) => `import 'package:flutter/material.dart';\n${before}\nclass ${name} extends StatefulWidget {\n  const ${name}({super.key});\n\n  @override\n  State<${name}> createState() => _${name}State();\n}\n\nclass _${name}State extends State<${name}> {\n${members}\n}\n`
 const BUILD = (body) => `  @override\n  Widget build(BuildContext context) {\n${body}\n  }`
 
 test('блок не уходит туда, где нет того, что он берёт у кода вокруг', async () => {
-  const lacks = (name) => ({ message: `Этот блок показывает данные (${name}), а здесь их нет.` })
   // The number of a thing in a list is a name like others.
-  await assert.rejects(edited(`Column(children: [Text('а'), ListView.builder(itemCount: 3, itemBuilder: (context, index) => Center(child: Text(names[index])))])`, move('Text', 1, (at) => ({ before: at('Text') })), { before: `    final names = ['а', 'б'];\n` }), lacks('index'))
+  await assert.rejects(edited(`Column(children: [Text('а'), ListView.builder(itemCount: 3, itemBuilder: (context, index) => Center(child: Text(names[index])))])`, move('Text', 1, (at) => ({ before: at('Text') })), { before: `    final names = ['а', 'б'];\n` }), LACKS)
   // A variable has no value before it is given one.
   const later = `    Widget tabs;\n    final row = Row(children: [Text('а')]);\n    if (context == null) {\n      tabs = Text('б');\n    } else {\n      tabs = Text('в');\n    }\n    return Column(children: [row, Center(child: tabs)]);`
-  await assert.rejects(edited(classOf(BUILD(later)), move('Center', 0, (at) => ({ into: at('Row') }))), lacks('tabs'))
+  await assert.rejects(edited(classOf(BUILD(later)), move('Center', 0, (at) => ({ into: at('Row') }))), LACKS)
   // `query` comes from the class that this one is made of, and that one is not here.
   const search = `import 'package:flutter/material.dart';\nimport 'search.dart';\n\nclass Search extends SearchPage {\n  @override\n  Widget build(BuildContext context) => Column(children: [Text(query)]);\n}\n\nclass Page extends StatelessWidget {\n  const Page({super.key});\n\n  @override\n  Widget build(BuildContext context) => Row(children: [Text('а')]);\n}\n`
   const files = { 'lib/search.dart': `import 'package:flutter/material.dart';\n\nabstract class SearchPage extends StatelessWidget {\n  String get query => '';\n}\n` }
-  await assert.rejects(edited(search, move('Text', 0, (at) => ({ into: at('Row') })), { files }), lacks('query'))
+  await assert.rejects(edited(search, move('Text', 0, (at) => ({ into: at('Row') })), { files }), LACKS)
   // What is once for the whole class knows nothing of the thing itself.
   const once = classOf(`  int count = 0;\n  static Widget head() => Row(children: [Text('а')]);\n\n${BUILD(`    return Column(children: [head(), Text('$count'), Text('б', style: Theme.of(context).textTheme.bodyLarge)]);`)}`)
-  await assert.rejects(edited(once, move('Text', 1, (at) => ({ into: at('Row') }))), lacks('count'))
-  await assert.rejects(edited(once, move('Text', 2, (at) => ({ into: at('Row') }))), lacks('context'))
+  await assert.rejects(edited(once, move('Text', 1, (at) => ({ into: at('Row') }))), LACKS)
+  await assert.rejects(edited(once, move('Text', 2, (at) => ({ into: at('Row') }))), LACKS)
   await assert.rejects(edited(once, dress('Text', { '/typo': 'textstyle-bodyLarge' })), { message: 'Здесь код не знает темы приложения. Выберите цвет или стиль, который не из неё.' })
   // What a class has for itself is out of reach in another file, even with the name of the class before it.
   const shelf = `import 'package:flutter/material.dart';\n\nclass Shelf {\n  static const _title = 'а';\n  static const word = 'б';\n}\n\nclass Page extends StatelessWidget {\n  const Page({super.key});\n\n  @override\n  Widget build(BuildContext context) => Column(children: [Text(Shelf._title), Text(Shelf.word), Text('в')]);\n}\n`
   const other = { files: { 'lib/other.dart': pageWith(`Row(children: [Text('г')])`) } }
   const away = (nth) => (at, lab) => ({ type: 'move', id: at('Text', nth), place: { into: lab.at('lib/other.dart', 'Row') } })
-  await assert.rejects(edited(shelf, away(0), other), lacks('_title'))
+  await assert.rejects(edited(shelf, away(0), other), LACKS)
   assert.match((await edited(shelf, away(1), other)).code('lib/other.dart'), /import 'trial\.dart';[^]*Text\('г'\), const Text\(Shelf\.word\)/)
   assert.match((await edited(shelf, move('Text', 0, (at) => ({ after: at('Text', 2) })))).code(PAGE), /Text\('в'\), Text\(Shelf\._title\)/)
+})
+
+test('блок не уходит из-под условия, которое говорит, что его данные есть', async () => {
+  const page = (made, asked, inner) => classOf(BUILD(`    final ${made};\n    if (${asked}) {\n      return Column(children: [${inner}]);\n    }\n    return Row(children: [Text('а')]);`))
+  const out = move('Center', 0, (at) => ({ into: at('Row') }))
+  const word = (inner) => edited(page('word = DateTime.now().hour > 9 ? \'б\' : null', 'word != null', `Center(child: Text(${inner}))`), out)
+  const lost = { message: 'Этот блок виден, только когда есть word, а здесь этого никто не проверяет.' }
+  for (const inner of ['word', "'${word.length}'"]) await assert.rejects(word(inner), lost)
+  // A string takes nothing for a word too, and a list without things is a list.
+  assert.match((await word("'$word'")).code(PAGE), /Row\(children: \[Text\('а'\), Center\(child: Text\('\$word'\)\)\]\)/)
+  const names = await edited(page('names = [Text(DateTime.now().toString())]', 'names.isNotEmpty', 'Center(child: Column(children: names))'), out)
+  assert.match(names.code(PAGE), /Row\(children: \[Text\('а'\), Center\(child: Column\(children: names\)\)\]\)/)
 })
 
 test('если уходит блок, который говорил, что значение есть, это говорит следующий', async () => {
@@ -146,6 +273,9 @@ test('если уходит блок, который говорил, что зн
   assert.equal(await shownBy(two, remove('Text'), { before, files, imports }), 'Column(children: [Text(l10n!.text), Text(l10n.title)])')
   assert.equal(await shownBy(two, move('Text', 1, (at) => ({ before: at('Text') })), { before, files, imports }), 'Column(children: [Text(l10n!.text), Text(l10n!.title), Text(l10n.title)])')
   assert.equal(await shownBy(two, remove('Text', 2), { before, files, imports }), 'Column(children: [Text(l10n!.title), Text(l10n.text)])')
+  // What takes nothing that may be missing needs it too, and what does not mind stays as it is.
+  const cards = { before: `    final word = Words.word(context);\n`, files: { 'lib/words.dart': `class Words {\n  static String? word(Object context) => null;\n}\n`, 'lib/note.dart': `import 'package:flutter/material.dart';\n\nclass Note extends StatelessWidget {\n  const Note({super.key, this.word});\n  final String? word;\n\n  @override\n  Widget build(BuildContext context) => Text(word ?? '');\n}\n` }, imports: `import 'note.dart';\n${imports}` }
+  assert.equal(await shownBy(`Column(children: [Text(word!), Note(word: word), Center(child: Text(word))])`, remove('Text'), cards), 'Column(children: [Note(word: word), Center(child: Text(word!))])')
   // Behind a condition it is known already, and functions of a page may have the same name for other things.
   const fields = `Column(children: [Field(check: (String? value) => name = value!), Row(children: [Field(check: (String? value) => value == null || value.isEmpty ? '' : null)])])`
   const more = { before: `    var name = '';\n`, files: { 'lib/field.dart': `import 'package:flutter/material.dart';\n\nclass Field extends StatelessWidget {\n  const Field({super.key, required this.check});\n  final Object? Function(String? value) check;\n}\n` }, imports: `import 'field.dart';\n` }
@@ -198,6 +328,17 @@ test('что считают до запуска, то не может быть �
   assert.equal(await shownBy(`Column(children: [const Center(child: Row(children: [Text('а')])), Section(header: const Text('б'))])`, move('Section', 0, (at) => ({ after: at('Text') }))), `Column(children: [const Center(child: Row(children: [Text('а'), Section(header: Text('б'))]))])`)
 })
 
+test('значение по умолчанию остаётся известным до запуска и с обёрткой', async () => {
+  const loader = (empty, badges = "const [Text('в')]") => `import 'package:flutter/material.dart';\n\nclass Loader extends StatelessWidget {\n  const Loader({super.key, this.empty = ${empty}, this.badges = ${badges}});\n  final Widget empty;\n  final List<Widget> badges;\n\n  @override\n  Widget build(BuildContext context) => Column(children: [empty, ...badges]);\n}\n`
+  const put = async (code, makes) => (await edited(code, makes)).code(PAGE)
+  // Nothing around it says `const` there, so it has to say that itself.
+  assert.equal(await put(loader("const Text('а')"), wrap('Text', 0, 'column')), loader("const Column(mainAxisSize: MainAxisSize.min, spacing: AppSpacing.md, children: [Text('а')])").replace("material.dart';\n", "material.dart';\n\nimport 'theme/colors.dart';\n"))
+  assert.equal(await put(loader("const Center(child: Text('а'))"), remove('Text')), loader('const Center()'))
+  assert.equal(await put(loader('const Center()'), copy('Text')), loader('const Center()', "const [Text('в'), Text('в')]"))
+  // A box is made by the app each time anew.
+  for (const nth of [0, 1]) await assert.rejects(put(loader("const Text('а')"), wrap('Text', nth, 'box')), { message: /^В этом месте кода может стоять только то, что известно ещё до запуска приложения/ })
+})
+
 test('строка постоянна, только пока в ней слова и числа', async () => {
   const before = `    const names = ['а'], count = 3, wide = AppSpacing.md;\n`
   const put = (words) => shownBy(`Column(children: [const Center(child: Row(children: [Text('а')])), Text(${words})])`, move('Text', 1, (at) => ({ after: at('Text') })), { before, imports: `import 'theme/colors.dart';\n` })
@@ -209,9 +350,24 @@ test('там, где стиль нужен обязательно, код гов
   const styled = `DefaultTextStyle(style: TextStyle(fontSize: 14), child: Text('а'))`
   const lab = async (widget, changes) => shownBy(widget, dress('DefaultTextStyle', changes))
   assert.equal(await lab(styled, { '/typo': 'textstyle-bodyLarge' }), `DefaultTextStyle(style: Theme.of(context).textTheme.bodyLarge!.copyWith(fontSize: 14), child: Text('а'))`)
+  // One with a name was there for sure, and the code may count on that: `title.fontSize!`.
+  const letters = 'Theme.of(context).textTheme'
+  for (const [type, style, after] of [
+    ['final', `${letters}.bodyMedium!.copyWith(fontSize: size)`, `${letters}.bodyLarge!.copyWith(fontSize: size)`],
+    ['final', 'TextStyle(fontSize: size)', `${letters}.bodyLarge!.copyWith(fontSize: size)`],
+    ['final', 'boldText.copyWith(fontSize: size)', `${letters}.bodyLarge!.copyWith(fontSize: size)`],
+    ['final TextStyle?', 'boldText.copyWith(fontSize: size)', `${letters}.bodyLarge?.copyWith(fontSize: size)`],
+    ['final', `${letters}.bodyMedium?.copyWith(fontSize: size)`, `${letters}.bodyLarge?.copyWith(fontSize: size)`],
+  ]) {
+    const own = await edited(`Column(children: [Text('а', style: title), SizedBox(height: title.fontSize)])`, dress('Text', { '/typo': 'textstyle-bodyLarge' }), { before: `    final size = MediaQuery.of(context).size.width / 20;\n    ${type} title = ${style};\n`, files: { 'lib/bold.dart': `import 'package:flutter/material.dart';\n\nfinal boldText = make();\nTextStyle make() => TextStyle(fontSize: 14);\n` }, imports: `import 'bold.dart';\n` })
+    assert.equal(own.code(PAGE).match(/ title = (.*);/)[1], after, `${type} ${style}`)
+  }
   // In a text it may be missing, and then the one from around it stays.
   assert.equal(await shownBy(`Text('а')`, dress('Text', { '/typo': 'textstyle-bodyLarge' })), `Text('а', style: Theme.of(context).textTheme.bodyLarge)`)
   assert.equal(await shownBy(`Text('а', style: Theme.of(context).primaryTextTheme.bodyLarge)`, dress('Text', { '/weight': 'font-bold' })), `Text('а', style: Theme.of(context).primaryTextTheme.bodyLarge?.copyWith(fontWeight: FontWeight.bold))`)
+  // So it is with one that the app sets as it starts.
+  const files = { 'lib/letters.dart': `import 'package:flutter/material.dart';\n\nTextStyle? quiet;\n\nclass Letters {\n  static TextStyle? title;\n  static TextStyle body = const TextStyle(fontSize: 14);\n  static init() => title = const TextStyle(fontSize: 24);\n}\n` }
+  for (const [style, sign] of [['Letters.title', '?'], ['quiet', '?'], ['Letters.body', '']]) assert.equal(await shownBy(`Text('а', style: ${style})`, dress('Text', { '/weight': 'font-bold' }), { files, imports: `import 'letters.dart';\n` }), `Text('а', style: ${style}${sign}.copyWith(fontWeight: FontWeight.bold))`)
 })
 
 test('отступ, который обязан быть, без размеров остаётся отступом того же вида', async () => {
@@ -247,9 +403,64 @@ test('скопированные блоки с данными своего эк�
   assert.equal(await pasted(lists, ['Text', 'Text'], (at) => ({ after: at('Divider') })), both)
   // It is the same list also when it has got another look by then.
   assert.equal(await pasted(lists, ['Text', 'Text'], (at) => ({ after: at('Divider') }), (at) => ({ type: 'class', target: at('ListView.builder'), changes: { '/p': 'p-3' } })), both.replace(')), ListView', '), padding: const EdgeInsets.all(3)), ListView'))
-  await assert.rejects(pasted(lists, ['Text'], (at) => ({ after: at('Card') })), { message: 'Этот блок показывает данные (index), а здесь их нет.' })
+  await assert.rejects(pasted(lists, ['Text'], (at) => ({ after: at('Card') })), LACKS)
 
   const loops = `    return Column(children: [for (final title in titles) Column(children: [Text(title), Divider()]), ...titles.map((title) => Card(child: Text(title)))]);`
   assert.equal(await pasted(loops, ['Text', 'Text'], (at) => ({ after: at('Divider') })), loops.replace('Divider()', 'Divider(), Text(title), Text(title)'))
-  await assert.rejects(pasted(loops, ['Text'], (at) => ({ into: at('Card') })), { message: 'Этот блок показывает данные (title), а здесь их нет.' })
+  await assert.rejects(pasted(loops, ['Text'], (at) => ({ into: at('Card') })), LACKS)
+})
+
+test('страницу приложения со своего места не убрать, и видно, в чём открываются все страницы', async () => {
+  const APP = 'lib/app.dart'
+  const lab = await shop({
+    [APP]: `import 'package:flutter/material.dart';
+
+import 'pages/home_page.dart';
+
+void main() => runApp(Padding(padding: EdgeInsets.all(8), child: MyApp()));
+
+class MyApp extends StatelessWidget {
+  const MyApp({super.key});
+
+  @override
+  Widget build(BuildContext context) => Container(
+        child: MaterialApp(home: SizedBox(width: 400, child: SafeArea(child: HomePage()))),
+      );
+}
+
+class Hello extends StatelessWidget {
+  const Hello({super.key});
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(home: Center(child: Text('Привет')));
+}
+
+void open(BuildContext context) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => Stack(children: [HomePage(), Align(child: HomePage())])));
+Object second() => MaterialPage(child: SafeArea(child: HomePage()));
+void ask(BuildContext context) => showDialog(context: context, builder: (_) => Card(child: HomePage()));
+`,
+  })
+  const { elements } = await lab.project.model()
+  const own = Object.values(elements).filter((el) => el.file === APP)
+  const told = (name) => own.filter((el) => el[name]).map((el) => el.tag).join(' ')
+  assert.equal(told('pages'), 'Padding MyApp Container MaterialApp MaterialApp')
+  assert.equal(told('page'), 'SizedBox SafeArea HomePage Center Stack SafeArea HomePage')
+  assert.ok(own.every((el) => !(el.page && el.moves)))
+  const ids = own.map(({ tag, id }) => [tag, id])
+  const at = (tag, nth = 0) => ids.filter(([one]) => one === tag)[nth][1]
+  const out = async (edit) => {
+    lab.project.load({ edits: [], sources: {} })
+    await lab.project.stage(edit)
+    return lab.code(APP)
+  }
+  const stays = { message: 'Это основа страницы или компонента, отдельно её не взять.' }
+  for (const id of [at('SizedBox'), at('SafeArea'), at('HomePage'), at('Center')]) {
+    await assert.rejects(out({ type: 'remove', id }), stays)
+    await assert.rejects(out({ type: 'move', id, place: { before: at('Text') } }), stays)
+  }
+  // The page stays when all that was in it goes, and it can get something around it.
+  assert.match(await out({ type: 'remove', id: at('Text') }), /MaterialApp\(home: Center\(\)\)/)
+  assert.match(await out({ type: 'wrap', id: at('SizedBox'), direction: 'column' }), /home: Column\(\s+mainAxisSize: MainAxisSize\.min,[^]*children: \[\s+Expanded\(child: SizedBox\(/)
+  assert.match(await out({ type: 'remove', id: at('HomePage', 1) }), /Stack\(children: \[Align\(child: HomePage\(\)\)\]\)/)
+  assert.match(await out({ type: 'remove', id: at('HomePage', 4) }), /builder: \(_\) => Card\(\)\)/)
 })

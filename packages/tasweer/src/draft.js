@@ -4,7 +4,7 @@
 import { applyPatch } from 'diff'
 import { isAngular } from './angularfile.js'
 import { mark } from './attrs.js'
-import { dropImports as dropDartImports } from './dart/imports.js'
+import { dropImports as dropDartImports, partsOf } from './dart/imports.js'
 import { openGate } from './gate.js'
 import { setHead } from './head.js'
 import { changeIconIn } from './icons.js'
@@ -110,7 +110,7 @@ export function play(draft, edit) {
     if (error instanceof EditError) throw error
     const [, ...tags] = (edit.type !== 'patch' && String(error.message).match(ENDED)) || []
     const tag = tags.find(Boolean)
-    throw new EditError(tag ? `Внутрь <${tag}> такой блок не положить: для браузера <${tag}> на нём кончается.` : 'С этой правкой код уже не прочитать, поэтому она не сделана.')
+    throw new EditError(tag ? `Внутрь <${tag}> такой блок не положить: для браузера <${tag}> на нём кончается.` : 'С этой правкой код уже не прочитать, поэтому она не сделана.', { cause: error })
   }
   return Object.assign(marked(next, edit.uid), { disk: draft.disk })
 }
@@ -185,9 +185,11 @@ const outputs = new WeakMap()
 /** What goes into the file. */
 export function output(mod, draft) {
   const known = outputs.get(draft)
-  if (known?.mod === mod) return known.code
+  // A file of Dart may have parts, and which of its imports are needed depends on them too.
+  const parts = mod.dart ? partsOf(mod).map(({ code }) => code) : []
+  if (known?.mod === mod && known.parts.join() === parts.join()) return known.code
   const code = written(mod, draft)
-  outputs.set(draft, { mod, code })
+  outputs.set(draft, { mod, parts, code })
   return code
 }
 

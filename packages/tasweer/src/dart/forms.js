@@ -1,6 +1,7 @@
 // The same block in the two kinds of places that the code has for it: among others in a list, where a condition is `if (a) b`, and alone, where it is `a ? b : null`.
 import { kindOf } from './libraries.js'
 import { homeOf } from './names.js'
+import { handedAs } from './narrow.js'
 import { heldBy } from './sure.js'
 import { bare, madeOnce, typeAround } from './values.js'
 
@@ -55,7 +56,7 @@ function isOpen(node, at) {
     case 'Choice': return isOpen(node.yes, at) || isOpen(node.no, at)
     case 'Switch': return node.cases.some((one) => isOpen(one.body, at))
     case 'Binary': return node.sign === '??' && isOpen(node.right, at)
-    case 'Name': return typeAround(node.name, at)?.maybe ?? isOpen(madeOnce(node.name, at)?.node, at)
+    case 'Name': return (typeAround(node.name, at) ?? handedAs(node.name, at))?.maybe ?? isOpen(madeOnce(node.name, at)?.node, at)
     case 'Member': return Boolean(typeOfValue(node, at)?.kind.maybe)
     case 'Index': return typeOfValue(node, at)?.kind.maybe ?? (node.value.type === 'Name' && bare(madeOnce(node.value.name, at)?.node)?.type === 'Table')
     case 'Call': return node.callee.type === 'Name' && Boolean(typeGiven(node.callee.name, at)?.maybe)

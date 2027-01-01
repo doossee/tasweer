@@ -1,9 +1,11 @@
 // How a text looks. What it is told is a style in layers: one that has a name, `titleLarge` of the theme, or one that the code makes,
 // `GoogleFonts.inter(fontSize: 16)`, and what is changed in it on the way to the text, `titleLarge?.copyWith(fontSize: 20)`.
+import { isOwn } from '../classes.js'
 import { children } from '../nodes.js'
+import { givenIn } from './narrow.js'
 import { elsewhere, follow, isPlain, needed } from './pen.js'
 import { isPicked, isTold, markOf, placed, real } from './told.js'
-import { addedAs, argOf, bare, canBeConst, chosenIn, isSure, madeIn, pathOf, placesOf, textOf, themed, typeAround, valueOf } from './values.js'
+import { addedAs, argOf, bare, calledIn, canBeConst, chosenIn, isSure, madeIn, madeOnce, pathOf, placesOf, sharedAs, textOf, themed, typeAround, valueOf } from './values.js'
 import { color, named, number, size, weight } from './measures.js'
 
 /**
@@ -64,16 +66,33 @@ const argAt = ({ call, names }, property) => {
 function typeOf(node, at) {
   const path = pathOf(node, at)
   if (!path) return null
-  if (path[0] !== 'Theme') return path.length === 2 && /^[A-Z]/.test(path[0]) ? path.join('.') : null
+  if (path[0] !== 'Theme') {
+    const called = calledIn(path, at)
+    return called.length === 2 && isOwn(called.join('.')) ? called.join('.') : null
+  }
   if (path[1] === 'textTheme') return path.length === 3 ? path[2] : null
   // The rest of the theme are parts that the app has made, by their classes.
   const name = path.slice(1).join('.')
   return path.length > 2 && addedAs(name, at)?.name === 'TextStyle' ? name : null
 }
-/** A style of the theme may be missing, and then there is nothing to change in it. */
+/** Whether what a function gives may be nothing, `static TextStyle? title(…)`, or what a name stands for: `final title = bodySmall?.copyWith(…);` is nothing where there is no `bodySmall`. */
+function isLoose(node, at, deep = 0) {
+  const e = bare(node)
+  if (e?.type === 'Call' && givenIn(e, at)?.maybe) return true
+  if (e?.type === 'Name') {
+    const made = deep < 5 && !typeAround(e.name, at) ? madeOnce(e.name, at) : null
+    return Boolean(made) && !isSure(made.node, at) && isLoose(made.node, { ...at, way: made.way }, deep + 1)
+  }
+  // Without a name for it, what comes behind such a step is left out with it.
+  for (let one = deep ? e : null; one; one = one.type === 'Call' ? one.callee : one.type === 'Member' ? one.value : null) if (one.type === 'Member' && one.sign === '?.') return true
+  return false
+}
+/** A style of the theme may be missing, and then there is nothing to change in it. So may one that the app sets as it starts, `static TextStyle? title;`. */
 function isMaybe(node, at) {
-  const path = pathOf(node, at)
-  if (path?.[0] !== 'Theme' || path.length < 3 || isSure(node, at)) return false
+  if (!node || isSure(node, at)) return false
+  const path = pathOf(node, at) ?? []
+  if (path[0] !== 'Theme') return Boolean(path.length && sharedAs(path, at)?.maybe) || (path.length < 2 && isLoose(node, at))
+  if (path.length < 3) return false
   // Only what an app has added itself may be there for sure.
   return /^[a-z]/.test(path[1]) || Boolean(addedAs(path.slice(1).join('.'), at)?.maybe)
 }
@@ -86,8 +105,14 @@ function isOpen(node, at) {
   const [widget] = at.way.findLast((one) => one.type === 'Class')?.parent?.args?.list ?? []
   return Boolean(widget && at.libraries?.find(at.scope, widget.name)?.fields?.get(e.name)?.kind.maybe)
 }
+/** Whether a part of a style stands behind a name that has always had one: `final title = …;` and then `title.fontSize! * 2`. */
+function isAssured(node, whole, { root }, at) {
+  const here = placed(whole)
+  if (here.type !== 'Name' || (node.start >= here.start && node.start < here.end)) return false
+  return !(typeAround(here.name, at)?.maybe ?? (root && (isMaybe(root, at) || isOpen(root, at))))
+}
 function typeIn(value, at) {
-  if (/^[a-z]/.test(value)) return { text: themed(['textTheme', value], at), isConst: false, isMaybe: true }
+  if (!isOwn(value)) return { text: themed(['textTheme', value], at), isConst: false, isMaybe: true }
   const kind = addedAs(value, at)
   return kind ? { text: themed(value.split('.'), at), isConst: false, isMaybe: kind.maybe } : { text: value, isConst: true, isMaybe: false }
 }
@@ -283,9 +308,9 @@ function retype(pen, d, whole, style, util, isNeeded) {
   const { at } = d
   const { layers, root, type } = style
   if (!util) return void pen.swap(whole, { ...made(null, saidBy(style, layers, d)), isWhole: true })
-  const next = typeFor(util.slice(10), at, isNeeded)
   /** What stands behind a style that may be missing has to know that. */
   const put = (node, above) => {
+    const next = typeFor(util.slice(10), at, isNeeded || isAssured(node, whole, style, at))
     const sign = above?.node.callee?.type === 'Member' ? above.node.callee : above?.node.type === 'Member' ? above.node : null
     const isLinked = Boolean(sign) && bare(sign.value) === bare(node)
     const { end } = placed(node)
@@ -296,6 +321,7 @@ function retype(pen, d, whole, style, util, isNeeded) {
   }
   if (!root) {
     const last = layers.at(-1)
+    const next = typeFor(util.slice(10), at, isNeeded || isAssured(last.node, whole, style, at))
     if (last.base) return pen.add(last.call, last.base, next)
     const said = saidBy(style, [last], d)
     return said.size ? pen.swap(last.node, { ...made(next, said), isWhole: true }) : put(last.node, layers.at(-2))
@@ -350,7 +376,7 @@ export const letters = (path) => ({
       const [first] = tellersOf(style, property, d.at)
       const value = first ? how.read(first.node, { ...d, at: first.at }) : null
       if (value !== null) classes.push(prefix + value)
-      ;((first ? value !== null || isPlain(first.node) : !isTheirs) ? can : busy).push(property)
+      ;((first ? value !== null || isPlain(first.node, first.at) : !isTheirs) ? can : busy).push(property)
     }
     return { classes, can, busy }
   },
@@ -358,9 +384,9 @@ export const letters = (path) => ({
     const { call: holder, arg, isStuck, missing } = follow(d.call, path)
     if (isStuck) throw elsewhere()
     const { at } = d
-    const isNeeded = !missing?.[1] && !pen.mayMiss(holder, path.at(-1))
     const style = arg ? styleOf(arg.value, at) : { layers: [], root: null, type: null }
     const { layers, root } = style
+    const isNeeded = !missing?.[1] && !pen.mayMiss(holder, path.at(-1))
     const writtenAs = (property) => {
       const [prefix, , how] = PARTS[property]
       const util = look.get(property)

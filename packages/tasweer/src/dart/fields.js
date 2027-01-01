@@ -100,8 +100,8 @@ const outline = {
     const line = enabled && argOf(form.call, 'borderSide')?.value
     const said = line ? sideOf(line, d) : null
     const parts = [
-      saidBy(['radius'], form.radius ? [`rounded-${form.radius}`] : [], !form.round || form.radius !== null || isPlain(form.round)),
-      said && !isUnseen(said) ? lineRead(said, ['borderWidth'], d) : saidBy(['borderWidth', 'borderColor'], [], !line || Boolean(said) || isPlain(line)),
+      saidBy(['radius'], form.radius ? [`rounded-${form.radius}`] : [], !form.round || form.radius !== null || isPlain(form.round, d.at)),
+      said && !isUnseen(said) ? lineRead(said, ['borderWidth'], d) : saidBy(['borderWidth', 'borderColor'], [], !line || Boolean(said) || isPlain(line, d.at)),
     ]
     return { classes: parts.flatMap((part) => part.classes), can: parts.flatMap((part) => part.can), busy: parts.flatMap((part) => part.busy ?? []) }
   },

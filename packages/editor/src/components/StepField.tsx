@@ -3,7 +3,8 @@ import { ChevronDown, type LucideIcon } from "lucide-react"
 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { RowButton } from "@/components/ui/row-button"
-import { isSame, nextTo, rowOf, stepsWith, type Step } from "@/lib/properties"
+import { codeName } from "@/lib/names"
+import { goOn, isSame, nextTo, stepsWith, toCome, type Step } from "@/lib/properties"
 import { useRefused } from "@/lib/refused"
 import { cn } from "@/lib/utils"
 
@@ -11,6 +12,8 @@ import { cn } from "@/lib/utils"
 const SETTLE = 250
 /** So many pixels of the hand are one step. */
 const PULL = 7
+/** The code has what was chosen after so long, or it never will: an edit may come to nothing without a word. */
+const LATE = 4000
 
 type Props = {
   label: string
@@ -39,25 +42,42 @@ type Props = {
 export function StepField({ label, title, step, steps, shown = "", find, kept, icon: Icon, focus, fresh = false, className, onPreview, onChange }: Props) {
   const [open, setOpen] = useState(fresh)
   const [typed, setTyped] = useState<string | null>(null)
-  /** What is chosen already, while the code does not have it yet. */
-  const [ahead, setAhead] = useState<Step | null>(null)
+  /** What is chosen already, while the code does not have it yet. Null is a choice too: nothing. */
+  const [ahead, setAhead] = useState<Step | null>()
+  /** What of that is on its way to the code, one after another. */
+  const sent = useRef<(Step | null)[]>([])
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
   const waiting = useRef<Step | null>(null)
-  const pull = useRef<{ x: number; row: Step[]; at: number } | null>(null)
+  const pull = useRef<{ x: number; from: Step | null } | null>(null)
   const input = useRef<HTMLInputElement>(null)
-  const now = ahead ?? step
+  const now = ahead === undefined ? step : ahead
   const refused = useRefused()
-  useEffect(() => setAhead(null), [step?.util, refused])
+  const forget = () => {
+    sent.current = []
+    setAhead(undefined)
+  }
+  useEffect(() => {
+    sent.current = toCome(sent.current, step)
+    if (!sent.current.length && !waiting.current) setAhead(undefined)
+  }, [step?.util])
+  useEffect(forget, [refused])
+  useEffect(() => {
+    if (ahead === undefined) return
+    const late = setTimeout(forget, LATE)
+    return () => clearTimeout(late)
+  }, [ahead])
 
   const commit = (chosen: Step | null) => {
     clearTimeout(timer.current)
     waiting.current = null
     setTyped(null)
-    const same = isSame(chosen, step)
-    setAhead(same ? null : chosen)
+    const same = isSame(chosen, sent.current.length ? sent.current.at(-1)! : step)
+    setAhead(same && !sent.current.length ? undefined : chosen)
     // What was typed has not been on the page yet.
     onPreview?.(same ? null : chosen)
-    if (!same) onChange(chosen?.util ?? null)
+    if (same) return
+    sent.current.push(chosen)
+    onChange(chosen?.util ?? null)
   }
   // Left in the middle of it, the field still keeps what was chosen.
   const last = useRef(commit)
@@ -77,7 +97,7 @@ export function StepField({ label, title, step, steps, shown = "", find, kept, i
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "ArrowUp" || e.key === "ArrowDown") {
       e.preventDefault()
-      go(nextTo(steps, now, shown, e.key === "ArrowUp" ? 1 : -1))
+      go(goOn(now, (one) => nextTo(steps, one, shown, e.key === "ArrowUp" ? 1 : -1)))
     } else if (e.key === "Enter") {
       e.preventDefault()
       save()
@@ -95,17 +115,17 @@ export function StepField({ label, title, step, steps, shown = "", find, kept, i
   const onPull = (e: PointerEvent) => {
     if (e.type === "pointerdown") {
       e.currentTarget.setPointerCapture(e.pointerId)
-      const { row, at, from } = rowOf(steps, now, shown)
-      pull.current = { x: e.clientX, row, at: row.findLastIndex((s) => at(s) <= from + 0.01) }
+      pull.current = { x: e.clientX, from: now }
     } else if (e.type === "pointermove" && pull.current) {
-      const { x, row, at } = pull.current
-      const to = row[Math.max(0, Math.min(row.length - 1, at + Math.round((e.clientX - x) / PULL)))]
+      const { x, from } = pull.current
+      const by = Math.round((e.clientX - x) / PULL)
+      const to = by || !from ? goOn(from, (one) => nextTo(steps, one, shown, by)) : from
       if (to && to.util !== now?.util) go(to)
     } else pull.current = null
   }
 
   const value = typed ?? now?.name ?? ""
-  const hint = [title ?? label, now?.util].filter(Boolean).join(": ")
+  const hint = [title ?? label, now && codeName(now.util)].filter(Boolean).join(": ")
   return (
     <Popover
       open={open}
@@ -210,9 +230,9 @@ export function StepList({ steps, now, near, kept, align = "end", onPreview, onP
   return (
     <PickList align={align} className="w-52" onPointerLeave={() => onPreview?.(null)}>
       {steps.map((s) => (
-        <RowButton key={s.util} data-step={s.util} data-near={s === closest || undefined} aria-selected={isSame(s, now)} title={s.util} onPointerEnter={() => onPreview?.(s)} onFocus={() => onPreview?.(s)} onClick={() => onPick(s)}>
+        <RowButton key={s.util} data-step={s.util} data-near={s === closest || undefined} aria-selected={isSame(s, now)} title={codeName(s.util)} onPointerEnter={() => onPreview?.(s)} onFocus={() => onPreview?.(s)} onClick={() => onPick(s)}>
           <span className="flex-1 truncate">{s.name}</span>
-          {s.code && s.code !== s.name && <span className="text-xs text-muted-foreground">{s.code}</span>}
+          {s.code && s.code !== s.name && <span className="text-xs text-muted-foreground">{codeName(s.code)}</span>}
         </RowButton>
       ))}
       {now && !kept && (

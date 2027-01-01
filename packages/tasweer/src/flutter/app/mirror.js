@@ -250,20 +250,48 @@
     return times ? `${address}?v=${times}` : address
   }
   const freshIn = (css) => (css.includes('url(') ? css.replace(/url\("([^"]+)"\)/g, (_, address) => `url("${fresh(address)}")`) : css)
+  /** An empty box between others. One that has come from a package, `16.verticalSpace`, has no widget of the project, and the app knows it by itself. */
+  const isRoom = ({ widgets, css }) => (widgets.length ? Boolean(widgets.at(-1).gap) : css.includes('--tasweer-room'))
+  const isFill = ({ widgets }) => Boolean(widgets.at(-1)?.row)
+  /** So little may two sizes differ and still be one. */
+  const HAIR = 0.5
   /**
-   * What the code puts between all the widgets of a row is no element here, but the gap of that row.
-   * @returns what is left without them, each row with the `spaces` in it, and how large they are
+   * What keeps the widgets of a row apart may be widgets as well: the code puts one between all of them, or there are empty boxes in it. The first is no element here, but only the gap of that row.
+   * The others are elements too, for a hand to find each of them, and they are the gap of their row where they are all as large.
+   * @returns what is left without the first, each row with the `spaces` in it: what stands between two of its blocks each time
    */
   function spaced(boxes) {
-    const rows = new Map(boxes.map((box) => [box.key, box]))
-    return boxes.filter((box) => {
-      const row = box.widgets.at(-1)?.row && rows.get(box.parent)
-      if (!row) return true
-      row.isAcross = row.css.includes('flex-direction:row')
-      row.gap ??= row.isAcross ? box.width : box.height
-      row.spaces = [...(row.spaces ?? []), box.key]
-      return false
-    })
+    const held = Map.groupBy(boxes, ({ parent }) => parent)
+    for (const row of boxes) {
+      const kids = held.get(row.key) ?? []
+      const isFilled = kids.some(isFill)
+      if (!isFilled && !row.widgets.some(({ apart }) => apart)) continue
+      const ends = []
+      const strips = []
+      let last = null
+      let open = []
+      for (const box of kids) {
+        box.isRoom = isRoom(box)
+        if (isFilled ? isFill(box) : box.isRoom) open.push(box)
+        else {
+          if (last) strips.push({ last, box, open })
+          else ends.push(...open)
+          ;[last, open] = [box, []]
+        }
+      }
+      ends.push(...open)
+      const [first] = strips
+      row.isAcross = row.css.includes('flex-direction:') ? row.css.includes('flex-direction:row') : Boolean(first && first.box.y < first.last.y + first.last.height - 1 && first.last.y < first.box.y + first.box.height - 1)
+      // Those that the code puts between all things are as large everywhere.
+      const all = strips.flatMap(({ open }) => (isFilled ? open.map((box) => [box]) : open.length ? [open] : []))
+      const sizes = all.map((open) => open.reduce((sum, { width, height }) => sum + (row.isAcross ? width : height), 0))
+      if (sizes.length && Math.max(...sizes) - Math.min(...sizes) < HAIR) row.gap = sizes[0]
+      // What a loop has behind the last of its blocks is one of those that stand between them.
+      const what = ({ widgets }) => widgets.map(({ id }) => id).join(' ')
+      const between = new Set(all.flat().map(what))
+      row.spaces = [...all, ...ends.flatMap((box) => (what(box) && between.has(what(box)) ? [[box]] : []))].map((open) => open.map(({ key }) => key))
+    }
+    return boxes.filter((box) => !isFill(box))
   }
   /** What each property of a look is in a style, the way that the app tells it and the way that the editor tries it on. */
   const BORDER = 'border(-(top|right|bottom|left))?(-(width|color|style))?'
@@ -324,7 +352,14 @@
     }
     return boxes
   }
-  const gapIn = ({ isAcross, css }, gap) => `${css.includes('display:') ? css : `${css};display:flex;flex-direction:column`};${isAcross ? 'column' : 'row'}-gap:${n(gap)}`
+  /** A list that does not scroll says nothing of being a row. */
+  const asRow = ({ isAcross, css }, gap) => `${css.includes('display:') ? css : `${css};display:flex;flex-direction:${isAcross ? 'row' : 'column'}`}${gap === undefined ? '' : `;${isAcross ? 'column' : 'row'}-gap:${n(gap)}`}`
+  /** How far the blocks of a row are apart as the app has drawn them. The editor may have another gap on it already, and the app shows that with its next picture. */
+  function drawnGaps(one, { css, spaces, isAcross, gap }) {
+    const said = [...css.matchAll(/(?:^|;)((?:row|column)-gap):([^;]+)/g)].map(([, name, size]) => [name, triedOn(one, name, null) ?? size])
+    const gaps = spaces ? (gap === undefined ? [] : [[isAcross ? 'column-gap' : 'row-gap', gap]]) : said
+    return gaps.map(([name, size]) => `;--tasweer-${name}:${typeof size === 'number' ? n(size) : size}`).join('')
+  }
   let moves = 0
   function show(json, version, isNew = version !== last[1]) {
     if (version !== last[1]) since = Date.now()
@@ -365,10 +400,10 @@
       }
       // The code is another one, and nothing is tried on over it yet.
       if (isNew || !one.worn) one.still = { width: box.width, height: box.height, gap: box.gap }
-      if (box.spaces) box.css = gapIn(box, one.still.gap ?? box.gap)
+      if (box.spaces) box.css = asRow(box, one.still.gap)
       const own = `${box.css};${box.margin}`
       if (one.over) keep(one, own, isNew)
-      const css = standing(one, box, holder)
+      const css = standing(one, box, holder) + drawnGaps(one, box)
       if (one.css !== css) {
         hasMoved = true
         one.rule.style.cssText = css
@@ -384,6 +419,7 @@
         else dom.removeAttribute('src')
         one.look = look
       }
+      dom.toggleAttribute('data-tasweer-gap', Boolean(box.isRoom))
       dom.tasweer = one.widgets.map(({ id }) => id)
       const said = dom.tasweer.join(' ')
       if (dom.getAttribute('data-tsv') !== said) said ? dom.setAttribute('data-tsv', said) : dom.removeAttribute('data-tsv')
@@ -495,20 +531,26 @@
   let cover = null
   let covered = 0
   const drawnIn = (root) => [...root.querySelectorAll('*')].flatMap((e) => (e.localName === 'canvas' ? [e] : e.shadowRoot ? drawnIn(e.shadowRoot) : []))
+  /** A picture of what the app has painted in a part of its page. */
+  function photoOf({ x, y, width, height }) {
+    const sharp = devicePixelRatio
+    const photo = Object.assign(document.createElement('canvas'), { width: Math.round(width * sharp), height: Math.round(height * sharp) })
+    photo.style.cssText = `position:absolute;left:${x}px;top:${y}px;width:${width}px;height:${height}px`
+    if (!photo.width || !photo.height) return photo
+    const page = photo.getContext('2d')
+    for (const canvas of drawnIn(document)) {
+      const at = canvas.getBoundingClientRect()
+      if (at.width && at.height && canvas.width && canvas.height) page.drawImage(canvas, (at.x - x) * sharp, (at.y - y) * sharp, at.width * sharp, at.height * sharp)
+    }
+    return photo
+  }
   function hide() {
     isLeaving = true
     clearTimeout(covered)
     if (!cover) {
       cover = document.createElement('div')
       cover.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147482999'
-      for (const canvas of drawnIn(document)) {
-        const { x, y, width, height } = canvas.getBoundingClientRect()
-        if (!width || !height || !canvas.width || !canvas.height) continue
-        const copy = Object.assign(document.createElement('canvas'), { width: canvas.width, height: canvas.height })
-        copy.getContext('2d').drawImage(canvas, 0, 0)
-        copy.style.cssText = `position:absolute;left:${x}px;top:${y}px;width:${width}px;height:${height}px`
-        cover.append(copy)
-      }
+      cover.append(photoOf({ x: 0, y: 0, width: innerWidth, height: innerHeight }))
       document.body.append(cover)
     }
     covered = setTimeout(bare, 2 * LATE)
@@ -607,7 +649,17 @@
     // There the gap may be widgets of their own.
     const all = one.spaces.length ? own : { ...own, ...(down !== undefined && { 'row-gap': down }), ...(across !== undefined && { 'column-gap': across }) }
     app?.wear(one.key, Object.keys(all).length ? JSON.stringify(all) : null)
-    for (const key of one.spaces) app?.wear(key, gap === undefined ? null : JSON.stringify({ [one.isAcross ? 'width' : 'height']: gap }))
+    for (const keys of one.spaces) {
+      keys.forEach((key, i) => {
+        const share = gap === undefined ? null : { [one.isAcross ? 'width' : 'height']: i ? 0 : gap }
+        const to = known.get(key)
+        if (!to) return app?.wear(key, share && JSON.stringify(share))
+        // One that is an element may have something of its own tried on.
+        if (share) to.given.set(one, share)
+        else if (!to.given.delete(one)) return
+        put(to)
+      })
+    }
   }
   /** Another icon in the place of one the editor puts into that, and marks it: see `tryIcon` in the editor. */
   function draw(one, isAgain = false) {
@@ -775,7 +827,8 @@
 
   /** The page hears of every code that is going to run a moment before it does. */
   const learn = ({ version, files, wears: worn, gone: words = [] }) => {
-    bare()
+    // It may be told more of the code that runs already, and then nothing is left to wait for.
+    if (!versions.has(version)) bare()
     gone = new Map(words)
     filled = words.flatMap(([, , was, is, others]) => (was ? [fill(was, is, others)] : []))
     const told = Object.fromEntries(Object.entries(files).map(([file, places]) => [file, new Map(places.map((place) => [place.at, place]))]))
@@ -787,25 +840,6 @@
   /** By this number the editor knows the page. It lets an app that is on its way come up before it sends it newer code. */
   const number = Math.random().toString(36).slice(2)
   const here = () => fetch(`/__tasweer/flutter/there?page=${number}`, { method: 'POST' }).catch(() => {})
-  const news = new EventSource(`/__tasweer/flutter/news?page=${number}`)
-  // A line that was lost is made anew, and the app was there all the time.
-  news.addEventListener('open', () => app && here())
-  news.addEventListener('places', (e) => learn(JSON.parse(e.data)))
-  news.addEventListener('problem', (e) => {
-    bare()
-    flag('code', JSON.parse(e.data).text)
-  })
-  news.addEventListener('reload', () => location.reload())
-  news.addEventListener('pictures', (e) => {
-    for (const name of JSON.parse(e.data).names) renewed.set(`/assets/${name}`, (renewed.get(`/assets/${name}`) ?? 0) + 1)
-    app?.forget()
-    show(...last)
-  })
-  news.addEventListener('starts', () => {
-    starts++
-    tasweerStarts.look()
-    hide()
-  })
   /** The newest code that is known to run. A page that has lost the tool, after a long sleep of the computer for instance, hears nothing of it and has to begin anew. */
   let newest = 0
   let late = 0
@@ -817,15 +851,54 @@
       if (last[1] < newest) app ? location.reload() : follow()
     }, LATE)
   }
-  news.addEventListener('ran', (e) => {
-    newest = JSON.parse(e.data).version
-    if (tasweerStarts.isFull) return location.reload()
-    // An app that has never come to its first page has nothing to draw anew.
-    if (start && start.state !== 'comes') again(newest)
-    follow()
-  })
   document.addEventListener('visibilitychange', follow)
-  addEventListener('pagehide', () => news.close())
+
+  const NEWS = {
+    places: learn,
+    problem({ text }) {
+      bare()
+      flag('code', text)
+    },
+    reload: () => location.reload(),
+    pictures({ names }) {
+      for (const name of names) renewed.set(`/assets/${name}`, (renewed.get(`/assets/${name}`) ?? 0) + 1)
+      app?.forget()
+      show(...last)
+    },
+    starts() {
+      starts++
+      tasweerStarts.look()
+      hide()
+    },
+    ran({ version }) {
+      newest = version
+      if (tasweerStarts.isFull) return location.reload()
+      // An app that has never come to its first page has nothing to draw anew.
+      if (start && start.state !== 'comes') again(newest)
+      follow()
+    },
+  }
+  /**
+   * The line that the news come by. It is no stream of events: such a stream takes one of the six lines that a browser has to a server for as long as it is open,
+   * and an app that gets new code needs some of them for that.
+   */
+  let line = null
+  const connect = () => {
+    const mine = (line = new WebSocket(`${location.origin.replace(/^http/, 'ws')}/__tasweer/flutter/news?page=${number}`))
+    mine.addEventListener('message', ({ data }) => {
+      const [name, told] = JSON.parse(data)
+      NEWS[name](told)
+    })
+    // One that was lost is made anew, and the app was there all the time.
+    mine.addEventListener('open', () => app && here())
+    mine.addEventListener('close', () => setTimeout(() => line === mine && connect(), 1000))
+  }
+  connect()
+  addEventListener('pagehide', () => {
+    line.close()
+    line = null
+  })
+  addEventListener('pageshow', () => line ?? connect())
 
   window.tasweerMirror = {
     show(json, version) {
@@ -874,6 +947,7 @@
       if (start) start.said = [...start.said, line].slice(-MANY_LINES)
     },
     go: (path) => app?.go(path),
+    photo: (dom) => photoOf(dom.getBoundingClientRect()),
     lift,
     leave,
     get problem() {

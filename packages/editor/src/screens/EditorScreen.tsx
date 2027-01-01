@@ -77,7 +77,7 @@ import { giveLooks, takeLook, type Taken } from "@/lib/look"
 import { bestMatch, samples, type Match } from "@/lib/match"
 import { seenOf } from "@/lib/asis"
 import { canOffer, findOffers, madeFor } from "@/lib/offers"
-import { ASK, aroundAll, bearerOf, blockOf, buttonAround, chainOf, firstWords, HOLDS_PAGES, holdsPages, homeIn, homeOf, homesOf, isBox, isHeld, isInFrame, isOpen, linesOf, neighbours, reachable, rectOf, shownBy, step, tagOf, whyFixed, wholeOf, wordsOn, type Tree, type TreeNode } from "@/lib/tree"
+import { ASK, aroundAll, bearerOf, blockOf, buttonAround, chainOf, firstWords, HOLDS_PAGES, holdsPages, homeIn, homeOf, homesOf, isBox, isHeld, isInFrame, isOpen, linesOf, neighbours, nextTo, reachable, rectOf, shownBy, step, tagOf, whyFixed, wholeOf, wordsOn, type Tree, type TreeNode } from "@/lib/tree"
 import { fileName, holderOf, pictureIn, sourceOf, spotOf, usePhotos, type Goal, type Spot } from "@/lib/photos"
 import { askClipboard, canAsk, isOpen as isClipboardOpen, SVG } from "@/lib/pasted"
 import { keep, usePictures } from "@/lib/pictures"
@@ -1546,10 +1546,10 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     }
   }
 
-  /** All that stand in the same box. */
+  /** All that stand in the same box: its blocks, or all that keeps these apart. */
   const selectRow = () => {
     if (!target || !frame || !free) return
-    const row = neighbours(model, target).filter((el) => frame.tree.byId.has(el.id))
+    const row = neighbours(model, target).filter((el) => frame.tree.byId.has(el.id) && el.gap === target.gap)
     if (row.length > 1) selectAll([target.id, ...row.map((el) => el.id).filter((id) => id !== target.id)])
   }
 
@@ -1606,8 +1606,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       locked(why, ASK.move)
       return true
     }
-    const row = neighbours(model, blocks[0])
-    const other = back ? row.findLast((o) => o.unit < blocks[0].unit) : row.find((o) => o.unit > blocks.at(-1)!.unit)
+    const other = nextTo(model, blocks, back)
     if (other && !busy) doing.move(back ? { before: other.id } : { after: other.id })
     return true
   }

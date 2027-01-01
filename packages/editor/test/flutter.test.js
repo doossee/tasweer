@@ -6,17 +6,18 @@ import { PAGE, pageWith, shop } from '../../tasweer/test/flutter.js'
 import './alias.js'
 import { inline } from './page.js'
 
-const { copyAll, outermost } = await import('../src/lib/blocks.ts')
+const { copyAll, moveAll, outermost, wrapAll } = await import('../src/lib/blocks.ts')
 const { copyAround, isAbout, saidBy } = await import('../src/lib/copies.ts')
 const { optionsOf, storyOf, titleOf } = await import('../src/lib/disputes.ts')
 const { isHolder, mean, plainTrouble, readyName, smallName } = await import('../src/lib/flutter.ts')
 const { rowOf } = await import('../src/lib/icons.ts')
 const { hasOwnLook, isDeaf, isStaged, onlyInAll, quickOf, slotOf, usualOf } = await import('../src/lib/kinds.ts')
+const { dropAt, layerRows } = await import('../src/lib/layers.ts')
 const { listOf, propertiesOf, shownNow, stepBy, stepFor, stepsOf, themeFor } = await import('../src/lib/properties.ts')
 const { colorWords, propName, typeWords, valueName } = await import('../src/lib/names.ts')
 const { preview } = await import('../src/lib/preview.ts')
 const { decidesOn, withRoom } = await import('../src/lib/sides.ts')
-const { findDrops, homeIn, isBox, lookOf, meant, pulledBy, readTree, wholeOf } = await import('../src/lib/tree.ts')
+const { findDrops, homeIn, isBox, lookOf, meant, nextTo, pulledBy, readTree, wholeOf } = await import('../src/lib/tree.ts')
 const { choicesOf } = await import('../src/lib/variants.ts')
 const { linesOf, nameOf } = await import('../src/lib/words.ts')
 
@@ -187,6 +188,43 @@ test('something small goes into the row, the field or the bar that it is held ov
   const goal = (id, what) => rowOf(model, nodeOf(id), what)
   assert.deepEqual([goal(tile), goal(tile, 'Checkbox'), goal(tile, 'Card'), goal(bar, 'IconButton'), goal(field), goal(card), goal(title, 'IconButton'), goal(title, 'Card'), goal(tile, null)], [tile, tile, null, bar, field, null, bar, null, null])
   assert.deepEqual([{ tag: 'IconButton.filled' }, { tag: 'FaIcon' }, { block: 'Switch' }, found, { componentKey: 'a#B' }, { tag: 'Text', icon: 'x' }].map(smallName), ['IconButton', 'icon', 'Switch', 'icon', null, 'Text'])
+})
+
+test('blocks step over the room between them, and are neighbours with nothing but room between', async () => {
+  const lab = await shop({ [PAGE]: pageWith(`Column(children: [Text('а'), SizedBox(height: 8), Text('б'), SizedBox(height: 16), Card(), Divider(), Icon(Icons.home), if (kIsWeb) Text('в'), SizedBox(height: 90)])`) })
+  const model = { ...(await lab.project.model()), platform: 'flutter' }
+  const [a, small, b, large, card, line, icon, maybe, foot] = [['Text'], ['SizedBox'], ['Text', 1], ['SizedBox', 1], ['Card'], ['Divider'], ['Icon'], ['Text', 2], ['SizedBox', 2]].map(([tag, nth]) => lab.at(PAGE, tag, nth))
+  const next = (ids, isBack) => nextTo(model, ids.map((id) => model.elements[id]), isBack)?.id
+  // A line that stands there only once is something to get over.
+  assert.deepEqual([next([a], false), next([b], true), next([b], false), next([card], false), next([line], false), next([a, b], false), next([maybe], false), next([a], true)], [b, a, card, line, icon, card, undefined, undefined])
+  // Room itself goes by one thing at a time.
+  assert.deepEqual([next([small], false), next([large], true), next([foot], true)], [b, b, maybe])
+
+  const whole = (id) => id
+  const picked = (...ids) => outermost(model, ids, whole)
+  const said = (edits) => edits.map(({ name, ...edit }) => edit)
+  assert.deepEqual(said(copyAll(model, picked(a, b))), [{ type: 'duplicate', id: a, last: b }])
+  assert.deepEqual(said(wrapAll(model, picked(b, card), 'row')), [{ type: 'wrap', id: b, last: card, direction: 'row' }])
+  assert.deepEqual(said(moveAll(model, picked(a, b), { after: card })), [{ type: 'move', id: a, last: b, place: { after: card } }])
+  // There is another one between these.
+  assert.deepEqual(said(copyAll(model, picked(a, card))), [{ type: 'duplicate', id: a }, { type: 'duplicate', id: card }])
+  assert.deepEqual(said(moveAll(model, picked(a, card), { after: icon })), [{ type: 'move', id: a, place: { after: icon } }, { type: 'move', id: card, place: { after: a } }])
+
+  const { doc, root } = page([[lab.at(PAGE, 'Column')], '', ...[a, small, b, large, card, line, icon, maybe, foot].map((id) => [[id], ''])])
+  const [column] = root.children
+  const put = (dom, top, bottom) => (dom.getBoundingClientRect = () => ({ left: 0, right: 400, top, bottom, width: 400, height: bottom - top }))
+  const tops = [0, 40, 48, 88, 104, 204, 220, 244, 264, 354]
+  put(column, 0, 354)
+  column.children.forEach((dom, i) => put(dom, tops[i], tops[i + 1]))
+  const tree = readTree(doc)
+  const place = (carried, y) => findDrops(model, tree, null, carried && tree.byId.get(carried)[0], tree.byId.get(lab.at(PAGE, 'Column'))[0], 200, y)[0].place
+  assert.deepEqual([place(null, 43), place(null, 47), place(null, 300), place(icon, 90), place(icon, 101)], [{ after: a }, { before: b }, { after: maybe }, { after: b }, { before: card }])
+  // Room goes beside room as well.
+  assert.deepEqual(place(small, 90), { before: large })
+  // In the list of layers it is seen where a block stands already.
+  const rows = layerRows(model, tree, null, new Map(), new Set())
+  const drop = (dragged, over, part) => dropAt(model, tree, null, rows, rows.findIndex(({ nodes }) => nodes[0].id === over), part, dragged, false)?.place ?? null
+  assert.deepEqual([drop(a, b, 0.1), drop(a, b, 0.9), drop(b, a, 0.9), drop(small, b, 0.1), drop(small, b, 0.9)], [null, { after: b }, null, null, { after: b }])
 })
 
 test('a button and a row of a list go as a whole when they are taken by their words', async () => {

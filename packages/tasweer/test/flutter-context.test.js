@@ -18,6 +18,13 @@ extension ThemeOf on BuildContext {
   TextStyle get heading => letters.headlineSmall!;
   Color get faint => AppColors.brand;
 }
+
+abstract final class AppText {
+  static TextStyle? title(ThemeData theme) => theme.textTheme.titleMedium?.copyWith(letterSpacing: 1);
+  static TextStyle body(ThemeData theme) => theme.textTheme.bodyMedium!;
+}
+
+TextStyle? label() => null;
 `
 const lab = await shop({ 'lib/theme/context.dart': CONTEXT })
 const imports = `\nimport 'theme/context.dart';\n`
@@ -57,10 +64,33 @@ test('и пишутся так, как их берёт этот файл', async
     // This one is there for sure, and so says the type.
     [`Text('а', style: context.heading)`, { '/color': 'text-error' }, `Text('а', style: context.heading.copyWith(color: context.colors.error))`],
     [`Text('а', style: big)`, { '/weight': 'font-bold' }, `Text('а', style: big.copyWith(fontWeight: FontWeight.bold))`, { before: '    final big = Theme.of(context).textTheme.titleLarge!;\n' }],
+    // This one comes to nothing where the theme has no such style.
+    [`Text('а', style: thin)`, { '/fontSize': 'text-21' }, `Text('а', style: thin?.copyWith(fontSize: 21))`, { before: '    final thin = context.letters.titleLarge?.copyWith(fontWeight: FontWeight.w300);\n' }],
+    // A function says itself whether it may give nothing.
+    [`Text('а', style: AppText.title(context.theme))`, { '/fontSize': 'text-21' }, `Text('а', style: AppText.title(context.theme)?.copyWith(fontSize: 21))`],
+    [`Text('а', style: AppText.body(context.theme))`, { '/fontSize': 'text-21' }, `Text('а', style: AppText.body(context.theme).copyWith(fontSize: 21))`],
+    [`Text('а', style: label())`, { '/weight': 'font-bold' }, `Text('а', style: label()?.copyWith(fontWeight: FontWeight.bold))`],
+    [`Text('а', style: title)`, { '/fontSize': 'text-21' }, `Text('а', style: title?.copyWith(fontSize: 21))`, { before: '    final title = AppText.title(context.theme);\n' }],
+    // What comes behind such a step is left out with it.
+    [`Text('а', style: context.letters.titleLarge?.apply(color: context.colors.error))`, { '/fontSize': 'text-21' }, `Text('а', style: context.letters.titleLarge?.apply(color: context.colors.error).copyWith(fontSize: 21))`],
     // What the code around has made already is as short.
     [`Container(child: Text('а'))`, { '/bg': 'bg-primary' }, `Container(color: scheme.primary, child: Text('а'))`, { before: '    final scheme = context.colors;\n' }],
     [`Container(child: Text('а'))`, { '/bg': 'bg-primary' }, `Container(color: Theme.of(context).colorScheme.primary, child: Text('а'))`, { imports: '' }],
   ]) assert.equal(await dressed(widget, changes, more), after, widget)
+})
+
+test('на место, которого может не быть, код не надеется', async () => {
+  // A class of its own that is not told where it stands, or maybe not.
+  const own = (type) => `import 'package:flutter/material.dart';\n${imports}\nclass Maker {\n  Maker([this.context]);\n  final ${type} context;\n\n  Widget make() => Container(child: Text('а'));\n  Widget all(${type} place) => Center(child: Text('б'));\n}\n`
+  const dress = async (type, tag, nth, changes) => {
+    lab.put(PAGE, own(type))
+    lab.project.load({ edits: [], sources: {} })
+    await lab.project.stage({ type: 'class', target: lab.at(PAGE, tag, nth), changes })
+    return lab.code(PAGE)
+  }
+  assert.match(await dress('BuildContext', 'Container', 0, { '/bg': 'bg-primary' }), /Container\(color: context\.colors\.primary, child/)
+  assert.match(await dress('BuildContext', 'Text', 1, { '/typo': 'textstyle-titleLarge' }), /Text\('б', style: place\.letters\.titleLarge\)/)
+  for (const [tag, nth, changes] of [['Container', 0, { '/bg': 'bg-primary' }], ['Text', 1, { '/typo': 'textstyle-titleLarge' }]]) await assert.rejects(dress('BuildContext?', tag, nth, changes), { message: 'Здесь код не знает темы приложения. Выберите цвет или стиль, который не из неё.' })
 })
 
 test('цвета, которые были в теме до схемы, узнаются, пишутся и предлагаются там, где код ими пользуется', async () => {

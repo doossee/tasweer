@@ -6,7 +6,7 @@ import { aroundOf, nodeAt } from './paths.js'
 import { Pen } from './pen.js'
 import { indented, insert, isTall, rowOf } from './rows.js'
 import { inSteps } from './steps.js'
-import { argOf, bare, chosenIn, colorIn, madeIn, numberOf, unfix } from './values.js'
+import { argOf, bare, chosenIn, colorIn, madeIn, unfix } from './values.js'
 
 const gone = () => new EditError('Этого места в теме приложения больше нет.')
 /** Lines of Dart are not longer than that. */
@@ -46,7 +46,7 @@ class Brush {
     // What has shades takes no other colour in their place.
     const shaded = node && found.at(-1) === 'seed' ? this.shadedAt(node) : null
     if (shaded) return this.seed(shaded, value)
-    if (node) return this.pen(node).swap(node, this.said(value, node))
+    if (node) return this.pen(node).swap(node, this.said(value))
     let size = way.length - 1
     while (size && !nodeAt(ast, way.slice(0, size))) size--
     const call = size && bare(nodeAt(ast, way.slice(0, size)))
@@ -59,22 +59,9 @@ class Brush {
     return arg?.name === 'primarySwatch' ? aroundOf(this.mod.ast, arg).findLast(({ type }) => type === 'Call') : null
   }
 
-  /** A colour in the words of the one before: `0xff1565c0` in small letters, or `Color.fromRGBO(21, 101, 192, 1)`. */
-  said(value, node = null) {
-    const code = value.startsWith('#') ? value.slice(1) : null
-    const written = colorIn(code ? `[${value}]` : value, this.at(node ?? this.mod.ast))
-    const made = code && node ? madeIn(node) : null
-    if (made?.name !== 'Color' && !(made && made.name === null)) return written
-    const [r, g, b, a = 255] = code.match(/../g).map((two) => parseInt(two, 16))
-    const own = made.call.args.list.map((arg) => arg.value)
-    const home = made.name ? this.slice({ start: node.start, end: made.call.callee.value?.end ?? 0 }) : ''
-    if (made.way === 'fromARGB') return { ...written, text: `${home}.fromARGB(${a}, ${r}, ${g}, ${b})` }
-    if (made.way === 'fromRGBO') {
-      const share = Math.round((a / 255) * 100) / 100
-      return { ...written, text: `${home}.fromRGBO(${r}, ${g}, ${b}, ${numberOf(own[3], this.at(node)) === share ? this.slice(own[3]) : share})` }
-    }
-    const isSmall = made.way === '' && /^0x[\da-f]*[a-f][\da-f]*$/.test(own.length === 1 ? this.slice(own[0]) : '')
-    return isSmall ? { ...written, text: written.text.replace(/0x\w+/, (n) => n.toLowerCase()) } : written
+  /** The code of a colour, which is `#1e88e5` or goes by the name of a constant. */
+  said(value) {
+    return colorIn(value.startsWith('#') ? `[${value}]` : value, this.at(this.mod.ast))
   }
   /** One that is written where nothing around says that all is made once. */
   loose(value) {

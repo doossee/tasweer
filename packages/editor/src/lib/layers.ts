@@ -1,7 +1,7 @@
 // The page as a list of its blocks, and where a line of that list may be put.
 import type { Model, Place } from "@/lib/api"
 import { smallName } from "@/lib/flutter"
-import { chainOf, hasSpot, homeOf, homesOf, isBox, isDressed, isOpenNode, isPassage, wholeOf, type Tree, type TreeNode } from "@/lib/tree"
+import { chainOf, hasSpot, homeOf, homesOf, isBefore, isBox, isDressed, isOpenNode, isPassage, wholeOf, type Tree, type TreeNode } from "@/lib/tree"
 import { isComponent } from "@/lib/words"
 
 /** A block that repeats has one line for all its copies: they are the same code. */
@@ -69,6 +69,6 @@ export function dropAt(model: Model, tree: Tree, entered: string | null, rows: L
   // Under an open box the line is above its first block.
   if (part >= 0.5 && holds && parent && !isClosed) return { key, at: "after", place: { into: held, first: true } }
   const at = part < 0.5 ? "before" : "after"
-  if (el.list === own.list && (el.unit === own.unit || el.unit === own.unit + (at === "before" ? 1 : -1))) return null
+  if (el === own || (at === "before" ? isBefore(own, el) : isBefore(el, own))) return null
   return { key, at, place: at === "before" ? { before: el.id } : { after: el.id } }
 }

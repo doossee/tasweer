@@ -1,7 +1,7 @@
 // What stands around a widget in the code and is none itself: a condition, what says how it stands among others, and calls that only hand it on.
 import { children } from '../nodes.js'
+import { functionOf } from './libraries.js'
 import { AROUND } from './look.js'
-import { read } from './syntax.js'
 import { argOf, bare, madeIn } from './values.js'
 
 /** Calls that give a widget back with nothing around it that can be seen, `wrapWithModel(model: …, child: ProductCard())`. Only who knows the files can tell them from others. */
@@ -38,12 +38,6 @@ function draws(node, unit, libraries) {
     drawing.set(node, visit(node))
   }
   return drawing.get(node)
-}
-const functions = new WeakMap()
-/** The function of another file, read anew: of those only their names are kept. */
-export function functionOf(thing) {
-  if (!functions.has(thing)) functions.set(thing, read(thing.unit.code).file.list.find((line) => line.type === 'NamedFunction' && line.name === thing.name) ?? null)
-  return functions.get(thing)
 }
 /**
  * Looks whether a call only hands a widget on. A function that draws a card around it is a block of its own.

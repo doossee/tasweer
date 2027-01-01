@@ -293,6 +293,15 @@ class LayoutBuilder extends Widget {
   final Widget Function(BuildContext context, BoxConstraints constraints) builder;
 }
 
+typedef TransitionBuilder = Widget Function(BuildContext context, Widget? child);
+
+class AnimatedBuilder extends Widget {
+  const AnimatedBuilder({super.key, required this.animation, required this.builder, this.child});
+  final Object animation;
+  final TransitionBuilder builder;
+  final Widget? child;
+}
+
 class SizedBox extends Widget {
   const SizedBox({super.key, this.width, this.height, this.child});
   const SizedBox.shrink({super.key, this.child}) : width = 0.0, height = 0.0;
@@ -418,6 +427,7 @@ class GridView extends StatelessWidget {
 class ListView extends StatelessWidget {
   ListView({super.key, this.scrollDirection = Axis.vertical, this.physics, this.shrinkWrap = false, this.padding, this.children = const <Widget>[]});
   ListView.builder({super.key, this.scrollDirection = Axis.vertical, this.physics, this.shrinkWrap = false, this.padding, required Widget Function(BuildContext context, int index) itemBuilder, int? itemCount});
+  ListView.separated({super.key, this.scrollDirection = Axis.vertical, this.physics, this.shrinkWrap = false, this.padding, required Widget Function(BuildContext context, int index) itemBuilder, required Widget Function(BuildContext context, int index) separatorBuilder, required int itemCount});
   final Axis scrollDirection;
   final ScrollPhysics? physics;
   final bool shrinkWrap;

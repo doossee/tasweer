@@ -33,13 +33,14 @@ test('a size goes on in even rows where the steps of the design system end', () 
   assert.equal(util('maxW', 430, fresh), 'max-w-md')
 })
 
-/** A block with as much of a look as is asked for. `size` says how large it is for the styles that it has. */
-function block(look, size, { left = 100, top = 100, tag = 'div', kids = [] } = {}) {
+/** A block with as much of a look as is asked for. `size` says how large it is for the styles that it has. `ids` are those of an empty box that keeps others apart. */
+function block(look, size, { left = 100, top = 100, tag = 'div', kids = [], ids } = {}) {
   const ownerDocument = { defaultView: null, documentElement: { clientWidth: 1000, clientHeight: 800 } }
   const style = {}
   const dom = {
-    localName: tag, children: kids, childNodes: kids, style, ownerDocument, parentElement: null,
+    localName: tag, children: kids, childNodes: kids, style, ownerDocument, parentElement: null, tasweer: ids,
     hasChildNodes: () => kids.length > 0,
+    hasAttribute: (name) => name === 'data-tasweer-gap' && Boolean(ids),
     getAttribute: () => null,
     setAttribute() {},
     removeAttribute() { for (const name of Object.keys(style)) delete style[name] },
@@ -49,7 +50,7 @@ function block(look, size, { left = 100, top = 100, tag = 'div', kids = [] } = {
     },
   }
   const zero = Object.fromEntries(['Top', 'Right', 'Bottom', 'Left'].flatMap((side) => [`padding${side}`, `margin${side}`, `border${side}Width`].map((name) => [name, '0px'])))
-  dom.look = new Proxy({}, { get: (_, name) => style[name] ?? look[name] ?? zero[name] ?? { display: 'block', overflow: 'visible', aspectRatio: 'auto', position: 'static', backgroundColor: 'rgba(0, 0, 0, 0)', backgroundImage: 'none', borderTopLeftRadius: '0px', boxShadow: 'none', maxWidth: 'none' }[name] ?? '' })
+  dom.look = new Proxy({}, { get: (_, name) => style[name] ?? look[name] ?? zero[name] ?? { display: 'block', overflow: 'visible', aspectRatio: 'auto', position: 'static', backgroundColor: 'rgba(0, 0, 0, 0)', backgroundImage: 'none', borderTopLeftRadius: '0px', boxShadow: 'none', maxWidth: 'none', getPropertyValue: () => '' }[name] ?? '' })
   return dom
 }
 const pixels = (value) => (value === undefined ? undefined : Number.parseFloat(value))
@@ -149,4 +150,58 @@ test('where only the gaps of each way can be told, the hand pulls the one of its
   assert.equal(pull(row('gapX', 'gapY'), 'gapX0', { x: 6 }), 'flex gap-x-4')
   assert.equal(pull(row('gap'), 'gapX0', { x: 6 }), 'flex gap-4')
   assert.equal(pull(row('w'), 'gapX0', { x: 6 }), undefined)
+})
+
+/** A row of an app: numbers are the empty boxes in it, with the names that they have in the code, and all else are blocks of twenty. A box may be tried on in another size before the app has made room for it. */
+function rowOf(way, things, look = {}) {
+  let at = 100
+  const kids = things.map((thing, i) => {
+    const [size, ids] = typeof thing === 'number' ? [thing, [`box${i}`]] : Array.isArray(thing) ? thing : [20]
+    const from = at
+    at += size
+    const side = way === 'x' ? 'width' : 'height'
+    return block({}, (style) => ({ width: 200, height: 40, [side]: pixels(style[side]) ?? size }), { ids, ...(way === 'x' ? { left: from } : { top: from }) })
+  })
+  return block({ display: 'flex', flexDirection: way === 'x' ? 'row' : 'column', ...look }, () => ({ width: 400, height: 400 }), { kids })
+}
+const app = { any: true, plain: true, spacing: { 0: 0, 1: 1, 4: 4, 8: 8, 'Gaps.md': 12, 16: 16, 24: 24 }, radius: {}, maxW: {}, screens: {} }
+const gapsOf = (of) => gripsOf(of, {}).filter(({ kind }) => kind === 'gap')
+
+test('empty boxes of an app that are all alike are the gap of their row', () => {
+  const row = subject(rowOf('y', ['a', 16, 'b', 16, 'c'], { rowGap: '16px' }), 'gap-16', { theme: app })
+  assert.deepEqual(gapsOf(row).map(({ key, name, area, kin }) => [key, name, area.top, area.bottom, kin.length]), [['gapY0', '16', 120, 136, 2], ['gapY1', '16', 156, 172, 2]])
+  assert.equal(pull(row, 'gapY1', { y: 7 }), 'gap-24')
+  assert.deepEqual(gapsOf(row)[0].take()({ x: 0, y: 7 }, {}).look, { rowGap: '24px', columnGap: '24px' })
+  const pulled = rowOf('y', ['a', 16, 'b', 16, 'c'], { rowGap: '24px', getPropertyValue: (name) => (name === '--tasweer-row-gap' ? '16px' : '') })
+  assert.equal(gapsOf(subject(pulled, 'gap-16', { theme: app })).length, 2, 'its blocks have not moved yet')
+})
+
+test('one of several gaps of an app is pulled by itself', () => {
+  const row = subject(rowOf('y', ['a', 8, 'b', 16, 'c', 'd', 24, 'e']), 'flex-col gap-[8,16,0,24]', { theme: app })
+  assert.deepEqual(gapsOf(row).map(({ key, name, area, kin }) => [key, name, area.top, area.bottom, kin]), [['gapY0', '8', 120, 128, ['gapY0']], ['gapY1', '16', 148, 164, ['gapY1']], ['gapY3', '24', 204, 228, ['gapY3']]])
+  assert.equal(pull(row, 'gapY0', { y: 5 }), 'flex-col gap-[Gaps.md,16,0,24]')
+  assert.equal(pull(row, 'gapY1', { y: -9 }), 'flex-col gap-[8,8,0,24]')
+  assert.equal(pull(row, 'gapY3', { y: 7 }, { exact: true }), 'flex-col gap-[8,16,0,31]')
+  assert.equal(pull(subject(rowOf('x', ['a', 8, 'b', 16, 'c']), 'gap-[8,16]', { theme: app }), 'gapX1', { x: -8 }), 'gap-8', 'all alike again')
+})
+
+test('the gap in the hand stays there while the app has not made room for it yet, and its copies go with it', () => {
+  const row = subject(rowOf('y', ['a', 8, 'b', 16, 'c']), 'gap-[8,16]', { theme: app })
+  const [first] = gapsOf(row)
+  const { look } = first.take()({ x: 0, y: 17 }, {})
+  const [box] = first.within(row.dom)
+  assert.deepEqual([look, box === row.dom.children[1]], [{ height: '24px' }, true])
+  Object.assign(box.style, look)
+  assert.deepEqual(gapsOf(row).map(({ key, name }) => [key, name]), [['gapY0', '24'], ['gapY1', '16']])
+  assert.equal(first.within(rowOf('y', ['a', 8, 'b', 16, 'c']))[0].tasweer[0], 'box1')
+  assert.deepEqual(first.within(rowOf('y', ['a'])), [])
+})
+
+test('a list that shows fewer blocks than its code has knows its gaps by their names', () => {
+  // The code has three gaps, and the middle one belongs to a block that is not there now.
+  const shown = (boxes) => gapsOf(subject(rowOf('y', ['a', [8, ['one']], 'b', [24, ['three', 'inner']], 'c']), 'gap-[8,16,24]', { theme: app, boxes }))
+  const said = (boxes) => shown(boxes).map((grip) => grip.take()({ x: 0, y: -5 }, {}).changes('gap-[8,16,24]')['/gap'])
+  assert.deepEqual(said(['one', 'two', 'three']), ['gap-[4,16,24]', 'gap-[8,16,16]'])
+  assert.deepEqual(said([null, 'two', 'three']), ['gap-[8,16,16]'], 'one that has no box of its own in the code')
+  assert.deepEqual([said(['one', 'one', 'three']), said()], [['gap-[8,16,16]'], []], 'nobody knows which of them it is')
 })

@@ -1,4 +1,5 @@
 // What the values of Dart code say of a look: sizes, colours, names out of a list. And the same the other way round.
+import { isOwn } from '../classes.js'
 import { EditError } from '../errors.js'
 import { children } from '../nodes.js'
 import { isCounting } from './asserts.js'
@@ -46,23 +47,57 @@ export function valueOf(text) {
 /** So many names may lead from one to another. More of them is one that leads to itself. */
 const DEEP = 12
 
+const turned = new WeakMap()
+/** Names that get another value somewhere in a piece of code: `_open = !_open`, `count++`. */
+function turnedIn(home) {
+  if (turned.has(home)) return turned.get(home)
+  const names = new Set()
+  const add = (goal) => {
+    if (goal?.type === 'Name') names.add(goal.name)
+    else if (goal?.type === 'Member' && goal.value.type === 'This') names.add(goal.name)
+    else if (goal?.type === 'Pattern') goal.parts.forEach(add)
+  }
+  const visit = (node) => {
+    if (node.type === 'Assign') add(node.left)
+    else if (/^(Unary|Postfix)$/.test(node.type) && /^(\+\+|--)$/.test(node.sign)) add(bare(node.value))
+    for (const child of children(node)) visit(child)
+  }
+  visit(home)
+  turned.set(home, names)
+  return names
+}
+/** Whether a name that a line of a block or of a class makes goes on standing for what it is made as: many write `var theme = Theme.of(context)` and never touch it again. */
+export const isSettledBy = ({ words }, name, home) => /final|const/.test([...words]) || !turnedIn(home).has(name)
 /** What a name in this code stands for: a value that the code around has made once, or null. */
 export function madeOnce(name, at) {
   for (let i = at.way.length - 1; i >= 0; i--) {
     const home = at.way[i]
     if (home.type === 'File' || !madeBy(home).has(name)) continue
     if (home.type === 'Class') {
-      const member = home.list.find((m) => (m.type === 'Getter' && m.name === name && comesTo(m.body)) || (m.type === 'Field' && /final|const/.test([...m.words]) && m.list.some((f) => f.name === name && f.value)))
+      const isAsked = [home, ...home.list].some(({ params }) => params?.list.some((p) => p.name === name && (p.from === 'this' || p.field)))
+      const member = home.list.find((m) => (m.type === 'Getter' && m.name === name && comesTo(m.body)) || (m.type === 'Field' && !isAsked && isSettledBy(m, name, home) && m.list.some((f) => f.name === name && f.value)))
       return member ? { node: member.type === 'Getter' ? comesTo(member.body) : member.list.find((f) => f.name === name).value, way: at.way.slice(0, i + 1) } : null
     }
     if (home.type !== 'Block') return null
     for (const line of home.list) {
-      const made = line.type === 'Making' && /final|const/.test([...line.words]) && line.list.find((m) => m.name === name)
-      if (made) return made.value ? { node: made.value, way: at.way.slice(0, i + 1) } : null
+      const made = line.type === 'Making' && line.list.find((m) => m.name === name)
+      if (made) return made.value && isSettledBy(line, name, home) ? { node: made.value, way: at.way.slice(0, i + 1) } : null
     }
     return null
   }
   return null
+}
+
+/** Whether a value is one that the app comes up with while it runs: what a function is told, a name that gets another value later, or the `value` of an animation. */
+export function isLiving(node, at) {
+  const e = bare(node)
+  const root = (one) => (one?.type === 'Member' ? root(bare(one.value)) : one?.type === 'Name' ? one.name : null)
+  const name = root(e)
+  const home = name && at.way.findLast((one) => one.type !== 'File' && madeBy(one).has(name))
+  if (!home) return false
+  const param = home.params?.list.find((p) => p.name === name)
+  if (param) return param.of?.name !== 'BuildContext' && name !== contextAt(at.way, false)
+  return !/^(Class|Block|CaseLines)$/.test(home.type) || (e.type === 'Member' && e.name === 'value') || turnedIn(home).has(name)
 }
 
 /** The type that the code around gives to a name: a field, or what a function is told. Null where it does not say. */
@@ -81,7 +116,7 @@ export function typeAround(name, at) {
 function behindContext(node, at) {
   const e = bare(node)
   const of = e?.type === 'Member' ? bare(e.value) : null
-  const isAsked = at.ofContext ? e?.type === 'Name' || of?.type === 'This' : of?.type === 'Name' && of.name === contextAt(at.way)
+  const isAsked = at.ofContext ? e?.type === 'Name' || of?.type === 'This' : of?.type === 'Name' && of.name === contextAt(at.way, false)
   const said = isAsked ? at.libraries?.ofContext(at.scope).get(e.name) : null
   if (!said) return null
   const { code, node: value } = valueOf(said.value)
@@ -159,13 +194,34 @@ function constantOf(path, at) {
   const value = thing?.fixed?.get(second)?.value
   return value ? { value, unit: thing.unit, home: thing } : null
 }
+/** Whether something around a place has taken a name for itself, so that it is not that of the file there. */
+export const isTaken = (name, way) => way.some((home) => home.type !== 'File' && madeBy(home).has(name))
+/**
+ * What a look calls that which the code there calls `path`: `AppColors.brand`, and `lib_ui_colors.kBrand` for a constant that is in no class. Both may stand behind the name that the file has given to a library.
+ * @param {string[]} path
+ */
+export function calledIn(path, at) {
+  const { libraries, scope, way, home } = at
+  if (!libraries || isTaken(path[0], way)) return path
+  if (home?.fixed.has(path[0])) return [home.name, ...path]
+  const prefix = scope.imports?.some(({ as }) => as === path[0]) ? path[0] : null
+  const names = prefix ? path.slice(1) : path
+  const thing = names.length ? libraries.find(scope, names[0], prefix) : null
+  if (thing?.sort !== 'value') return thing ? names : path
+  const head = libraries.host.headOf(thing.unit.path)
+  return head ? [head, ...names] : path
+}
+/** The type that the code tells of a thing which all of the app shares, `static TextStyle? title;`. */
+export function sharedAs(path, at) {
+  const [home, name, ...more] = isTaken(path[0], at.way) ? [] : calledIn(path, at)
+  return (name && !more.length && at.libraries?.find(at.scope, home)?.fixed?.get(name)?.kind) || null
+}
 /** The same place for the value that a constant has. */
 const inside = ({ libraries }, { unit, home, code }) => ({ code, libraries, scope: unit, way: [], home })
 
 /** What a constant says, whatever constants it is made of. `say` reads the value. */
 function behind(path, at, say, deep) {
-  // Inside of a class its own constants go by their short names.
-  const found = (at.home && path.length === 1 && constantOf([at.home.name, path[0]], at)) || constantOf(path, at)
+  const found = constantOf(calledIn(path, at), at)
   if (!found || deep > DEEP) return null
   const { code, node } = valueOf(found.value)
   return node && say(node, inside(at, { ...found, code }), deep + 1)
@@ -173,6 +229,11 @@ function behind(path, at, say, deep) {
 
 /** What the package flutter_screenutil adds to numbers: `16.w` is as much of the screen as 16 pixels were of the one that the app was drawn for. */
 export const UNITS = new Set(['w', 'h', 'r', 'sp', 'spMin', 'spMax', 'sm', 'dm', 'dg'])
+/** What it makes of a number for a row, and what that is counted in there: `16.verticalSpace` is as high as `16.h`. */
+export const ROOMS = {
+  verticalSpace: 'h', verticalSpaceFromWidth: 'w', horizontalSpace: 'w', horizontalSpaceRadius: 'r', verticalSpacingRadius: 'r',
+  horizontalSpaceDiameter: 'dm', verticalSpacingDiameter: 'dm', horizontalSpaceDiagonal: 'dg', verticalSpacingDiagonal: 'dg',
+}
 /** Whether a file has them. */
 export const countsInUnits = ({ libraries, scope }) => /\bflutter_screenutil\b/.test(libraries?.find(scope, 'ScreenUtil')?.unit.path ?? '')
 /** Whether some code asks for them, whether it has them or not. */
@@ -220,7 +281,8 @@ export function numberOf(node, at, deep = 0) {
   if (path.join('.') === 'double.infinity') return Infinity
   const made = e.type === 'Name' ? madeOnce(e.name, at) : null
   if (made) return deep > DEEP ? null : numberOf(made.node, { ...at, way: made.way }, deep + 1)
-  return behind(path, at, numberOf, deep)
+  // What a widget is told may go by the name of a constant too.
+  return e.type === 'Name' && isTaken(e.name, at.way) ? null : behind(path, at, numberOf, deep)
 }
 
 const round = (n) => String(Math.round(n * 1000) / 1000)
@@ -235,10 +297,11 @@ export function sizeOf(node, at, sizes) {
   if (n === null || Number.isNaN(n)) return null
   if (n === Infinity) return 'full'
   const e = bare(node)
-  const path = e.type === 'Member' ? pathOf(e, at) : null
-  if (path?.length === 2 && constantOf(path, at)) {
-    sizes?.set(path.join('.'), n)
-    return path.join('.')
+  const path = e.type === 'Member' ? pathOf(e, at) : e.type === 'Name' ? [e.name] : null
+  const called = path && calledIn(path, at)
+  if (called?.length === 2 && constantOf(called, at)) {
+    sizes?.set(called.join('.'), n)
+    return called.join('.')
   }
   return round(n)
 }
@@ -249,13 +312,13 @@ export function sizeIn(value) {
   if (exact ?? /^-?[\d.]+$/.test(value)) return round(Number(exact ?? value))
   const [, amount, unit] = value.match(/^(-?\d[\d.]*?)\.([a-z]\w*)$/) ?? []
   if (UNITS.has(unit)) return `${round(Number(amount))}.${unit}`
-  if (/^[A-Z_]\w*\.\w+$/.test(value)) return value
+  if (/^([A-Z_]|lib_)\w*\.\w+$/.test(value)) return value
   throw new EditError('Такого размера во Flutter нет.')
 }
 /** Whether a piece of a look is known before the app runs. A size that grows with the screen is not, and what goes by a name may be made each time that it is asked for. */
 export function isSettled(text, { libraries, scope, abroad }) {
   if (isCounted(text)) return false
-  return [...text.matchAll(/(?<![\w$.])([A-Z_]\w*)\.(\w+)(?!\w*\()/g)].every(([, home, key]) => (libraries.find(scope, home) ?? abroad?.(home))?.fixed?.get(key)?.isConst ?? true)
+  return [...text.matchAll(/(?<![\w$.])((?:[A-Z_]|lib_)\w*)\.(\w+)(?!\w*\()/g)].every(([, home, key]) => (libraries.find(scope, home) ?? abroad?.(home))?.fixed?.get(key)?.isConst ?? true)
 }
 
 /** The name that is chosen from a list: `TextAlign.center` or `.center`. */
@@ -289,6 +352,53 @@ const colorBy = (argb) => {
   return `[#${all.slice(2)}${all.startsWith('FF') ? '' : all.slice(0, 2)}]`
 }
 
+/**
+ * A colour that a project makes of a string, `HexColor('#FF7643')` or `'#FF7643'.toColor()`: Flutter itself has nothing for that, so many have written it, and a package has it too.
+ * @returns {{ words: object, value: number } | null} the words in the string, and the number that Flutter would take
+ */
+function spelledIn(node, { code }) {
+  const e = bare(node)
+  if (e?.type !== 'Call' || e.args.list.length > 1) return null
+  const of = e.callee.type === 'Member' ? bare(e.callee.value) : null
+  const called = [of?.type === 'Name' ? of.name : '', e.callee.name].join('.')
+  const strings = [of, bare(e.args.list[0]?.value)].filter((one) => one?.type === 'String')
+  const words = strings.length === 1 && strings[0].pieces.length === 1 && strings[0].pieces[0].parts.length === 1 ? strings[0].pieces[0].parts[0] : null
+  const [, sign, alpha, rest] = (words?.type === 'Text' && code.slice(words.start, words.end).match(/^(#|0x)?([\da-f]{2})?([\da-f]{6})$/i)) || []
+  // Six letters may be anything where nothing says that a colour is meant.
+  return rest && (/colou?r/i.test(called) || (sign === '#' && /hex/i.test(called))) ? { words, value: parseInt((alpha ?? 'FF') + rest, 16) } : null
+}
+/**
+ * A colour that is written out, in the words of the one before it: `0xff1565c0` in small letters, `Color.fromRGBO(21, 101, 192, 1)` or `HexColor('#1565c0')`.
+ * @param {object} node the one before
+ * @param {{ text: string, isConst: boolean }} written
+ */
+export function inWordsOf(node, written, at) {
+  const [, code] = written.text.match(/^Color\(0x([\dA-F]{8})\)$/) ?? []
+  if (!code) return written
+  const spelled = spelledIn(node, at)
+  if (spelled) {
+    const { start, end } = spelled.words
+    const before = at.code.slice(start, end)
+    const [, sign, alpha] = before.match(/^(#|0x|)([\da-f]{2}(?=[\da-f]{6}$))?/i)
+    // One that takes six letters may know nothing of a colour that is seen through.
+    if (!alpha && !code.startsWith('FF')) return written
+    const next = sign + (alpha ? code : code.slice(2))
+    return { text: at.code.slice(node.start, start) + (/[a-f]/.test(before.slice(sign.length)) ? next.toLowerCase() : next) + at.code.slice(end, node.end), isConst: false }
+  }
+  const made = madeIn(node)
+  if (made?.name !== 'Color' && !(made && made.name === null)) return written
+  const [a, r, g, b] = code.match(/../g).map((two) => parseInt(two, 16))
+  const own = made.call.args.list.map((arg) => arg.value)
+  const home = made.name ? at.code.slice(node.start, made.call.callee.value?.end ?? 0) : ''
+  if (made.way === 'fromARGB') return { ...written, text: `${home}.fromARGB(${a}, ${r}, ${g}, ${b})` }
+  if (made.way === 'fromRGBO') {
+    const share = Math.round((a / 255) * 100) / 100
+    return { ...written, text: `${home}.fromRGBO(${r}, ${g}, ${b}, ${numberOf(own[3], at) === share ? textOf(at, own[3]) : share})` }
+  }
+  const isSmall = made.way === '' && /^0x[\da-f]*[a-f][\da-f]*$/.test(own.length === 1 ? textOf(at, own[0]) : '')
+  return isSmall ? { ...written, text: written.text.replace(/0x\w+/, (n) => n.toLowerCase()) } : written
+}
+
 /** How much of a colour is seen, in per cent. */
 function shareOf({ callee, args }, at) {
   const [first] = args.list
@@ -313,6 +423,8 @@ export function colorOf(node, at, colors, deep = 0) {
     if (made.way === 'fromRGBO') return colorBy(((Math.round(told[3] * 255) << 24) | (told[0] << 16) | (told[1] << 8) | told[2]) >>> 0)
     return null
   }
+  const spelled = spelledIn(e, at)
+  if (spelled) return colorBy(spelled.value)
   if (e?.type === 'Call' && e.callee.type === 'Member') {
     const share = shareOf(e, at)
     const whole = share === null ? null : colorOf(e.callee.value, at, colors, deep)
@@ -339,9 +451,10 @@ export function colorOf(node, at, colors, deep = 0) {
     const own = madeOnce(path[0], at)
     if (own && deep < DEEP) return colorOf(own.node, { ...at, way: own.way }, colors, deep + 1)
   }
-  const isKnown = /^[A-Z]/.test(path[0]) && (path.length === 2 || (path.length === 3 && /^shade\d+$/.test(path[2]))) && constantOf(path.slice(0, 2), at)
+  const called = calledIn(path, at)
+  const name = called.join('.')
+  const isKnown = isOwn(name) && (called.length === 2 || (called.length === 3 && /^shade\d+$/.test(called[2]))) && constantOf(called.slice(0, 2), at)
   if (!isKnown) return null
-  const name = path.join('.')
   if (colors && !colors.has(name)) colors.set(name, solid(name, at))
   return name
 }
@@ -365,7 +478,11 @@ export function solid(name, at, deep = 0) {
     const usual = made?.name === 'CupertinoDynamicColor' ? argOf(made.call, 'color')?.value : null
     const value = colorOf(usual ?? node, inner, null, n)
     if (!value) return null
-    return value.startsWith('[') ? solidOf(value) : value.includes('.') && n < DEEP ? solid(value, inner, n + 1) : null
+    if (value.startsWith('[')) return solidOf(value)
+    // Another constant, or so much of it: `Colors.black.withValues(alpha: 0.1)`.
+    const [other, share] = value.split('/')
+    const whole = other.includes('.') && n < DEEP ? solid(other, inner, n + 1) : null
+    return whole && share ? whole.slice(0, 7) + hex((Number(share) / 100) * (parseInt(whole.slice(7) || 'FF', 16))) : whole
   }
   return behind([home, key], at, say, deep)
 }
@@ -374,14 +491,18 @@ const solidOf = (value) => (value?.startsWith('[#') ? value.slice(1, -1) : null)
 /** Colours of the theme of the app, which a constant cannot hold. */
 export const isRole = (value) => /^[a-z]\w*$/.test(value.replace(/\/.*$/, '')) && value !== 'transparent'
 
-/** What the code there calls the thing that tells a widget where it stands, or null where there is none. */
-export function contextAt(way) {
+/**
+ * What the code there calls the thing that tells a widget where it stands, or null where there is none.
+ * @param {object[]} way
+ * @param {boolean} [isSure] false to name also one that may be missing, `BuildContext? context`: nothing new can count on that
+ */
+export function contextAt(way, isSure = true) {
   for (const [i, node] of [...way.entries()].reverse()) {
     const params = node.params?.list ?? []
     const own = params.find((p) => p.of?.name === 'BuildContext') ?? params.find((p) => p.name === 'context')
-    if (own && own.name !== '_') return own.name
+    if (own && own.name !== '_') return isSure && own.of?.maybe ? null : own.name
     // A state that is only being made has a context, but may ask nothing of it yet.
-    if (node.type === 'Class') return madeBy(node).has('context') && knowsItself(way) && (way[i + 1]?.name !== 'initState' || way.slice(i + 2).some((one) => one.type === 'Function')) ? 'context' : null
+    if (node.type === 'Class') return madeBy(node).has('context') && !(isSure && typeAround('context', { way: way.slice(0, i + 1) })?.maybe) && knowsItself(way) && (way[i + 1]?.name !== 'initState' || way.slice(i + 2).some((one) => one.type === 'Function')) ? 'context' : null
   }
   return null
 }
@@ -403,9 +524,9 @@ export function themed(parts, at) {
     }
     if (home.type !== 'Block') continue
     for (const line of home.list) {
-      if (line.type !== 'Making' || !/final|const/.test([...line.words]) || line.start >= (at.way[i + 1]?.start ?? Infinity)) continue
+      if (line.type !== 'Making' || line.start >= (at.way[i + 1]?.start ?? Infinity)) continue
       // A name that something nearer has taken for itself means another thing there.
-      for (const { name, value } of line.list) if (!at.way.slice(i + 1).some((n) => madeBy(n).has(name))) offer(name, value, place)
+      for (const { name, value } of line.list) if (isSettledBy(line, name, home) && !at.way.slice(i + 1).some((n) => madeBy(n).has(name))) offer(name, value, place)
     }
   }
   const context = contextAt(at.way)
@@ -440,7 +561,7 @@ export function colorIn(value, at) {
   if (name === 'transparent') return { text: 'Colors.transparent', isConst: true }
   const tail = share && share !== '100' ? shared(at, Number(share)) : ''
   if (isRole(name)) return { text: themed(BESIDE_SCHEME.has(name) ? [name] : ['colorScheme', name], at) + tail, isConst: false }
-  if (!/^[A-Z]\w*(\.\w+){1,3}$/.test(name)) throw new EditError('Такого цвета во Flutter нет.')
+  if (!isOwn(name) || !/^\w+(\.\w+){1,3}$/.test(name)) throw new EditError('Такого цвета во Flutter нет.')
   if (addedAs(name, at)) return { text: themed(name.split('.'), at) + tail, isConst: false }
   return { text: name + tail, isConst: !tail && name.split('.').length === 2 }
 }
@@ -528,6 +649,12 @@ export function canBeConst(node, at) {
   return false
 }
 
+/** The usual value of a setting stands where a component or a function says what it is told, and has to be known there before the app runs. What a function does in there is done later. */
+export function isUsual(way) {
+  const near = way.slice(way.findLastIndex(({ type }) => type === 'Function') + 1)
+  return near.some(({ type }, i) => type === 'Param' || (type === 'Start' && near[i - 1]?.words.has('const')))
+}
+export const unready = () => new EditError('В этом месте кода может стоять только то, что известно ещё до запуска приложения, а это собирается на экране. Попросите Claude.')
 /**
  * Something at the end of the way is no longer made once for the whole app, so nothing around it can be. All else that was, stays so.
  * @param {import('magic-string').default} s
@@ -536,6 +663,7 @@ export function canBeConst(node, at) {
 export function unfix(s, mod, way) {
   const top = way.indexOf(fixedBy(way))
   if (top < 0) return
+  if (isUsual(way)) throw unready()
   if (way[top].type === 'Making' || way[top].type === 'Field') throw new EditError('Этот блок в коде один на всё приложение, и того, что решается на экране, в нём быть не может.')
   for (let i = top; i < way.length - 1; i++) {
     const node = way[i]

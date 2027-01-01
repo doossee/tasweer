@@ -2,18 +2,18 @@
 // the room that there is, and where that has no end the app stops. So the code is looked through for both sides of it: what becomes of a widget without an end, and
 // whether there is one in a place. Along `x` it is the width, and along `y` the height.
 import { children } from '../nodes.js'
-import { OF_FLUTTER } from './libraries.js'
+import { functionOf, OF_FLUTTER } from './libraries.js'
 import { AROUND } from './look.js'
 import { librariesNow } from './module.js'
 import { madeBy } from './names.js'
 import { codeOf, keyOf, scanOf, treeOf } from './uses.js'
 import { argOf, bare, chosenIn, madeIn, numberOf, placesOf, valueOf } from './values.js'
-import { functionOf, ways } from './ways.js'
+import { ways } from './ways.js'
 
 /**
  * @typedef {'x' | 'y'} Axis
- * The code around a value. `told` is what the class or the function there is told, by the names that its code has for that, and `abroad` finds what the file does not know yet.
- * @typedef {{ unit: import('./libraries.js').Unit, scan: import('./uses.js').Scan | null, told: Map<string, Value>, abroad?: (name: string) => import('./libraries.js').Thing | null }} Site
+ * The code around a value. `told` is what the class or the function there is told, by the names that its code has for that, `home` the class of which the value is a constant, and `abroad` finds what the file does not know yet.
+ * @typedef {{ unit: import('./libraries.js').Unit, scan: import('./uses.js').Scan | null, told: Map<string, Value>, home?: import('./libraries.js').Thing | null, abroad?: (name: string) => import('./libraries.js').Thing | null }} Site
  * @typedef {{ node: object | null, site: Site }} Value something in the code, and where that is
  * @typedef {{ thing: import('./libraries.js').Thing, how: string, name: string }} Widget what a call makes, by a name that is known here if there is one
  */
@@ -41,10 +41,11 @@ const NONE = new Map()
 const DEEP = 24
 /** So much is looked at for one answer. No page of an app has more, but code that leads to itself has. */
 const MANY = 20_000
-let [deep, many] = [0, 0]
+let [deep, many, steps] = [0, 0, 0]
 /** Follows a name, for as long as that leads somewhere. */
 function follow(go, instead) {
-  if (deep > DEEP) return instead
+  if (!deep) steps = 0
+  if (deep > DEEP || ++steps > MANY) return instead
   deep++
   try {
     return go()
@@ -57,7 +58,15 @@ function follow(go, instead) {
 
 /** @returns {Site} the code that has a node of a file in it, with `way` from the file down to that */
 export function siteOf(way, { unit, abroad }) {
-  return { unit, scan: way[1] ? scanOf(way[1]) : null, told: NONE, abroad }
+  // Most of what is asked needs no names, and a long class has many of them.
+  return {
+    unit,
+    get scan() {
+      return way[1] ? scanOf(way[1]) : null
+    },
+    told: NONE,
+    abroad,
+  }
 }
 const placed = new WeakMap()
 /** By which name the code there knows something. */
@@ -116,14 +125,18 @@ function behind(e, site) {
   const isFar = of.type === 'Member' && of.value.type === 'Name' && /^_?[A-Z]/.test(of.value.name)
   // `widget.options.width` is what these options were told.
   if (e.type === 'Member' && !isFar && name?.includes('.')) return follow(() => behind(bare(e.value), site)?.flatMap((value) => partOf(value, e.name) ?? []), null)
-  const thing = of.type === 'Name' || isFar ? librariesNow().libraries.find(site.unit, isFar ? of.value.name : of.name) : null
+  // A constant may stand on another one of its class: `static const wide = SizedBox(width: size);`.
+  const isNear = of.type === 'Name' && Boolean(site.home?.fixed?.has(of.name))
+  const thing = isNear ? site.home : of.type === 'Name' || isFar ? librariesNow().libraries.find(site.unit, isFar ? of.value.name : of.name) : null
   if (e.type !== 'Call') {
-    const value = isFar ? thing?.fixed?.get(of.name)?.value : thing?.sort === 'value' ? thing.value : null
-    return value ? [{ node: valueOf(value).node, site: { unit: thing.unit, scan: null, told: NONE } }] : null
+    const value = isFar || isNear ? thing?.fixed?.get(of.name)?.value : thing?.sort === 'value' ? thing.value : null
+    return value ? [{ node: valueOf(value).node, site: { unit: thing.unit, scan: null, told: NONE, home: isFar || isNear ? thing : null } }] : null
   }
-  const own = thing?.sort === 'function' ? functionOf(thing) : null
-  if (!own) return null
-  const inner = { unit: thing.unit, scan: scanOf(own), told: NONE }
+  // `Gaps.of(48)` is a function that a class of the app keeps.
+  const home = isFar && thing && !OF_FLUTTER.test(thing.unit.path) ? codeOf(thing)?.own : null
+  const own = home ? (home.made.get(of.name)?.[0].node ?? null) : thing?.sort === 'function' ? functionOf(thing) : null
+  if (!own?.params) return null
+  const inner = { unit: thing.unit, scan: home ?? scanOf(own), told: NONE }
   return given(own.body, { ...inner, told: toldBy(own, e, site, inner) })
 }
 
@@ -250,8 +263,8 @@ const CASES = /^(when|maybeWhen|whenOrNull|map|maybeMap|mapOrNull|fold|match)$/
 
 // --- Sizes ------------------------------------------------------------------------------------------------------------------------
 
-/** What a size may come to: a number, Infinity for one without an end, NaN for one that only the app knows, and null where there is none. */
-function sizesOf({ node, site }) {
+/** What a size may come to: a number, Infinity for one without an end, NaN for one that only the app knows, and null where there is none. @param {Value} value */
+export function sizesOf({ node, site }) {
   const e = bare(node)
   const of = (one) => sizesOf({ node: one, site })
   switch (e?.type) {
@@ -267,7 +280,7 @@ function sizesOf({ node, site }) {
       if (e.type === 'Member' && /^(infinity|maxFinite)$/.test(e.name)) return [Infinity]
       const values = follow(() => behind(e, site), null)
       if (values) return follow(() => values.flatMap(sizesOf), [NaN])
-      return [numberOf(e, { code: site.unit.code, scope: site.unit, libraries: librariesNow().libraries, way: [] }) ?? NaN]
+      return [numberOf(e, { code: site.unit.code, scope: site.unit, libraries: librariesNow().libraries, way: [], home: site.home }) ?? NaN]
     }
   }
   return [NaN]
@@ -316,7 +329,7 @@ function boundsOf({ node, site }, axis) {
 // --- What becomes of a widget -----------------------------------------------------------------------------------------------------
 
 /** @returns {Widget | null} */
-function widgetOf(call, { unit, abroad }) {
+export function widgetOf(call, { unit, abroad }) {
   const { libraries } = librariesNow()
   const made = madeIn(call)
   if (!made?.name) return null
@@ -342,7 +355,7 @@ function asking(call, { how, name: tag }, site) {
     things: (name = 'children') => (value(name) ? thingsIn(value(name)) : []),
   }
 }
-const sideBy = (axis) => (axis === 'x' ? 'width' : 'height')
+export const sideBy = (axis) => (axis === 'x' ? 'width' : 'height')
 /** Along which axis something goes that is told it by a name. */
 const alongIn = (d, name, usual) => ({ horizontal: 'x', vertical: 'y' })[d.chosen(name)] ?? usual
 
@@ -355,10 +368,13 @@ const inside = (d, axis) => {
 }
 
 /** @returns {'tight' | 'loose' | null} how a widget stands in its row: it takes a share of the room, or may have one */
-function shareOf({ node, site }) {
+function shareOf({ node, site }, seen = new Map()) {
   const e = bare(node)
+  // `current = Handler(child: current)` leads to itself, and says nothing new the second time.
+  if (seen.get(e)?.has(site.told)) return null
+  seen.set(e, (seen.get(e) ?? new Set()).add(site.told))
   const all = (values) => {
-    const said = values.map(shareOf)
+    const said = values.map((value) => shareOf(value, seen))
     return said.includes('tight') ? 'tight' : said.includes('loose') ? 'loose' : null
   }
   if (e?.type === 'Choice' || e?.type === 'Switch') return all(waysOf(e, site).map((one) => ({ node: one, site })))
@@ -508,6 +524,13 @@ function shownBy(widget, call, site) {
     }
   }
   return null
+}
+
+/** What stands for something in the code: behind a name, in a function of the app that is called there, or in a widget with code of its own. @param {Value} value @returns {Value[] | null} */
+export function behindIt({ node, site }) {
+  const e = bare(node)
+  const widget = widgetOf(e, site)
+  return follow(() => (!widget ? behind(e, site) : OF_FLUTTER.test(widget.thing.unit.path) ? null : shownBy(widget, e, site)), null)
 }
 
 /** Widgets that are looked through just now: one may stand in itself. */

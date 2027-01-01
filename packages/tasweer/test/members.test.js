@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import { test } from 'node:test'
 import { children, parseSource } from '../src/nodes.js'
 
-const DIRS = ['../src', '../src/dart', '../src/angular', '../../desktop/src']
+const DIRS = ['../src', '../src/dart', '../src/flutter', '../src/angular', '../../desktop/src']
 
 test('no class has two members of one name: the later one would take the place of the other without a word', () => {
   const twice = []
@@ -17,7 +17,7 @@ test('no class has two members of one name: the later one would take the place o
           const seen = new Set()
           for (const { key, kind, static: isStatic, computed } of node.body) {
             if (!key || computed) continue
-            const name = `${isStatic ? 'static ' : ''}${key.name ?? key.id?.name ?? key.value}`
+            const name = `${isStatic ? 'static ' : ''}${key.id ? `#${key.id.name}` : (key.name ?? key.value)}`
             // What is read and what is written may share a name.
             const [own, other] = kind === 'get' ? [`get ${name}`, `set ${name}`] : kind === 'set' ? [`set ${name}`, `get ${name}`] : [name, null]
             const same = [name, `get ${name}`, `set ${name}`].filter((one) => one !== other)

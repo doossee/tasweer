@@ -367,6 +367,14 @@ class Page extends StatelessWidget {
   await told(`${page}\n${HERE}`, { 'lib/app.dart': app })
 })
 
+test('виджет, который снова и снова оборачивает сам себя, не заставляет ждать', { timeout: 30_000 }, async () => {
+  const held = 'class Held extends StatelessWidget {\n  const Held({super.key, this.child});\n  final Widget? child;\n  @override\n  Widget build(BuildContext context) => child!;\n}\n'
+  const lines = Array.from({ length: 5 }, (_, n) => `    if (step > ${n}) current = Held(child: current);\n    if (step == ${n}) return current;\n`).join('')
+  const framed = `import 'package:flutter/material.dart';\n\nclass Framed extends StatelessWidget {\n  const Framed({super.key, required this.child, this.step = 0});\n  final Widget child;\n  final int step;\n  @override\n  Widget build(BuildContext context) {\n    Widget? current;\n    if (step == 0) current = child;\n${lines}    return current;\n  }\n}\n\n${held}`
+  const fates = async (child) => (await seen(pageWith(`Row(children: [Framed(child: ${child})])`, { imports: "import 'framed.dart';\n" }), { 'lib/framed.dart': framed })).find(({ element }) => element.tag === 'Row').fates
+  assert.deepEqual([await fates("Text('а')"), await fates("Expanded(child: Text('а'))")], ['fine fine', 'stops fine'])
+})
+
 test('он знает, куда идёт ряд, и что можно измерить заранее', async () => {
   const all = await seen(pageWith(`Column(children: [
       Row(children: [Text('а')]),

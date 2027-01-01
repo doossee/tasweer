@@ -37,9 +37,9 @@ export function constantsOf(files, libraries) {
   const styles = {}
   const added = {}
   const given = {}
-  for (const unit of files) for (const thing of unit.things.values()) {
-    const { name: home, fixed, sort } = thing
-    if (sort !== 'class' || home.startsWith('_')) continue
+  for (const unit of files) for (const thing of [...unit.things.values(), libraries.fileBy(libraries.host.headOf(unit.path))]) {
+    if (!/^(class|file)$/.test(thing?.sort) || thing.name.startsWith('_')) continue
+    const { name: home, fixed } = thing
     const held = libraries.heldBy(thing)
     for (const [key, kind] of held ? libraries.paletteOf(held) : []) {
       if (!/^[a-z][\w.]*$/.test(key)) continue
@@ -61,7 +61,8 @@ export function constantsOf(files, libraries) {
       const at = { code, libraries, scope: unit, way: [] }
       const color = kind && !/^(Color|MaterialColor|MaterialAccentColor|dynamic)$/.test(kind.name) ? null : solid(name, at)
       if (color) colors[name] = color
-      const of = kind && !/^(double|int|num)$/.test(kind.name) ? null : kindOf(home, key)
+      // The folders that a file is in say nothing of that.
+      const of = kind && !/^(double|int|num)$/.test(kind.name) ? null : kindOf(home.replace(/^lib_.*__/, ''), key)
       const size = of && numberOf(valueOf(name).node, at)
       if (!Number.isFinite(size) || size < 0) continue
       sizes[of][name] = size

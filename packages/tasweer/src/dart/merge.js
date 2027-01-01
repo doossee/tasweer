@@ -9,13 +9,16 @@ import { outline } from '../outline.js'
 import { pairs } from '../pairs.js'
 import { addImports, dropImports, isUsedInside, putLine, takeLine, uriOf } from './imports.js'
 import { markOf } from './lex.js'
+import { isBoxed } from './look.js'
 import { librariesNow, parseDart } from './module.js'
 import { freeNames } from './names.js'
 import { canBeConst, constAt, saysConst, takesConst } from './values.js'
 
 /** How a widget stands among others, those around it say, and they are joined by themselves. */
 const BESIDE = /^\/(stretch|position|top|right|bottom|left)$/
-const lookOf = ({ element }) => element?.className && new Map(tokens(element.className.classes).map((cls) => [classKey(cls) ?? cls, cls]).filter(([key]) => !BESIDE.test(key)))
+/** Empty boxes that keep the blocks of a row apart are widgets, and what has become of each of them is told there. */
+const isElement = (key, { look }) => key === '/gap' && isBoxed(look)
+const lookOf = ({ element }) => element?.className && new Map(tokens(element.className.classes).map((cls) => [classKey(cls) ?? cls, cls]).filter(([key]) => !BESIDE.test(key) && !isElement(key, element)))
 const changesTo = (now, was) => new Map([...new Set([...was.keys(), ...now.keys()])].filter((key) => now.get(key) !== was.get(key)).map((key) => [key, now.get(key) ?? null]))
 
 /** The code after changes of looks, by the ids of the widgets. Null when one of them cannot be made. */

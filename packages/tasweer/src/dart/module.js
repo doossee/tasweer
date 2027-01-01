@@ -23,12 +23,14 @@ export const isDart = (file) => /\.dart$/.test(file)
  * @property {string} name what its package is called
  * @property {'whole' | 'near' | 'top' | null} [way] how its files name each other, see `wayOf` in imports.js
  * @property {(name: string) => string | null} [homes] the address of a library that has something by this name
+ * @property {(file: string) => string} [uriOf] the address of a file of the project, which is given by its whole path
  * @property {(thing: import('./libraries.js').Thing) => string | null} [addressOf] how the code gets a set of icons
  * @property {(thing: import('./libraries.js').Thing) => boolean} [isSliver] whether a widget of the project is a part of a page that scrolls
  * @property {() => import('./units.js').Counts} [counts] what the sizes of the project are counted in
  * @property {() => import('./fields.js').Fields} [fields] what the theme says of all fields to write in
  * @property {(thing: import('./libraries.js').Thing, unit: import('./libraries.js').Unit) => { way: object[], unit: import('./libraries.js').Unit }[]} [copiesOf] all places where a widget of the project is used, with those of a file as they are in `unit`
  * @property {() => Set<string>} [wide] the kinds of buttons that the theme makes as wide as they can be
+ * @property {(unit: import('./libraries.js').Unit) => { ast: object, code: string } | null} [nowIn] a file of the project as the drafts make it, and null for one that some tool has written
  */
 /** @type {Known} */
 let known = { libraries: new Libraries({ resolve: () => null, read: () => null }), root: '', name: '' }
@@ -47,7 +49,15 @@ const REPEATS = /^(item|separator|row|cell|tile|group|section|tab|page)\w*Builde
 const FIELD = /^(TextField|TextFormField|DropdownButtonFormField)\b/
 
 /** Context of a widget that has no neighbours to change places with. */
-const ALONE = { parent: null, list: null, slot: null, unit: -1, unitNode: null, around: [] }
+const ALONE = { parent: null, list: null, slot: null, unit: -1, unitNode: null, around: [], page: null, isSite: false }
+
+/** What an app is told of its pages. */
+const OF_PAGES = /^(home|routes|routerConfig|routerDelegate|onGenerateRoute|getPages)$/
+/** Whether the pages of an app open in it, one in the place of another: `MaterialApp(home: …)`, `Navigator(…)`. */
+const showsPages = ({ name }, told) => /^(Navigator|Router|RouterOutlet|AutoRouter|AutoTabsRouter)$/.test(name) || (/App$/.test(name) && told.some((t) => OF_PAGES.test(t.name)))
+/** A way to a page, `MaterialPageRoute(builder: …)`, `GetPage(page: …)`, and what of it the page is. */
+const ROUTE = /(Route(Builder)?|Page)$/
+const OPENED = /^(builder|pageBuilder|page|child)$/
 
 /** The words of a text, in pieces: what is written out, and what comes from the code between that. */
 export function piecesOf(code, node) {
@@ -271,6 +281,8 @@ export function parseDart(file, code, draft = false) {
         ...seen(), tag: kind, parts: worn?.parts, told: new Set(told.map((t) => t.name)), needs: new Set([...told.filter((t) => t.required).map((t) => t.name), ...byPlace.flatMap((t, i) => (t.required ? i : [])), ...(worn?.needs ?? [])]), cover: element.cover,
         inFlex, isAcross: holder === 'Row' || [up?.direction, up?.scrollDirection].includes('horizontal'), isFixed: Boolean(fixedBy(way)), hasScheme: Boolean(contextAt(way) && thingOf('Theme', null)),
         at: { code, scope: unit, libraries, way, abroad }, sizes: mod.sizes, colors: mod.colors, fields,
+        // What keeps its blocks apart may have its code in other files.
+        reads: (units) => units.forEach((other) => other === unit || mod.readFrom.set(other, other.code)),
       }
       const { classes, can, busy } = lookOf(element.look)
       element.className = { target: id, classes, parts: [{ classes }], can, busy }
@@ -284,6 +296,15 @@ export function parseDart(file, code, draft = false) {
       if (Object.keys(asks).length) element.className.asks = asks
     }
     mod.elements.set(id, element)
+    // Between a page and what opens it there may be things that nobody sees, `home: BlocProvider(child: HomePage())`, and without any of them the page is not there either.
+    const page = ctx.page && { base: ctx.page.base ?? element }
+    const isEnd = !isFlutter || GROUND.test(tag)
+    if (page && (page.base === element || isEnd)) for (let at = element; ; at = at.holds) {
+      Object.assign(at, { page: true, moves: false })
+      if (at === page.base) break
+    }
+    const isSite = ctx.isSite && (!ctx.list || /App$/.test(tag))
+    if (showsPages(thing, told) || (isSite && isEnd)) for (let at = element; at; at = at.holds) at.pages = true
     const inside = { ...ctx, way: { node: node.args, up: { node, up: ctx.way } } }
     for (const arg of args) {
       const name = arg.name ?? byPlace[args.filter((a) => !a.name).indexOf(arg)]?.name
@@ -292,13 +313,14 @@ export function parseDart(file, code, draft = false) {
       visit(arg.value, {
         ...inside, ...ALONE, way: { node: arg, up: inside.way }, parent: isContent ? element : null, holds: element,
         slot: { attr: arg, holder: element }, unit: 0, unitNode: arg.value, loop: ctx.loop || REPEATS.test(name),
+        page: OF_PAGES.test(name) && showsPages(thing, told) ? { base: null } : isEnd || name !== 'child' ? null : page, isSite: isSite && !isEnd,
       })
       if (mod.elements.size > before) element.hasElements = true
       if (isContent) element.units += listIn(arg.value)?.list.length ?? 1
     }
   }
 
-  const visitRow = (list, ctx) => list.list.forEach((unit, i) => visit(unit, { ...ctx, list, slot: null, unit: i, unitNode: unit, around: [] }))
+  const visitRow = (list, ctx) => list.list.forEach((unit, i) => visit(unit, { ...ctx, list, slot: null, unit: i, unitNode: unit, around: [], page: null }))
 
   const visit = (node, ctx) => {
     const next = { ...ctx, way: { node, up: ctx.way } }
@@ -313,8 +335,13 @@ export function parseDart(file, code, draft = false) {
         return visit(node.callee, next)
       }
       meet(node, { tree, unit, libraries })
-      if (LOOPS.test(node.callee.name) || /Builder(Delegate)?$/.test(madeIn(node)?.name)) next.loop = true
+      const { name } = madeIn(node) ?? {}
+      if (LOOPS.test(node.callee.name) || /Builder(Delegate)?$/.test(name)) next.loop = true
+      if (/^run(App|Widget)$/.test(node.callee.name)) next.isSite = true
+      if (ROUTE.test(name)) return node.args.list.forEach((arg) => visit(arg, { ...next, way: { node: node.args, up: next.way }, page: OPENED.test(arg.name) ? { base: null } : null }))
     }
+    // One that is only asked how large it is, `AppBar().preferredSize`, is never seen.
+    if (node.type === 'Member' && node.name === 'preferredSize' && node.value.type === 'Call' && widgetOf(node.value)) return
     if (node.type === 'List') return visitRow(node, next)
     if (node.type === 'For' || node.type === 'ForElement') next.loop = true
     if (node.type === 'Class') return enter(node, next)

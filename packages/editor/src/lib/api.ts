@@ -1,8 +1,10 @@
+import { AT_ONCE } from 'tasweer/atonce'
 import { knowSteps, type SizeKind } from 'tasweer/classes'
 
 import type { Away } from './dragged'
 import { RETURNED } from './frame'
 import type { Seen } from './asis'
+import { turns } from './turns'
 
 /**
  * Where classes are written. `parts` are there when the code picks from several looks: words that stand always, and lists of those that
@@ -10,7 +12,7 @@ import type { Seen } from './asis'
  * `coded` are the classes on the page that come from elsewhere. Where only some properties can be changed, `can` names them, and `busy` those that the code picks itself.
  * `units` tell what new sizes are counted in there, when that is not pixels.
  */
-export type Slot = { target: string; classes: string; parts?: (string | (string | null)[])[]; picked?: (number | null)[]; coded?: string; can?: string[]; busy?: string[]; /** Sides where something in it keeps the room, `pl`, as an icon at the beginning of a field does. */ taken?: string[]; /** Settings of the component that a property goes by: a copy can say it itself, and has to where that is `busy`. */ asks?: Record<string, string[]>; /** Those that the copy on the page does say. */ own?: Record<string, string[]>; units?: Units }
+export type Slot = { target: string; classes: string; parts?: (string | (string | null)[])[]; picked?: (number | null)[]; coded?: string; can?: string[]; busy?: string[]; /** Sides where something in it keeps the room, `pl`, as an icon at the beginning of a field does. */ taken?: string[]; /** Settings of the component that a property goes by: a copy can say it itself, and has to where that is `busy`. */ asks?: Record<string, string[]>; /** Those that the copy on the page does say. */ own?: Record<string, string[]>; units?: Units; /** The empty boxes that are the gaps of a row in an app, where they are not all alike. Null for one that has none. */ boxes?: (string | null)[] }
 /** What sizes are counted in, by their kinds: an app may have `16.w`, which grows with the screen. */
 export type Units = Partial<Record<SizeKind, string>>
 
@@ -144,6 +146,9 @@ export type ElementInfo = {
   byPage?: true
   /** It stands in a list, and what is put beside it goes into its own place there: a cell of a table. */
   apart?: true
+  /** In a list where something only keeps the blocks apart: an empty box between two of them. `gap` is set for that, and `nth` tells which of the others a block is. */
+  gap?: true
+  nth?: number
   /** What a widget that Flutter has ready can be told. For those of the project `ComponentInfo` has that. */
   settings?: Prop[]
   /** Small things that it has a place for beside what it says, by `smallName`: the start of a row of a list, the inside of a field, the buttons of a header. */
@@ -337,7 +342,7 @@ export type Around = 'row' | 'column' | 'box'
 export type EditInput =
   | { type: 'text'; id: string; index: number; value: string }
   | { type: 'prop'; id: string; name: string; value: string | number | boolean | null }
-  | { type: 'move'; id: string; place: Place; name: string }
+  | { type: 'move'; id: string; last?: string; place: Place; name: string }
   | { type: 'remove'; id: string; name: string; to?: string }
   | { type: 'duplicate'; id: string; /** The end of a row of neighbours. */ last?: string; name: string }
   /** `ids` are the elements that the words come through, the nearest first. `alone`: only that one gets them, and all others get these back. `aside`: a translation is put right, and the other languages have nothing to follow. */
@@ -645,11 +650,23 @@ const SILENT = "Сервер проекта не отвечает. Возмож�
 /** How long the server may be away: it starts anew when a file that its settings are made of has been written. */
 const AWAY = 8000
 
+/**
+ * A browser has six lines to one server, and some of them stay open for news. An app that gets new code asks for it over the same lines, and an edit waits until
+ * the app has it. So what waits for the server anyway leaves the others free. Two are enough to keep it busy without a pause.
+ */
+const inTurn = turns(2)
+
 async function ask(name: string, init: RequestInit) {
-  for (const start = Date.now(); Date.now() - start < AWAY; await new Promise((done) => setTimeout(done, 250))) {
-    const res = await fetch(API + name, init).catch(() => null)
-    if (res && (res.status < 502 || res.status > 504)) return res
+  let since = 0
+  const send = () => {
+    since ||= Date.now()
+    return fetch(API + name, init).catch(() => null)
   }
+  do {
+    const res = await (AT_ONCE.has(name) ? send() : inTurn(send))
+    if (res && (res.status < 502 || res.status > 504)) return res
+    await new Promise((done) => setTimeout(done, 250))
+  } while (Date.now() - since < AWAY)
   throw new Error(SILENT)
 }
 

@@ -119,6 +119,26 @@ class _PushState extends State<Push> {
   // What the code keeps apart is not taken from there.
   await assert.rejects(change(own, `Push(text: 'а', look: kLook)`, { '/bg': 'bg-Colors.red' }), /собирается в коде/)
 })
+test('библиотека, у которой в файле своё имя, стоит под ним и у настроек, которых там ещё не было', async () => {
+  await put(`class TagLook {
+  const TagLook({this.color, this.padding});
+  final Color? color;
+  final EdgeInsets? padding;
+}
+
+${widget('Tag', 'String! text, TagLook look', `Container(color: look?.color, padding: look?.padding, child: Text(text))`)}`, `const Tag(text: 'а')`)
+  for (const [page, changes, after] of [
+    [`const own.Tag(text: 'а')`, { '/p': 'p-12' }, `const own.Tag(text: 'а', look: own.TagLook(padding: EdgeInsets.all(12)))`],
+    [`Column(children: [own.Tag(text: 'а', look: own.TagLook(color: Colors.red)), const own.Tag(text: 'б')])`, { '/bg': 'bg-Colors.white', '/py': 'py-8' }, `Column(children: [own.Tag(text: 'а', look: own.TagLook(color: Colors.white, padding: const EdgeInsets.symmetric(vertical: 8))), const own.Tag(text: 'б')])`],
+  ]) {
+    lab.put(PAGE, pageWith(page, { imports: "import 'own.dart' as own;" }))
+    lab.project.load({ edits: [], sources: {} })
+    await lab.project.model()
+    await lab.project.stage({ type: 'class', target: lab.at(PAGE, 'Tag'), changes })
+    assert.ok(lab.code(PAGE).includes(`return ${after};`), lab.code(PAGE))
+    assert.equal(lab.code(PAGE).match(/^import .*own\.dart.*$/gm).length, 1)
+  }
+})
 
 test('виджет из другого своего виджета знает его вид', async () => {
   const own = BUTTON + widget('Danger', 'String! label, Color tone, double size = 8', `AppButton(label: label, background: tone, radius: size)`)
@@ -169,6 +189,14 @@ test('один размер на обе стороны и единицы экр�
   const own = widget('Round', 'IconData! icon, double side = 40, Color tint, Color fill', `Container(width: side, height: side, decoration: BoxDecoration(color: fill, borderRadius: BorderRadius.circular(side / 2)), child: Icon(icon, color: tint))`)
   assert.deepEqual(await look(own, `Round(icon: Icons.star, side: 32, tint: Colors.red)`), { classes: 'size-32 text-Colors.red', can: 'size color bg' })
   assert.equal(await change(own, `Round(icon: Icons.star)`, { '/size': 'size-56' }), `Round(icon: Icons.star, side: 56)`)
+})
+
+test('число, на которое делят ширину, шириной не считается, а целое остаётся целым', async () => {
+  const own = widget('Item', 'int! count, double! room, double left = 4', `SizedBox(width: (room - left) / count, height: count * 4.0)`)
+  const item = `Item(count: 5, room: 100)`
+  assert.deepEqual(await look(own, item), { classes: 'h-5 w-100', can: 'h w' })
+  assert.equal(await change(own, item, { '/h': 'h-7', '/w': 'w-120.5' }), `Item(count: 7, room: 120.5)`)
+  for (const size of ['h-7.5', 'h-[7.5px]', 'h-full', 'h-AppSpacing.md']) await assert.rejects(change(own, item, { '/h': size }), { message: 'Здесь может стоять только целое число.' }, size)
 })
 
 test('рамка читается с толщиной, и у одной стороны тоже', async () => {
@@ -226,6 +254,33 @@ test('виджет из библиотеки, части которой назв
   assert.deepEqual(elements[lab.at(PAGE, 'KitBox')].className.classes, 'bg-Colors.red')
   // In a part everything is known that its library has asked for.
   assert.deepEqual(lab.elements('lib/kit/box.dart').map(({ tag, className }) => [tag, className?.can?.includes('bg')]), [['Container', true]])
+})
+
+test('импорт с оператором остаётся, пока в файле есть такой знак', async () => {
+  const own = `import 'package:flutter/material.dart';\n\nextension Sum on Widget {\n  Widget operator +(Widget other) => Column(children: [this, other]);\n  Widget operator [](int nth) => this;\n}\n`
+  const page = (body) => `import 'package:flutter/material.dart';\nimport 'sum.dart';\n\nclass Page extends StatelessWidget {\n  const Page({super.key});\n\n  @override\n  Widget build(BuildContext context) => ${body};\n}\n`
+  const gone = async (before, more = own) => {
+    const lab = await shop({ [PAGE]: page(before), 'lib/sum.dart': more })
+    await lab.project.stage({ type: 'remove', id: lab.at(PAGE, 'Icon') }, 'удаление')
+    return lab.code(PAGE)
+  }
+  assert.equal(await gone("Column(children: [Text('а') + Text('б'), Icon(Icons.star)])"), page("Column(children: [Text('а') + Text('б')])"))
+  assert.equal(await gone("Column(children: [Icon(Icons.star), Text('а')])"), page("Column(children: [Text('а')])"))
+})
+
+test('импорт остаётся, пока он нужен какой-нибудь части файла', async () => {
+  const LOW = 'lib/page/low.dart'
+  const low = (first) => `part of '../page.dart';\n\nclass Low extends StatelessWidget {\n  const Low({super.key});\n\n  @override\n  Widget build(BuildContext context) => const Row(children: [${first}Text('б')]);\n}\n`
+  const near = await shop({ [PAGE]: pageWith(`Column(children: const [AppBadge('новое'), Text('а')])`, { imports: "\nimport 'widgets/app_badge.dart';\n\npart 'page/low.dart';\n" }), [LOW]: low("AppBadge('старое'), ") })
+  const { project } = near
+  const importsNow = () => near.code(PAGE).match(/^import .*$/gm).length
+  await project.stage({ type: 'remove', id: near.at(PAGE, 'AppBadge') }, 'без метки')
+  assert.equal(importsNow(), 2)
+  await project.stage({ type: 'remove', id: near.at(LOW, 'AppBadge') }, 'и там без неё')
+  assert.deepEqual([near.code(LOW), importsNow()], [low(''), 1])
+  // It comes back with the edit that is taken back.
+  project.unstage(project.edits.at(-1).uid)
+  assert.equal(importsNow(), 2)
 })
 
 test('настройка, которую виджет хранит под закрытым именем, снаружи называется без подчёркивания', async () => {

@@ -4,13 +4,13 @@ import { askedAs, comesTo, membersOf } from './names.js'
 import { read } from './syntax.js'
 
 /**
- * @typedef {{ name: string, prefix: string | null, args: Kind[], maybe: boolean, makes?: boolean, gives?: boolean, takes?: (string | null)[] }} Kind the type of a value. `makes` is set for a function, and then the name is that of what it gives,
- *   `gives` tells whether that may be nothing, and `takes` holds the names of what the function is told, with null for what is told by its place
+ * @typedef {{ name: string, prefix: string | null, args: Kind[], maybe: boolean, makes?: boolean, gives?: boolean, takes?: { name: string | null, kind: Kind | null }[] }} Kind the type of a value. `makes` is set for a function, and then the name is that of what it gives,
+ *   `gives` tells whether that may be nothing, and `takes` is what the function is told, with null for the name of what is told by its place
  * @typedef {{ name: string, inside?: string, named: boolean, required: boolean, kind: Kind | null, value: string | null, note?: string }} Told what a constructor is told. `inside` is what its class calls that, where it is not the same
  * @typedef {{ name: string, isConst: boolean, told: Told[], hands?: string, asks?: string[] }} Way one way to make a thing. The usual one has the name '', `hands` is what it tells the class before: `super(code, fontFamily: 'Lucide')`,
  *   and `asks` is what has to be so with what it is told: `assert(text != null || icon != null)`
  * @typedef {{
- *   sort: 'class' | 'enum' | 'extension' | 'function' | 'value' | 'type', name: string, unit: Unit, parent?: Kind | null, also?: Kind[], isAbstract?: boolean, ways?: Map<string, Way>,
+ *   sort: 'class' | 'enum' | 'extension' | 'function' | 'value' | 'type' | 'file', name: string, unit: Unit, parent?: Kind | null, also?: Kind[], isAbstract?: boolean, ways?: Map<string, Way>,
  *   values?: string[], fixed?: Map<string, { kind: Kind | null, value: string | null, isConst: boolean }>, kind?: Kind | null, value?: string | null, isConst?: boolean, note?: string,
  *   members?: string[], on?: Kind | null, says?: Map<string, Said>, fields?: Map<string, { kind: Kind }>, isAdded?: boolean, of?: Kind | null, gives?: Map<string, { told: Told[], body: string }>, styles?: Map<string, Told[]>, told?: Told[],
  * }} Thing `also` are the classes that one says it is as well, `fixed` is what a class has for all of its things together, `values` the choices of an enum, `members` what an extension adds to the things that it is `on`, and `says` those of them that only stand for something else.
@@ -27,7 +27,7 @@ import { read } from './syntax.js'
  */
 export function kindOf(type) {
   if (!type) return null
-  if (type.type === 'Shape') return { ...(kindOf(type.returns) ?? { name: 'dynamic', prefix: null, args: [] }), maybe: type.maybe, makes: true, gives: type.returns?.maybe ?? false, takes: (type.params?.list ?? []).map((p) => (p.named ? p.name : null)) }
+  if (type.type === 'Shape') return { ...(kindOf(type.returns) ?? { name: 'dynamic', prefix: null, args: [] }), maybe: type.maybe, makes: true, gives: type.returns?.maybe ?? false, takes: (type.params?.list ?? []).map((p) => ({ name: p.named ? p.name : null, kind: kindOf(p.of) })) }
   if (type.type !== 'Type') return null
   return { name: type.name, prefix: type.prefix, args: type.args?.list.map(kindOf).filter(Boolean) ?? [], maybe: type.maybe }
 }
@@ -72,6 +72,16 @@ const isStyle = (type) => type?.name === 'TextStyle' && !type.maybe
 
 /** What a constructor says to the class before. */
 const handedBy = ({ starts }) => starts.find(({ value }) => value?.type === 'Call' && [value.callee.type, value.callee.value?.type].includes('Super'))?.value
+
+const codes = new WeakMap()
+/** The code of a thing of another file, read anew: only its name is kept, and what it can be told. */
+const codeOf = (thing, type) => {
+  if (!codes.has(thing)) codes.set(thing, read(thing.unit.code).file.list.find((line) => line.type === type && line.name === thing.name) ?? null)
+  return codes.get(thing)
+}
+export const functionOf = (thing) => codeOf(thing, 'NamedFunction')
+/** A function that a class has for everybody, `Toast.show(…)`, or one that each of its things has. */
+export const methodOf = (thing, name, isShared = true) => codeOf(thing, 'Class')?.list.find((line) => line.type === 'Method' && line.name === name && line.words.has('static') === isShared) ?? null
 
 /** The code of Flutter itself. Newer apps take Material from a package of its own, which has its version in its name. */
 export const OF_FLUTTER = /\/(packages\/flutter|(material|cupertino)_ui(-[\w.+-]+)?)\/lib\//
@@ -133,7 +143,7 @@ export function unitOf(file, code, tree = read(code).file) {
     else if (line.type === 'Class') add(classOf(line, code, unit))
     else if (line.type === 'Alias') add({ sort: 'type', name: line.name, kind: kindOf(line.of) })
     else if (line.type === 'NamedFunction') add({ sort: 'function', name: line.name, kind: kindOf(line.returns), note: noteAbove(code, line.start), ...(isStyle(line.returns) && { told: toldOfStyle(line, code) }) })
-    else if (line.type === 'Getter') add({ sort: 'value', name: line.name, kind: kindOf(line.returns), value: null })
+    else if (line.type === 'Getter') add({ sort: 'value', name: line.name, kind: kindOf(line.returns), value: sliceOf(code, comesTo(line.body)), isConst: false })
     else if (line.type === 'Field') for (const { name, value } of line.list) add({ sort: 'value', name, kind: kindOf(line.of), value: sliceOf(code, value), isConst: line.words.has('const') })
   }
   return unit
@@ -155,9 +165,10 @@ export class Libraries {
    * @param {(file: string) => string | null} host.read what is written in a file now
    * @param {(file: string) => boolean} [host.isFixed] a file of a package, which nobody changes
    * @param {(file: string) => string | null} [host.libOf] the folder `lib` of the package that a file is in
+   * @param {(file: string) => string | null} [host.headOf] what a look puts before a constant that is in no class, `lib_ui_sizes.kGap`: its file. Null for one that no look can name
    */
-  constructor({ resolve, read: readFile, isFixed = () => false, libOf = () => null }) {
-    this.host = { resolve, read: readFile, isFixed, libOf }
+  constructor({ resolve, read: readFile, isFixed = () => false, libOf = () => null, headOf = () => null }) {
+    this.host = { resolve, read: readFile, isFixed, libOf, headOf }
     this.units = new Map()
     this.given = new Map()
     this.sorts = new Map()
@@ -283,7 +294,23 @@ export class Libraries {
       const thing = scope.things?.get(name) ?? own.map(({ things }) => things.get(name)).find(Boolean)
       if (thing) return thing
     }
-    return this.gives(own[0] && own[0] !== unit ? own[0] : scope, name, prefix)?.thing ?? (prefix ? null : this.named(this.host.resolve('dart:core'), name))
+    return this.gives(own[0] && own[0] !== unit ? own[0] : scope, name, prefix)?.thing ?? (prefix ? null : (this.named(this.host.resolve('dart:core'), name) ?? this.fileBy(name)))
+  }
+  /**
+   * A file by the name that stands before its constants in a look, as if it were a class of them.
+   * @returns {Thing | null}
+   */
+  fileBy(head) {
+    if (this.heads?.version !== this.version) {
+      const found = new Map()
+      for (const unit of this.units.values()) {
+        const name = this.host.headOf(unit.path)
+        const fixed = name && new Map([...unit.things].flatMap(([key, { sort, kind, value, isConst = false }]) => (sort === 'value' && !key.startsWith('_') ? [[key, { kind, value, isConst }]] : [])))
+        if (fixed?.size) found.set(name, { sort: 'file', name, unit, fixed })
+      }
+      this.heads = { version: this.version, found }
+    }
+    return this.heads.found.get(head) ?? null
   }
   /** The line of imports that a name comes from. */
   gives({ path: from, imports }, name, prefix = null) {

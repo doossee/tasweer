@@ -6,6 +6,7 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { MARKED } from '../dart/lex.js'
 import { isDart, librariesNow } from '../dart/module.js'
+import { apartBy } from '../dart/spacing.js'
 import { wornBy } from '../dart/uses.js'
 import { stringsInDart } from '../dart/words.js'
 import { unmarked } from '../ids.js'
@@ -253,6 +254,10 @@ ${parts.length ? `  beginWith(<void Function()>[${parts.map(({ made }, i) => `pa
     return isNew
   }
 
+  has(file) {
+    return fs.existsSync(path.join(this.dir, file))
+  }
+
   /** The same for a file that no draft is in: one that is no text, or code that a program writes. @returns {boolean} whether it is another one now */
   copy(file) {
     const [from, to] = [this.root, this.dir].map((dir) => path.join(dir, file))
@@ -313,7 +318,9 @@ function homeOf(way) {
  * @property {string} own the same without the widgets in it and without words
  * @property {string} inside a sum of the widgets right in it
  * @property {number} home the function that makes it, below zero when something inside of that function does
- * @property {string} [row] the widget whose others it keeps apart, when that is all it is there for
+ * @property {string} [row] the widget whose others it keeps apart, when the code puts it between all of them
+ * @property {true} [gap] all that it does is to keep others apart, like an empty box
+ * @property {true} [apart] such boxes keep the widgets in it apart, and not a gap that it has itself
  * @property {string[]} [words] those that it is told, apart from its text
  * @property {(string | null)[]} [said] its text in pieces: `null` for one that the code puts in
  */
@@ -355,7 +362,7 @@ export function placesOf(mod) {
     return {
       at: `${line + 1}:${place - starts[line] + 1}`, id, tag,
       sum: sumOf(unmarked(code.slice(node.start, node.end))), own: sumOf(unmarked(own + code.slice(from, node.end))), inside: inside.length ? sumOf(inside.join()) : '',
-      home: isLater ? -homes.get(home) : homes.get(home), ...(row ? { row } : {}), ...(isOurs(thing) ? { of: nameOf(thing, how) } : {}),
+      home: isLater ? -homes.get(home) : homes.get(home), ...(row ? { row } : apartBy(mod, el)), ...(isOurs(thing) ? { of: nameOf(thing, how) } : {}),
       ...(words.length ? { words } : {}), ...(pieces?.length ? { said: pieces.map((piece) => piece.words ?? null) } : {}),
     }
   })

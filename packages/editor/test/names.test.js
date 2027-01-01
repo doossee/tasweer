@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import './alias.js'
-const { colorWords, isInk, namesake, paintName, propName, propWords, valueName, valueOf } = await import('../src/lib/names.ts')
+const { codeName, colorWords, inCode, isInk, namesake, paintName, propName, propWords, valueName, valueOf, wordsAmong } = await import('../src/lib/names.ts')
 
 test('settings of a component are called by words, and what nobody but its developers knows keeps its name', () => {
   assert.deepEqual(['title', 'isLoading', 'isNew', 'emptyMessage', 'pageSize'].map(propName), ['Заголовок', 'Загрузка', 'Новое', 'Текст, когда пусто', 'Строк на странице'])
@@ -67,6 +67,17 @@ test('a part of the theme of an app says what it is, and where it has the colour
 
 test('a colour that a file has without any class goes by the same words', () => {
   assert.deepEqual(['kPrimaryColor', 'kBackgroundColor', 'kTextColor', 'kDefaultPadding', 'kitchen'].map(colorWords), ['Главный', 'Фон страницы', 'Текст', 'kDefaultPadding', 'kitchen'])
+  // Its file stands before the dot, and nobody is shown that.
+  assert.deepEqual(['lib__constants.kPrimaryColor', 'lib__ui__colors.kSale/50', 'lib__ui__colors.brand.shade100', 'lib__colors.kText', 'lib__app_colors.deepSea'].map(colorWords), ['Главный', 'kSale 50%', 'Фирменный 100', 'Текст', 'deepSea'])
+  assert.deepEqual(['lib__ui__constants.kDefaultPadding', 'p-lib__ui__constants.kDefaultPadding', 'px-AppSpacing.md', 'library.x'].map(codeName), ['kDefaultPadding', 'p-kDefaultPadding', 'px-AppSpacing.md', 'library.x'])
+  assert.deepEqual([inCode('Главный', 'lib__constants.kPrimaryColor'), inCode('deepSea', 'lib__colors.deepSea')], ['kPrimaryColor', undefined])
+  // Such a file may be called like a part of the theme.
+  assert.deepEqual([colorWords('lib__appBarTheme.kBrand'), isInk('lib__appTheme.kTextColor'), isInk('lib__textTheme.kCardColor')], ['Фирменный', true, false])
+})
+
+test('of two colours with the same words each says where it is from', () => {
+  const words = wordsAmong(['primary', 'lib__ui__constants.kPrimaryColor', 'AppColors.primary', 'lib__ui__constants.kSaleColor', 'surface'])
+  assert.deepEqual(['primary', 'lib__ui__constants.kPrimaryColor', 'lib__ui__constants.kPrimaryColor/40', 'AppColors.primary', 'lib__ui__constants.kSaleColor', 'surface'].map(words), ['Главный', 'Главный (constants)', 'Главный 40% (constants)', 'Главный (AppColors)', 'kSaleColor', 'Поверхность'])
 })
 
 test('of colours that look the same the name is one that fits what it is for', () => {

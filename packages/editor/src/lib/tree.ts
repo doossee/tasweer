@@ -1,5 +1,6 @@
 // Maps what is on screen to source ids by walking the tree of React inside a frame, or that of another framework in the same shape, or what stands for the widgets of Flutter.
 import { addressOf, type ElementInfo, type Model, type Place } from './api'
+import { CALLED } from './called'
 import { hasFrame } from './colors'
 import { isFlutter, isTile, mirrorRoot, placedLook, smallName, widgetsAt } from './flutter'
 import { beyond, isDoorway, markedFiberOf, markedRoot, reactIn } from './marks'
@@ -527,6 +528,14 @@ function listsOf({ elements }: Model): Lists {
 
 /** Neighbours in the code, in order. */
 export const neighbours = (model: Model, el: ElementInfo) => (el.list ? (listsOf(model).get(el.list) ?? []) : [])
+/** Whether one stands right before the other. What only keeps them apart does not count, unless it is one of them. */
+export const isBefore = (one: ElementInfo, other: ElementInfo) =>
+  one.list === other.list && (one.gap || other.gap ? other.unit === one.unit + 1 : (other.nth ?? other.unit) === (one.nth ?? one.unit) + 1)
+/** The next one behind some blocks in the code, or before them: a block steps over what only keeps it apart from the others. */
+export function nextTo(model: Model, blocks: ElementInfo[], isBack: boolean): ElementInfo | undefined {
+  const row = neighbours(model, blocks[0]).filter((el) => !el.gap || blocks.some((one) => one.gap))
+  return isBack ? row.findLast((el) => el.unit < blocks[0].unit) : row.find((el) => el.unit > blocks.at(-1)!.unit)
+}
 
 /** What cannot be done by hand can be asked of Claude, and the request begins so. */
 export const ASK = { move: 'Перенеси этот блок ', copy: 'Сделай рядом копию этого блока', remove: 'Убери этот блок', text: 'Измени текст' }
@@ -547,7 +556,7 @@ export function whyFixed(els: ElementInfo[]): string | null {
   return el.list && !el.page ? 'Этот блок код собирает вместе с соседними, и отдельно его не взять. А вид у него меняется как обычно.' : 'Это основа страницы или компонента, на ней держится всё внутри. Выберите блок внутри неё.'
 }
 
-export const HOLDS_PAGES = 'В этом блоке открываются страницы сайта, и без него их не будет. Удалить можно то, что стоит на самой странице.'
+export const HOLDS_PAGES = `В этом блоке открываются страницы ${CALLED.of}, и без него их не будет. Удалить можно то, что стоит на самой странице.`
 /** Whether all pages of the site would be gone with this block, also when a component in it shows them. */
 export const holdsPages = (model: Model, node: TreeNode | undefined): boolean =>
   Boolean(node) && (Boolean(model.elements[node!.id]?.pages) || node!.children.some((n) => holdsPages(model, n)))
@@ -813,8 +822,11 @@ export function findDrops(model: Model, tree: Tree, entered: string | null, node
   // An icon still finds another place in its own button.
   const boxes = path.filter((n) => n !== own && (n.id === el?.parent || hasSpot(model, n, what) || (isBox(model, n) && !isTooTall(n))))
   const gap = ({ rect }: { rect: Rect }) => gapTo(rect, x, y)
+  // An empty box between two blocks is no block to stand beside, only the room there.
+  const seen = (row: Sibling[]) => (el?.gap ? row : row.filter(({ id }) => !model.elements[id].gap))
   const inside = (n: TreeNode) => {
-    const { rows, pages } = insideOf(model, tree, n, entered)
+    const { rows: all, pages } = insideOf(model, tree, n, entered)
+    const rows = all.map(seen).filter((row) => row.length)
     // Its words are nothing to stand beside for what has a place of its own there.
     return { rows: hasSpot(model, n, what) ? rows.filter(([one, ...more]) => more.length || !model.elements[one.id].alone) : rows, pages }
   }
@@ -823,7 +835,7 @@ export function findDrops(model: Model, tree: Tree, entered: string | null, node
     const rect = rectOf([n])
     return i === boxes.length - 1 || (rect && (!near(rect, x, y, n.doms[0].ownerDocument.documentElement) || inside(n).rows.some((row) => row.length > 1 && row.some((s) => !gap(s)))))
   })
-  let { rows, pages } = holder ? inside(holder) : { rows: el?.list ? [blocksOf(model, tree, el.list, holderOf(model, node!))] : [], pages: [] }
+  let { rows, pages } = holder ? inside(holder) : { rows: el?.list ? [seen(blocksOf(model, tree, el.list, holderOf(model, node!)))] : [], pages: [] }
   // Under the last block of a page the frame of the site begins, but it is the end of the page that is meant, not a place on all of them.
   for (;;) {
     const [page] = pages.flatMap((n) => ({ n, rect: rectOf([n]) })).flatMap(({ n, rect }) => (rect ? { n, away: gap({ rect }) } : [])).sort((a, b) => a.away - b.away)

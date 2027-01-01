@@ -2,6 +2,7 @@
 // read here: where a value goes in it, through names, conditions and what is made of it, until a widget takes it whose look is known. What is told to the
 // outermost box of a widget, or to its only words, is its own look then, and can be changed in the copy that a page has.
 import { classKey } from '../classes.js'
+import { EditError } from '../errors.js'
 import { children } from '../nodes.js'
 import { namesOf, PARTS as LETTERS } from './letters.js'
 import { OF_FLUTTER } from './libraries.js'
@@ -199,20 +200,25 @@ function* goals(way, scan, at, names = [], seen = new Set()) {
     const { node, up } = one
     const outer = up.node
     switch (outer.type) {
-      case 'Brackets': case 'Sure': case 'As': case 'Const': case 'Maybe': case 'Args': case 'Function': case 'Gives': case 'Return': case 'Block': case 'Labeled': case 'CaseLines': case 'SwitchLine': case 'Try': case 'Catch': case 'For': case 'While': continue
+      case 'Brackets': case 'Sure': case 'As': case 'Const': case 'Maybe': case 'Args': case 'Function': case 'Gives': case 'Return': case 'Block': case 'Labeled': case 'Try': case 'Catch': continue
       case 'Arg':
         arg = outer
         continue
       case 'Binary':
         if (outer.sign !== '??' && !/^[-+*/]$/.test(outer.sign)) return
+        // The more there are of them the less it is: `width / count`.
+        if (/^[-/]$/.test(outer.sign) && outer.right === node) return
         continue
       case 'Choice': case 'IfElement': case 'If':
         if (outer.test === node) return
         continue
-      case 'Case':
+      case 'Case': case 'For': case 'While':
         if (outer.body !== node) return
         continue
-      case 'Switch':
+      case 'CaseLines':
+        if (!outer.list.includes(node)) return
+        continue
+      case 'Switch': case 'SwitchLine':
         if (outer.value === node) return
         continue
       case 'Member':
@@ -261,7 +267,7 @@ const placeOf = (property) => (FIRST.includes(property) ? FIRST.indexOf(property
 
 /**
  * What a widget can be told of its look, by the ways to that: `color`, or `options`, `FFButtonOptions`, `color` where it is told all of that in one.
- * @returns {{ path: (string | number)[], kind: string, isNeeded: boolean }[]}
+ * @returns {{ path: (string | number)[], kind: string, isNeeded: boolean, isBound?: boolean }[]} `isBound` where that cannot be made of a look alone, and has to be there already
  */
 function toldTo(thing, how, libraries) {
   const list = (of, way, before) => {
@@ -274,8 +280,9 @@ function toldTo(thing, how, libraries) {
     if (!kind || kind.makes || !/^[A-Z]/.test(kind.name) || typeof path[0] !== 'string') return []
     const inner = libraries.find(thing.unit, kind.name, kind.prefix)
     if (inner?.sort !== 'class' || inner.isAbstract || OF_FLUTTER.test(inner.unit.path) || !inner.ways.has('') || libraries.sortOf(inner)) return []
-    return list(inner, '', [name, kind.name]).flatMap((t) => (isLook(t.kind) ? [{ name: t.name, path: t.path, kind: t.kind.name, isNeeded: t.required }] : []))
-  })
+    const isBound = libraries.toldBy(inner, '').some((t) => t.required && !isLook(t.kind))
+    return list(inner, '', [name, kind.name]).flatMap((t) => (isLook(t.kind) ? [{ name: t.name, path: t.path, kind: t.kind.name, isNeeded: t.required, isBound }] : []))
+  }).toSorted((a, b) => Boolean(a.isBound) - Boolean(b.isBound))
 }
 
 /** What the words of a widget are, in its code. */
@@ -328,15 +335,25 @@ function look(thing, how, at) {
   const uses = code ? usesIn(thing, how, code, at) : null
   const parts = []
   const taken = new Set()
-  for (const { name, path, kind } of told) {
+  for (const { name, path, kind, isBound } of told) {
     const said = uses?.(path) ?? []
-    const part = said.length ? chosen(said, path, kind) : usual(kind, name, path)
+    const found = said.length ? chosen(said, path, kind) : usual(kind, name, path)
+    const whole = found && kind === 'int' ? inWholes(found) : found
+    const part = whole && isBound ? { ...whole, read: (d) => (argOf(d.call, path[0]) ? whole.read(d) : { classes: [], can: [] }) } : whole
     if (!part || part.props.every((property) => taken.has(property))) continue
     parts.push(part.props.some((property) => taken.has(property)) ? without(part, taken) : part)
     for (const property of part.props) taken.add(property)
   }
   return { parts, needs: told.filter((t) => t.isNeeded).map((t) => wayOf(t.path)) }
 }
+/** The same part for something that is told in whole numbers, `final int size`. */
+const inWholes = (part) => ({
+  ...part,
+  write(pen, d, look) {
+    if (part.props.some((property) => look.get(property) && !/-\[?\d+(px)?\]?$/.test(look.get(property)))) throw new EditError('Здесь может стоять только целое число.')
+    part.write(pen, d, look)
+  },
+})
 /** The same part, but for what another one is about already. */
 function without(part, taken) {
   const props = part.props.filter((property) => !taken.has(property))

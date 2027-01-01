@@ -1,6 +1,6 @@
 // How a widget looks, in the words that the editor has for a look: `p-16` is its padding, `bg-primary` its colour. Flutter keeps all of
 // that in what a widget is told, `padding: EdgeInsets.all(16)`, so each word knows where it is written there and how.
-import { changeClasses, classKey, tokens } from '../classes.js'
+import { changeClasses, classKey, sizesOf, tokens } from '../classes.js'
 import { EditError } from '../errors.js'
 import { field } from './fields.js'
 import { PARTS as LETTERS } from './letters.js'
@@ -8,6 +8,7 @@ import { fillIn, isList, roomsIn } from './lists.js'
 import { circle, color, number, size } from './measures.js'
 import { besides, breadth, byProperty, cast, corner, frame, height, insets, isFree, long, one, pick, radius, saidBy, shape, side, spot, styled, tint } from './parts.js'
 import { alien, apiece, elsewhere, follow, isPlain, Pen } from './pen.js'
+import { isApart, readGaps, writeGaps } from './spacing.js'
 import { isTold, real } from './told.js'
 import { argOf, bare, chosenIn, madeIn, numberOf, sizeIn, sizeOf, textOf } from './values.js'
 
@@ -75,29 +76,44 @@ const direction = {
     if (!/^flex-(row|col)$/.test(util)) throw alien()
     const { callee } = d.call
     const name = callee.type === 'Member' ? callee.at : callee
-    pen.s.overwrite(name.start, name.end, util === 'flex-row' ? 'Row' : 'Column')
+    const next = util === 'flex-row' ? 'Row' : 'Column'
+    pen.letIn(d.call, next)
+    pen.s.overwrite(name.start, name.end, next)
     // What keeps the blocks apart goes the new way with them.
     const [from, to] = util === 'flex-row' ? ['height', 'width'] : ['width', 'height']
     for (const { start, name: way } of roomsIn(d.call)) if (way === from) pen.s.overwrite(start, start + from.length, to)
   },
 }
-/** What keeps the widgets of a row apart. Some lists do that themselves, `children: […].divide(SizedBox(height: 12))`. */
+/** What keeps the widgets of a row apart: the row itself does it, empty boxes between them, or the list, `children: […].divide(SizedBox(height: 12))`. */
 const gap = (() => {
   const own = one('gap', 'gap', ['spacing'], size)
+  /** Lists that scroll cannot do it themselves. */
+  const canItself = (d) => d.told.has('spacing')
+  const inBoxes = (d) => (argOf(d.call, 'spacing') ? null : readGaps(d, !canItself(d)))
   return {
     props: ['gap'],
     ends: own.ends,
     read(d) {
       const found = fillIn(d)
-      if (!found) return own.read(d)
+      if (!found) return inBoxes(d) ?? (canItself(d) ? own.read(d) : { classes: [], can: [] })
       const value = found.arg ? size.read(found.arg.value, d) : null
-      return saidBy(['gap'], value === null ? [] : [`gap-${value}`], !found.arg || value !== null || isPlain(found.arg.value))
+      return saidBy(['gap'], value === null ? [] : [`gap-${value}`], !found.arg || value !== null || isPlain(found.arg.value, d.at))
     },
     write(pen, d, look) {
       const found = fillIn(d)
-      if (!found) return own.write(pen, d, look)
-      const { call, fill, name, arg } = found
       const util = look.get('gap')
+      const isEach = Boolean(sizesOf(util))
+      if (!found) {
+        const told = argOf(d.call, 'spacing')
+        if (inBoxes(d) || (isEach && !told)) return writeGaps(pen, d, util)
+        if (!isEach) return own.write(pen, d, look)
+        // The row itself has one size for all, so boxes take its place.
+        if (isTold(told.value)) throw elsewhere()
+        own.write(pen, d, new Map())
+        return pen.more()
+      }
+      if (isEach) throw new EditError('Промежуток здесь один на все блоки: его ставит сам список. Напишите один размер.')
+      const { call, fill, name, arg } = found
       if (!util && !isTold(fill) && isList(call.callee.value)) return void pen.s.remove(call.callee.value.end, call.end)
       const written = size.write(util ? util.slice(4) : '0')
       arg ? pen.swap(arg.value, written) : pen.add(fill, name, written)
@@ -105,8 +121,6 @@ const gap = (() => {
   }
 })()
 const flex = [direction, pick('justify', ['mainAxisAlignment'], 'MainAxisAlignment', JUSTIFY), pick('items', ['crossAxisAlignment'], 'CrossAxisAlignment', ITEMS), gap]
-/** A list that scrolls knows nothing of a gap itself. */
-const listed = { ...gap, read: (d) => (fillIn(d) ? gap.read(d) : { classes: [], can: [] }) }
 
 const aspect = {
   props: ['aspect'],
@@ -165,7 +179,7 @@ const PARTS = {
   Card: [one('bg', 'bg', ['color'], color), shape(['shape']), height(['elevation']), insets('m', ['margin'])],
   Material: [one('bg', 'bg', ['color'], color), radius(['borderRadius']), height(['elevation'])],
   CircleAvatar: [one('size', 'size', ['radius'], circle), one('bg', 'bg', ['backgroundColor'], color), one('color', 'text', ['foregroundColor'], color)],
-  ListView: [...padded, listed], SingleChildScrollView: padded, BoxScrollView: padded,
+  ListView: [...padded, gap], SingleChildScrollView: padded, BoxScrollView: padded,
   GridView: [...padded, ...grid([])], 'GridView.builder': [...padded, ...grid(['gridDelegate', 'SliverGridDelegateWithFixedCrossAxisCount'])],
   Scaffold: [one('bg', 'bg', ['backgroundColor'], color)],
   AppBar: [one('bg', 'bg', ['backgroundColor'], color), one('color', 'text', ['foregroundColor'], color), height(['elevation'])],
@@ -195,7 +209,7 @@ const share = {
     const flex = argOf(own, 'flex')
     const n = flex ? numberOf(flex.value, at) : 1
     const isLoose = madeIn(own).name === 'Flexible' && chosenIn(argOf(own, 'fit')?.value) !== 'tight'
-    return saidBy(['stretch'], [isLoose ? 'flex-auto' : `flex-${n ?? 1}`], !flex || isPlain(flex.value))
+    return saidBy(['stretch'], [isLoose ? 'flex-auto' : `flex-${n ?? 1}`], !flex || isPlain(flex.value, at))
   },
   write(pen, { around, cover }, look) {
     const own = around.findLast((one) => /^(Expanded|Flexible)$/.test(madeIn(one).name))
@@ -235,6 +249,8 @@ const kept = {
 
 const partsBy = (tag) => PARTS[tag] ?? PARTS[tag.split('.')[0]]
 const partsOf = (d) => [...(d.parts ?? partsBy(d.tag) ?? []), share, kept]
+/** Whether the gap of a row is made of empty boxes in it. @param {Dressed} d */
+export const isBoxed = (d) => partsOf(d).includes(gap) && !fillIn(d) && !argOf(d.call, 'spacing') && isApart(d)
 
 /** Whether the look of a widget is known here at all. */
 export const isDressed = (tag) => Boolean(partsBy(tag))

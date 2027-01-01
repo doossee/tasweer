@@ -1,9 +1,9 @@
 // Several blocks at once: which of them count, and the edits that change them together.
 import { tokens } from "tasweer/classes"
 
-import type { Around, EditInput, ElementInfo, Model, Place } from "@/lib/api"
+import { addressOf, type Around, type EditInput, type ElementInfo, type Model, type Place } from "@/lib/api"
 import { isInChart } from "@/lib/charts"
-import { bearerOf, reachable, type Tree } from "@/lib/tree"
+import { bearerOf, isBefore, neighbours, reachable, type Tree } from "@/lib/tree"
 import { isComponent, labelAll, labelOf } from "@/lib/words"
 
 /** A block as it stands in the code, with all that goes with it: a hint or a condition around a button. `picked` is what the person has selected of it, and `called` what they would say goes: the button, when it was its words. */
@@ -34,14 +34,17 @@ export const nthOf = (model: Model, copy: string, n: number) => {
 export const inOneBox = (blocks: ElementInfo[]) => blocks.every((el) => el.list && el.list === blocks[0].list)
 export const canWrap = (model: Model, blocks: ElementInfo[]) => inOneBox(blocks) && !blocks.some((el) => isInChart(model, el))
 /** Nothing else stands between them. */
-const inOneRow = (blocks: ElementInfo[]) => inOneBox(blocks) && blocks.every((el, i) => !i || el.unit === blocks[i - 1].unit + 1)
+const inOneRow = (blocks: ElementInfo[]) => inOneBox(blocks) && blocks.every((el, i) => !i || isBefore(blocks[i - 1], el))
 
 export const nameAll = (model: Model, blocks: Block[]) => labelAll(model, blocks.map((el) => el.called))
 const ends = (blocks: Block[]) => ({ id: blocks[0].id, ...(blocks.length > 1 && { last: blocks.at(-1)!.id }) })
 
-/** The first goes to the place, and the others after it, one by one. */
-export const moveAll = (model: Model, blocks: Block[], place: Place): EditInput[] =>
-  blocks.map((el, i) => ({ type: "move", id: el.id, name: labelOf(model, el.called), place: i ? { after: blocks[i - 1].id } : place }))
+/** The first goes to the place, and the others after it, one by one. Where something keeps them apart from each other, they go together in their own row, and that with them. */
+export function moveAll(model: Model, blocks: Block[], place: Place): EditInput[] {
+  const goal = model.elements[addressOf(place)]
+  if (blocks.length > 1 && !("into" in place) && goal?.list === blocks[0].list && inOneRow(blocks) && neighbours(model, goal).some((el) => el.gap)) return [{ type: "move", ...ends(blocks), name: nameAll(model, blocks), place }]
+  return blocks.map((el, i) => ({ type: "move", id: el.id, name: labelOf(model, el.called), place: i ? { after: blocks[i - 1].id } : place }))
+}
 
 export const removeAll = (model: Model, blocks: Block[]): EditInput[] => blocks.map((el) => ({ type: "remove", id: el.id, name: labelOf(model, el.called) }))
 

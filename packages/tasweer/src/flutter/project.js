@@ -2,9 +2,10 @@
 import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import { knowSteps, tokens } from '../classes.js'
+import { knowSteps, sizesOf, tokens } from '../classes.js'
 import { blockOf, unitsIn } from '../dart/change.js'
 import { fieldsIn } from '../dart/fields.js'
+import { stepOf } from '../dart/gaps.js'
 import { wayOf } from '../dart/imports.js'
 import { iconNamed, isIconWidget, isSetOfIcons, placesIn, setBy, shownIn, stylesOf, takesFrom, widgetFor } from '../dart/icons.js'
 import { Libraries, OF_FLUTTER } from '../dart/libraries.js'
@@ -17,6 +18,7 @@ import { isAddress, packageOf, placesIn as picturesIn } from '../dart/pictures.j
 import { reach } from '../dart/reach.js'
 import { readyCode, readyIn, settingsOf } from '../dart/ready.js'
 import { wideIn } from '../dart/room.js'
+import { apartBy, thingsIn } from '../dart/spacing.js'
 import { isBar, spotFor, spotsOf } from '../dart/spots.js'
 import { asShares } from '../dart/stand.js'
 import { colorAt, skinIn } from '../dart/theme.js'
@@ -85,6 +87,18 @@ export function findUi(files) {
   return best?.[0] ?? null
 }
 
+/** What a look puts before a constant that is in no class: `lib__ui__sizes` for `lib/ui/sizes.dart`. */
+const headOf = (file) => file.replace(/\.dart$/, '').split('/').map((part) => part.replace(/\W+/g, '_')).join('__')
+
+const firsts = new WeakMap()
+/** The empty boxes that keep the blocks of a row apart, by their ids, when each of them has a size of its own. Null where there is none, and where only a name stands for one. */
+function boxesIn(mod, { look, className }) {
+  if (!tokens(className?.classes).some((util) => util.startsWith('gap-[') && sizesOf(util))) return undefined
+  // Of what stands in one place of a list the outer widget is the first.
+  if (!firsts.has(mod)) firsts.set(mod, new Map([...mod.elements.values()].reverse().map(({ unitNode, id }) => [unitNode, id])))
+  return thingsIn(look).map((thing) => (thing && firsts.get(mod).get(thing)) ?? null)
+}
+
 export class FlutterProject extends Project {
   /** @param {ConstructorParameters<typeof Project>[0]} about */
   constructor(about) {
@@ -97,6 +111,7 @@ export class FlutterProject extends Project {
       read: (file) => this.lib.texts.get(file) ?? (this.isInside(file) ? null : readText(file)),
       isFixed: (file) => !this.isInside(file) && !this.lib.near?.some((dir) => file.startsWith(dir)),
       libOf: (file) => (this.isInside(file) ? this.src : (this.lib.packages?.libOf(file) ?? null)),
+      headOf: (file) => (this.isInside(file) ? headOf(this.rel(file)) : null),
     })
     this.learn()
     this.foundUi = about.options?.ui ?? findUi(this.filesLike(/\.dart$/))
@@ -150,6 +165,12 @@ export class FlutterProject extends Project {
     this.introduce()
   }
 
+  /** Goes by these files as they are now, when one of them may have something else for the others. */
+  hear(files) {
+    const { units } = this.libraries
+    if (files.some((file) => /\.dart$/.test(file) && units.get(path.join(this.root, file))?.code !== (this.drafts(file) ?? this.disk(file)))) this.learn()
+  }
+
   /** A file that the drafts have rewritten as a whole, by Claude for one, or that has a picture or a colour with a name for all of the app. Any other edit changes nothing that the rest of the project knows of. */
   drafts(file) {
     if (!this.edits.some((e) => e.file === file && (e.type === 'patch' || e.type === 'token' || (e.type === 'picture' && !e.id)))) return null
@@ -184,7 +205,7 @@ export class FlutterProject extends Project {
 
   /** The parser asks what is known of the project that it reads for. */
   introduce() {
-    knowProject({ libraries: this.libraries, root: this.root, name: this.name, way: this.takes.way, homes: (name) => this.home(name), addressOf: (set) => this.addressOfSet(set), isSliver: (thing) => this.isSliver(thing), counts: () => this.counts(), fields: () => this.fields(), copiesOf: (thing, unit) => this.copiesOf(thing, unit), wide: () => this.wide() })
+    knowProject({ libraries: this.libraries, root: this.root, name: this.name, way: this.takes.way, homes: (name) => this.home(name), uriOf: (file) => this.uriOf(this.rel(file)), addressOf: (set) => this.addressOfSet(set), isSliver: (thing) => this.isSliver(thing), counts: () => this.counts(), fields: () => this.fields(), copiesOf: (thing, unit) => this.copiesOf(thing, unit), wide: () => this.wide(), nowIn: (unit) => this.nowIn(this.rel(unit.path)) })
   }
   parse(rel, code) {
     this.introduce()
@@ -195,6 +216,10 @@ export class FlutterProject extends Project {
     const mod = Object.assign(parseModule(rel, code), { rev, version })
     this.cache.set(rel, mod)
     return mod
+  }
+
+  nowIn(file) {
+    return this.isModule(file) ? this.live(this.read(file)) : null
   }
 
   /** What the app may count its sizes in, beside pixels. An older package does not have all of them. */
@@ -265,10 +290,11 @@ export class FlutterProject extends Project {
     const ready = component ? null : settingsOf(mod, element)
     const props = component ? info.props : { ...Object.fromEntries(Object.entries(info.props).filter(([name, value]) => typeof value !== 'string' || !(isAddress(value) || isChosen(name)))), ...ready.props }
     return {
-      ...info, props, settings: ready?.settings.length ? ready.settings : undefined, className: info.className && { ...info.className, can, busy, asks, units: unitsIn(mod) ?? undefined }, component, icon: (set && this.addressOfSet(set)) || undefined,
+      ...info, props, settings: ready?.settings.length ? ready.settings : undefined, className: info.className && { ...info.className, can, busy, asks, units: unitsIn(mod) ?? undefined, boxes: boxesIn(mod, element) }, component, icon: (set && this.addressOfSet(set)) || undefined,
       apart: (element.listNode && isLone(mod, element)) || undefined,
       spots: spotsOf(element),
       ...gripOf(element),
+      ...stepOf(mod, element),
     }
   }
 
@@ -521,6 +547,9 @@ export class FlutterProject extends Project {
   fielded() {
     const { host } = this.libraries
     return this.takes.draws.find((uri) => ['InputDecorator', 'OutlineInputBorder'].every((name) => this.libraries.named(host.resolve(uri), name))) ?? null
+  }
+  isRoom(mod, element) {
+    return Boolean(apartBy(mod, element).gap)
   }
   /** A class of the library that the pages are made with. */
   drawn(name) {

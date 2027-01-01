@@ -1,11 +1,13 @@
 // Writes into what one widget is told, wherever a value stands in it: `decoration: BoxDecoration(color: …)`.
+import { isOwn } from '../classes.js'
 import { EditError } from '../errors.js'
 import { indentAt, step } from '../layout.js'
+import { MARKED } from './lex.js'
 import { freeNames, homeOf } from './names.js'
 import { narrowAt, widen } from './narrow.js'
 import { cut, indented, insert, remove, rowOf } from './rows.js'
-import { isMixed, isPicked, isTold, markOf, openIn, real, typeOf, usesOf } from './told.js'
-import { argOf, bare, canBeConst, colorIn, constAt, fixedBy, isSettled, madeIn, placesOf, saysConst, solid, unfix, valueOf } from './values.js'
+import { askersOf, isMixed, isPicked, isTold, markOf, openIn, real, reliedOn, typeOf } from './told.js'
+import { argOf, bare, canBeConst, colorIn, constAt, fixedBy, inWordsOf, isLiving, isSettled, isUsual, madeIn, placesOf, saysConst, solid, unfix, valueOf } from './values.js'
 
 export const elsewhere = () => new EditError('Это значение собирается в коде, здесь его не изменить. Попросите Claude.')
 export const apiece = () => new EditError('Это задаётся у каждой копии отдельно. Выберите копию и поменяйте у неё.')
@@ -13,6 +15,8 @@ export const alien = () => new EditError('Во Flutter у этого видже�
 export const needed = () => new EditError('Без этого виджет не работает. Можно задать другое значение, а убрать нельзя.')
 const settled = () => new EditError('В этом месте кода может стоять только постоянное значение: не из темы и не от размера экрана. Выберите другое или попросите Claude.')
 
+/** A call that makes something, with the address of a new widget behind its name or without. */
+const MADE = new RegExp(`^[A-Z.]\\w*(?:${MARKED.source})?[.(]`)
 /** Whether a call makes what is wanted there: `BoxDecoration`, or `FilledButton.styleFrom` of any button. */
 const isMade = (made, wanted) => (wanted.startsWith('*.') ? made.way === wanted.slice(2) : (made.name ?? wanted) === wanted && made.way === '')
 
@@ -31,14 +35,18 @@ export function follow(call, path) {
   }
 }
 
-/** A value that is written out, and not picked by the code: another one may take its place. Neither may a part of it be picked, or told from somewhere else. */
-export function isPlain(node) {
+/**
+ * A value that is written out, and not picked by the code: another one may take its place. Neither may a part of it be picked, or told from somewhere else.
+ * @param {import('./values.js').Place} at
+ */
+export function isPlain(node, at) {
   const e = bare(node)
   if (isPicked(e)) return false
   switch (e?.type) {
-    case 'Call': return (e.callee.type !== 'Member' || isPlain(e.callee.value)) && e.args.list.every((arg) => isPlain(arg.value))
-    case 'List': return e.list.every((one) => !/^(IfElement|ForElement|Spread)$/.test(one.type) && isPlain(one))
-    case 'Index': return /^(Number|String)$/.test(bare(e.at)?.type)
+    case 'Name': case 'Member': return !isLiving(e, at)
+    case 'Call': return (e.callee.type !== 'Member' || isPlain(e.callee.value, at)) && e.args.list.every((arg) => isPlain(arg.value, at))
+    case 'List': return e.list.every((one) => !/^(IfElement|ForElement|Spread)$/.test(one.type) && isPlain(one, at))
+    case 'Index': return /^(Number|String)$/.test(bare(e.at)?.type) && isPlain(e.value, at)
   }
   return true
 }
@@ -92,9 +100,6 @@ const UNSAID = { width: '1', left: '0', top: '0', right: '0', bottom: '0', start
 /** What a widget holds is told last. */
 const HOLDS = /^(child|children|sliver|slivers|body|home)$/
 
-/** The usual value of a setting stands where a component or a function says what it is told, and has to be known there before the app runs. */
-const isUsual = (way) => way.some(({ type }) => type === 'Param' || type === 'Start')
-
 /** Writes into the code of one widget. One pen makes one change. */
 export class Pen {
   /** The places that it has written to, each with the text there. */
@@ -120,7 +125,7 @@ export class Pen {
   }
   /** `const` goes before a value where nothing around it says so already. */
   worded({ text, isConst }, way) {
-    return isConst && ((/^[A-Z.]\w*[.(]/.test(text) && text.endsWith(')')) || (isUsual(way) && /^[[{]/.test(text))) && !fixedBy(way) ? `const ${text}` : text
+    return isConst && ((MADE.test(text) && text.endsWith(')')) || (isUsual(way) && /^[[{]/.test(text))) && !fixedBy(way) ? `const ${text}` : text
   }
   #over({ start, end }, text) {
     const before = this.#done.get(start)
@@ -130,7 +135,7 @@ export class Pen {
     this.#done.set(start, text)
   }
   /** Whether a piece of code is known before the app runs. */
-  #isOnce(text) {
+  isOnce(text) {
     const { code, node } = valueOf(text)
     return Boolean(node) && isSettled(text, this.at) && canBeConst(node, { ...this.at, code, way: this.at.way.filter(({ type }) => type === 'File' || type === 'Class') })
   }
@@ -138,8 +143,8 @@ export class Pen {
     const above = way.slice(0, -1)
     if (isUsual(way)) {
       // A shade of a colour is no constant by its name, but one by its number.
-      const shade = /^[A-Z]\w*\.\w+\.shade\d+$/.test(written.text) ? solid(written.text, this.at) : null
-      const once = written.isConst ? written.text : [written.text, ...sameAs(written.text), ...(shade ? [colorIn(`[${shade}]`, this.at).text] : [])].find((text) => this.#isOnce(text))
+      const shade = isOwn(written.text) && /^\w+\.\w+\.shade\d+$/.test(written.text) ? solid(written.text, this.at) : null
+      const once = written.isConst ? written.text : [written.text, ...sameAs(written.text), ...(shade ? [colorIn(`[${shade}]`, this.at).text] : [])].find((text) => this.isOnce(text))
       return once === undefined ? this.#loosen(node, written.text) : this.#over(real(node), this.worded({ text: once, isConst: true }, above))
     }
     if (!written.isConst) unfix(this.s, this.mod, way)
@@ -152,10 +157,10 @@ export class Pen {
   #loosen(node, text) {
     const { told, asker } = markOf(node)
     const type = told && typeOf(told)
-    const isOnly = Boolean(type) && usesOf(told, this.mod.ast) === 1
+    const asks = type ? askersOf(told, this.mod.ast) : []
     if (text === null) {
-      if (!type?.maybe && !isOnly) throw needed()
-    } else if (!isOnly || !this.#isKnownAt(asker, text)) throw settled()
+      if (!type?.maybe && asks.reduce((n, ask) => n + reliedOn(ask), 0) !== 1) throw needed()
+    } else if (asks.length !== 1 || !this.#isKnownAt(asker, text)) throw settled()
     if (!type.maybe) this.s.appendLeft(type.end, '?')
     this.s.remove(told.param.at.end, told.param.value.end)
     if (text === null) return
@@ -177,7 +182,7 @@ export class Pen {
    */
   swap(node, value) {
     if (node.type === 'Told') throw elsewhere()
-    const written = this.settled(value)
+    const written = this.settled(inWordsOf(node, value, this.at))
     const way = this.wayTo(node)
     const { code } = this.mod
     const isPart = isMixed(node)
@@ -187,7 +192,7 @@ export class Pen {
       const next = valueOf(text)
       // It may be only the beginning of something: `style?` in `style?.copyWith(…)`.
       const parts = next.node?.end === next.code.length - 1 ? changedIn(code, node, next.code, next.node, written.isConst) : null
-      if (parts) return parts.forEach((part) => this.#write(part.node, { text: part.text, isConst: written.isConst || this.#isOnce(part.text) }, this.wayTo(part.node)))
+      if (parts) return parts.forEach((part) => this.#write(part.node, { text: part.text, isConst: written.isConst || this.isOnce(part.text) }, this.wayTo(part.node)))
     }
     if (isPart && !value.isWhole) return this.#mend(node, written.text)
     this.#write(node, { ...written, text: allLikeThat(code.slice(node.start, node.end), written.text) }, way)
@@ -207,7 +212,7 @@ export class Pen {
     const steps = is.call.args.list.flatMap((arg, i) => {
       const own = arg.name ? argOf(was.call, arg.name) : places[i]
       const said = next.code.slice(arg.value.start, arg.value.end)
-      const written = { text: said, isConst: this.#isOnce(said) }
+      const written = { text: said, isConst: this.isOnce(said) }
       if (!own) return [() => this.add(was.call, arg.name ?? '', written)]
       return changedIn(this.mod.code, own.value, next.code, arg.value, written.isConst)?.length === 0 ? [] : [() => this.swap(own.value, written)]
     })
@@ -317,12 +322,17 @@ export class Pen {
   nameOf(call) {
     return this.mod.code.slice(call.callee.start, this.classIn(call).end)
   }
+  /** Lets a widget of another name stand in the place of this one, where the code says what has to be there. */
+  letIn(call, name) {
+    const { s, at } = this
+    const up = this.way.slice(0, this.way.indexOf(real(call)))
+    const narrow = at?.libraries && up.length ? narrowAt([...up, call], { ...at, way: up }) : null
+    if (narrow && narrow.name !== name) widen(s, narrow)
+  }
   /** Puts a widget around another one. What is made once for the whole app stays so, but for one that `isConst` says cannot be. */
   wrap(call, name, told = '', isConst = true) {
-    const { s, mod, at } = this
-    const up = this.way.slice(0, this.way.indexOf(call))
-    const narrow = at?.libraries && up.length ? narrowAt([...up, call], { ...at, way: up }) : null
-    if (narrow) widen(s, narrow)
+    const { s, mod } = this
+    this.letIn(call, name)
     const from = call.start + (isConst ? constAt(mod.code, call).length : 0)
     if (!mod.code.slice(call.start, call.end).includes('\n')) {
       s.appendRight(from, `${name}(${told}child: `)
@@ -338,7 +348,8 @@ export class Pen {
     const { s, mod } = this
     const indent = indentAt(mod.code, outer.start)
     const notes = mod.notes.filter(({ s: start, e }) => start > outer.start && e < outer.end && (e <= call.start || start >= call.end)).map(({ s: start, e }) => `${mod.code.slice(start, e)}\n${indent}`)
-    const text = `${notes.join('')}${outer.word === 'const' && !call.word ? 'const ' : ''}${indented(cut(mod, call), indent)}`
+    const isConst = outer.word === 'const' && !call.word && (call.type === 'Call' || call.type === 'List')
+    const text = `${notes.join('')}${isConst ? 'const ' : ''}${indented(cut(mod, call), indent)}`
     s.overwrite(outer.start, outer.end, text)
   }
   /** Takes a value away, with what was there only for it. `none` is what says the same where there has to be one. */

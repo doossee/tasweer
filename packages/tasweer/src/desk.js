@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createTwoFilesPatch } from 'diff'
+import { AT_ONCE } from './atonce.js'
 import { digest, isSame, typeOf } from './assets.js'
 import { called } from './called.js'
 import { changeConfig, readConfig } from './config.js'
@@ -1514,8 +1515,7 @@ export async function openDesk(host, settings = {}) {
         for await (const chunk of req) raw += chunk
         body = JSON.parse(raw || '{}')
       } else if (!['model', 'diff', 'projects', 'ping'].includes(name)) return send(405, 'text/plain', 'Method not allowed')
-      // These take long and leave the drafts alone, or are not to wait for those that take long.
-      const apart = ['project-open', 'speech-text', 'git-look', 'git-news', 'send-log', 'ping', 'picture-keep', 'picture-from'].includes(name)
+      const apart = AT_ONCE.has(name)
       const run = () => {
         // The person may have opened another set of edits after the press.
         if (body.session && body.session !== sessions.current?.id) throw new EditError('Ничего не сделано: открыт уже другой набор правок. Вернитесь к прежнему и нажмите ещё раз.')

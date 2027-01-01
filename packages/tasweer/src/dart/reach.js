@@ -4,8 +4,9 @@ import { unmarked } from '../ids.js'
 import { children } from '../nodes.js'
 import { librariesNow } from './module.js'
 import { askedOf, freeNames, homeOf, isStatic, madeBy, references, topNames } from './names.js'
+import { isSureAt } from './narrow.js'
 import { heldBy, isDoubted } from './sure.js'
-import { bare, contextAt, textOf } from './values.js'
+import { bare, contextAt, isSettledBy, textOf } from './values.js'
 
 const elementAt = (mod, place) => mod.elements.get(place.into ?? place.before ?? place.after)
 /** All that stands around a place, from the whole file down to the block that it is beside, or in. */
@@ -85,7 +86,7 @@ const TIGHT = new Set(['Name', 'Member', 'Call', 'Index', 'Sure', 'Number', 'Str
  */
 function sameAnywhere(mod, name, home, way) {
   if (home.type !== 'Block') return null
-  const made = home.list.flatMap((line) => (line.type === 'Making' && !line.words.has('late') && /final|const/.test([...line.words]) ? line.list : [])).find((m) => m.name === name)
+  const made = home.list.flatMap((line) => (line.type === 'Making' && !line.words.has('late') && isSettledBy(line, name, home) ? line.list : [])).find((m) => m.name === name)
   if (!made?.value) return null
   const inner = way.slice(0, way.indexOf(home) + 1)
   const free = references(made.value).filter((r) => isLocal(homeOf(inner, r.name)))
@@ -94,6 +95,14 @@ function sameAnywhere(mod, name, home, way) {
   if (!isAsked && !isPlain) return null
   const text = textOf(mod, made.value)
   return { node: made.value, text: TIGHT.has(made.value.type) ? text : `(${text})` }
+}
+
+/** Whether a block hands something on to what takes nothing less, `Text(message)`. @param {object[]} way down to the block */
+function isHanded(mod, way, thing) {
+  const node = way.at(-1)
+  const isIt = way.at(-2)?.type === 'Arg' && textOf(mod, node).replace(/\s+/g, '') === thing
+  if (isIt) return isSureAt(way, { code: mod.code, scope: mod.unit, libraries: librariesNow().libraries, way })
+  return [...children(node)].some((child) => isHanded(mod, [...way, child], thing))
 }
 
 /**
@@ -164,13 +173,14 @@ export function reach(from, node, to, place) {
   }
   // `Shelf._title` is known in no other file, though the class before it is.
   if (!isHome) missing.push(...[...askedOf(node).keys()].filter((name) => name.startsWith('_')))
-  if (missing.length) throw new EditError(`Этот блок показывает данные (${[...new Set(missing)].join(', ')}), а здесь их нет.`)
+  if (missing.length) throw new EditError('Этот блок показывает данные, которых здесь нет.')
 
   const code = from.code.slice(node.start, node.end).replace(/\s+/g, '')
-  const held = heldBy(to, there)
-  for (const thing of heldBy(from, here.slice(0, here.indexOf(node) < 0 ? here.length : here.indexOf(node) + 1))) {
+  const around = here.slice(0, here.indexOf(node) < 0 ? here.length : here.indexOf(node) + 1)
+  const [held, typed] = [heldBy(to, there), heldBy(from, around, true)]
+  for (const thing of heldBy(from, around)) {
     // Outside of the condition there may be no user to read from.
-    if (!held.has(thing) && new RegExp(`(^|[^.\\w$])${thing.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(!|\\.|\\[)`).test(code)) {
+    if (!held.has(thing) && (new RegExp(`(^|[^.\\w$])${thing.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(!|\\.|\\[)`).test(code) || (typed.has(thing) && isHanded(from, [...outer, node], thing)))) {
       throw new EditError(`Этот блок виден, только когда есть ${thing}, а здесь этого никто не проверяет.`)
     }
   }

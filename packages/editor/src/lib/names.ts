@@ -85,6 +85,7 @@ const COLORS: Record<string, string> = {
   // FlutterFlow calls them so.
   primaryText: "Основной текст", secondaryText: "Второстепенный текст", primaryBackground: "Фон страниц", secondaryBackground: "Фон карточек",
   ground: "Фон", ink: "Текст", line: "Линии", brand: "Фирменный", alternate: "Другой", divider: "Разделитель", overlay: "Затемнение", shadow: "Тень", surface: "Поверхность", sidebar: "Боковое меню", chart: "График",
+  header: "Шапка", price: "Цена", discount: "Скидка", rating: "Рейтинг", star: "Звёзды", favorite: "Избранное", hint: "Подсказки", disabled: "Недоступное",
   white: "Белый", black: "Чёрный", transparent: "Прозрачный", current: "Как текст", inherit: "Как вокруг", text: "Текст",
 }
 /** Those that Material has in stock for any app: `Colors.teal`. */
@@ -115,9 +116,11 @@ const SPOTS: Record<string, string> = {
   indicatorColor: "отметка выбранного", labelColor: "выбранная вкладка", unselectedLabelColor: "другие вкладки", dividerColor: "линия", thumbColor: "кружок", trackColor: "дорожка", linearTrackColor: "дорожка", circularTrackColor: "дорожка", activeTrackColor: "дорожка", inactiveTrackColor: "остаток дорожки", trackOutlineColor: "рамка дорожки", checkColor: "галочка", dragHandleColor: "ручка",
   cursorColor: "курсор", selectionColor: "фон", selectionHandleColor: "ручки",
 }
+/** A part of the theme and what it has: `appBarTheme.backgroundColor`. A file may be called like one: `lib__appTheme.kBrand`. */
+const OF_PART = /^(?!lib_)([a-z]\w*)Theme\.(.+)$/
 /** `appBarTheme.backgroundColor` is what the theme of Material says of the bars, and `elevatedButtonTheme.style.foregroundColor` what it says of such buttons. */
 function partWords(token: string): string | null {
-  const [, part, rest] = token.match(/^([a-z]\w*)Theme\.(.+)$/) ?? []
+  const [, part, rest] = token.match(OF_PART) ?? []
   if (!part) return null
   const tag = part[0].toUpperCase() + part.slice(1)
   const own = widgetName({ tag, hasElements: true })
@@ -199,10 +202,14 @@ function tintWords(token: string): string | null {
   return tint && tint + (step ? ` ${step}` : "")
 }
 
-/** `AppColors.brand` is a colour by the name that a class has for it, and `AppTheme.colors.brand` has it in a part of that. A file may have `kBrandColor` without any class. */
-const inClass = (token: string) =>
-  /^[A-Z]\w*\./.test(token) ? token.replace(/^\w+\./, "").replace(/^(colors?|palette)\./, "").replace(/\.shade/, " ")
-  : token.replace(/^k([A-Z])(?=\w*Color$)/, (_, first: string) => first.toLowerCase())
+/** A constant that is in no class has its file before the dot, `lib__ui__colors.kBrand`, and the code calls it `kBrand`. */
+export const codeName = (name: string) => name.replace(/(^|[-[,])lib_\w*\./g, "$1")
+/** The class that has a colour, or the file of one that is in no class. */
+const homeOfColor = (name: string) => name.match(/^((?:[A-Z]|lib_)\w*)\./)?.[1].split("__").at(-1)
+/** `AppColors.brand` is a colour by the name that a class has for it, and `AppTheme.colors.brand` has it in a part of that. */
+const unhomed = (token: string) => (/^([A-Z]|lib_)\w*\./.test(token) ? token.replace(/^\w+\./, "").replace(/^(colors?|palette)\./, "").replace(/\.shade/, " ") : token)
+/** The same without the letter that some put before all their constants: `kBrandColor`. */
+const inClass = (token: string) => unhomed(token).replace(unhomed(token) === token ? /^k([A-Z])(?=\w*Color$)/ : /^k([A-Z])/, (_, first: string) => first.toLowerCase())
 /** "primary/90", or a colour that is written out: "[#ff5500]". */
 export function colorWords(value: string) {
   if (/gradient\(/.test(value)) return "Градиент"
@@ -212,17 +219,28 @@ export function colorWords(value: string) {
   const plain = own.replace(/Color$/, "")
   const token = own !== written && known(COLORS, plain) ? plain : own
   // Dart and JavaScript write such a name as one word: `textPrimary`.
-  const [first, ...rest] = /^[a-z]+([A-Z][a-z]+)*\d*$/.test(token) ? token.split(/(?=[A-Z])|(?<=[a-z])(?=\d)/).map((part) => part.toLowerCase()) : token.split("-")
+  const [first, ...rest] = /^[a-z]+([A-Z][a-z]+)*\d*$/.test(token) ? token.split(/(?=[A-Z])|(?<=[a-z])(?=\d)/).map((part) => part.toLowerCase()) : token.split(/[- ]/)
   const after = rest.map((part) => (/^\d+$/.test(part) ? ` ${part}` : SHADES[part] && `, ${SHADES[part]}`))
   const under = first === "on" && known(COLORS, small(token.slice(2)))
   // What is no colour by itself may be a thing that has one: `button-border`.
   const of = known(COLORS, first) ?? known(THINGS, first)
-  const name = stockWords(written) ?? partWords(written) ?? known(COLORS, token) ?? (under ? `Текст на «${under}»` : of && after.every(Boolean) ? of + after.join("") : (tintWords(token) ?? token.replace(/^\[(.+)\]$/, "$1")))
+  const name = stockWords(written) ?? partWords(written) ?? known(COLORS, token) ?? (under ? `Текст на «${under}»` : of && after.every(Boolean) ? of + after.join("") : (tintWords(token) ?? unhomed(written).replace(/^\[(.+)\]$/, "$1")))
   return opacity ? `${name} ${opacity}%` : name
 }
 
+/** What each of several colours is called. The theme of an app and the project itself may both have one for the same thing, and then the second one says where it is from too: "Поверхность (AppColors)". */
+export function wordsAmong(names: string[]): (value: string) => string {
+  const times = new Map<string, number>()
+  for (const words of names.map(colorWords)) times.set(words, (times.get(words) ?? 0) + 1)
+  return (value) => {
+    const [name] = value.split("/")
+    const home = times.get(colorWords(name))! > 1 && homeOfColor(name)
+    return colorWords(value) + (home ? ` (${home})` : "")
+  }
+}
+
 /** `onSurface`, `muted-foreground`, `primaryText` */
-export const isInk = (name: string) => (/^[a-z]\w*Theme\./.test(name) ? OF_INK.test(name) : /^on[A-Z]|(^|-)(foreground|fg|text)$|^text[A-Z-]|[a-z]Text$/.test(inClass(name)))
+export const isInk = (name: string) => (OF_PART.test(name) ? OF_INK.test(name) : /^on[A-Z]|(^|-)(foreground|fg|text)$|^text[A-Z-]|[a-z]Text$/.test(inClass(name)))
 /** White may be the ground of a card, and what the words on a button have. Of colours that look the same this is the one meant for words, or for what they stand on. */
 export const namesake = (names: string[], ink: boolean): string | undefined => names.find((name) => isInk(name) === ink) ?? names[0]
 
@@ -244,4 +262,4 @@ export const cornerName = (name: string) => known(CORNERS, name) ?? (name || "О
 export const rawName = (name: string) => name.replace(/^--(color-)?/, "")
 
 /** For the tooltip of such words: what the code calls it, and what the developers have written about it. */
-export const inCode = (said: string, code: string | number, note?: string) => [said !== String(code) && code, note].filter(Boolean).join(": ") || undefined
+export const inCode = (said: string, code: string | number, note?: string) => [said !== codeName(String(code)) && codeName(String(code)), note].filter(Boolean).join(": ") || undefined

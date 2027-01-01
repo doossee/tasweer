@@ -1,8 +1,11 @@
 // What can be pulled with the mouse right on the selected block: the room inside and outside of it, the gaps between its blocks, its corners and its size.
+import { changeClasses } from "tasweer/classes"
+
 import type { Changes, Theme, Units } from "@/lib/api"
 import { painted } from "@/lib/corners"
+import { widgetsAt } from "@/lib/flutter"
 import type { Look } from "@/lib/preview"
-import { acting, chainTo, conditionFor, given, PROPERTIES, stepFor, stepsOf, themeFor, unitIn, type Step } from "@/lib/properties"
+import { acting, chainTo, conditionFor, given, PROPERTIES, severalOf, stepBy, stepFor, stepsOf, themeFor, unitIn, type Step } from "@/lib/properties"
 import { ALL, sideChanges, type Box, type Side } from "@/lib/sides"
 import { lookOf, type Rect } from "@/lib/tree"
 
@@ -55,6 +58,8 @@ export type Subject = {
   shown: number
   /** Sides whose room something in the block keeps by itself. */
   taken?: string[]
+  /** The empty boxes that keep its blocks apart, one for each of the gaps that its class says. */
+  boxes?: (string | null)[]
   /** Whether a property of this block is changed here at all. */
   can(property: string): boolean
 }
@@ -186,12 +191,14 @@ function rooms(subject: Subject, box: Box): Grip[] {
   })
 }
 
+/** An empty box of an app that only keeps others apart. */
+const isApart = (dom: Element) => dom.hasAttribute("data-tasweer-gap")
 /** The blocks that take turns in a row or a column. What lies over the others is not one of them. */
 const blocksIn = (dom: Element) =>
   [...dom.children].slice(0, MANY).filter((kid) => {
     const { position, display } = lookOf(kid)
     const { width, height } = kid.getBoundingClientRect()
-    return width > 0 && height > 0 && display !== "contents" && position !== "absolute" && position !== "fixed"
+    return width > 0 && height > 0 && !isApart(kid) && display !== "contents" && position !== "absolute" && position !== "fixed"
   })
 const around = (rects: Rect[]): Rect => ({ left: Math.min(...rects.map((r) => r.left)), top: Math.min(...rects.map((r) => r.top)), right: Math.max(...rects.map((r) => r.right)), bottom: Math.max(...rects.map((r) => r.bottom)) })
 /** The strips between the blocks, along a row or from one row to the next. */
@@ -219,10 +226,14 @@ function gaps(subject: Subject, way: Way): Grip[] {
   const lines = /flex|grid/.test(style.display)
   const apart = acting(classes, [spaced], width, theme)
   if (!(can("gap") || can(axis)) || (!lines && !apart)) return []
+  const own = theme.plain && acting(classes, ["gap"], width, theme)
+  if (own && stepBy("gap", own.util, theme)?.each) return ownGaps(subject, way)
   // Tailwind 3 gives the room to the later of two blocks, and Tailwind 4 to the one before it.
   const [first, second] = apart ? blocksIn(dom).map(lookOf) : []
   const late = Boolean(second) && number(second[edges[0]]) > 0
-  const now = !apart ? number(style[css]) : second ? number(late ? second[edges[0]] : first[edges[1]]) : 0
+  // An app shows a gap that is tried on a moment later, and until then its blocks stand as they were.
+  const drawn = style.getPropertyValue(`--tasweer-${way === "x" ? "column" : "row"}-gap`)
+  const now = !apart ? number(drawn || style[css]) : second ? number(late ? second[edges[0]] : first[edges[1]]) : 0
   // The same strip may be as wide as it is for another reason: blocks that are pushed to the ends, or have margins of their own.
   const strips = stripsIn(dom, way).filter((r) => Math.abs((way === "x" ? r.right - r.left : r.bottom - r.top) - now) <= 1)
   if (!strips.length) return []
@@ -250,6 +261,50 @@ function gaps(subject: Subject, way: Way): Grip[] {
       }
     },
   }))
+}
+
+const HAIR = 0.1
+/** The gaps of a row that has an empty box for each, and not all of them are alike: the hand changes the one that it has taken. */
+function ownGaps(subject: Subject, way: Way): Grip[] {
+  const { dom, classes, theme, width, boxes = [] } = subject
+  if (lookOf(dom).flexDirection.startsWith("row") !== (way === "x")) return []
+  const [start, end, side] = way === "x" ? (["left", "right", "width"] as const) : (["top", "bottom", "height"] as const)
+  // Each of them may be counted in a way of its own.
+  const sizes = stepBy("gap", acting(classes, ["gap"], width, theme)!.util, theme)!.each!.map((step) => ({ step, ...countedBy({ ...subject, classes: changeClasses(classes, { "/gap": step.util }) }, "gap") }))
+  const sizeOf = (box: HTMLElement) => rectOf(box)[end] - rectOf(box)[start]
+
+  const all = [...dom.children].filter((kid): kid is HTMLElement => isApart(kid))
+  // One that is tried on may reach over the next block until the app has made room for it.
+  const strips = stripsIn(dom, way).map((strip) => ({ strip, held: all.filter((box) => rectOf(box)[start] > strip[start] - HAIR && rectOf(box)[start] < strip[end] + HAIR) }))
+  // What is tried on there now has another size than the code.
+  const isAsTold = strips.length === sizes.length && strips.every(({ held: [box] }, i) => {
+    const { step, one } = sizes[i]
+    return box ? Boolean(box.style[side]) || Math.abs(sizeOf(box) - (step.px ?? 0) * one) <= 1 : !step.px
+  })
+  /** Which of the sizes a box has. A list that says something only at times shows fewer of them than its code has. */
+  const nthOf = (box: Element, i: number) => {
+    if (isAsTold) return i
+    const found = boxes.flatMap((id, nth) => (id !== null && widgetsAt(box).includes(id) ? [nth] : []))
+    return found.length === 1 ? found[0] : -1
+  }
+  return strips.flatMap(({ strip, held }, i): Grip[] => {
+    const [box] = held
+    const nth = held.length === 1 ? nthOf(box, i) : -1
+    if (nth < 0) return []
+    const now = sizeOf(box)
+    const { step: told, steps, one } = sizes[nth]
+    const area = { ...strip, [start]: rectOf(box)[start], [end]: rectOf(box)[end] }
+    const at = all.indexOf(box)
+    const key = `${GAPS[way].property}${i}`
+    return [{
+      key, kind: "gap", way, label: PROPERTIES.gap.label, name: box.style[side] ? name(now / one) : told.name, at: middleIn(area, pageOf(dom)), area, kin: [key], faint: now < 1,
+      within: (row) => [...row.children].filter(isApart).slice(at, at + 1),
+      take: () => (by, wish) => {
+        const step = stepAt("gap", (now + by[way]) / one, steps, wish.exact)
+        return { name: step.name, look: { [side]: step.css! }, kin: [key], changes: (classes) => written(classes, "gap", chainTo("gap"), severalOf(sizes.map(({ step: told }, i) => (i === nth ? step : told))).util, subject) }
+      },
+    }]
+  })
 }
 
 /** The dots stay clear of the corner itself, on the canvas. */
