@@ -210,3 +210,25 @@ test('библиотека Dart для таких вызовов: что в не
   assert.match(code, /^import 'dart:async';\nimport 'dart:js_interop';$/m)
   assert.deepEqual([...all.keys()], ['ffi.dart', 'abi.dart', 'native.dart'])
 })
+
+test('пакет, написанный до Dart 3, расширяет классы этой библиотеки и здесь', () => {
+  const code = ffiOf(new Map([['ffi.dart', 'library;\n'], ['struct.dart', 'part of "dart:ffi";\n\nabstract base class Struct extends _Compound implements SizedNativeType {}\nfinal class Packed {}\nabstract interface class Finalizable {}\nabstract class Allocator {}\n']])).get('struct.dart')
+  assert.deepEqual(code.match(/^.*class \w+/gm), ['abstract class Struct', 'class Packed', 'abstract class Finalizable', 'abstract class Allocator'])
+})
+
+test('у списка и у структуры в библиотеке одного значения нет, и пакет с ними всё равно собирается', () => {
+  const code = `import 'dart:ffi' as ffi;
+@ffi.Array.multi([32])
+@ffi.Native<ffi.Array<ffi.Pointer<ffi.Void>>>(symbol: '_NSConcreteGlobalBlock')
+external ffi.Array<ffi.Pointer<ffi.Void>> NSConcreteGlobalBlock;
+@ffi.Native<Options>()
+external Options options;
+@ffi.Native<ffi.Pointer<ffi.Char>>()
+external ffi.Pointer<ffi.Char> version;
+@ffi.Native<ffi.UnsignedLongLong>()
+external int count;
+`
+  const at = (name) => new RegExp(`get ${name} => (.*?); ?set`).exec(withNative(code))[1]
+  assert.deepEqual(['NSConcreteGlobalBlock', 'options'].map(at), ["throw UnsupportedError('dart:ffi')", "throw UnsupportedError('dart:ffi')"])
+  assert.deepEqual(['version', 'count'].map(at), ["ffi.tasweerAt<ffi.Pointer<ffi.Char>>('version').value", "ffi.tasweerAt<ffi.UnsignedLongLong>('count').value"])
+})

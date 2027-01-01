@@ -72,7 +72,9 @@ function patient({ returns, body }, about) {
   if (returns?.name !== 'Future' || returns.maybe || (body.later && !isLate) || !ASKS.test(text)) return null
   const value = nothingOf(returns.args?.list[0], about)
   if (value === null || (value === '' && !SURE.test(text))) return null
-  const does = body.type === 'Block' ? text.slice(text.indexOf('{')) : `{ ${value && 'return '}await ${code.slice(body.value.start, body.value.end)}; }`
+  // `_size ??= channel.invokeMethod<int>('size')` is waited for as a whole.
+  const given = body.type !== 'Block' && code.slice(body.value.start, body.value.end)
+  const does = body.type === 'Block' ? text.slice(text.indexOf('{')) : `{ ${value && 'return '}await ${/^(Call|Await)$/.test(body.value.type) ? given : `(${given})`}; }`
   // A block that gives a future is not one that may wait for it.
   const whole = body.type === 'Block' && !isLate ? `{ ${value && 'return '}await (() ${does})(); }` : does
   const nothing = value ? `{ return ${value}; }` : '{}'

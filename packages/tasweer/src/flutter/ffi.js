@@ -84,7 +84,8 @@ export function withNative(code, own = {}) {
     if (type === 'Field') {
       const kind = of ? `${textOf(of)} ` : ''
       const isStatic = words.has('static') ? 'static ' : ''
-      const kept = note?.types && of && `${at}tasweerAt<${textOf(note.types.list[0])}>(${symbols.get(list[0].name)}).value`
+      const native = note?.types && textOf(note.types.list[0])
+      const kept = native && of && ONE.test(native) && `${at}tasweerAt<${native}>(${symbols.get(list[0].name)}).value`
       pieces.push({
         ...head, end,
         text: list.map((one) => `${isStatic}${kind}get ${one.name} ${kept ? `=> ${kept};` : GONE} ${isStatic}set ${one.name}(${kind}${kept ? 'value' : '_'}) ${kept ? `{ ${kept} = value; }` : GONE}`).join(' '),
@@ -126,6 +127,8 @@ export function withNative(code, own = {}) {
   return patched(near, pieces)
 }
 const FROM_A_LIBRARY = /\b(asFunction|lookupFunction|addressOf)\b/
+/** What can be read at its place as one value, which a list or a structure cannot. */
+const ONE = /^(\w+\.)?(Pointer\b.*|Bool|Float|Double|U?Int(8|16|32|64)|(Un)?[Ss]igned(Char|Short|Int|Long|LongLong)|Char|Short|Int|Long|LongLong|U?[Ii]ntPtr|Size|WChar)$/
 
 /** The kinds of numbers that a place may have, and the list of Dart for many of them. */
 const LISTS = { Int8: 'Int8List', Int16: 'Int16List', Int32: 'Int32List', Int64: 'Int64List', Uint8: 'Uint8List', Uint16: 'Uint16List', Uint32: 'Uint32List', Uint64: 'Uint64List', Float: 'Float32List', Double: 'Float64List' }
@@ -182,6 +185,9 @@ const KEPT = [
   [/^final class DynamicLibrary \{/m, '  const DynamicLibrary._(this._name);\n  final String _name;\n'],
 ]
 
+/** Code from before Dart 3 may go on as if classes of Dart itself had none of these words: `class Utf8 extends Opaque {}`. Of classes of a package it may not. */
+const CLOSED = /(?<=^(?:abstract )?)(?:base|final|interface) (?=class )/gm
+
 /** The files of that library, out of those that Dart has for a phone. The first one gets another part, with what stands behind them here. */
 export function ffiOf(files, part = '') {
   const all = new Map([...files].map(([name, code]) => [name, withNative(KEPT.reduce((text, [head, own]) => text.replace(head, (found) => `${found}\n${own}`), code)
@@ -190,7 +196,7 @@ export function ffiOf(files, part = '') {
     .replace('external _Compound._();', '_Compound._() : _typedDataBase = 0, _offsetInBytes = 0;')
     .replace(/^(final )?class _ArraySize<[^{]*\{/m, (head) => `${head}\n  @override\n  dynamic noSuchMethod(Invocation invocation) ${GONE}\n`)
     .replace(/^import ["']dart:_internal["'] show Since;\n/m, "import 'dart:async';\nimport 'dart:js_interop';\n")
-    .replace(/^part ["']abi\.dart["'];$/m, (one) => `${one}\npart 'native.dart';`), OWN)]))
+    .replace(/^part ["']abi\.dart["'];$/m, (one) => `${one}\npart 'native.dart';`), OWN).replace(CLOSED, '')]))
   all.set('ffi.dart', `${all.get('ffi.dart')}\nclass Since {\n  const Since(String version);\n}\n`)
   return part ? all.set('native.dart', part) : all
 }
