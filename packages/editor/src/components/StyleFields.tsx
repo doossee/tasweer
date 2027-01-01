@@ -12,7 +12,7 @@ import { RowButton } from "@/components/ui/row-button"
 import type { Changes, Slot, Theme } from "@/lib/api"
 import { isKept, type Own } from "@/lib/copies"
 import type { Look } from "@/lib/preview"
-import { acting, alignIn, chainTo, conditionFor, conditionLabel, endIn, given, GROUPS, limitOf, listOf, PROPERTIES, propertiesOf, shownNow, stepBy, stepFor, stepsOf, themeFor, unitIn, worksOn, type Acting, type Group } from "@/lib/properties"
+import { acting, chainTo, conditionFor, conditionLabel, given, GROUPS, iconNow, limitOf, listOf, PROPERTIES, propertiesOf, shownNow, stepBy, stepFor, stepsOf, themeFor, unitIn, variesNow, worksOn, type Acting, type Group } from "@/lib/properties"
 import { ALL, codesOf, decidesOn, isBox, sideChanges, type Box, type Side } from "@/lib/sides"
 import { cn } from "@/lib/utils"
 import { isElsewhere, variesIn } from "@/lib/ways"
@@ -53,6 +53,8 @@ type Props = {
   width: number
   /** How the element looks now, with everything that it has taken from others. */
   style: CSSStyleDeclaration | null
+  /** The same for each of several blocks: where nobody sets a thing, they may still differ in it. */
+  styles?: CSSStyleDeclaration[]
   /** Properties that an element of this kind is opened for. They are there even when nothing is set. */
   usual: string[]
   /** Limits the list, e.g. to placement for a copy of a component. */
@@ -71,15 +73,8 @@ type Props = {
   onReset?(): void
 }
 
-const ICONS: Record<string, (style: CSSStyleDeclaration) => string> = {
-  align: (s) => ({ left: "text-left", center: "text-center", right: "text-right" })[alignIn(s.textAlign, s.direction)] ?? "",
-  direction: (s) => (s.flexDirection.startsWith("column") ? "flex-col" : "flex-row"),
-  items: (s) => ({ normal: "items-stretch", stretch: "items-stretch", "flex-start": "items-start", center: "items-center", "flex-end": "items-end" })[endIn(s.alignItems)] ?? "",
-  justify: (s) => ({ normal: "justify-start", "flex-start": "justify-start", center: "justify-center", "flex-end": "justify-end", "space-between": "justify-between" })[endIn(s.justifyContent)] ?? "",
-}
-
 /** The look of an element, property by property, in groups. What is set stands there, and the rest is one press away. */
-export function StyleFields({ title, slots, theme, colors, resolveColor, width, style, usual, only, whens, isBlock, onPreview, onChange, onAsk, onCopy, onReset }: Props) {
+export function StyleFields({ title, slots, theme, colors, resolveColor, width, style, styles = [], usual, only, whens, isBlock, onPreview, onChange, onAsk, onCopy, onReset }: Props) {
   /** Null is the usual view: what works on this screen. Otherwise only what is given for one condition. */
   const [when, setWhen] = useState<string | null>(null)
   const [adding, setAdding] = useState<string[]>([])
@@ -126,14 +121,14 @@ export function StyleFields({ title, slots, theme, colors, resolveColor, width, 
           <Elsewhere isAsked={isAsked(property)} about={listOf([property], slots[0])} onAsk={onAsk} onCopy={onCopy} />
         </Field>
       )
-    const differ = mixed(property)
+    const differ = mixed(property) || (when === null && !some(property) && variesNow(property, styles, themeFor(theme, property, undefined, slots[0])))
     const at = differ ? null : first(property)
     const note = differ && def.icons ? MIXED : when === null && at?.condition ? conditionLabel(at.condition, theme) : null
     const set = (util: string | null) => {
       setAdding((list) => list.filter((p) => p !== property))
       give((classes) => put(property, classes, util))
     }
-    const faint = !at && !differ && style && def.icons ? ICONS[property]?.(style) : undefined
+    const faint = !at && !differ ? iconNow(property, style) : undefined
     const own = themeFor(theme, property, at?.util, slots[0])
     /** The page shows here what the copy says itself, and not what the component has. */
     const keeps = slots.some((slot) => isKept(slot.own, property))
@@ -198,7 +193,7 @@ export function StyleFields({ title, slots, theme, colors, resolveColor, width, 
             </Button>
           )}
       </header>
-      {visible.map((p) => (isBox(p) && !elsewhere(p) ? <SpaceFields key={p} box={p} slots={slots} theme={theme} style={when === null ? style : null} fresh={adding.includes(p)} saidOwn={kept} find={find} placeOf={placeOf} onPreview={onPreview} give={give} onAsk={onAsk} onCopy={onCopy} /> : row(p)))}
+      {visible.map((p) => (isBox(p) && !elsewhere(p) ? <SpaceFields key={p} box={p} slots={slots} theme={theme} style={when === null ? style : null} styles={when === null ? styles : []} fresh={adding.includes(p)} saidOwn={kept} find={find} placeOf={placeOf} onPreview={onPreview} give={give} onAsk={onAsk} onCopy={onCopy} /> : row(p)))}
     </section>
   )
 
@@ -269,6 +264,7 @@ type SpaceProps = {
   slots: Slot[]
   theme: Theme
   style: CSSStyleDeclaration | null
+  styles: CSSStyleDeclaration[]
   /** It has just been asked for. */
   fresh: boolean
   /** What stands there for a size that is only that of this one. */
@@ -280,15 +276,15 @@ type SpaceProps = {
 } & Pick<Props, "onAsk" | "onCopy">
 
 /** Room inside or outside of a block: by pairs of sides, or each side by itself. */
-function SpaceFields({ box, slots, theme, style, fresh, saidOwn, find, placeOf, onPreview, give, onAsk, onCopy }: SpaceProps) {
+function SpaceFields({ box, slots, theme, style, styles, fresh, saidOwn, find, placeOf, onPreview, give, onAsk, onCopy }: SpaceProps) {
   const css = box === "p" ? "padding" : "margin"
   const sidesOf = (classes: string) => Object.fromEntries(ALL.map((code) => [code, find(classes, ...chainTo(box + code))])) as Record<Side, Acting | null>
   const stepOf = (at: Acting | null) => at && stepBy(at.property, at.util, theme)
   const all = slots.map((slot) => sidesOf(slot.classes))
-  const mixed = (code: Side) => all.some((at) => stepOf(at[code])?.name !== stepOf(all[0][code])?.name)
+  const mixed = (code: Side) => all.some((at) => stepOf(at[code])?.name !== stepOf(all[0][code])?.name) || (!stepOf(all[0][code]) && new Set(styles.map((one) => now(code, one))).size > 1)
   const step = (code: Side) => (mixed(code) ? null : stepOf(all[0][code]))
   const themeOf = (code: Side, property = box + code) => themeFor(theme, property, all[0][code]?.util, slots[0])
-  const now = (code: Side) => (style ? String(Math.round((Number.parseFloat(style[`${css}${CSS[code]}` as "color"]) || 0) / unitIn(themeOf(code), style))) : "")
+  const now = (code: Side, its = style) => (its ? String(Math.round((Number.parseFloat(its[`${css}${CSS[code]}` as "color"]) || 0) / unitIn(themeOf(code), its))) : "")
   const isTaken = (code: Side) => slots.some((slot) => slot.taken?.includes(box + code))
   /** The code decides about this side, or each copy of the component. */
   const isBusy = (code: Side) => slots.some((slot) => slot.busy?.includes(box + code))
@@ -297,7 +293,7 @@ function SpaceFields({ box, slots, theme, style, fresh, saidOwn, find, placeOf, 
   /** Why there is no size to show. These fields are too narrow for words. */
   const whyNot = (code: Side) => (mixed(code) ? MIXED : !step(code) && keeps(code) ? saidOwn : null)
   /** Two sides that nothing here sets may differ by themselves. */
-  const differ = (one: Side, other: Side) => !isTaken(one) && !isTaken(other) && (isBusy(one) !== isBusy(other) || step(one)?.name !== step(other)?.name || (!step(one) && !mixed(one) && !mixed(other) && now(one) !== now(other)))
+  const differ = (one: Side, other: Side) => !isTaken(one) && !isTaken(other) && (isBusy(one) !== isBusy(other) || mixed(one) !== mixed(other) || step(one)?.name !== step(other)?.name || (!step(one) && !mixed(one) && !mixed(other) && now(one) !== now(other)))
   const uneven = differ("l", "r") || differ("t", "b")
   const [open, setOpen] = useState(false)
   const apart = open || uneven

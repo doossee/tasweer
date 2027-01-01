@@ -418,6 +418,21 @@ export function shownNow(property: string, style: CSSStyleDeclaration | null, th
   const size = value.match(/^(-?[\d.]+)px$/)
   return size && sized ? round(Math.round(Number(size[1]) / unitIn(theme, style))) : ""
 }
+const ICONS: Record<string, (style: CSSStyleDeclaration) => string> = {
+  align: (s) => ({ left: "text-left", center: "text-center", right: "text-right" })[alignIn(s.textAlign, s.direction)] ?? "",
+  direction: (s) => (s.flexDirection.startsWith("column") ? "flex-col" : "flex-row"),
+  items: (s) => ({ normal: "items-stretch", stretch: "items-stretch", "flex-start": "items-start", center: "items-center", "flex-end": "items-end" })[endIn(s.alignItems)] ?? "",
+  justify: (s) => ({ normal: "justify-start", "flex-start": "justify-start", center: "justify-center", "flex-end": "justify-end", "space-between": "justify-between" })[endIn(s.justifyContent)] ?? "",
+}
+/** The same for one that is chosen by icons: the class of the one that fits. */
+export const iconNow = (property: string, style: CSSStyleDeclaration | null) => (style ? ICONS[property]?.(style) : undefined)
+/** Whether blocks differ in something that no class of theirs sets. */
+export function variesNow(property: string, styles: CSSStyleDeclaration[], theme: Theme): boolean {
+  const [name] = PROPERTIES[property].css ?? []
+  // The height of lines goes by the size of the text.
+  const plain = (style: CSSStyleDeclaration) => (property === "leading" ? String(round(Number.parseFloat(style.lineHeight) / Number.parseFloat(style.fontSize))) : name ? style[name as "color"] : "")
+  return new Set(styles.map((style) => iconNow(property, style) ?? (shownNow(property, style, theme) || plain(style)))).size > 1
+}
 
 export type Acting = { condition: string; property: string; util: string }
 

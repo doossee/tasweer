@@ -699,6 +699,7 @@ export function useOwnAll({ model, tree, picks, written, isOn }: Omit<Asked, "ch
   return {
     slots, hold, only, theme: first.theme, width: first.width,
     ids: owns.map(({ el }) => el.id),
+    doms: owns.map(({ dom }) => dom as Element),
     usual: usualOf(asDressed(first.el, first.dom, slots[0].classes), first.dom, false).filter((property) => only.includes(property)),
     tryOn: (shown: Look) => ({ doms: owns.flatMap(({ doms }) => doms as HTMLElement[]), look: looks[0].tryOn(shown, null).look, keeps: () => false }),
     /** The change of each of them as one edit, and in how many the code has no place for it. */

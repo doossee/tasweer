@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import './alias.js'
 
-const { acting, alignIn, given, letterStep, nearestTo, nextTo, spotAt, stepBy, stepFor, stepsOf, stronger } = await import('../src/lib/properties.ts')
+const { acting, alignIn, given, letterStep, nearestTo, nextTo, spotAt, stepBy, stepFor, stepsOf, stronger, variesNow } = await import('../src/lib/properties.ts')
 const { propertyOf } = await import('tasweer/classes')
 
 test('a size of its own is told the closest step, and only when it is close', () => {
@@ -96,4 +96,17 @@ test('a class with the sign wins over all that have none', () => {
 test('a text that goes from the right to the left begins on the right', () => {
   const both = (align) => ['ltr', 'rtl'].map((direction) => alignIn(align, direction))
   assert.deepEqual(['start', 'end', 'left', 'center'].map(both), [['left', 'right'], ['right', 'left'], ['left', 'left'], ['center', 'center']])
+})
+
+test('several blocks are told apart by what the page shows where nobody sets it', () => {
+  const theme = { any: true, spacing: { 1: 4 }, tracking: {}, leading: { normal: 1.5 }, text: { base: 16, '2xl': 24 }, radius: { lg: 8 }, weight: { normal: 400, bold: 700 }, shadow: {} }
+  const varies = (property, one, other) => variesNow(property, [one, other].map((style) => ({ getPropertyValue: () => '', ...style })), theme)
+  assert.deepEqual([varies('color', { color: 'rgb(0, 0, 0)' }, { color: 'rgb(255, 0, 0)' }), varies('color', { color: 'rgb(0, 0, 0)' }, { color: 'rgb(0, 0, 0)' })], [true, false])
+  assert.deepEqual([varies('radius', { borderTopLeftRadius: '8px', borderRadius: '8px' }, { borderTopLeftRadius: '0px', borderRadius: '0px' }), varies('weight', { fontWeight: '400' }, { fontWeight: '400' })], [true, false])
+  // Both stand on the left, and the height of their lines is the same part of their size.
+  assert.equal(varies('align', { textAlign: 'start', direction: 'ltr' }, { textAlign: 'left', direction: 'ltr' }), false)
+  assert.equal(varies('align', { textAlign: 'start', direction: 'ltr' }, { textAlign: 'start', direction: 'rtl' }), true)
+  assert.equal(varies('leading', { lineHeight: '24px', fontSize: '16px' }, { lineHeight: '36px', fontSize: '24px' }), false)
+  assert.equal(varies('leading', { lineHeight: '24px', fontSize: '16px' }, { lineHeight: '24px', fontSize: '24px' }), true)
+  assert.equal(variesNow('color', [], theme), false)
 })

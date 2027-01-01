@@ -18,6 +18,7 @@ import type { OwnLooks } from "@/lib/own"
 import { WHENS } from "@/lib/pieces"
 import type { Look } from "@/lib/preview"
 import { useStyle } from "@/lib/style"
+import { lookOf } from "@/lib/tree"
 import { variantEdit } from "@/lib/variants"
 import { domOf, isComponent, nameOf, wordsOf } from "@/lib/words"
 
@@ -72,7 +73,8 @@ export function SelectionInspector({ model, picks, blocks, count, dom, width, ow
   const component = isComponent(model, first) && all.every((el) => el.component === first.component) ? model.components[first.component!] : null
   const instances = all.some((el) => isComponent(model, el))
   const slots = own?.slots ?? all.flatMap((el) => slotOf(model, el, domOf(el.id)) ?? [])
-  const common = { slots, theme: model.theme, colors: model.colors, resolveColor: actions.resolveColor, style }
+  const doms = own?.doms ?? all.flatMap((el) => { const its = domOf(el.id); return its && slotOf(model, el, its) ? its : [] })
+  const common = { slots, theme: model.theme, colors: model.colors, resolveColor: actions.resolveColor, style, styles: style ? doms.filter((one) => one.isConnected).map(lookOf) : [] }
   const { cva } = component ?? {}
 
   const pickVariant = (group: string, value: string) =>
