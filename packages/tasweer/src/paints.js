@@ -87,6 +87,9 @@ function pieceAt(ast, elements, { id, way }) {
   return bare(rest.reduce((node, step) => partsOf(bare(node)).find(([name]) => name === step)?.[1], start)) ?? null
 }
 
+/** A colour in a template that itself stands between such quotes: `'<p [style]="{ color: \'#fff\' }">'`. Null for any other. */
+const inWords = (said) => said.match(/^(["'])([^"'\\]*)\\\1$/)?.[2] ?? null
+
 /** The part of a type that says what stands under a name: in `Record<Status, Look>`, or in `{ tone: 'info' }`. */
 function typeOf(type, name) {
   if (type?.type === 'TSTypeLiteral') return type.members.find((m) => nameOf(m.key) === name)?.typeAnnotation?.typeAnnotation
@@ -117,7 +120,8 @@ export function changePaint(s, file, code, ast, edit, mod) {
   }
   const quote = edit.was[0] === '"' || edit.was[0] === "'" ? edit.was[0] : (code.match(/["']/)?.[0] ?? "'")
   const text = edit.code ?? quote + edit.text.replaceAll(quote, `\\${quote}`) + quote
-  s.overwrite(node.start, node.end, edit.id ? dialectOf(mod).code(text) : text)
+  // The first of the quotes has its slash before the place, and whatever comes there gets its own.
+  s.overwrite(node.start - Number(inWords(edit.was) !== null), node.end, edit.id ? dialectOf(mod).code(text) : text)
   const allowed = edit.text === undefined ? null : allowedAt(ast, edit)
   if (allowed && !allowed.types.some(({ literal }) => literal.value === edit.text)) s.appendLeft(allowed.end, ` | ${text}`)
 }
@@ -250,7 +254,8 @@ export async function paintsOf({ file, code, ast, elements }, id, read, site = {
       (await Promise.all(parts.map(async ([step, part]) => (await colorsIn(part, home, { ...way, way: [...way.way, step] }, isTag, deep + 1)).map((color) => (named ? { ...color, at: step } : color))))).flat()
     if (/^(Conditional|Logical)Expression$/.test(node.type)) return each(partsOf(node), home, at, isTag)
     if (linkOf(node, codes.get(home.file))) return []
-    if (stringOf(node) !== null) return worded(stringOf(node), home, place, deep)
+    const words = stringOf(node) ?? inWords(place.was)
+    if (words !== null) return worded(words, home, place, deep)
 
     const found = await follow(node, home)
     if (found) {

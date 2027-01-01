@@ -4,12 +4,19 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
+import * as angular from '@angular/compiler'
+import * as svelte from 'svelte/compiler'
+import { knowTags, readWith as readAngularWith } from '../src/angularfile.js'
 import { detect } from '../src/config.js'
+import { fold, output, play } from '../src/draft.js'
+import { EditError } from '../src/errors.js'
 import { everyClass } from '../src/looks.js'
 import { parseModule } from '../src/parse.js'
 import { Project } from '../src/project.js'
 import { rebase } from '../src/rebase.js'
 import { apply } from '../src/render.js'
+import { Selectors } from '../src/selectors.js'
+import { readWith } from '../src/sveltefile.js'
 
 const moduleOf = (value) => parseModule('Tab.tsx', `export const Tab = () => <i className=${value} />\n`)
 const only = (mod) => [...mod.elements.values()][0]
@@ -32,6 +39,102 @@ test('части вида читаются во всех привычных за
   assert.deepEqual(partsOf('{`p-2 ${tone ?? (off ? "text-muted" : "text-main")}`}'), ['p-2', [null, 'text-muted', 'text-main']])
   assert.deepEqual(partsOf('{cn(`p-2 ${on ? "a" : "b"}`, "m-2")}'), ['p-2', ['a', 'b'], 'm-2'])
   assert.deepEqual(partsOf('{(on ? "a" : "b") as string}'), [['a', 'b']])
+  assert.deepEqual(partsOf('{"p-2 " + "m-2 " + (on ? "a" : "b") + " text-" + size}'), ['p-2', 'm-2', ['a', 'b'], [null]], 'сумма строк то же, что шаблон')
+})
+
+test('в сумме строк правка остаётся в кавычках своей строки', () => {
+  const SUM = '{"px-3 text-sm " + "gap-2 " + (on ? "font-bold" : "text-muted")}'
+  assert.equal(change(SUM, { '/radius': 'rounded-lg' }, 0), '{"px-3 text-sm rounded-lg " + "gap-2 " + (on ? "font-bold" : "text-muted")}')
+  assert.equal(change(SUM, { '/gap': 'gap-4' }, 0), '{"px-3 text-sm " + "gap-4 " + (on ? "font-bold" : "text-muted")}')
+  assert.equal(change(SUM, { '/color': 'text-main' }, 1), '{"px-3 text-sm " + "gap-2 " + (on ? "font-bold" : "text-main")}')
+  assert.equal(change('{"px-3" + " m-2 " + tone}', { '/m': null }, null), '{"px-3" + " " + tone}', 'слова рядом не слипаются')
+  assert.equal(change('{(on ? "p-2" : "p-4") + (off ? " m-1" : "")}', { '/bg': 'bg-card' }, 0, 1), '{"bg-card " + (on ? "p-2" : "p-4") + (off ? " m-1" : "")}')
+})
+
+test('классы с кавычками внутри встают между другими, а где это невозможно, код остаётся целым', () => {
+  readWith(svelte)
+  readAngularWith(angular)
+  knowTags(new Selectors('/nowhere'))
+  const [ONE, TWO, BOTH] = ["content-['x']", 'content-["x"]', `content-['x"']`]
+  const page = (quote) => ['page.ts', `@Component({ selector: 'app-page', template: ${quote}<p CLASS>x</p>${quote} })\nexport class Page {}\n`]
+  const tagP = (mod) => [...mod.elements.values()].find((e) => e.tag === 'p')
+  /** What stands in place of `was` after an edit that adds such classes, or null when it is refused. */
+  const got = ([file, around], was, content) => {
+    const code = around.replace('CLASS', () => was)
+    const mod = parseModule(file, code)
+    const edit = { uid: 'u', type: 'class', target: tagP(mod).id, changes: { '/content': content } }
+    let next = null
+    try {
+      next = output(mod, play(fold(mod, []).draft, edit))
+    } catch (error) {
+      if (!(error instanceof EditError)) throw error
+      return null
+    }
+    assert.ok(tagP(parseModule(file, next)).className.classes.split(' ').includes(content), next)
+    const [head, tail] = around.split('CLASS')
+    return next.slice(head.length, -tail.length)
+  }
+  const jsx = ['Tab.tsx', 'export const Tab = () => <p CLASS>x</p>\n']
+  assert.equal(got(jsx, 'className="m-1"', ONE), `className="m-1 ${ONE}"`)
+  assert.equal(got(jsx, 'className="m-1"', TWO), `className='m-1 ${TWO}'`)
+  assert.equal(got(jsx, 'className="m-1"', BOTH), null, 'у свойства только два вида кавычек')
+  assert.equal(got(jsx, 'className={cn("m-1", on)}', BOTH), `className={cn(\`m-1 ${BOTH}\`, on)}`)
+  assert.equal(got(jsx, 'className={on}', ONE), null)
+  // A sign before a quote is a part of the class in an attribute. In the code it only keeps a string from its end.
+  assert.equal(got(jsx, String.raw`className="before:content-['\'']"`, 'p-4'), String.raw`className="before:content-['\''] p-4"`)
+  assert.equal(got(jsx, String.raw`className={cn('before:content-[\'x\']', on)}`, 'p-4'), `className={cn("before:content-['x'] p-4", on)}`)
+  // A string of a sum gets other quotes as a whole. A template and an attribute have no others.
+  assert.equal(got(jsx, `className={'m-1 ' + on}`, ONE), `className={"m-1 ${ONE} " + on}`)
+  assert.equal(got(jsx, String.raw`className={'before:content-[\'x\'] ' + on}`, BOTH), `className={\`before:content-['x'] ${BOTH} \` + on}`)
+  assert.equal(got(jsx, 'className={`m-1 ${on}`}', ONE), `className={\`m-1 ${ONE} \${on}\`}`)
+  assert.equal(got(jsx, 'className={`m-1 ${on}`}', 'content-[`x`]'), null)
+  const vue = ['Tab.vue', '<template>\n  <p CLASS>x</p>\n</template>\n']
+  assert.equal(got(vue, ':class="`m-1 ${on}`"', TWO), null)
+  assert.equal(got(vue, `:class="'m-1'"`, ONE), `:class="\`m-1 ${ONE}\`"`)
+  assert.equal(got(vue, `:class="'m-1'"`, TWO), null, 'это кавычки самого свойства')
+  assert.equal(got(vue, `:class="{ 'm-1': on }"`, TWO), `class='${TWO}' :class="{ 'm-1': on }"`)
+  const kit = ['Tab.svelte', '<p CLASS>x</p>\n']
+  assert.equal(got(kit, "class={'m-1'}", BOTH), `class={\`m-1 ${BOTH}\`}`)
+  assert.equal(got(kit, 'class="m-1"', TWO), `class='m-1 ${TWO}'`)
+  assert.equal(got(kit, 'class="m-1 {on}"', ONE), `class="m-1 ${ONE} {on}"`)
+  assert.equal(got(kit, 'class="m-1 {on}"', TWO), null)
+  const astro = ['Tab.astro', '<p CLASS>x</p>\n']
+  assert.equal(got(astro, 'class={on}', TWO), `class:list={['${TWO}', on]}`)
+  assert.equal(got(astro, 'class="m-1"', TWO), `class='m-1 ${TWO}'`)
+  assert.equal(got(page('`'), 'class="m-1"', TWO), `class='m-1 ${TWO}'`)
+  assert.equal(got(page('`'), `[class]="'m-1'"`, ONE), null, 'такие кавычки стоят вокруг всего шаблона')
+  assert.equal(got(page('`'), `[class]="'m-1 ' + on"`, ONE), null)
+  assert.equal(got(['page.html', '<p CLASS>x</p>\n'], `[class]="'m-1 ' + on"`, ONE), `[class]="\`m-1 ${ONE} \` + on"`)
+  // Here the quotes of the template have a sign before them wherever they come in it, also in the classes that were there.
+  assert.equal(got(page('"'), 'class=\\"m-1\\"', 'p-4'), 'class=\\"m-1 p-4\\"')
+  assert.equal(got(page('"'), 'class=\\"m-1\\"', TWO), `class='m-1 content-[\\"x\\"]'`)
+  assert.equal(got(page("'"), 'class="m-1"', ONE), `class="m-1 content-[\\'x\\']"`)
+})
+
+test('в Svelte к списку и к объекту класс добавляется списком, а не строкой', () => {
+  readWith(svelte)
+  const add = (was, lines = '') => {
+    const mod = parseModule('Tab.svelte', `<script>\n  let { on, look } = $props()\n${lines}</script>\n\n<p ${was}>x</p>\n`)
+    return apply(mod, { type: 'class', target: only(mod).id, changes: { '/p': 'p-4' } }).match(/<p (.*)>x<\/p>/)[1]
+  }
+  assert.equal(add("class={{ 'font-bold': on }}"), "class={['p-4', { 'font-bold': on }]}")
+  assert.equal(add("class={on ? 'font-bold' : { italic: on }}"), "class={['p-4', on ? 'font-bold' : { italic: on }]}")
+  // Nobody can tell from here what the component is given.
+  assert.equal(add('class={look}'), "class={['p-4', look]}")
+  assert.equal(add('class={all}', '  const all = $derived({ italic: on })\n'), "class={['p-4', all]}")
+  assert.equal(add('class={all}', '  const all = $derived(on ? "m-1" : "m-2")\n'), 'class="p-4 {all}"')
+  assert.equal(add('class={["m-1", { italic: on }]}'), 'class={["m-1 p-4", { italic: on }]}')
+  assert.equal(add('class="{look}"'), 'class="p-4 {look}"')
+})
+
+test('класс без кавычек, как бывает в HTML, меняется на месте', () => {
+  readWith(svelte)
+  readAngularWith(angular)
+  for (const [file, head = '', tail = ''] of [['Tab.vue', '<template>', '</template>'], ['Tab.svelte'], ['Tab.astro'], ['tab.html']]) {
+    const mod = parseModule(file, `${head}<p class=m-1 id=a>x</p>${tail}\n`)
+    const change = (changes) => apply(mod, { type: 'class', target: only(mod).id, changes }).match(/<p (.*)>x<\/p>/)[1]
+    assert.deepEqual([change({ '/p': 'p-4' }), change({ '/m': 'm-3' }), change({ '/m': null })], ['class="m-1 p-4" id=a', 'class="m-3" id=a', 'class="" id=a'], file)
+  }
 })
 
 test('слово, которое продолжается в выражении, ещё не класс', () => {

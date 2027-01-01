@@ -16,7 +16,8 @@ export function placeOf(texts, { index, was }) {
   return same.length === 1 ? same[0].index : -1
 }
 
-const IN_TAG = new RegExp(` ${MARK}="[^"]*"`, 'g')
+/** In a class of Angular a tag may stand between quotes, with a sign before its own, and what the class says of its tag has the address in a comment. */
+const IN_TAG = new RegExp(` /\\* ${MARK}="[^"]*" \\*/| ${MARK}=(\\\\?)"[^"\\\\]*\\1"`, 'g')
 /** Code of a draft without the addresses that its elements carry. */
 export const unmarked = (code) => code.replace(IN_TAG, '').replace(MARKED, '')
 /** What a piece of code says, wherever it stands. */

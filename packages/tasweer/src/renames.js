@@ -8,10 +8,10 @@ const { posix } = path
 export const CODE = /\.([cm]?[jt]sx?|vue|svelte|astro)$/
 const STYLES = /\.(css|scss|sass|less)$/
 /**
- * What code takes from other files: `from './a'`, `import '@/a.css'`, `import('./a')`, `require('./a')`, and in Dart also `export 'a.dart'`, `part 'a.g.dart'`
- * and `import 'a.dart' if (dart.library.io) 'b.dart'`. In a patch it looks the same.
+ * What code takes from other files: `from './a'`, `import '@/a.css'`, `import('./a')`, `require('./a')`, in Angular `templateUrl: './a.html'`,
+ * and in Dart also `export 'a.dart'`, `part 'a.g.dart'` and `import 'a.dart' if (dart.library.io) 'b.dart'`. In a patch it looks the same.
  */
-const TAKEN = /(\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*|\bnew URL\(\s*|^[ +-]?\s*(?:export|part(?:\s+of)?)\s+|\bif\s*\(dart\.[\w.]+(?:\s*==\s*(?:'[^'\n]*'|"[^"\n]*"))?\)\s*)(["'])([^"'\n]+)\2/gm
+const TAKEN = /(\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*|\bnew URL\(\s*|\b(?:templateUrl|styleUrls?)\s*:\s*\[?\s*|^[ +-]?\s*(?:export|part(?:\s+of)?)\s+|\bif\s*\(dart\.[\w.]+(?:\s*==\s*(?:'[^'\n]*'|"[^"\n]*"))?\)\s*)(["'])([^"'\n]+)\2/gm
 
 /** The file that something is in: an element by its id, a component by its key, or the file itself. */
 export const fileOf = (at) => at.split('#')[0].replace(/:[^:]+:\d+$/, '')
@@ -149,11 +149,13 @@ export function editAt(edit, moved) {
     ...(importPath !== undefined && { importPath: importPath && sourceAt(importPath, edit.file, file, moved) }),
     ...(resolved && { resolved: resolved.map((source) => sourceAt(source, edit.file, file, moved)) }),
   })
-  at(next, ['file', 'id', 'last', 'target', 'cva', 'componentKey', 'from', 'to', 'of'])
+  at(next, ['file', 'id', 'last', 'target', 'cva', 'componentKey', 'from', 'to', 'of', 'sheet'])
+  if (edit.type === 'dub' && edit.from && !edit.from.startsWith('?')) next.from = sourceAt(edit.from, edit.file, file, moved)
   Object.assign(next, taken({ importPath: edit.importPath, resolved: edit.resolved }))
   if (edit.place) at((next.place = { ...edit.place }), Object.keys(edit.place))
   if (edit.picture) at((next.picture = { ...edit.picture, ...(edit.picture.files && { files: edit.picture.files.map((one) => placeAt(one, moved)) }) }), ['file', 'was'])
   if (edit.needs) next.needs = edit.needs.map(taken)
+  if (edit.brings) for (const one of (next.brings = edit.brings.map((one) => ({ ...one })))) at(one, ['key', 'by'])
   if (edit.patch) next.patch = codeAt(edit.patch, edit.file, file, moved)
   if (edit.space) next.space = spaceAt(edit.space, edit.file, file)
   if (edit.like) next.like = editAt(edit.like, moved)

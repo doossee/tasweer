@@ -397,7 +397,8 @@ export class FlutterImages extends Images {
   }
 
   /** Where the project keeps such pictures, those first that the app takes along, or where most projects do. */
-  async folder(from, vector) {
+  async folder(from, kind) {
+    const vector = kind === 'svg'
     const listed = assetsIn(this.project.pubspec())
     const own = this.pictures().filter((file) => isVector(file) === vector && (vector || !DRAWINGS.test(dirOf(file))))
     const taken = own.filter((file) => isTaken(listed, this.addressOf(file)))
