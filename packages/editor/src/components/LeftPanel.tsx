@@ -6,7 +6,9 @@ import { Input } from "@/components/ui/input"
 import { PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
 import type { Model } from "@/lib/api"
+import { pullOut } from "@/lib/drag"
 import type { Match } from "@/lib/match"
+import { canOffer } from "@/lib/offers"
 import { point } from "@/lib/pointed"
 import { describeChange } from "@/lib/properties"
 import { fits } from "@/lib/search"
@@ -19,7 +21,7 @@ import { classKey } from "tasweer/classes"
 const LONG = 12
 
 /** Building blocks of the project, those of the open page first. `tree` is that page, also while the samples of a component lie over it. */
-export function ComponentList({ model, tree, entered, onOpen }: { model: Model; tree?: Tree; entered: string | null; onOpen(key: string): void }) {
+export function ComponentList({ model, tree, entered, onOpen, onPull }: { model: Model; tree?: Tree; entered: string | null; onOpen(key: string): void; /** One more of it is on its way to the page. */ onPull(key: string): void }) {
   const [typed, setTyped] = useState("")
   const all = useMemo(() => {
     const owners = new Set(Object.values(model.elements).map((el) => el.owner))
@@ -71,6 +73,7 @@ export function ComponentList({ model, tree, entered, onOpen }: { model: Model; 
               title={seen.has(c.key) ? `На этой странице: ${seen.get(c.key)}` : `В проекте: ${c.usages.length}`}
               onPointerEnter={() => seen.has(c.key) && point(c.key)}
               onPointerLeave={() => point(null)}
+              onPointerDown={(e) => canOffer(model, c) && pullOut(e, () => onPull(c.key))}
               onClick={() => onOpen(c.key)}
             >
               <Component />

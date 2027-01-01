@@ -1468,7 +1468,7 @@ test('блок не уезжает из условия, от которого з
 }`)
   const id = (tag) => [...mod.elements.values()].find((e) => e.tag === tag).id
   const move = (what, place) => play(mod, { type: 'move', uid: '1', id: id(what), place, name: 'x' })
-  assert.throws(() => move('p', { after: id('h1') }), /user/)
+  assert.throws(() => move('p', { after: id('h1') }), /виден не всегда/)
   assert.ok(move('p', { after: id('b') }))
   assert.ok(move('i', { after: id('h1') }))
   assert.ok(move('b', { after: id('h1') }))
@@ -1885,7 +1885,7 @@ export const useUser = () => useContext(User)
   const { elements } = await p.model()
   const id = (tag) => Object.values(elements).find((e) => e.tag === tag).id
   for (const place of [{ after: id('p') }, { after: id('s') }]) {
-    for (const [tag, name] of Object.entries({ a: 'onOpen', b: 'show', i: 'box', u: 'register' })) await assert.rejects(stage(p, { type: 'move', id: id(tag), place }), new RegExp(`связан с тем, что рядом \\(${name}\\)`))
+    for (const tag of ['a', 'b', 'i', 'u']) await assert.rejects(stage(p, { type: 'move', id: id(tag), place }), /связан с тем, что стоит рядом/)
     for (const tag of ['h1', 'h2', 'h3', 'h4']) await stage(p, { type: 'duplicate', id: id(tag) })
     for (const tag of ['h1', 'h2', 'h3', 'h4']) await stage(p, { type: 'move', id: Object.values((await p.model()).elements).findLast((e) => e.tag === tag && e.owner.endsWith('#Page')).id, place })
   }
@@ -1900,7 +1900,7 @@ test('в другую ветку условия блок тоже не пере�
   return <main>{user ? <section><p>{user.name}</p></section> : <aside><b>Hi</b></aside>}</main>
 }`)
   const id = (tag) => [...mod.elements.values()].find((e) => e.tag === tag).id
-  assert.throws(() => play(mod, { type: 'move', uid: '1', id: id('p'), place: { after: id('b') }, name: 'x' }), /user/)
+  assert.throws(() => play(mod, { type: 'move', uid: '1', id: id('p'), place: { after: id('b') }, name: 'x' }), /виден не всегда/)
 })
 
 test('компонент знает, показывает ли он вложенное', () => {

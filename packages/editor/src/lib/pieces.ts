@@ -3,7 +3,7 @@ import { changeClasses, colorName, tokens } from "tasweer/classes"
 
 import type { Changes, EditInput, ElementInfo, Slot, Theme, Way, Wish } from "@/lib/api"
 import { split, type But, type PageRule, type Said } from "@/lib/cascade"
-import { hexOf, isClear, rgbOf } from "@/lib/colors"
+import { hasFrame, hasLine, hexOf, isClear, rgbOf, SIDES } from "@/lib/colors"
 import { isAbout, isKept, wornFrom, type Own } from "@/lib/copies"
 import type { Look } from "@/lib/preview"
 import { chainTo, endIn, endsOf, given, isOfLetters, letterStep, PROPERTIES, splitKey, stepBy, stepFor, stepsOf } from "@/lib/properties"
@@ -11,12 +11,11 @@ import { codesOf } from "@/lib/sides"
 import { lookOf, seenBy, speaks, typeOf, type Tree, type TreeNode } from "@/lib/tree"
 import { canGo, type Reach, type Want, type Written } from "@/lib/written"
 
+export { hasFrame }
+
 /** Elements that lie one in the other and are one thing for whoever looks at them, from the outside in. */
 export type Piece = HTMLElement[]
 
-const SIDES = ["Top", "Right", "Bottom", "Left"] as const
-const hasLine = (style: CSSStyleDeclaration) => SIDES.some((side) => Number.parseFloat(style[`border${side}Width`]) > 0 && !isClear(style[`border${side}Color`]))
-export const hasFrame = (style: CSSStyleDeclaration) => !isClear(style.backgroundColor) || style.backgroundImage !== "none" || style.boxShadow !== "none" || hasLine(style)
 /** The corners that are seen of an element. What holds a window is often a box without any look, and as large as the one in it that has them. */
 export function cornersOf(outer: Element): string {
   const [dom, other] = seenBy(outer)
