@@ -29,6 +29,7 @@ import { Pen } from './pen.js'
 import { repicture } from './pictures.js'
 import { reach, wayToPlace } from './reach.js'
 import { KIND, kindsOf, tellWithin, turn, withinOf } from './ready.js'
+import { refont } from './refont.js'
 import { reround } from './reround.js'
 import { restyle } from './restyle.js'
 import { mainOf, sideBy, siteOf } from './room.js'
@@ -610,6 +611,7 @@ function isInside(mod, { id, node }, { whole }) {
 const change = {
   token: tint,
   style: (mod, edit) => (edit.changes['/radius'] ? reround : restyle)(mod, edit, unitsIn(mod)),
+  font: refont,
   text(mod, edit) {
     const { pieces, texts } = need(mod, edit.id)
     const piece = pieces?.[placeOf(texts, edit)]

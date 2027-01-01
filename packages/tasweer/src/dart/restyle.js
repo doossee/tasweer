@@ -65,6 +65,32 @@ export function tell(pen, call, name, written) {
 /** What cannot be otherwise: a constant that is there before the app begins. */
 const isSettled = (way) => /^(Field|Making)$/.test(fixedBy(way)?.type)
 
+/**
+ * Asks the library of the letters for a style that only says how they look. Each weight of them is a file of its own, and only the library knows which one.
+ * @param {string} font how a style begins with them, `GoogleFonts.inter(`
+ * @returns {boolean} whether there could be such a one
+ */
+export function reletter(s, mod, node, around, font) {
+  const made = madeIn(node)
+  const from = !made && node.callee?.type === 'Member' && node.callee.name === 'copyWith' ? node.callee : null
+  if (!(made?.name === 'TextStyle' && !made.way) && !from) return false
+  if (isSettled(around)) return false
+  const { libraries } = librariesNow()
+  const [, prefix, name, way] = /^(?:(\w+)\.)?([A-Z]\w*)\.(\w+)\(/.exec(font)
+  const told = new Set((libraries.styleBy(libraries.find(mod.unit, name, prefix ?? null) ?? homeOf(name), way) ?? []).map((one) => one.name))
+  unfix(s, mod, [...around, { type: 'New' }])
+  // What the library is not told may be said in a style all the same.
+  if (node.args.list.some((arg) => !told.has(arg.name))) s.appendRight(node.start, `${font}textStyle: `).appendLeft(node.end, ')')
+  else s.overwrite(node.start, node.args.start + 1, `${font}${from ? `textStyle: ${mod.code.slice(from.value.start, from.value.end)}${node.args.list.length ? ', ' : ''}` : ''}`)
+  return true
+}
+/** A class that this file does not know yet. */
+function homeOf(name) {
+  const { libraries, homes } = librariesNow()
+  const uri = homes?.(name)
+  return uri ? libraries.named(libraries.host.resolve(uri), name) : null
+}
+
 class Hand {
   constructor(s, mod) {
     Object.assign(this, { s, mod, libraries: librariesNow().libraries })
@@ -88,7 +114,7 @@ class Hand {
   /** A style that the code says already. */
   change(node, changes, font) {
     const around = aroundOf(this.mod.ast, node)
-    if (font && needsLetters(changes) && this.reletter(node, around, font)) return changes
+    if (font && needsLetters(changes) && reletter(this.s, this.mod, node, around, font)) return changes
     const i = around.findLastIndex(({ type }) => type === 'Arg')
     const call = around.slice(0, Math.max(i, 0)).findLast(({ type }) => type === 'Call')
     // A theme that is told nothing of a style has the one of Flutter.
@@ -97,25 +123,6 @@ class Hand {
     const way = around.slice(0, nth)
     return redress(this.s, this.mod, asText(around[nth], this.at(way)), way, changes)
   }
-  /** Asks the library of the letters for a style that only says how they look. Each weight of them is a file of its own, and only the library knows which one. */
-  reletter(node, around, font) {
-    const made = madeIn(node)
-    const from = !made && node.callee?.type === 'Member' && node.callee.name === 'copyWith' ? node.callee : null
-    if (!(made?.name === 'TextStyle' && !made.way) && !from) return false
-    if (isSettled(around)) return false
-    const { s } = this
-    const told = new Set(this.toldOf(font))
-    unfix(s, this.mod, [...around, { type: 'New' }])
-    // What the library is not told may be said in a style all the same.
-    if (node.args.list.some(({ name }) => !told.has(name))) s.appendRight(node.start, `${font}textStyle: `).appendLeft(node.end, ')')
-    else s.overwrite(node.start, node.args.start + 1, `${font}${from ? `textStyle: ${this.slice(from.value)}${node.args.list.length ? ', ' : ''}` : ''}`)
-    return true
-  }
-  toldOf(font) {
-    const [, prefix, name, way] = /^(?:(\w+)\.)?([A-Z]\w*)\.(\w+)\(/.exec(font)
-    return (this.libraries.styleBy(this.libraries.find(this.mod.unit, name, prefix ?? null), way) ?? []).map((one) => one.name)
-  }
-
   /** A style of the theme that nobody has said anything of. The rest of it stays as Flutter has it, or what the theme is made of. */
   begin(way, changes, font) {
     const { s, mod } = this

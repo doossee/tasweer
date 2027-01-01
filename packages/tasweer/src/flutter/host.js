@@ -15,7 +15,7 @@ import { unmarked } from '../ids.js'
 import { portsFor } from '../registry.js'
 import { isPicture } from '../sources.js'
 import { watch } from '../watch.js'
-import { assetsIn, isTaken } from './assets.js'
+import { assetsIn, isTaken, PUBSPEC } from './assets.js'
 import { FlutterIcons } from './icons.js'
 import { keep } from './keeper.js'
 import { Letters, LIST } from './letters.js'
@@ -303,12 +303,19 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     places = { version, files: { ...places.files, ...told }, wears: { ...places.wears, ...wears } }
     return run(version, changes.some((change) => isOther(project, ...change)) || isBegun)
   }
+  /** The page takes letters in that an edit has brought, before there are words in them. */
+  const bringLetters = async (files) => {
+    if (!files.includes(PUBSPEC)) return
+    await allHere()
+    tell('letters')
+  }
   /** Refuses an edit that the app cannot be made with: it would stand among the others and never be seen. */
   const compile = async (changed) => {
     const { project } = desk
     const files = changed.filter(isPart)
     // Code that was wrong before says nothing about this edit.
     if (lost !== null || !runner.isOpen || project.showOriginal || project.problem) return
+    await bringLetters(changed)
     const before = new Map(files.map((file) => [file, hadOf(project, file)]))
     const marks = new Map(shadow.marks)
     const [{ files: at, wears }, had] = [places, gone]
@@ -366,9 +373,9 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   }
   /**
    * Gives the app what somebody has brought for it since it runs: other packages, letters, files that it takes along.
-   * @param {{ hasPackages?: boolean, isFull?: boolean, beside?: string[] }} what `beside` are files of packages that stand beside the project
+   * @param {{ hasPackages?: boolean, hasLetters?: boolean, isFull?: boolean, gone?: string[], beside?: string[] }} what `beside` are files of packages that stand beside the project, and `gone` families of letters that are there no more
    */
-  const supply = ({ hasPackages = false, isFull = false, beside = [] }) => inTurn(async () => {
+  const supply = ({ hasPackages = false, hasLetters = false, isFull = false, gone: lacking = [], beside = [] }) => inTurn(async () => {
     if (lost === null && !runner.isOpen) return
     const { page: project } = desk
     const { stands: had } = shadow
@@ -380,7 +387,8 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     taken.renew()
     watchAll()
     noteData()
-    const isNew = isFull || isOtherwise
+    if (hasLetters) await bringLetters([PUBSPEC])
+    const isNew = isFull || isOtherwise || (lacking.length > 0 && project.fonts().some(({ name }) => lacking.includes(name)))
     const problem = await run(places.version, isNew)
     if (problem) isDue ||= isNew
     // Scripts of the page itself come only with another page.
@@ -445,6 +453,7 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     async refresh(files) {
       if (lost === null && !runner?.isOpen) return
       report(await inTurn(async () => {
+        await bringLetters(files)
         const said = await show(files)
         await renew(files)
         return said
@@ -461,7 +470,7 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   if (!entry) throw new StartError('в папке lib нет файла main.dart, с которого начинается приложение.')
   const supplies = new Supplies(root)
   shadow = new Shadow({ root, sdk, dir: aside(root, 'flutter'), name: project.name, entry, scripts: [...SCRIPTS.keys()], args: desk.options.args })
-  taken = new Taken({ dir: shadow.dir, name: project.name, packages: () => shadow.stands.packages.dirs })
+  taken = new Taken({ dir: shadow.dir, name: project.name, packages: () => shadow.stands.packages.dirs, letters: () => desk.project.letters() })
   make()
   /** What has changed on the disk. The first build takes minutes, and what somebody writes in the meantime the app gets once it is there. */
   const changed = new Set()

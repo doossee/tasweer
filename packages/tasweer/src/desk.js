@@ -31,7 +31,7 @@ import { inPlainNames } from './selectors.js'
 import { fingerprint, Sessions, writtenIn } from './sessions.js'
 import { isHarmless } from './settle.js'
 import { getSpeech, recognise, speech } from './speech.js'
-import { decoded, isPicture } from './sources.js'
+import { decoded, isBytes, isPicture } from './sources.js'
 import { FAILED } from './states.js'
 import { parseModule } from './parse.js'
 import { whyNot } from './refusal.js'
@@ -391,7 +391,7 @@ export async function openDesk(host, settings = {}) {
     const files = new Map()
     const at = (file) => repo.at('HEAD', file)
     for (const file of written) {
-      if (isPicture(file)) {
+      if (isBytes(file)) {
         // One that a lighter picture stands for may be gone.
         const [mine, head] = [project.exists(file) ? project.raw(file) : null, await repo.bytes('HEAD', file)]
         if (mine || head) files.set(file, { file, mine, base: head, head, disk: mine, mixed: false })
@@ -479,7 +479,7 @@ export async function openDesk(host, settings = {}) {
     tell('message')
   }
   /** A picture is what is in it, and any other file is its text. */
-  const wordsFor = (file, bytes) => (isPicture(file) ? bytes : (bytes?.toString() ?? null))
+  const wordsFor = (file, bytes) => (isBytes(file) ? bytes : (bytes?.toString() ?? null))
   /** What the person keeps when they say nothing: their own, and of two new things both. */
   const usual = (d) => (isHarmless(d) ? 'both' : 'mine')
   const isOpen = (d) => !d.side && !isHarmless(d)
@@ -601,7 +601,7 @@ export async function openDesk(host, settings = {}) {
       }
     }
     const disputes = (found?.disputes ?? []).map((d) => ({ ...asked.get(d.key), side: d.side }))
-    const files = [...new Set(disputes.flatMap((d) => (d.texts.theirs === null && d.texts.mine === null && !isPicture(d.file) ? [] : (found.inside(d.file) ?? []))))]
+    const files = [...new Set(disputes.flatMap((d) => (d.texts.theirs === null && d.texts.mine === null && !isBytes(d.file) ? [] : (found.inside(d.file) ?? []))))]
     const before = files.length ? await look(() => now) : null
     const versions = new Map()
     for (const file of files) versions.set(file, { from: await before.textOf(file), to: await found.textOf(file) })
@@ -980,6 +980,8 @@ export async function openDesk(host, settings = {}) {
     'picture-keep': ({ data }) => project.images().keep(data),
     /** One that is dragged out of a browser: it comes with its address only. */
     'picture-from': pictureFrom,
+    fonts: (asked) => project.findFonts(asked),
+    'font-keep': (asked) => project.keepFont(asked),
     /** Those that the project has, to choose one of them. */
     'picture-list': ({ src, drawn }) => ({ pictures: project.images().choice(src, drawn) }),
     /** Whether another picture can take the place of this one, and where the code names it. */
@@ -1189,9 +1191,11 @@ export async function openDesk(host, settings = {}) {
           file,
           ...(after === null
             ? { gone: true }
-            : kept
+            : kept && isPicture(file)
             ? { picture: { kept, bytes: after.length } }
-            : { patch: createTwoFilesPatch(file, file, before ?? '', after, '', '', { context: 2 }).split('\n').slice(4).join('\n') }),
+            : isBytes(file)
+            ? { weight: after.length }
+            : { patch: createTwoFilesPatch(file, file, String(before ?? ''), String(after), '', '', { context: 2 }).split('\n').slice(4).join('\n') }),
         })),
         dirty: await repo.dirty(output.map((o) => o.file).filter((f) => !written.has(f))).catch(() => []),
       }
@@ -1497,7 +1501,7 @@ export async function openDesk(host, settings = {}) {
       }
       const kept = name.match(/^kept\/(.+)$/)?.[1]
       if (kept) {
-        if (!project.assets.has(kept)) return send(404, 'text/plain', 'Not found')
+        if (!project.assets.has(kept) || !typeOf(kept)) return send(404, 'text/plain', 'Not found')
         res.writeHead(200, { 'content-type': typeOf(kept), 'cache-control': 'max-age=31536000, immutable', ...ALONE })
         return res.end(project.assets.read(kept))
       }

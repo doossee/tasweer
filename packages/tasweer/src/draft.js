@@ -7,6 +7,7 @@ import { mark } from './attrs.js'
 import { applyDart } from './dart/change.js'
 import { dropImports as dropDartImports, partsOf } from './dart/imports.js'
 import { dressed } from './dart/module.js'
+import { withLetters } from './flutter/assets.js'
 import { openGate } from './gate.js'
 import { setHead } from './head.js'
 import { changeIconIn } from './icons.js'
@@ -178,7 +179,7 @@ function foldAnew(file, before, edits) {
   let code = before
   for (const edit of edits) {
     try {
-      const next = edit.type === 'locale' ? setPhrase(file, code, edit) : edit.type === 'list' ? changeText(file, code, edit) : edit.type === 'paint' ? changeText(file, code, edit, changePaint) : edit.type === 'icon' ? changeIconIn(file, code, edit) : edit.type === 'token' ? setValue(file, code, edit) : edit.type === 'rule' ? setRule(file, code, edit) : edit.type === 'library' ? putAll(code, libraryPuts(file, code, edit)) : edit.type === 'head' ? setHead(code, edit) : patched(code, edit.patch)
+      const next = edit.type === 'locale' ? setPhrase(file, code, edit) : edit.type === 'font' ? withLetters(code, edit) : edit.type === 'list' ? changeText(file, code, edit) : edit.type === 'paint' ? changeText(file, code, edit, changePaint) : edit.type === 'icon' ? changeIconIn(file, code, edit) : edit.type === 'token' ? setValue(file, code, edit) : edit.type === 'rule' ? setRule(file, code, edit) : edit.type === 'library' ? putAll(code, libraryPuts(file, code, edit)) : edit.type === 'head' ? setHead(code, edit) : patched(code, edit.patch)
       if (next === null) throw new EditError('Для этого текста нет места в файле перевода.')
       code = next
     } catch (error) {

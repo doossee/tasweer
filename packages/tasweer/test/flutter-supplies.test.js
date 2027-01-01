@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
-import { assetsIn, familiesIn, lettersIn, settingsIn } from '../src/flutter/assets.js'
+import { assetsIn, familiesIn, lettersIn, lookIn, settingsIn, withFamilies, withLetters } from '../src/flutter/assets.js'
 import { movedIn, packagesOf } from '../src/flutter/packages.js'
 import { FlutterProject } from '../src/flutter/project.js'
 import { Supplies } from '../src/flutter/supplies.js'
@@ -45,6 +45,11 @@ dev_dependencies:
   // More files are no other settings, and neither are more packages.
   assert.equal(settingsIn(list.replace('    - assets/pictures/\n', '    - assets/pictures/\n    - assets/more/\n').replace('dev_dependencies:\n', 'dev_dependencies:\n  test: any\n')), settingsIn(list))
   assert.notEqual(settingsIn(list.replace('700', '600')), settingsIn(list))
+  // Letters are told apart from all the rest.
+  assert.equal(lookIn(list.replace('700', '600')), lookIn(list))
+  assert.doesNotMatch(lookIn(list), /Menu|Other/)
+  assert.notEqual(lookIn(list.replace('design: true', 'design: false')), lookIn(list))
+  assert.match(lookIn(list.replace('\ndev_dependencies', '  generate: true\n\ndev_dependencies')), /generate: true/)
   assert.deepEqual([settingsIn('name: shop\n'), lettersIn('name: shop\n')], ['', []])
 })
 
@@ -74,6 +79,36 @@ flutter:
   ])
   assert.deepEqual(familiesIn('name: shop\nflutter:\n  uses-material-design: true\n'), [])
   assert.deepEqual(familiesIn('name: shop\nfonts:\n  - family: Menu\n    fonts:\n      - asset: a.ttf\n'), [])
+})
+
+test('новый шрифт встаёт в pubspec.yaml так, как там уже написаны остальные', () => {
+  const inter = { family: 'Inter', fonts: [{ asset: 'fonts/Inter.ttf' }, { asset: 'fonts/Inter Bold (new).ttf', weight: 700, style: 'italic' }] }
+  const lines = (far) => ['- asset: fonts/Inter.ttf', '- asset: "fonts/Inter Bold (new).ttf"', '  weight: 700', '  style: italic'].map((line) => `${' '.repeat(far)}${line}\n`).join('')
+  const whole = `  fonts:\n    - family: Inter\n      fonts:\n${lines(8)}`
+  const cases = [
+    ['name: a\n\ndependencies:\n  flutter:\n    sdk: flutter\n\n', `name: a\n\ndependencies:\n  flutter:\n    sdk: flutter\n\nflutter:\n${whole}`],
+    ['name: a\nflutter:\n', `name: a\nflutter:\n${whole}`],
+    ['flutter:\n  uses-material-design: true\n\n  # fonts:\n  #   - family: Schyler\n', `flutter:\n  uses-material-design: true\n${whole}\n  # fonts:\n  #   - family: Schyler\n`],
+    ['flutter:\n  fonts: []\n  generate: true\n', `flutter:\n  fonts:\n    - family: Inter\n      fonts:\n${lines(8)}  generate: true\n`],
+    ['flutter:\n  fonts:\n    - family: Mine\n      fonts:\n        - asset: mine.ttf\n          weight: 400\n  assets:\n    - a/\n', `flutter:\n  fonts:\n    - family: Mine\n      fonts:\n        - asset: mine.ttf\n          weight: 400\n    - family: Inter\n      fonts:\n${lines(8)}  assets:\n    - a/\n`],
+    // Lists may be written without another step to the right, and with a line between two of them.
+    ['flutter:\n  fonts:\n  - family: A\n    fonts:\n    - asset: a.ttf\n\n  - family: B\n    fonts:\n    - asset: b.ttf\n\n  # The end.\n\nother: 1\n', `flutter:\n  fonts:\n  - family: A\n    fonts:\n    - asset: a.ttf\n\n  - family: B\n    fonts:\n    - asset: b.ttf\n\n  - family: Inter\n    fonts:\n${lines(4)}\n  # The end.\n\nother: 1\n`],
+    // Of a family that is there already only those come that it lacks.
+    ['flutter:\n  fonts:\n    - family: Inter\n      fonts:\n        - asset: fonts/Inter.ttf\n          weight: 400\n    - family: B\n      fonts:\n        - asset: b.ttf\n', `flutter:\n  fonts:\n    - family: Inter\n      fonts:\n        - asset: fonts/Inter.ttf\n          weight: 400\n${lines(8).split('\n').slice(1).join('\n')}    - family: B\n      fonts:\n        - asset: b.ttf\n`],
+  ]
+  for (const [text, now] of cases) {
+    assert.equal(withFamilies(text, [inter]), now)
+    assert.equal(withFamilies(now, [inter]), now)
+    assert.deepEqual(familiesIn(now).find(({ family }) => family === 'Inter').fonts.map(({ asset }) => asset), inter.fonts.map(({ asset }) => asset))
+  }
+  const windows = cases[2].map((text) => text.replaceAll('\n', '\r\n'))
+  assert.equal(withFamilies(windows[0], [inter]), windows[1])
+})
+
+test('библиотеке шрифтов её файлы достаются среди остальных, и только те, которых там ещё нет', () => {
+  const list = 'flutter:\n  assets:\n    - assets/fonts/\n    - google/Inter-Regular.ttf\n'
+  assert.equal(withLetters(list, { takes: ['assets/fonts/Inter-Bold.ttf', 'google/Inter-Regular.ttf'] }), list)
+  assert.equal(withLetters(list, { takes: ['google/Inter-Bold.ttf'] }), `${list}    - google/Inter-Bold.ttf\n`)
 })
 
 test('странице отдаётся то, что приложение берёт с собой сейчас, и ничего больше', async (t) => {
@@ -119,6 +154,13 @@ test('странице отдаётся то, что приложение бер
   assert.deepEqual(taken.among(list)[1], both)
   const asFlutterSays = [{ ...both, fonts: [both.fonts[0], { weight: 700, asset: 'assets/fonts/Menu%20Bold.ttf' }] }]
   assert.deepEqual(taken.among(asFlutterSays)[0], asFlutterSays[0])
+  // Those of the drafts are not in the folder of the app yet.
+  put('kept/inter.ttf', '')
+  taken.letters = () => ({ families: [{ family: 'Inter', fonts: [{ asset: 'assets/fonts/Inter.ttf' }] }], at: (asset) => (asset === 'assets/fonts/Inter.ttf' ? path.join(dir, 'kept/inter.ttf') : null) })
+  assert.deepEqual(taken.among([]).map(({ family }) => family), ['Menu', 'Inter', 'packages/note/Signs'])
+  assert.deepEqual(at('assets/fonts/Inter.ttf'), ['kept/inter.ttf', 'application/octet-stream', true])
+  assert.equal(at('assets/fonts/Lora.ttf'), null)
+  assert.deepEqual(at('assets/fonts/Menu.ttf'), ['copy/assets/fonts/Menu.ttf', 'application/octet-stream', true])
 })
 
 test('о том, что появилось у приложения, сказано один раз и только когда это действительно новое', async (t) => {
@@ -134,7 +176,7 @@ test('о том, что появилось у приложения, сказан
     await new Promise((done) => setTimeout(done, 1300))
     return brought.splice(0)
   }
-  const none = { isOfAnother: false, hasPackages: false, isFull: false }
+  const none = { isOfAnother: false, hasPackages: false, hasLetters: false, gone: [], isFull: false }
   assert.deepEqual(await after(() => {}), [])
   assert.deepEqual(await after(() => change((config) => ({ ...config, generated: 'now' }))), [])
   assert.deepEqual(await after(() => change((config) => ({ ...config, packages: config.packages.slice(1) }))), [{ ...none, hasPackages: true, isFull: true }])
@@ -145,10 +187,16 @@ test('о том, что появилось у приложения, сказан
   assert.deepEqual(await after(() => put('pubspec.yaml', settings.replace('uses-material-design: true', 'uses-material-design: false'))), [{ ...none, isFull: true }])
   // What the app reads once is not looked at by anybody else.
   const more = `${settings}  assets:\n    - .env\n  fonts:\n    - family: Menu\n      fonts:\n        - asset: assets/Menu.ttf\n`
-  assert.deepEqual(await after(() => (put('.env', 'A=1'), put('assets/Menu.ttf', 'one'), put('pubspec.yaml', more))), [{ ...none, isFull: true }])
+  assert.deepEqual(await after(() => (put('.env', 'A=1'), put('assets/Menu.ttf', 'one'), put('pubspec.yaml', more))), [{ ...none, hasLetters: true, isFull: true }])
   assert.deepEqual(await after(() => put('.env', 'A=22')), [{ ...none, isFull: true }])
+  // The page has read this file already, and would not read it again.
   assert.deepEqual(await after(() => put('assets/Menu.ttf', 'another')), [{ ...none, isFull: true }])
   assert.deepEqual(await after(() => put('assets/Other.ttf', 'of nobody')), [])
+  // New letters come onto the page while the app runs. Of those that are gone the code may have words left.
+  const tea = `${more}    - family: Tea\n      fonts:\n        - asset: assets/Tea.ttf\n`
+  assert.deepEqual(await after(() => put('pubspec.yaml', tea)), [{ ...none, hasLetters: true }])
+  assert.deepEqual(await after(() => put('assets/Tea.ttf', 'tea')), [{ ...none, hasLetters: true }])
+  assert.deepEqual(await after(() => put('pubspec.yaml', more)), [{ ...none, gone: ['Tea'] }])
   const whole = onDisk(LIST)
   assert.deepEqual(await after(() => put(LIST, whole.slice(0, 90))), [])
   assert.deepEqual(await after(() => put(LIST, whole)), [])

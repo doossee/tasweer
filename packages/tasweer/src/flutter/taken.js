@@ -25,7 +25,7 @@ const settingsOf = (dir) => {
 }
 
 export class Taken {
-  /** @param {{ dir: string, name: string, packages(): Map<string, { root: string, lib: string }> }} about `dir` is the copy that the app runs from, `name` its own package, and `packages` are all that it has now */
+  /** @param {{ dir: string, name: string, packages(): Map<string, { root: string, lib: string }>, letters?(): { families: ReturnType<typeof familiesIn>, at(asset: string): string | null } }} about `dir` is the copy that the app runs from, `name` its own package, `packages` are all that it has now, and `letters` those of the drafts */
   constructor(about) {
     Object.assign(this, about)
     /** The letters that come with packages, once others than at the beginning may be there. */
@@ -55,7 +55,7 @@ export class Taken {
     const own = settingsOf(dir)
     const [, from, rest] = /^packages\/([^/]+)\/(.+)$/.exec(asked) ?? []
     const home = from === name ? { root: dir, lib: path.join(dir, 'lib') } : packages().get(from)
-    if (!home) return isIn(own, asked) ? there(path.join(dir, asked), own) : null
+    if (!home) return (isIn(own, asked) && there(path.join(dir, asked), own)) || there(this.letters?.().at(asked) ?? '', '')
     // A package names its files from where it begins, and others name them from its `lib`.
     const theirs = settingsOf(home.root)
     return (isIn(theirs, rest) && there(path.join(home.root, rest), theirs)) || ([own, theirs].some((settings) => isIn(settings, asked)) ? there(path.join(home.lib, rest), own) : null)
@@ -73,7 +73,7 @@ export class Taken {
   among(list) {
     const own = familiesIn(settingsOf(this.dir))
     const all = new Map(list.map((one) => [one.family, one]))
-    for (const { family, fonts } of [...own, ...this.ofPackages]) {
+    for (const { family, fonts } of [...own, ...(this.letters?.().families ?? []), ...this.ofPackages]) {
       const had = all.get(family)?.fonts ?? []
       all.set(family, { ...all.get(family), family, fonts: [...had, ...fonts.filter(({ asset }) => !had.some((one) => decoded(one.asset) === asset))] })
     }

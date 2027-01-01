@@ -148,13 +148,14 @@ class Scaffold extends StatefulWidget {
 }
 
 class AppBar extends StatefulWidget implements PreferredSizeWidget {
-  AppBar({super.key, this.title, this.actions, this.centerTitle, this.backgroundColor, this.foregroundColor, this.elevation});
+  AppBar({super.key, this.title, this.actions, this.centerTitle, this.backgroundColor, this.foregroundColor, this.elevation, this.titleTextStyle});
   final Widget? title;
   final List<Widget>? actions;
   final bool? centerTitle;
   final Color? backgroundColor;
   final Color? foregroundColor;
   final double? elevation;
+  final TextStyle? titleTextStyle;
 }
 
 class Tab extends StatelessWidget implements PreferredSizeWidget {

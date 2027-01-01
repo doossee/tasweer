@@ -4,6 +4,8 @@ import { parts } from './names.js'
 const ENDS = '(?:png|apng|jpe?g|jfif|gif|webp|avif|svg|ico|bmp)'
 /** A file that a page can show as a picture. */
 export const isPicture = (file) => new RegExp(`\\.${ENDS}$`, 'i').test(file)
+/** A file that is what is in it, byte by byte, and no text: a picture, or the letters of a font. */
+export const isBytes = (file) => isPicture(file) || /\.(ttf|otf|ttc|woff2?)$/i.test(file)
 
 /** An address as a person reads it. One that has a sign of its own in it stays as it is: `100%.jpg`. */
 export const decoded = (text) => {

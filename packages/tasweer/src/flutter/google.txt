@@ -1,0 +1,1839 @@
+Roboto|s|123456789|123456789|Latn Latx Viet Cyrl Grek
+Google Sans|s|4567|4567|Latn Latx Viet Cyrl Grek Arab Hebr Deva Beng Guru Gujr Orya Taml Telu Knda Mlym Sinh Thai Laoo Khmr Geor Armn Ethi
+Open Sans|s|345678|345678|Latn Latx Viet Cyrl Grek Hebr
+Inter|s|123456789|123456789|Latn Latx Viet Cyrl Grek
+Montserrat|s|123456789|123456789|Latn Latx Viet Cyrl
+Poppins|s|123456789|123456789|Latn Latx Deva
+Lato|s|13479|13479|Latn Latx
+Noto Sans JP|s|123456789||Latn Latx Viet Cyrl Kana Hani
+Arimo|s|4567|4567|Latn Latx Viet Cyrl Grek Hebr
+Roboto Condensed|s|123456789|123456789|Latn Latx Viet Cyrl Grek
+Roboto Mono|m|1234567|1234567|Latn Latx Viet Cyrl Grek
+Oswald|s|234567||Latn Latx Viet Cyrl
+Noto Sans|s|123456789|123456789|Latn Latx Viet Cyrl Grek Deva
+DM Sans|s|1123456789|1123456789|Latn Latx
+Playfair Display|e|456789|456789|Latn Latx Viet Cyrl
+Nunito|s|123456789|123456789|Latn Latx Viet Cyrl
+Nunito Sans|s|123456789|123456789|Latn Latx Viet Cyrl
+Manrope|s|2345678||Latn Latx Viet Cyrl Grek
+Raleway|s|123456789|123456789|Latn Latx Viet Cyrl
+Roboto Slab|e|123456789||Latn Latx Viet Cyrl Grek
+Outfit|s|123456789||Latn Latx
+Rubik|s|3456789|3456789|Latn Latx Cyrl Arab Hebr
+Plus Jakarta Sans|s|2345678|2345678|Latn Latx Viet
+Noto Sans KR|s|123456789||Latn Latx Viet Cyrl Hang
+JetBrains Mono|m|12345678|12345678|Latn Latx Viet Cyrl Grek
+Figtree|s|3456789|3456789|Latn Latx
+Merriweather|e|3456789|3456789|Latn Latx Viet Cyrl
+Archivo|s|123456789|123456789|Latn Latx Viet
+Kanit|s|123456789|123456789|Latn Latx Viet Thai
+Lora|e|4567|4567|Latn Latx Viet Cyrl
+Bebas Neue|s|4||Latn Latx
+Ubuntu|s|3457|3457|Latn Latx Cyrl Grek
+Noto Sans TC|s|123456789||Latn Latx Viet Cyrl Hani
+Work Sans|s|123456789|123456789|Latn Latx Viet
+IBM Plex Sans|s|1234567|1234567|Latn Latx Viet Cyrl Grek
+Barlow|s|123456789|123456789|Latn Latx Viet
+Jost|s|123456789|123456789|Latn Latx Cyrl
+Archivo Black|s|4||Latn Latx
+Cormorant Garamond|e|34567|34567|Latn Latx Viet Cyrl
+Prompt|s|123456789|123456789|Latn Latx Viet Thai
+Barlow Condensed|s|123456789|123456789|Latn Latx Viet
+Mulish|s|123456789|123456789|Latn Latx Viet Cyrl
+PT Sans|s|47|47|Latn Latx Cyrl
+Source Sans 3|s|23456789|23456789|Latn Latx Viet Cyrl Grek
+Space Grotesk|s|34567||Latn Latx Viet
+Saira|s|123456789|123456789|Latn Latx Viet
+Share Tech|s|4||Latn
+Black Ops One|d|4||Latn Latx Viet
+IBM Plex Mono|m|1234567|1234567|Latn Latx Viet Cyrl
+Quicksand|s|34567||Latn Latx Viet
+Smooch Sans|s|123456789||Latn Latx Viet
+Inter Tight|s|123456789|123456789|Latn Latx Viet Cyrl Grek
+Fraunces|e|123456789|123456789|Latn Latx Viet
+PT Serif|e|47|47|Latn Latx Cyrl
+Bricolage Grotesque|s|2345678||Latn Latx Viet
+Karla|s|2345678|2345678|Latn Latx
+Anton|s|4||Latn Latx Viet
+Fjalla One|s|4||Latn Latx Viet
+Heebo|s|123456789||Latn Latx Hebr
+Noto Sans SC|s|123456789||Latn Latx Viet Cyrl Hani
+Hind Siliguri|s|34567||Latn Latx Beng
+Titillium Web|s|234679|23467|Latn Latx
+Fira Sans|s|123456789|123456789|Latn Latx Viet Cyrl Grek
+Google Sans Flex|s|11123456789||Latn Latx Viet
+Noto Serif|e|123456789|123456789|Latn Latx Viet Cyrl Grek
+Schibsted Grotesk|s|456789|456789|Latn Latx
+Geist|s|123456789|123456789|Latn Latx Viet Cyrl
+EB Garamond|e|45678|45678|Latn Latx Viet Cyrl Grek
+Lobster Two|d|47|47|Latn
+Libre Baskerville|e|4567|4567|Latn Latx
+Public Sans|s|123456789|123456789|Latn Latx Viet
+Inconsolata|m|23456789||Latn Latx Viet
+Cairo|s|123456789||Latn Latx Arab
+Roboto Flex|s|1123456789||Latn Latx Viet Cyrl Grek
+Sora|s|12345678||Latn Latx
+Dancing Script|h|4567||Latn Latx Viet
+Libre Franklin|s|123456789|123456789|Latn Latx Viet Cyrl
+Changa One|d|4|4|Latn
+Noto Serif JP|e|23456789||Latn Latx Viet Cyrl Kana Hani
+Newsreader|e|2345678|2345678|Latn Latx Viet
+Josefin Sans|s|1234567|1234567|Latn Latx Viet
+Caveat|h|4567||Latn Latx Cyrl
+Assistant|s|2345678||Latn Latx Hebr
+Fredoka|s|34567||Latn Latx Hebr
+Source Serif 4|e|23456789|23456789|Latn Latx Viet Cyrl Grek
+Mukta|s|2345678||Latn Latx Deva
+Nanum Gothic|s|478||Latn Hang
+DM Serif Display|e|4|4|Latn Latx
+Instrument Sans|s|4567|4567|Latn Latx
+Lexend|s|123456789||Latn Latx Viet
+Source Code Pro|m|23456789|23456789|Latn Latx Viet Cyrl Grek
+Chakra Petch|s|34567|34567|Latn Latx Viet Thai
+M PLUS Rounded 1c|s|1345789||Latn Latx Viet Cyrl Grek Hebr Kana Hani
+Urbanist|s|123456789|123456789|Latn Latx
+Bungee|d|4||Latn Latx Viet
+Geist Mono|m|123456789|123456789|Latn Latx Viet Cyrl
+Cabin|s|4567|4567|Latn Latx Viet
+Alfa Slab One|d|4||Latn Latx Viet
+Onest|s|123456789||Latn Latx Viet Cyrl
+Dosis|s|2345678||Latn Latx Viet
+Tajawal|s|2345789||Latn Arab
+Cinzel|e|456789||Latn Latx
+Noto Sans Khmer|s|123456789||Latn Latx Khmr
+Bitter|e|123456789|123456789|Latn Latx Viet Cyrl
+Red Hat Display|s|3456789|3456789|Latn Latx
+Instrument Serif|e|4|4|Latn Latx
+Exo 2|s|123456789|123456789|Latn Latx Viet Cyrl
+Lilita One|d|4||Latn Latx
+Noto Sans Arabic|s|123456789||Latn Latx Arab
+Hanken Grotesk|s|123456789|123456789|Latn Latx Viet
+Rajdhani|s|34567||Latn Latx Deva
+Pacifico|h|4||Latn Latx Viet Cyrl
+Barlow Semi Condensed|s|123456789|123456789|Latn Latx Viet
+Merriweather Sans|s|345678|345678|Latn Latx Viet
+Noto Sans Telugu|s|123456789||Latn Latx Telu
+Hind|s|34567||Latn Latx Deva
+Kalam|h|347||Latn Latx Deva
+LINE Seed JP|s|1478||Latn Latx Cyrl Kana Hani
+Oxygen|s|347||Latn Latx
+Orbitron|s|456789||Latn
+Epilogue|s|123456789|123456789|Latn Latx Viet
+Overpass|s|123456789|123456789|Latn Latx Viet Cyrl
+Noto Sans Thai|s|123456789||Latn Latx Thai
+Zen Kaku Gothic New|s|34579||Latn Latx Cyrl Kana Hani
+Zeyada|h|4||Latn Latx
+Luckiest Guy|d|4||Latn Latx
+Ramabhadra|s|4||Latn Telu
+DM Mono|m|345|345|Latn Latx
+Crimson Text|e|467|467|Latn Latx Viet
+Anek Telugu|s|12345678||Latn Latx Telu
+Bodoni Moda|e|456789|456789|Latn Latx
+Lobster|d|4||Latn Latx Viet Cyrl
+Baloo 2|d|45678||Latn Latx Viet Deva
+Be Vietnam Pro|s|123456789|123456789|Latn Latx Viet
+IBM Plex Sans Arabic|s|1234567||Latn Latx Arab
+Arvo|e|47|47|Latn
+M PLUS 1p|s|1345789||Latn Latx Viet Cyrl Grek Hebr Kana Hani
+Fugaz One|d|4||Latn
+Teko|s|34567||Latn Latx Deva
+Albert Sans|s|123456789|123456789|Latn Latx
+Libre Caslon Text|e|47|4|Latn Latx
+Great Vibes|h|4||Latn Latx Viet Cyrl
+Unbounded|s|23456789||Latn Latx Viet Cyrl
+Space Mono|m|47|47|Latn Latx Viet
+PT Sans Narrow|s|47||Latn Latx Cyrl
+Slabo 27px|e|4||Latn Latx
+Abel|s|4||Latn
+Knewave|d|4||Latn Latx
+Marcellus|e|4||Latn Latx
+Shadows Into Light|h|4||Latn Latx
+Comfortaa|d|34567||Latn Latx Viet Cyrl Grek
+Maven Pro|s|456789||Latn Latx Viet
+Noto Serif TC|e|23456789||Latn Latx Viet Cyrl Hani
+Faustina|e|345678|345678|Latn Latx Viet
+Frank Ruhl Libre|e|3456789||Latn Latx Hebr
+Lexend Deca|s|123456789||Latn Latx Viet
+Almarai|s|3478||Latn Arab
+Archivo Narrow|s|4567|4567|Latn Latx Viet
+Noto Serif KR|e|23456789||Latn Latx Viet Cyrl Hang
+Exo|s|123456789|123456789|Latn Latx Viet
+Noto Serif SC|e|23456789||Latn Latx Viet Cyrl Hani
+Noto Sans Devanagari|s|123456789||Latn Latx Deva
+Questrial|s|4||Latn Latx Viet
+Asap|s|123456789|123456789|Latn Latx Viet
+Geologica|s|123456789||Latn Latx Viet Cyrl Grek
+Cormorant|e|34567|34567|Latn Latx Viet Cyrl
+Domine|e|4567||Latn Latx
+League Spartan|s|123456789||Latn Latx Viet
+Noto Naskh Arabic|e|4567||Latn Latx Arab
+Spectral|e|2345678|2345678|Latn Latx Viet Cyrl
+Gravitas One|d|4||Latn
+Abril Fatface|d|4||Latn Latx
+Zen Maru Gothic|s|34579||Latn Latx Cyrl Grek Kana Hani
+IBM Plex Serif|e|1234567|1234567|Latn Latx Viet Cyrl
+Play|s|47||Latn Latx Viet Cyrl Grek
+Zilla Slab|e|34567|34567|Latn Latx
+Nanum Myeongjo|e|478||Latn Hang
+ABeeZee|s|4|4|Latn Latx
+Amiri|e|47|47|Latn Latx Arab
+Saira Condensed|s|123456789||Latn Latx Viet
+Syne|s|45678||Latn Latx Grek
+Hind Madurai|s|34567||Latn Latx Taml
+Permanent Marker|h|4||Latn
+Alegreya Sans|s|1345789|1345789|Latn Latx Viet Cyrl Grek
+Atkinson Hyperlegible|s|47|47|Latn Latx
+Shippori Mincho|e|45678||Latn Latx Kana Hani
+Press Start 2P|d|4||Latn Latx Cyrl Grek
+Indie Flower|h|4||Latn Latx
+Montserrat Alternates|s|123456789|123456789|Latn Latx Viet Cyrl
+Varela Round|s|4||Latn Latx Viet Hebr
+Alexandria|s|123456789||Latn Latx Viet Arab
+Noto Nastaliq Urdu|e|4567||Latn Latx Arab
+Readex Pro|s|234567||Latn Latx Viet Arab
+Alata|s|4||Latn Latx Viet
+Nanum Gothic Coding|h|47||Latn Hang
+Noto Kufi Arabic|s|123456789||Latn Latx Arab
+Comic Neue|h|347|347|Latn
+Noto Sans Tamil|s|123456789||Latn Latx Taml
+Roboto Serif|e|123456789|123456789|Latn Latx Viet Cyrl
+Literata|e|23456789|23456789|Latn Latx Viet Cyrl Grek
+Satisfy|h|4||Latn
+Dela Gothic One|d|4||Latn Latx Viet Cyrl Grek Kana Hani
+Noto Sans Myanmar|s|123456789||Latn Latx Mymr
+Courier Prime|m|47|47|Latn Latx
+DM Serif Text|e|4|4|Latn Latx
+News Cycle|s|47||Latn Latx Viet Cyrl Grek
+Share Tech Mono|m|4||Latn
+Rethink Sans|s|45678|45678|Latn Latx
+Playfair|e|3456789|3456789|Latn Latx Viet Cyrl
+Vollkorn|e|456789|456789|Latn Latx Viet Cyrl Grek
+Crimson Pro|e|23456789|23456789|Latn Latx Viet
+Catamaran|s|123456789||Latn Latx Taml
+Rowdies|d|347||Latn Latx Viet
+Fira Sans Condensed|s|123456789|123456789|Latn Latx Viet Cyrl Grek
+Sarabun|s|12345678|12345678|Latn Latx Viet Thai
+Special Elite|d|4||Latn Latx
+Yellowtail|h|4||Latn Latx
+Baskervville|e|4567|4567|Latn Latx
+Bangers|d|4||Latn Latx Viet
+Sofia Sans|s|11123456789|11123456789|Latn Latx Cyrl Grek
+Noto Sans Bengali|s|123456789||Latn Latx Beng
+Righteous|d|4||Latn Latx
+Alegreya|e|456789|456789|Latn Latx Viet Cyrl Grek
+Cardo|e|47|4|Latn Latx Grek Hebr
+Hammersmith One|s|4||Latn Latx
+Prata|e|4||Latn Viet Cyrl
+Tinos|e|47|47|Latn Latx Viet Cyrl Grek Hebr
+Crete Round|e|4|4|Latn Latx
+Patrick Hand|h|4||Latn Latx Viet
+Golos Text|s|456789||Latn Latx Cyrl
+Noto Sans Display|s|123456789|123456789|Latn Latx Viet Cyrl Grek
+Acme|s|4||Latn
+Tenor Sans|s|4||Latn Latx Cyrl
+Russo One|s|4||Latn Latx Cyrl
+Red Hat Text|s|34567|34567|Latn Latx
+Viga|s|4||Latn Latx
+Yanone Kaffeesatz|s|234567||Latn Latx Viet Cyrl
+Patua One|d|4||Latn
+Fira Code|m|34567||Latn Latx Cyrl Grek
+Lexend Giga|s|123456789||Latn Latx Viet
+Noto Sans Mono|s|123456789||Latn Latx Viet Cyrl Grek
+Allura|h|4||Latn Latx Viet
+Google Sans Code|m|345678|345678|Latn Latx Viet
+Encode Sans|s|123456789||Latn Latx Viet
+Gothic A1|s|123456789||Latn Latx Viet Cyrl Grek Hang
+Pinyon Script|h|4||Latn Latx Viet
+Kaushan Script|h|4||Latn Latx
+Amatic SC|h|47||Latn Latx Viet Cyrl Hebr
+Chivo|s|123456789|123456789|Latn Latx Viet
+Kumbh Sans|s|123456789||Latn Latx
+Aleo|e|123456789|123456789|Latn Latx Viet
+Signika|s|34567||Latn Latx Viet
+IBM Plex Sans Condensed|s|1234567|1234567|Latn Latx Viet
+Old Standard TT|e|47|4|Latn Latx Viet Cyrl
+Zen Old Mincho|e|45679||Latn Latx Cyrl Grek Kana Hani
+Bree Serif|e|4||Latn Latx
+Gabarito|d|456789||Latn Latx
+Advent Pro|s|123456789|123456789|Latn Latx Cyrl Grek
+Sacramento|h|4||Latn Latx
+Khand|s|34567||Latn Latx Deva
+Yantramanav|s|134579||Latn Latx Deva
+Sanchez|e|4|4|Latn Latx
+Rubik Mono One|s|4||Latn Latx Cyrl
+Sawarabi Mincho|e|4||Latn Latx Kana Hani
+STIX Two Text|e|4567|4567|Latn Latx Viet Cyrl Grek
+Cormorant Infant|e|34567|34567|Latn Latx Viet Cyrl
+Black Han Sans|s|4||Latn Hang
+Courgette|h|4||Latn Latx
+Noto Sans Hebrew|s|123456789||Latn Latx Hebr
+Antonio|s|1234567||Latn Latx
+Pragati Narrow|s|47||Latn Latx Deva
+IBM Plex Sans Thai|s|1234567||Latn Latx Thai
+Philosopher|s|47|47|Latn Latx Viet Cyrl
+Mona Sans|s|23456789|23456789|Latn Latx Viet
+Cantarell|s|47|47|Latn Latx
+Vazirmatn|s|123456789||Latn Latx Arab
+Titan One|d|4||Latn Latx
+Quantico|s|47|47|Latn
+Shippori Mincho B1|e|45678||Latn Latx Kana Hani
+VT323|m|4||Latn Latx Viet
+Oxanium|d|2345678||Latn Latx
+Changa|s|2345678||Latn Latx Arab
+Asap Condensed|s|23456789|23456789|Latn Latx Viet
+Commissioner|s|123456789||Latn Latx Viet Cyrl Grek
+Istok Web|s|47|47|Latn Latx Cyrl
+Annie Use Your Telescope|h|4||Latn Latx
+Nanum Pen Script|h|4||Latn Hang
+Bai Jamjuree|s|234567|234567|Latn Latx Viet Thai
+Libre Caslon Display|e|4||Latn Latx
+IBM Plex Sans KR|s|1234567||Latn Latx Hang
+Gilda Display|e|4||Latn Latx
+Oleo Script|d|47||Latn Latx
+Josefin Slab|e|1234567|1234567|Latn
+BIZ UDPGothic|s|47||Latn Latx Cyrl Kana Hani
+Radio Canada|s|34567|34567|Latn Latx Viet
+Jua|s|4||Latn Hang
+Antic Slab|e|4||Latn
+Gelasio|e|4567|4567|Latn Latx Viet
+Biryani|s|2346789||Latn Latx Deva
+Francois One|s|4||Latn Latx Viet
+Noticia Text|e|47|47|Latn Latx Viet
+Host Grotesk|s|345678|345678|Latn Latx
+Noto Sans HK|s|123456789||Latn Latx Viet Cyrl Hani
+Passion One|d|479||Latn Latx
+Tangerine|h|47||Latn
+Martel|e|2346789||Latn Latx Deva
+Neuton|e|23478|4|Latn Latx
+Homemade Apple|h|4||Latn
+League Gothic|s|4||Latn Latx Viet
+Encode Sans Condensed|s|123456789||Latn Latx Viet
+Sawarabi Gothic|s|4||Latn Latx Viet Cyrl Kana Hani
+Creepster|d|4||Latn
+Sofia Sans Condensed|s|11123456789|11123456789|Latn Latx Cyrl Grek
+Atkinson Hyperlegible Next|s|2345678|2345678|Latn Latx
+M PLUS 1|s|123456789||Latn Latx Viet Kana Hani
+Playfair Display SC|e|479|479|Latn Latx Viet Cyrl
+Unna|e|47|47|Latn Latx
+El Messiri|s|4567||Latn Latx Cyrl Arab
+Playball|d|4||Latn Latx Viet
+Forum|d|4||Latn Latx Cyrl
+Gloria Hallelujah|h|4||Latn Latx
+Sen|s|45678||Latn Latx
+Quattrocento|e|47||Latn Latx
+Amaranth|s|47|47|Latn
+Rokkitt|e|123456789|123456789|Latn Latx Viet
+Gruppo|s|4||Latn Latx
+Staatliches|d|4||Latn Latx
+Poiret One|d|4||Latn Latx Cyrl
+Kosugi Maru|s|4||Latn Latx Cyrl Kana Hani
+Didact Gothic|s|4||Latn Latx Cyrl Grek
+Noto Serif Display|e|123456789|123456789|Latn Latx Viet Cyrl Grek
+Krub|s|234567|234567|Latn Latx Viet Thai
+PT Mono|m|4||Latn Latx Cyrl
+Rammetto One|d|4||Latn Latx
+Actor|s|4||Latn
+Cinzel Decorative|d|479||Latn Latx
+Alex Brush|h|4||Latn Latx Viet
+Quattrocento Sans|s|47|47|Latn Latx
+Pixelify Sans|d|4567||Latn Latx Cyrl
+Sofia Sans Extra Condensed|s|11123456789|11123456789|Latn Latx Cyrl Grek
+Paytone One|s|4||Latn Latx Viet
+Architects Daughter|h|4||Latn Latx
+Anek Latin|s|12345678||Latn Latx Viet
+Yeseva One|d|4||Latn Latx Viet Cyrl
+PT Sans Caption|s|47||Latn Latx Cyrl
+Ubuntu Condensed|s|4||Latn Latx Cyrl Grek
+Radio Canada Big|s|4567|4567|Latn Latx
+Audiowide|d|4||Latn Latx
+Fira Sans Extra Condensed|s|123456789|123456789|Latn Latx Viet Cyrl Grek
+Abhaya Libre|e|45678||Latn Latx Sinh
+Belleza|s|4||Latn Latx
+Lalezar|s|4||Latn Latx Viet Arab
+Signika Negative|s|34567||Latn Latx Viet
+Cookie|h|4||Latn
+Libre Bodoni|e|4567|4567|Latn Latx Viet
+Michroma|s|4||Latn Latx
+Funnel Sans|s|345678|345678|Latn Latx
+Gloock|e|4||Latn Latx
+Kaisei Decol|e|457||Latn Latx Cyrl Kana Hani
+Angkor|d|4||Latn Khmr
+Nothing You Could Do|h|4||Latn
+Cousine|m|47|47|Latn Latx Viet Cyrl Grek Hebr
+Mrs Saint Delafield|h|4||Latn Latx
+Chelsea Market|d|4||Latn Latx
+Unica One|d|4||Latn Latx Viet
+Arsenal|s|47|47|Latn Latx Viet Cyrl
+Reenie Beanie|h|4||Latn
+Volkhov|e|47|47|Latn
+Noto Sans Coptic|s|4||Latn Latx
+Noto Sans Malayalam|s|123456789||Latn Latx Mlym
+Funnel Display|d|345678||Latn Latx
+Bevan|e|4|4|Latn Latx Viet
+Goldman|d|47||Latn Latx Viet
+GFS Didot|e|4||Latn Viet Grek
+Metal Mania|d|4||Latn Latx
+Ubuntu Mono|m|47|47|Latn Latx Cyrl Grek
+Arapey|e|4|4|Latn
+Gowun Batang|e|47||Latn Latx Viet Hang
+Mitr|s|234567||Latn Latx Viet Thai
+Noto Serif Bengali|e|123456789||Latn Latx Beng
+Rock Salt|h|4||Latn
+Concert One|d|4||Latn Latx
+Corinthia|h|47||Latn Latx Viet
+Do Hyeon|s|4||Latn Hang
+Chango|d|4||Latn Latx
+Monda|s|4567||Latn Latx Viet
+Pathway Gothic One|s|4||Latn Latx
+Familjen Grotesk|s|4567|4567|Latn Latx Viet
+Itim|h|4||Latn Latx Viet Thai
+Wix Madefor Display|s|45678||Latn Latx Viet Cyrl
+Racing Sans One|d|4||Latn Latx
+Lexend Zetta|s|123456789||Latn Latx Viet
+Rye|d|4||Latn Latx
+Lusitana|e|47||Latn
+Caveat Brush|h|4||Latn Latx
+Sorts Mill Goudy|e|4|4|Latn Latx
+Merienda|h|3456789||Latn Latx Viet
+Italiana|s|4||Latn
+Ultra|e|4||Latn Latx
+Parisienne|h|4||Latn Latx
+Anek Bangla|s|12345678||Latn Latx Beng
+Besley|e|456789|456789|Latn Latx
+Gochi Hand|h|4||Latn
+Anuphan|s|1234567||Latn Latx Viet Thai
+Khula|s|34678||Latn Latx Deva
+Mr Dafoe|h|4||Latn Latx
+Alumni Sans|s|123456789|123456789|Latn Latx Viet Cyrl
+Young Serif|e|4||Latn Latx
+Vidaloka|e|4||Latn
+Kameron|e|4567||Latn Latx
+Fira Mono|m|457||Latn Latx Cyrl Grek
+Blinker|s|12346789||Latn Latx
+Tiro Devanagari Hindi|e|4|4|Latn Latx Deva
+Saira Semi Condensed|s|123456789||Latn Latx Viet
+TikTok Sans|s|3456789||Latn Latx Viet Cyrl Grek
+Andika|s|47|47|Latn Latx Viet Cyrl
+Silkscreen|d|47||Latn Latx
+Caprasimo|d|4||Latn Latx
+Azeret Mono|m|123456789|123456789|Latn Latx
+Mate|e|4|4|Latn Latx
+Anonymous Pro|m|47|47|Latn Latx Cyrl Grek
+Martian Mono|m|12345678||Latn Latx Cyrl
+Noto Sans Georgian|s|123456789||Latn Latx Geor
+Italianno|h|4||Latn Latx Viet
+Georama|s|123456789|123456789|Latn Latx Viet
+Rampart One|d|4||Latn Latx Cyrl Kana Hani
+Aclonica|s|4||Latn Latx
+Tektur|d|456789||Latn Latx Viet Cyrl Grek
+Secular One|s|4||Latn Latx Hebr
+Grandstander|d|123456789|123456789|Latn Latx Viet
+Varela|s|4||Latn Latx
+Ms Madi|h|4||Latn Latx Viet
+Eater|d|4||Latn Latx
+Pirata One|d|4||Latn Latx
+Berkshire Swash|h|4||Latn Latx
+Zen Kaku Gothic Antique|s|34579||Latn Latx Cyrl Kana Hani
+IBM Plex Sans JP|s|1234567||Latn Latx Cyrl Kana Hani
+Reem Kufi|s|4567||Latn Latx Viet Arab
+Afacad Flux|s|1123456789||Latn Latx Viet
+Spline Sans Mono|m|34567|34567|Latn Latx
+Gantari|s|123456789|123456789|Latn Latx
+Alice|e|4||Latn Latx Cyrl
+Klee One|h|46||Latn Latx Cyrl Kana Hani
+Six Caps|s|4||Latn Latx
+Julius Sans One|s|4||Latn Latx
+Londrina Solid|d|1349||Latn
+Ma Shan Zheng|h|4||Latn Hani
+Afacad|s|4567|4567|Latn Latx Viet
+Carlito|s|47|47|Latn Latx Viet Cyrl Grek
+Saira Extra Condensed|s|123456789||Latn Latx Viet
+Big Shoulders|d|123456789||Latn Latx Viet
+Rufina|e|47||Latn Latx
+Bad Script|h|4||Latn Latx Viet Cyrl
+Belanosima|s|467||Latn Latx
+IM Fell English|e|4|4|Latn
+Noto Sans Sinhala|s|123456789||Latn Latx Sinh
+Lemonada|d|34567||Latn Latx Viet Arab
+Noto Sans Gujarati|s|123456789||Latn Latx Gujr
+Bowlby One|d|4||Latn
+Overpass Mono|m|34567||Latn Latx Viet Cyrl
+Syncopate|s|47||Latn Latx
+Averia Serif Libre|d|347|347|Latn
+Wix Madefor Text|s|45678|45678|Latn Latx Viet Cyrl
+Limelight|d|4||Latn Latx
+Carter One|d|4||Latn
+Amita|h|47||Latn Latx Deva
+Chewy|d|4||Latn
+Monoton|d|4||Latn Latx
+Mukta Malar|s|2345678||Latn Latx Taml
+UnifrakturMaguntia|d|4||Latn
+Grenze Gotisch|d|123456789||Latn Latx Viet
+Mada|s|23456789||Latn Latx Arab
+Petrona|e|123456789|123456789|Latn Latx Viet
+Shrikhand|d|4||Latn Latx Gujr
+Baloo Bhaijaan 2|d|45678||Latn Latx Viet Arab
+Reddit Sans|s|23456789|23456789|Latn Latx Viet
+Calistoga|d|4||Latn Latx Viet
+DotGothic16|s|4||Latn Latx Cyrl Kana Hani
+Potta One|d|4||Latn Latx Viet Kana Hani
+Damion|h|4||Latn Latx
+Hind Vadodara|s|34567||Latn Latx Gujr
+Eczar|e|45678||Latn Latx Grek Deva
+Hachi Maru Pop|h|4||Latn Latx Cyrl Kana Hani
+Handlee|h|4||Latn
+Balsamiq Sans|d|47|47|Latn Latx Cyrl
+Marck Script|h|4||Latn Latx Cyrl
+Pangolin|h|4||Latn Latx Viet Cyrl
+Sriracha|h|4||Latn Latx Viet Thai
+Noto Sans Lao|s|123456789||Latn Latx Laoo
+Hahmlet|e|123456789||Latn Latx Viet Hang
+Delius|h|4||Latn
+Gowun Dodum|s|4||Latn Latx Viet Hang
+Sofia|h|4||Latn
+Bowlby One SC|d|4||Latn Latx
+Gudea|s|47|4|Latn Latx
+Sunflower|s|357||Latn Hang
+Krona One|s|4||Latn Latx
+Marcellus SC|e|4||Latn Latx
+Aboreto|d|4||Latn Latx
+Geo|s|4|4|Latn
+ZCOOL KuaiLe|s|4||Latn Hani
+Adamina|e|4||Latn
+Cuprum|s|4567|4567|Latn Latx Viet Cyrl
+Leckerli One|h|4||Latn
+Jura|s|34567||Latn Latx Viet Cyrl Grek
+Yuji Syuku|e|4||Latn Latx Cyrl Kana Hani
+Murecho|s|123456789||Latn Latx Cyrl Grek Kana Hani
+Jersey 25|d|4||Latn Latx
+Castoro|e|4567|4567|Latn Latx
+Mochiy Pop One|s|4||Latn Kana Hani
+Lateef|e|2345678||Latn Latx Arab
+Ovo|e|4||Latn
+Cutive Mono|m|4||Latn Latx
+Chivo Mono|m|123456789|123456789|Latn Latx Viet
+Economica|s|47|47|Latn Latx
+BenchNine|s|347||Latn Latx
+Taviraj|e|123456789|123456789|Latn Latx Viet Thai
+Aref Ruqaa|e|47||Latn Latx Arab
+Charm|h|47||Latn Latx Viet Thai
+Dongle|s|347||Latn Latx Viet Hang
+Squada One|d|4||Latn
+Faster One|d|4||Latn Latx
+Noto Sans Kannada|s|123456789||Latn Latx Knda
+Baloo Da 2|d|45678||Latn Latx Viet Beng
+Zalando Sans|s|23456789|23456789|Latn Latx Viet
+Noto Serif Devanagari|e|123456789||Latn Latx Deva
+Tomorrow|s|123456789|123456789|Latn Latx
+Shippori Antique|s|4||Latn Latx Kana Hani
+Basic|s|4||Latn Latx
+MuseoModerno|d|123456789|123456789|Latn Latx Viet
+Covered By Your Grace|h|4||Latn Latx
+Cabin Condensed|s|4567||Latn Latx Viet
+Proza Libre|s|45678|45678|Latn Latx
+M PLUS 2|s|123456789||Latn Latx Viet Kana Hani
+Stardos Stencil|d|47||Latn
+Ruda|s|456789||Latn Latx Viet Cyrl
+Andada Pro|e|45678|45678|Latn Latx Viet
+Palanquin|s|1234567||Latn Latx Deva
+BIZ UDGothic|s|47||Latn Latx Cyrl Kana Hani
+Yuji Mai|e|4||Latn Latx Cyrl Kana Hani
+Coda|d|48||Latn Latx
+Cedarville Cursive|h|4||Latn
+Hind Guntur|s|34567||Latn Latx Telu
+Rozha One|e|4||Latn Latx Deva
+Inria Serif|e|347|347|Latn Latx
+Fahkwang|s|234567|234567|Latn Latx Viet Thai
+Alegreya Sans SC|s|1345789|1345789|Latn Latx Viet Cyrl Grek
+Spline Sans|s|34567||Latn Latx
+Zalando Sans Expanded|s|23456789|23456789|Latn Latx Viet
+Special Gothic Expanded One|s|4||Latn Latx
+Bellefair|e|4||Latn Latx Hebr
+Fragment Mono|m|4|4|Latn Latx
+Pontano Sans|s|34567||Latn Latx
+Encode Sans Semi Expanded|s|123456789||Latn Latx Viet
+REM|s|123456789|123456789|Latn Latx Viet
+Fustat|s|2345678||Latn Latx Arab
+Darker Grotesque|s|3456789||Latn Latx Viet
+Kreon|e|34567||Latn Latx
+Suez One|e|4||Latn Latx Hebr
+Mountains of Christmas|d|47||Latn
+La Belle Aurore|h|4||Latn Latx
+Sansita|s|4789|4789|Latn Latx
+Ropa Sans|s|4|4|Latn Latx
+Niramit|s|234567|234567|Latn Latx Viet Thai
+Baloo Bhai 2|d|45678||Latn Latx Viet Gujr
+LXGW WenKai TC|h|347||Latn Latx Viet Cyrl Grek Hani
+Parkinsans|s|345678||Latn Latx
+Kiwi Maru|e|345||Latn Latx Cyrl Kana Hani
+Cormorant SC|e|34567||Latn Latx Viet Cyrl
+Noto Sans Gurmukhi|s|123456789||Latn Latx Guru
+Akshar|s|34567||Latn Latx Deva
+Anaheim|s|45678||Latn Latx Viet
+Nixie One|d|4||Latn
+Karma|e|34567||Latn Latx Deva
+Sintony|s|47||Latn Latx
+Anybody|d|123456789|123456789|Latn Latx Viet
+Bentham|e|4||Latn Latx
+IBM Plex Sans Hebrew|s|1234567||Latn Latx Hebr
+Pridi|e|234567||Latn Latx Viet Thai
+Bagel Fat One|d|4||Latn Latx Hang
+Sofia Sans Semi Condensed|s|11123456789|11123456789|Latn Latx Cyrl Grek
+Trirong|e|123456789|123456789|Latn Latx Viet Thai
+Mali|h|234567|234567|Latn Latx Viet Thai
+Pattaya|s|4||Latn Latx Viet Cyrl Thai
+Graduate|e|4||Latn
+Fjord One|e|4||Latn
+Anek Devanagari|s|12345678||Latn Latx Deva
+Shantell Sans|d|345678|345678|Latn Latx Viet Cyrl
+Barriecito|d|4||Latn Latx Viet
+Neucha|h|4||Latn Cyrl
+Tiro Bangla|e|4|4|Latn Latx Beng
+IM Fell English SC|e|4||Latn
+K2D|s|12345678|12345678|Latn Latx Viet Thai
+Gaegu|h|347||Latn Hang
+Allison|h|4||Latn Latx Viet
+Doto|s|123456789||Latn Latx
+DynaPuff|d|4567||Latn Latx
+Special Gothic|s|4567||Latn Latx
+Livvic|s|12345679|12345679|Latn Latx Viet
+Mandali|s|4||Latn Telu
+Kantumruy Pro|s|1234567|1234567|Latn Latx Khmr
+Jersey 10|d|4||Latn Latx
+Style Script|h|4||Latn Latx Viet
+Oooh Baby|h|4||Latn Latx Viet
+Cabin Sketch|d|47||Latn
+Chiron GoRound TC|s|23456789||Latn Latx Viet Cyrl Hani
+Oranienbaum|e|4||Latn Latx Cyrl
+Nova Square|d|4||Latn Latx
+Noto Sans Meetei Mayek|s|123456789||Latn Latx
+PT Serif Caption|e|4|4|Latn Latx Cyrl
+Red Hat Mono|m|34567|34567|Latn Latx
+Bona Nova SC|e|47|4|Latn Latx Viet Cyrl Grek Hebr
+Cal Sans|s|4||Latn Latx Viet
+Fredericka the Great|d|4||Latn Latx
+Spinnaker|s|4||Latn Latx
+Tilt Warp|d|4||Latn Latx Viet
+Koulen|d|4||Latn Khmr
+Glory|s|12345678|12345678|Latn Latx Viet
+Shadows Into Light Two|h|4||Latn Latx
+Petit Formal Script|h|4||Latn Latx
+Days One|s|4||Latn Cyrl
+Electrolize|s|4||Latn
+Martel Sans|s|2346789||Latn Latx Deva
+ZCOOL XiaoWei|s|4||Latn Hani
+Noto Sans Ethiopic|s|123456789||Latn Latx Ethi
+Scheherazade New|e|4567||Latn Latx Arab
+Nanum Brush Script|h|4||Latn Hang
+Sarala|s|47||Latn Latx Deva
+Cantata One|e|4||Latn Latx
+Yusei Magic|s|4||Latn Latx Kana Hani
+Boogaloo|d|4||Latn
+Trocchi|e|4||Latn Latx
+Fondamento|h|4|4|Latn Latx
+Markazi Text|e|4567||Latn Latx Viet Arab
+Aldrich|s|4||Latn
+Brygada 1918|e|4567|4567|Latn Latx Viet Cyrl Grek
+ADLaM Display|d|4||Latn Latx
+Yatra One|d|4||Latn Latx Deva
+Alegreya SC|e|45789|45789|Latn Latx Viet Cyrl Grek
+Averia Libre|d|347|347|Latn
+Zen Antique|e|4||Latn Latx Cyrl Grek Kana Hani
+Corben|d|47||Latn Latx
+Yrsa|e|34567|34567|Latn Latx Viet
+Vina Sans|d|4||Latn Latx Viet
+Capriola|s|4||Latn Latx
+Noto Sans Oriya|s|123456789||Latn Latx Orya
+Sansita Swashed|d|3456789||Latn Latx Viet
+Hina Mincho|e|4||Latn Latx Viet Cyrl Kana Hani
+Norican|h|4||Latn Latx
+Lexend Exa|s|123456789||Latn Latx Viet
+Yuji Boku|e|4||Latn Latx Cyrl Kana Hani
+Playpen Sans|h|12345678||Latn Latx Viet Cyrl Grek
+Alef|s|47||Latn Hebr
+Just Another Hand|h|4||Latn Latx
+Rakkas|d|4||Latn Latx Arab
+Ysabeau Office|s|11123456789|11123456789|Latn Latx Viet Cyrl Grek
+Armata|s|4||Latn Latx
+Palanquin Dark|s|4567||Latn Latx Deva
+AR One Sans|s|4567||Latn Latx Viet
+Caudex|e|47|47|Latn Latx Viet Grek
+Inria Sans|s|347|347|Latn Latx
+Ephesis|h|4||Latn Latx Viet
+Sedgwick Ave Display|h|4||Latn Latx Viet
+Antic Didone|e|4||Latn
+Grand Hotel|h|4||Latn Latx
+Athiti|s|234567||Latn Latx Viet Thai
+Niconne|h|4||Latn Latx
+Platypi|e|345678|345678|Latn Latx Viet
+Chonburi|d|4||Latn Latx Viet Thai
+Ubuntu Sans|s|12345678|12345678|Latn Latx Cyrl Grek
+B612 Mono|m|47|47|Latn
+RocknRoll One|s|4||Latn Latx Kana Hani
+Rosario|s|34567|34567|Latn Latx Viet
+Hepta Slab|e|1123456789||Latn Latx Viet
+Comic Relief|d|47||Latn Latx Cyrl Grek
+Song Myung|e|4||Latn Hang
+Mozilla Headline|s|234567||Latn Latx
+BIZ UDPMincho|e|47||Latn Latx Cyrl Kana Hani
+Radley|e|4|4|Latn Latx
+Share|s|47|47|Latn Latx
+Noto Serif Thai|e|123456789||Latn Latx Thai
+Herr Von Muellerhoff|h|4||Latn Latx
+Irish Grover|d|4||Latn
+Grenze|e|123456789|123456789|Latn Latx Viet
+Pathway Extreme|s|123456789|123456789|Latn Latx Viet
+Alatsi|s|4||Latn Latx Viet
+KoHo|s|234567|234567|Latn Latx Viet Thai
+Caladea|e|47|47|Latn Latx
+Atkinson Hyperlegible Mono|s|2345678|2345678|Latn Latx
+Kosugi|s|4||Latn Latx Cyrl Kana Hani
+Nobile|s|457|457|Latn Latx Cyrl
+Qwitcher Grypen|h|47||Latn Latx Viet
+Hedvig Letters Serif|e|4||Latn Latx
+Judson|e|47|4|Latn Latx Viet
+Ibarra Real Nova|e|4567|4567|Latn Latx
+Cormorant Unicase|e|34567||Latn Latx Viet Cyrl
+Allerta Stencil|s|4||Latn
+Zain|s|234789|34|Latn Arab
+Gabriela|e|4||Latn Latx Cyrl
+Jersey 15|d|4||Latn Latx
+Halant|e|34567||Latn Latx Deva
+Poller One|d|4||Latn
+B612|s|47|47|Latn
+Mouse Memoirs|s|4||Latn Latx
+Sigmar One|d|4||Latn Latx Viet
+Aoboshi One|e|4||Latn Latx Kana Hani
+Montagu Slab|e|1234567||Latn Latx Viet
+Podkova|e|45678||Latn Latx Viet Cyrl
+Bubblegum Sans|d|4||Latn Latx
+Metrophobic|s|4||Latn Latx Viet
+Monsieur La Doulaise|h|4||Latn Latx
+Kodchasan|s|234567|234567|Latn Latx Viet Thai
+Noto Sans Armenian|s|123456789||Latn Latx Armn
+Baloo Thambi 2|d|45678||Latn Latx Viet Taml
+Noto Sans Thai Looped|s|123456789||Latn Latx Thai
+Kaisei Tokumin|e|4578||Latn Latx Cyrl Kana Hani
+Arbutus Slab|e|4||Latn Latx
+Cormorant Upright|e|34567||Latn Latx Viet
+Bayon|s|4||Latn Khmr
+Noto Sans Ol Chiki|s|4567||Latn Latx
+Mogra|d|4||Latn Latx Gujr
+Lustria|e|4||Latn
+Glegoo|e|47||Latn Latx Deva
+M PLUS U|s|123456789||Latn Latx Viet Kana Hani
+Huninn|s|4||Latn Latx Viet Cyrl Hani
+Oxygen Mono|m|4||Latn Latx
+Amiri Quran|e|4||Latn Arab
+Rubik Doodle Shadow|d|4||Latn Latx Cyrl Hebr
+ZCOOL QingKe HuangYou|s|4||Latn Hani
+Zalando Sans SemiExpanded|s|23456789|23456789|Latn Latx Viet
+Sniglet|d|48||Latn Latx
+Anton SC|s|4||Latn Latx Viet
+Arizonia|h|4||Latn Latx Viet
+BioRhyme|e|2345678||Latn Latx
+Wallpoet|d|4||Latn
+Hi Melody|h|4||Latn Hang
+Zen Kurenaido|s|4||Latn Latx Cyrl Grek Kana Hani
+Kristi|h|4||Latn
+Monomaniac One|s|4||Latn Latx Kana Hani
+Square Peg|h|4||Latn Latx Viet
+Fanwood Text|e|4|4|Latn Latx
+Yesteryear|h|4||Latn Latx
+Goudy Bookletter 1911|e|4||Latn
+Sour Gummy|s|123456789|123456789|Latn Latx
+Syne Mono|m|4||Latn Latx
+Candal|s|4||Latn
+Enriqueta|e|4567||Latn Latx
+Copse|e|4||Latn
+Inclusive Sans|s|34567|34567|Latn Latx Viet
+Charis SIL|e|47|47|Latn Latx Viet Cyrl
+Hurricane|h|4||Latn Latx Viet
+Coming Soon|h|4||Latn
+Prosto One|d|4||Latn Latx Cyrl
+Birthstone|h|4||Latn Latx Viet
+Croissant One|d|4||Latn Latx
+Calligraffitti|h|4||Latn
+Sumana|e|47||Latn Latx Deva
+David Libre|e|457||Latn Latx Viet Hebr
+Major Mono Display|m|4||Latn Latx Viet
+Telex|s|4||Latn Latx
+Recursive|s|13456789||Latn Latx Viet
+Marvel|s|47|47|Latn
+Karantina|d|347||Latn Latx Hebr
+Seaweed Script|d|4||Latn Latx
+Yomogi|h|4||Latn Latx Viet Cyrl Kana Hani
+Flow Circular|d|4||Latn Latx Viet Cyrl
+Lexend Peta|s|123456789||Latn Latx Viet
+Red Rose|d|34567||Latn Latx Viet
+Finlandica Text|s|123456789|123456789|Latn Latx Viet Cyrl
+Allerta|s|4||Latn
+Rancho|h|4||Latn
+Love Ya Like A Sister|d|4||Latn Latx
+Frijole|d|4||Latn
+Amiko|s|467||Latn Latx Deva
+Coustard|e|49||Latn Latx
+Manjari|s|147||Latn Latx Mlym
+Sarpanch|s|456789||Latn Latx Deva
+Turret Road|d|234578||Latn Latx
+IBM Plex Sans Thai Looped|s|1234567||Latn Latx Thai
+Farro|s|3457||Latn Latx
+Noto Serif Georgian|e|123456789||Latn Latx Geor
+Almendra|e|47|47|Latn Latx
+Marmelad|s|4||Latn Latx Viet Cyrl
+Fauna One|e|4||Latn Latx
+Meow Script|h|4||Latn Latx Viet
+Agbalumo|d|4||Latn Latx Viet Ethi
+Quintessential|h|4||Latn Latx
+Gayathri|s|147||Latn Mlym
+Overlock|d|479|479|Latn Latx
+Gasoek One|s|4||Latn Latx Hang
+Stick No Bills|s|2345678||Latn Latx Sinh
+Trade Winds|d|4||Latn
+Kufam|s|456789|456789|Latn Latx Viet Arab
+Schoolbell|h|4||Latn
+Metamorphous|d|4||Latn Latx
+Contrail One|d|4||Latn
+Noto Serif Tamil|e|123456789|123456789|Latn Latx Taml
+Ruslan Display|d|4||Latn Latx Cyrl
+Rouge Script|h|4||Latn
+Asul|e|47||Latn
+Imbue|e|123456789||Latn Latx Viet
+Pompiere|d|4||Latn
+UnifrakturCook|d|7||Latn
+Gotu|s|4||Latn Latx Viet Deva
+Xanh Mono|m|4|4|Latn Latx Viet
+Galada|d|4||Latn Beng
+Cambay|s|47|47|Latn Latx Deva
+Moon Dance|h|4||Latn Latx Viet
+Spectral SC|e|2345678|2345678|Latn Latx Viet Cyrl
+Reggae One|d|4||Latn Latx Cyrl Kana Hani
+Special Gothic Condensed One|s|4||Latn Latx
+Just Me Again Down Here|h|4||Latn Latx
+Miriam Libre|s|4567||Latn Latx Hebr
+Akatab|s|456789||Latn Latx
+East Sea Dokdo|h|4||Latn Hang
+Science Gothic|s|123456789||Latn Latx Viet Cyrl
+Poetsen One|d|4||Latn Latx
+Numans|s|4||Latn
+Tilt Neon|d|4||Latn Latx Viet
+Cherry Bomb One|d|4||Latn Latx Viet Kana Hani
+Hanuman|e|123456789||Latn Khmr
+Voltaire|s|4||Latn Latx Viet
+Baloo Tamma 2|d|45678||Latn Latx Viet Knda
+Average Sans|s|4||Latn Latx
+Inknut Antiqua|e|3456789||Latn Latx Deva
+Sulphur Point|s|347||Latn Latx
+Gluten|d|123456789||Latn Latx Viet
+Quando|e|4||Latn Latx
+Piazzolla|e|123456789|123456789|Latn Latx Viet Cyrl Grek
+Zen Dots|d|4||Latn Latx
+Libertinus Serif|e|467|467|Latn Latx Viet Cyrl Grek Hebr
+Mansalva|h|4||Latn Latx Viet Grek
+Bungee Inline|d|4||Latn Latx Viet
+Bungee Shade|d|4||Latn Latx Viet
+Meddon|h|4||Latn Latx
+Modak|d|4||Latn Latx Deva
+Encode Sans Expanded|s|123456789||Latn Latx Viet
+Bellota Text|d|347|347|Latn Latx Viet Cyrl
+Battambang|d|13479||Latn Khmr
+Momo Signature|s|4||Latn Latx Viet
+Phudu|d|3456789||Latn Latx Viet
+Borel|h|4||Latn Latx Viet
+Waiting for the Sunrise|h|4||Latn Latx
+Protest Revolution|d|4||Latn Latx Viet
+Beth Ellen|h|4||Latn
+Rochester|h|4||Latn
+Lekton|m|47|4|Latn Latx
+Over the Rainbow|h|4||Latn Latx
+Mukta Mahee|s|2345678||Latn Latx Guru
+Asta Sans|s|345678||Latn Hang
+Ruwudu|e|4567||Latn Latx Arab
+Mukta Vaani|s|2345678||Latn Latx Gujr
+MonteCarlo|h|4||Latn Latx Viet
+Poltawski Nowy|e|4567|4567|Latn Latx Viet
+Dawning of a New Day|h|4||Latn
+Sekuya|d|4||Latn Latx
+Vujahday Script|h|4||Latn Latx Viet
+MedievalSharp|d|4||Latn Latx
+Buenard|e|4567||Latn Latx
+Laila|e|34567||Latn Latx Deva
+Kaisei Opti|e|457||Latn Latx Cyrl Kana Hani
+Stack Sans Text|s|234567||Latn Latx
+Aguafina Script|h|4||Latn Latx
+Germania One|d|4||Latn
+Train One|d|4||Latn Latx Cyrl Kana Hani
+Della Respira|e|4||Latn
+Finger Paint|d|4||Latn
+Rosarivo|e|4|4|Latn Latx
+Lacquer|d|4||Latn
+Amarante|d|4||Latn Latx
+Luxurious Script|h|4||Latn Latx Viet
+Lily Script One|d|4||Latn Latx
+Freeman|d|4||Latn Latx Viet
+Kode Mono|m|4567||Latn Latx
+Atma|d|34567||Latn Latx Beng
+Mr De Haviland|h|4||Latn Latx
+Carrois Gothic|s|4||Latn
+Alike|e|4||Latn Latx
+Sarina|d|4||Latn Latx
+Stack Sans Headline|s|234567||Latn Latx
+Delicious Handrawn|h|4||Latn Latx
+Slackey|d|4||Latn
+Teachers|s|45678|45678|Latn Latx
+Freehand|d|4||Latn Khmr
+Tiro Devanagari Sanskrit|e|4|4|Latn Latx Deva
+Darumadrop One|d|4||Latn Latx Kana Hani
+IM Fell DW Pica|e|4|4|Latn
+Megrim|d|4||Latn Latx
+Reddit Sans Condensed|s|23456789||Latn Latx Viet
+Kurale|e|4||Latn Latx Cyrl Deva
+Cutive|e|4||Latn Latx
+Nova Mono|m|4||Latn Latx Grek
+Aladin|d|4||Latn Latx
+Orelega One|d|4||Latn Latx Cyrl
+TASA Orbiter|s|45678||Latn Latx
+National Park|s|2345678||Latn Latx Viet
+Noto Serif HK|e|23456789||Latn Latx Viet Cyrl Hani
+Monofett|m|4||Latn Latx
+Average|e|4||Latn Latx
+Fuggles|h|4||Latn Latx Viet
+Original Surfer|d|4||Latn Latx
+Protest Strike|d|4||Latn Latx Viet
+Bilbo Swash Caps|h|4||Latn Latx
+Rasa|e|34567|34567|Latn Latx Viet Gujr
+Jockey One|s|4||Latn Latx
+Kadwa|e|47||Latn Deva
+Sevillana|d|4||Latn Latx
+Rubik Glitch|d|4||Latn Latx Cyrl Hebr
+Antic|s|4||Latn
+Skranji|d|47||Latn Latx
+Rubik Dirt|d|4||Latn Latx Cyrl Hebr
+Zen Antique Soft|e|4||Latn Latx Cyrl Grek Kana Hani
+Anta|s|4||Latn Latx
+Maitree|e|234567||Latn Latx Viet Thai
+Scada|s|47|47|Latn Latx Cyrl
+BhuTuka Expanded One|e|4||Latn Latx Guru
+Sail|d|4||Latn Latx
+Federant|d|4||Latn
+Carattere|h|4||Latn Latx Viet
+Baloo Chettan 2|d|45678||Latn Latx Viet Mlym
+Encode Sans Semi Condensed|s|123456789||Latn Latx Viet
+Mozilla Text|s|234567||Latn Latx
+Whisper|h|4||Latn Latx Viet
+New Rocker|d|4||Latn Latx
+Uncial Antiqua|d|4||Latn Latx
+Fuzzy Bubbles|h|47||Latn Latx Viet
+Anek Malayalam|s|12345678||Latn Latx Mlym
+Gamja Flower|h|4||Latn Hang
+Federo|s|4||Latn
+Arima|d|1234567||Latn Latx Viet Grek Taml Mlym
+Oleo Script Swash Caps|d|47||Latn Latx
+Mallanna|s|4||Latn Telu
+Abyssinica SIL|e|4||Latn Latx Ethi
+Magra|s|47||Latn Latx
+Jaldi|s|47||Latn Latx Deva
+Supermercado One|d|4||Latn Latx
+Noto Serif Hebrew|e|123456789||Latn Latx Hebr
+Coiny|d|4||Latn Latx Viet Taml
+Suranna|e|4||Latn Telu
+Happy Monkey|d|4||Latn Latx
+Expletus Sans|d|4567|4567|Latn Latx
+Bakbak One|d|4||Latn Latx Deva
+Sometype Mono|m|4567|4567|Latn Latx
+Cambo|e|4||Latn Latx
+Mate SC|e|4||Latn Latx
+IBM Plex Sans Devanagari|s|1234567||Latn Latx Deva
+Gulzar|e|4||Latn Latx Arab
+Handjet|d|123456789||Latn Latx Viet Cyrl Grek Arab Hebr Armn
+Vollkorn SC|e|4679||Latn Latx Viet Cyrl
+Balthazar|e|4||Latn
+Tienne|e|479||Latn
+Noto Serif Khmer|e|123456789||Latn Latx Khmr
+Charmonman|h|47||Latn Latx Viet Thai
+Imprima|s|4||Latn Latx
+Scope One|e|4||Latn Latx
+Gentium Plus|e|47|47|Latn Latx Viet Cyrl Grek
+Reddit Mono|m|23456789||Latn Latx Viet
+Anek Tamil|s|12345678||Latn Latx Taml
+Licorice|h|4||Latn Latx Viet
+Bona Nova|e|47|4|Latn Latx Viet Cyrl Grek Hebr
+Hedvig Letters Sans|s|4||Latn Latx
+Rambla|s|47|47|Latn Latx
+Ledger|e|4||Latn Latx Cyrl
+Padauk|s|47||Latn Latx Mymr
+Asar|e|4||Latn Latx Deva
+Baloo Paaji 2|d|45678||Latn Latx Viet Guru
+Qwigley|h|4||Latn Latx Viet
+Kalnia|e|1234567||Latn Latx
+Baumans|d|4||Latn
+Elsie|d|49||Latn Latx
+Tenali Ramakrishna|s|4||Latn Telu
+Vesper Libre|e|4579||Latn Latx Deva
+Bokor|d|4||Latn Khmr
+Oregano|d|4|4|Latn Latx
+Allan|d|47||Latn Latx
+M PLUS 1 Code|m|1234567||Latn Latx Viet Kana Hani
+Noto Serif Tibetan|e|123456789||Latn Latx
+WindSong|h|45||Latn Latx Viet
+Euphoria Script|h|4||Latn Latx
+Poly|e|4|4|Latn Latx
+Harmattan|s|4567||Latn Latx Arab
+Long Cang|h|4||Latn Hani
+Mooli|s|4||Latn Latx
+Cherry Cream Soda|d|4||Latn
+Jomhuria|d|4||Latn Latx Arab
+Noto Sans Warang Citi|s|4||Latn Latx
+Inder|s|4||Latn Latx
+Salsa|d|4||Latn
+Sancreek|d|4||Latn Latx
+Vast Shadow|e|4||Latn
+Orienta|s|4||Latn Latx
+Tiny5|d|123456789|123456789|Latn Latx Viet Cyrl Grek Armn
+Zhi Mang Xing|h|4||Latn Hani
+Montez|h|4||Latn Latx
+Nova Round|d|4||Latn Latx
+Nokora|s|123456789||Latn Khmr
+Noto Serif Kannada|e|123456789||Latn Latx Knda
+McLaren|d|4||Latn Latx
+Gurajada|s|4||Latn Telu
+Vibur|h|4||Latn
+Bitcount Single|d|123456789||Latn Latx
+Patrick Hand SC|h|4||Latn Latx Viet
+Ysabeau|s|11123456789|11123456789|Latn Latx Viet Cyrl Grek
+Shojumaru|d|4||Latn Latx
+Give You Glory|h|4||Latn Latx
+Viaoda Libre|d|4||Latn Latx Viet Cyrl
+Sue Ellen Francisco|h|4||Latn
+Imperial Script|h|4||Latn Latx Viet
+Gentium Book Plus|e|47|47|Latn Latx Viet Cyrl Grek
+Mirza|e|4567||Latn Latx Arab
+Girassol|d|4||Latn Latx
+Mochiy Pop P One|s|4||Latn Kana Hani
+Qahiri|s|4||Latn Arab
+Bodoni Moda SC|e|456789|456789|Latn Latx
+Brawler|e|47||Latn
+Redressed|h|4||Latn Latx
+Kelly Slab|d|4||Latn Latx Cyrl
+Mohave|s|34567|34567|Latn Latx
+SUSE|s|123456789|123456789|Latn Latx Viet
+Holtwood One SC|e|4||Latn Latx
+Nata Sans|s|123456789||Latn Latx Viet Cyrl
+Medula One|d|4||Latn
+Mynerve|h|4||Latn Latx Viet Grek
+Averia Sans Libre|d|347|347|Latn
+Iceland|d|4||Latn
+Ysabeau SC|s|11123456789||Latn Latx Viet Cyrl Grek
+Cactus Classical Serif|e|4||Latn Latx Viet Cyrl Hani
+Clicker Script|h|4||Latn Latx
+Dynalight|d|4||Latn Latx
+Anek Gurmukhi|s|12345678||Latn Latx Guru
+Arya|s|47||Latn Latx Deva
+NTR|s|4||Latn Telu
+Henny Penny|d|4||Latn
+Ranchers|d|4||Latn Latx
+League Script|h|4||Latn
+Lemon|d|4||Latn Latx
+Boldonse|d|4||Latn Latx
+Faculty Glyphic|s|4||Latn Latx
+SN Pro|s|23456789|23456789|Latn Latx Viet Cyrl
+Peralta|e|4||Latn Latx
+Alike Angular|e|4||Latn Latx
+Montaga|e|4||Latn
+Noto Sans Mongolian|s|4||Latn Latx
+Tourney|d|123456789|123456789|Latn Latx Viet
+Thasadith|s|47|47|Latn Latx Viet Thai
+Noto Serif Telugu|e|123456789||Latn Latx Telu
+Noto Serif Malayalam|e|123456789||Latn Latx Mlym
+Solway|e|34578||Latn
+Anek Gujarati|s|12345678||Latn Latx Gujr
+Artifika|e|4||Latn
+Meie Script|h|4||Latn Latx
+Kavoon|d|4||Latn Latx
+Ballet|h|4||Latn Latx Viet
+Delius Swash Caps|h|4||Latn
+Walter Turncoat|h|4||Latn
+Cherry Swash|d|47||Latn Latx
+Carme|s|4||Latn
+Dangrek|d|4||Latn Khmr
+Kranky|d|4||Latn
+Lavishly Yours|h|4||Latn Latx Viet
+Alan Sans|s|3456789||Latn Latx Arab
+Alkalami|e|4||Latn Latx Arab
+Life Savers|d|478||Latn Latx
+IM Fell Double Pica|e|4|4|Latn
+Waterfall|h|4||Latn Latx Viet
+Prociono|e|4||Latn
+Caesar Dressing|d|4||Latn
+Duru Sans|s|4||Latn Latx
+Yeon Sung|d|4||Latn Hang
+Bonheur Royale|h|4||Latn Latx Viet
+Atomic Age|d|4||Latn Latx
+Noto Sans Samaritan|s|4||Latn Latx
+Beiruti|s|23456789||Latn Latx Viet Arab
+Crafty Girls|h|4||Latn
+Iansui|h|4||Latn Latx Hani
+Fontdiner Swanky|d|4||Latn
+Goblin One|d|4||Latn
+Homenaje|s|4||Latn
+Amethysta|e|4||Latn
+Nosifer|d|4||Latn Latx
+Marhey|d|34567||Latn Latx Arab
+Mina|s|47||Latn Latx Beng
+Molengo|s|4||Latn Latx
+Protest Riot|d|4||Latn Latx Viet
+Unkempt|d|47||Latn
+Chau Philomene One|s|4|4|Latn Latx
+Doppio One|s|4||Latn Latx
+Slabo 13px|e|4||Latn Latx
+Sedgwick Ave|h|4||Latn Latx Viet
+Koh Santepheap|e|13479||Latn Khmr
+Suwannaphum|e|13479||Latn Khmr
+Agdasima|s|47||Latn Latx
+Grape Nuts|h|4||Latn Latx Viet
+Datatype|m|123456789||Latn Latx
+Joan|e|4||Latn Latx
+Ribeye|d|4||Latn Latx
+Macondo Swash Caps|d|4||Latn
+Codystar|d|34||Latn Latx
+Puritan|s|47|47|Latn
+Chicle|d|4||Latn Latx
+Vend Sans|s|34567|34567|Latn Latx
+Noto Serif Gujarati|e|123456789||Latn Latx Gujr
+Alkatra|d|4567||Latn Latx Deva Beng Orya
+Genos|s|123456789|123456789|Latn Latx Viet
+Moul|d|4||Latn Khmr
+Rubik Bubbles|d|4||Latn Latx Cyrl Hebr
+Miniver|d|4||Latn
+Truculenta|s|123456789||Latn Latx Viet
+Bigshot One|d|4||Latn
+Eagle Lake|h|4||Latn Latx
+Julee|h|4||Latn Latx
+Rubik Wet Paint|d|4||Latn Latx Cyrl Hebr
+Stylish|s|4||Latn Hang
+Varta|s|34567||Latn Latx Viet
+Edu NSW ACT Cursive|h|4567||Latn Latx
+Comforter|h|4||Latn Latx Viet Cyrl
+Birthstone Bounce|h|45||Latn Latx Viet
+Cute Font|d|4||Latn Hang
+Big Shoulders Stencil|d|123456789||Latn Latx Viet
+Jaro|s|4||Latn Latx Viet
+Spicy Rice|d|4||Latn Latx
+Dokdo|d|4||Latn Hang
+Gugi|d|4||Latn Hang
+Libre Caslon Condensed|e|4567|4567|Latn Latx
+Odibee Sans|d|4||Latn
+Momo Trust Display|s|4||Latn Latx Viet
+Story Script|s|4||Latn Latx Viet
+Gafata|s|4||Latn Latx
+Convergence|s|4||Latn Latx
+The Girl Next Door|h|4||Latn Latx
+Comme|s|123456789||Latn Latx
+Chocolate Classical Sans|s|4||Latn Latx Viet Cyrl Hani
+Baloo Tammudu 2|d|45678||Latn Latx Viet Telu
+Siemreap|s|4||Khmr
+Ceviche One|d|4||Latn Latx
+Macondo|d|4||Latn
+Denk One|s|4||Latn Latx Viet
+Fenix|e|4||Latn Latx
+Libertinus Sans|s|47|4|Latn Latx Viet Cyrl Grek
+Jersey 20|d|4||Latn Latx
+Victor Mono|m|1234567|1234567|Latn Latx Viet Cyrl Grek
+Jolly Lodger|d|4||Latn Latx
+Edu TAS Beginner|h|4567||Latn
+Emilys Candy|d|4||Latn Latx
+Stack Sans Notch|s|234567||Latn Latx
+Milonga|d|4||Latn Latx
+Habibi|e|4||Latn Latx
+Bellota|d|347|347|Latn Latx Viet Cyrl
+Fasthand|d|4||Latn Khmr
+Rubik Moonrocks|d|4||Latn Latx Cyrl Hebr
+Devonshire|h|4||Latn Latx
+Trispace|s|12345678||Latn Latx Viet
+Noto Music|s|4||Latn Latx
+Geostar Fill|d|4||Latn
+The Nautigal|h|47||Latn Latx Viet
+Unlock|d|4||Latn Latx
+Kulim Park|s|23467|23467|Latn Latx
+Anek Kannada|s|12345678||Latn Latx Knda
+Noto Serif Khojki|e|4567||Latn Latx
+Esteban|e|4||Latn Latx
+Lexend Mega|s|123456789||Latn Latx Viet
+Gemunu Libre|s|2345678||Latn Latx Sinh
+Shippori Antique B1|s|4||Latn Latx Kana Hani
+Geom|s|3456789|3456789|Latn Latx Grek
+Hubot Sans|s|23456789|23456789|Latn Latx Viet
+Sree Krushnadevaraya|e|4||Latn Telu
+Kablammo|d|4||Latn Latx Viet Cyrl
+Road Rage|d|4||Latn Latx Viet
+Sansation|s|347|347|Latn Latx Cyrl Grek
+Mea Culpa|h|4||Latn Latx Viet
+Maiden Orange|e|4||Latn Latx
+Stick|s|4||Latn Latx Cyrl Kana Hani
+Beau Rivage|h|4||Latn Latx Viet
+Baloo Bhaina 2|d|45678||Latn Latx Viet Orya
+Khmer|s|4||Khmr
+Timmana|s|4||Latn Telu
+Risque|d|4||Latn Latx
+Liu Jian Mao Cao|h|4||Latn Hani
+Mako|s|4||Latn Latx
+Raleway Dots|d|4||Latn Latx
+Honk|d|4||Latn Latx Viet
+Zen Tokyo Zoo|d|4||Latn Latx
+BIZ UDMincho|e|47||Latn Latx Cyrl Kana Hani
+Pavanam|s|4||Latn Latx Taml
+Wire One|s|4||Latn
+Sunshiney|h|4||Latn
+Climate Crisis|d|4||Latn Latx Cyrl
+Overlock SC|d|4||Latn Latx
+Short Stack|h|4||Latn
+Voces|s|4||Latn Latx
+Bungee Spice|d|4||Latn Latx Viet
+Ruthie|h|4||Latn Latx Viet
+Spirax|d|4||Latn
+Single Day|d|4||Latn Hang
+Playpen Sans Arabic|h|12345678||Latn Latx Arab
+Strait|s|4||Latn Latx
+Headland One|e|4||Latn Latx
+Poor Story|d|4||Latn Hang
+Jomolhari|e|4||Latn
+Jacques Francois Shadow|d|4||Latn
+Ancizar Serif|e|3456789|3456789|Latn Latx Grek
+Swanky and Moo Moo|h|4||Latn Latx
+Margarine|d|4||Latn Latx
+Wendy One|s|4||Latn Latx
+Nabla|d|4||Latn Latx Viet
+Bitcount Grid Double|d|123456789||Latn Latx
+IM Fell French Canon|e|4|4|Latn
+Noto Serif Armenian|e|123456789||Latn Latx Armn
+Baskervville SC|e|4567||Latn Latx
+Belgrano|e|4||Latn
+Stalemate|h|4||Latn Latx
+Iceberg|d|4||Latn
+Loved by the King|h|4||Latn Latx
+Shanti|s|4||Latn Latx
+Solitreo|h|4||Latn Latx Hebr
+Delius Unicase|h|47||Latn
+Sono|s|2345678||Latn Latx Viet
+Notable|s|4||Latn
+Dorsa|s|4||Latn
+Zilla Slab Highlight|e|47||Latn Latx
+Jacquard 24|d|4||Latn Latx
+Moderustic|s|345678||Latn Latx Cyrl Grek
+Smooch|h|4||Latn Latx Viet
+Manuale|e|345678|345678|Latn Latx Viet
+Akaya Kanadaka|d|4||Latn Latx Knda
+IM Fell Great Primer|e|4|4|Latn
+Gupter|e|457||Latn
+Srisakdi|d|47||Latn Latx Viet Thai
+Elms Sans|s|123456789|123456789|Latn Latx Viet
+Stint Ultra Condensed|e|4||Latn Latx
+Castoro Titling|d|4||Latn Latx
+Tiro Devanagari Marathi|e|4|4|Latn Latx Deva
+Rationale|s|4||Latn
+Crushed|d|4||Latn Latx
+Nova Flat|d|4||Latn Latx
+Freckle Face|d|4||Latn Latx
+Momo Trust Sans|s|2345678||Latn Latx Viet
+Ramaraja|e|4||Latn Telu
+Monomakh|d|4||Latn Latx Cyrl
+Kavivanar|h|4||Latn Latx Taml
+Mystery Quest|d|4||Latn Latx
+Griffy|d|4||Latn Latx
+Dekko|h|4||Latn Latx Deva
+Modern Antiqua|d|4||Latn Latx
+Cascadia Mono|s|234567|234567|Latn Latx Viet Cyrl Grek Arab Hebr
+Asimovian|s|4||Latn Latx Viet
+Rubik Spray Paint|d|4||Latn Latx Cyrl Hebr
+Katibeh|d|4||Latn Latx Arab
+Gideon Roman|d|4||Latn Latx Viet
+Lovers Quarrel|h|4||Latn Latx Viet
+Inika|e|47||Latn Latx
+Gveret Levin|h|4||Latn Hebr
+Content|d|47||Khmr
+Chiron Sung HK|e|23456789|23456789|Latn Latx Viet Cyrl Grek Hani
+Liter|s|4||Latn Latx Cyrl
+Montserrat Underline|s|123456789|123456789|Latn Latx Viet Cyrl
+Kotta One|e|4||Latn Latx
+Manufacturing Consent|d|4||Latn Latx
+Rum Raisin|s|4||Latn Latx
+Akaya Telivigala|d|4||Latn Latx Telu
+Erica One|d|4||Latn Latx
+Stoke|e|34||Latn Latx
+Fresca|s|4||Latn Latx
+Akronim|d|4||Latn Latx
+Londrina Outline|d|4||Latn
+Noto Sans Thaana|s|123456789||Latn Latx
+Chiron Hei HK|s|23456789|23456789|Latn Latx Viet Cyrl Grek Hani
+BBH Hegarty|s|4||Latn
+Noto Sans Tagalog|s|4||Latn Latx
+IM Fell DW Pica SC|e|4||Latn
+Madimi One|s|4||Latn Latx
+Engagement|h|4||Latn Latx
+Sura|e|47||Latn Latx Deva
+Noto Serif Gurmukhi|e|123456789||Latn Latx Guru
+Passions Conflict|h|4||Latn Latx Viet
+Tillana|d|45678||Latn Latx Deva
+Barrio|d|4||Latn Latx
+Texturina|e|123456789|123456789|Latn Latx Viet
+Wittgenstein|e|456789|456789|Latn Latx
+Kenia|d|4||Latn
+Junge|e|4||Latn
+Butcherman|d|4||Latn Latx
+Festive|h|4||Latn Latx Viet
+Kdam Thmor Pro|s|4||Latn Latx Khmr
+Lugrasimo|h|4||Latn Latx
+Chilanka|h|4||Latn Latx Mlym
+Dhurjati|s|4||Latn Telu
+Braah One|s|4||Latn Latx Viet Guru
+Elsie Swash Caps|d|49||Latn Latx
+Jacquard 12|d|4||Latn Latx
+Badeen Display|d|4||Latn Latx Arab
+Kaisei HarunoUmi|e|457||Latn Latx Cyrl Kana Hani
+Gwendolyn|h|47||Latn Latx Viet
+Keania One|d|4||Latn Latx
+Redacted|d|4||Latn Latx
+Pliant|s|123456789|123456789|Latn Latx Cyrl Grek
+Jacques Francois|e|4||Latn
+Smokum|d|4||Latn Latx
+Water Brush|h|4||Latn Latx Viet
+Neonderthaw|h|4||Latn Latx Viet
+Anek Odia|s|12345678||Latn Latx Orya
+Englebert|s|4||Latn Latx
+Fascinate|d|4||Latn Latx
+Alyamama|e|3456789||Latn Latx Grek Arab
+Linden Hill|e|4|4|Latn Latx
+Paprika|d|4||Latn Latx
+Bruno Ace SC|d|4||Latn Latx
+Carrois Gothic SC|s|4||Latn
+Ysabeau Infant|s|11123456789|11123456789|Latn Latx Viet Cyrl Grek
+Winky Sans|s|3456789|3456789|Latn Latx
+Noto Sans Javanese|s|4567||Latn Latx
+Noto Sans Elbasan|s|4||Latn Latx
+Noto Sans PhagsPa|s|4||Latn Latx
+Nerko One|h|4||Latn Latx
+Gidugu|s|4||Latn Latx Telu
+Bigelow Rules|d|4||Latn Latx
+Noto Sans Gothic|s|4||Latn Latx
+Metal|d|4||Latn Khmr
+Yaldevi|s|234567||Latn Latx Sinh
+Nova Oval|d|4||Latn Latx
+Playpen Sans Hebrew|h|12345678||Latn Latx Hebr
+Port Lligat Slab|e|4||Latn
+Bilbo|h|4||Latn Latx Viet
+Rubik Broken Fax|d|4||Latn Latx Cyrl Hebr
+Asset|d|4||Latn Latx
+Sofadi One|d|4||Latn
+IM Fell Double Pica SC|e|4||Latn
+Kapakana|h|34||Latn Latx Kana Hani
+IM Fell French Canon SC|e|4||Latn
+BBH Bartle|s|4||Latn
+Estedad|s|123456789||Latn Latx Viet Arab
+Cascadia Code|s|234567|234567|Latn Latx Viet Cyrl Grek Arab Hebr
+Cantora One|s|4||Latn Latx
+Galindo|d|4||Latn Latx
+Ravi Prakash|d|4||Latn Telu
+Reem Kufi Fun|s|4567||Latn Latx Viet Arab
+Sonsie One|d|4||Latn Latx
+Miranda Sans|s|4567|4567|Latn Latx
+Almendra SC|e|4||Latn
+Orbit|s|4||Latn Latx Hang
+Flamenco|d|34||Latn
+Tauri|s|4||Latn Latx
+Noto Serif Ethiopic|e|123456789||Latn Latx Ethi
+Ancizar Sans|s|1123456789|1123456789|Latn Latx Grek
+Ewert|d|4||Latn Latx
+WDXL Lubrifont TC|s|4||Latn Latx Cyrl Hani
+Glass Antiqua|d|4||Latn Latx
+Chela One|d|4||Latn Latx
+Sigmar|d|4||Latn Latx Viet
+Akt|s|123456789||Latn Latx Viet Cyrl Grek
+Shalimar|h|4||Latn Latx Viet
+Comforter Brush|h|4||Latn Latx Viet Cyrl
+Dai Banna SIL|e|34567|34567|Latn Latx
+Luxurious Roman|d|4||Latn Latx Viet
+Autour One|d|4||Latn Latx
+Diphylleia|e|4||Latn Latx Hang
+Smythe|d|4||Latn
+Miltonian|d|4||Latn
+LXGW Marker Gothic|s|4||Latn Latx Viet Cyrl Grek Hani
+Encode Sans SC|s|123456789||Latn Latx Viet
+Averia Gruesa Libre|d|4||Latn Latx
+Bruno Ace|d|4||Latn Latx
+Cagliostro|s|4||Latn
+Text Me One|s|4||Latn Latx
+Island Moments|h|4||Latn Latx Viet
+Princess Sofia|h|4||Latn Latx
+Offside|d|4||Latn Latx
+Piedra|d|4||Latn Latx
+Noto Sans Bhaiksuki|s|4||Latn Latx
+Underdog|d|4||Latn Latx Cyrl
+Almendra Display|d|4||Latn Latx
+Blaka Hollow|d|4||Latn Latx Arab
+Stint Ultra Expanded|e|4||Latn Latx
+LXGW WenKai Mono TC|m|347||Latn Latx Viet Cyrl Grek Hani
+Emblema One|d|4||Latn Latx
+Intel One Mono|m|34567|34567|Latn Latx Viet
+New Tegomin|e|4||Latn Latx Kana Hani
+Nova Slim|d|4||Latn Latx
+Jaini|d|4||Latn Latx Deva
+Arbutus|e|4||Latn Latx
+Odor Mean Chey|e|4||Latn Khmr
+Marko One|e|4||Latn
+Seymour One|s|4||Latn Latx Cyrl
+Simonetta|d|49|49|Latn Latx
+Tiro Telugu|e|4|4|Latn Latx Telu
+Fleur De Leah|h|4||Latn Latx Viet
+Donegal One|e|4||Latn Latx
+Sirin Stencil|d|4||Latn
+Bitcount Prop Single|d|123456789||Latn Latx
+Edu QLD Hand|h|4567||Latn Latx Viet
+Noto Sans Lao Looped|s|123456789||Latn Latx Laoo
+Clarity City|s|123456789|123456789|Latn Latx
+IM Fell Great Primer SC|e|4||Latn
+Lexend Tera|s|123456789||Latn Latx Viet
+Ojuju|s|2345678||Latn Latx Viet
+Joti One|d|4||Latn Latx
+Alumni Sans Pinstripe|s|4|4|Latn Latx Viet Cyrl
+Black And White Picture|d|4||Latn Hang
+Meera Inimai|s|4||Latn Taml
+Noto Rashi Hebrew|e|123456789||Latn Latx Hebr
+New Amsterdam|s|4||Latn Latx
+Sedan|e|4|4|Latn Latx
+WDXL Lubrifont JP N|s|4||Latn Latx Cyrl Kana Hani
+Farsan|d|4||Latn Latx Viet Gujr
+Noto Sans Canadian Aboriginal|s|123456789||Latn Latx
+Preahvihear|s|4||Latn Khmr
+Romanesco|h|4||Latn Latx
+Arsenal SC|s|47|47|Latn Latx Viet Cyrl
+Nuosu SIL|s|4||Latn Latx
+Benne|e|4||Latn Latx Knda
+Felipa|h|4||Latn Latx
+Kite One|s|4||Latn Latx
+Praise|h|4||Latn Latx Viet
+Sixtyfour|m|4||Latn Latx
+Amarna|s|1234567|1234567|Latn Latx
+Fascinate Inline|d|4||Latn Latx
+Noto Sans Lisu|s|4567||Latn Latx
+Noto Sans Phoenician|s|4||Latn Latx
+Gorditas|d|47||Latn
+Noto Sans Sora Sompeng|s|4567||Latn Latx
+Hubballi|s|4||Latn Latx Knda
+Ruluko|s|4||Latn Latx
+Updock|h|4||Latn Latx Viet
+Noto Serif Sinhala|e|123456789||Latn Latx Sinh
+Tilt Prism|d|4||Latn Latx Viet
+Buda|d|3||Latn
+Rubik Distressed|d|4||Latn Latx Cyrl Hebr
+Inspiration|h|4||Latn Latx Viet
+Fruktur|d|4|4|Latn Latx Viet
+GFS Neohellenic|s|47|47|Latn Viet Grek
+Cairo Play|s|123456789||Latn Latx Arab
+Diplomata SC|d|4||Latn Latx
+Love Light|h|4||Latn Latx Viet
+Epunda Sans|s|3456789|3456789|Latn Latx
+Bungee Outline|d|4||Latn Latx Viet
+Noto Sans Pahawh Hmong|s|4||Latn Latx
+Astloch|d|47||Latn
+Caramel|h|4||Latn Latx Viet
+Noto Sans Osmanya|s|4||Latn Latx
+Noto Sans Tangsa|s|4567||Latn Latx
+Babylonica|h|4||Latn Latx Viet
+Reem Kufi Ink|s|4||Latn Latx Viet Arab
+Galdeano|s|4||Latn
+Chathura|s|13478||Latn Telu
+Konkhmer Sleokchher|d|4||Latn Latx Khmr
+Miltonian Tattoo|d|4||Latn
+Purple Purse|d|4||Latn Latx
+TASA Explorer|s|45678||Latn Latx
+SUSE Mono|s|12345678|12345678|Latn Latx Viet
+Londrina Shadow|d|4||Latn
+Noto Sans Linear A|s|4||Latn Latx
+Tuffy|s|47|47|Latn Latx Cyrl Grek
+Port Lligat Sans|s|4||Latn
+My Soul|h|4||Latn Latx Viet
+Sahitya|e|47||Latn Deva
+Send Flowers|h|4||Latn Latx Viet
+Ubuntu Sans Mono|m|4567|4567|Latn Latx Cyrl Grek
+Bacasime Antique|e|4||Latn Latx
+Menbere|s|1234567||Latn Latx Viet Ethi
+Lunasima|s|47||Latn Latx Viet Cyrl Grek Hebr
+Noto Sans Runic|s|4||Latn Latx
+Edu AU VIC WA NT Hand|h|4567||Latn Latx
+Grey Qo|h|4||Latn Latx Viet
+Jim Nightshade|h|4||Latn Latx
+Lakki Reddy|h|4||Latn Telu
+Trykker|e|4||Latn Latx
+Condiment|h|4||Latn Latx
+Nova Cut|d|4||Latn Latx
+Tsukimi Rounded|s|34567||Latn Latx Kana Hani
+Noto Serif Lao|e|123456789||Latn Latx Laoo
+Stalinist One|d|4||Latn Latx Cyrl
+Shizuru|d|4||Latn Kana Hani
+Nova Script|d|4||Latn Latx
+Kumar One|d|4||Latn Latx Gujr
+Wellfleet|e|4||Latn Latx
+Kirang Haerang|d|4||Latn Hang
+Iosevka Charon Mono|m|3457|3457|Latn Latx Viet Cyrl Grek Armn
+Geist Pixel|d|4||Latn Latx
+Kripa|s|123456789||Latn Latx Viet Deva
+BBH Bogle|s|4||Latn
+Vampiro One|d|4||Latn Latx
+Twinkle Star|h|4||Latn Latx Viet
+Tulpen One|d|4||Latn
+Ga Maamli|d|4||Latn Latx Viet
+Chenla|d|4||Khmr
+Mr Bedfort|h|4||Latn Latx
+Miss Fajardose|h|4||Latn Latx
+Edu NSW ACT Foundation|h|4567||Latn
+Molle|h||4|Latn Latx
+Hind Mysuru|s|34567||Latn Latx Knda
+Sedan SC|e|4||Latn Latx
+Micro 5|d|4||Latn Latx
+BioRhyme Expanded|e|23478||Latn Latx
+Foldit|d|123456789||Latn Latx Viet
+Noto Serif Dives Akuru|e|4||Latn Latx
+Oi|d|4||Latn Latx Viet Cyrl Grek Arab Taml
+Dr Sugiyama|h|4||Latn Latx
+Tiro Kannada|e|4|4|Latn Latx Knda
+Cossette Titre|s|47||Latn Latx
+Iosevka Charon|m|3457|3457|Latn Latx Viet Cyrl Grek Armn
+Bubbler One|s|4||Latn Latx
+Snippet|s|4||Latn
+Bonbon|h|4||Latn
+Noto Sans Cherokee|s|123456789||Latn Latx
+WDXL Lubrifont SC|s|4||Latn Latx Cyrl Hani
+Alumni Sans Inline One|d|4|4|Latn Latx Viet
+Lancelot|d|4||Latn Latx
+Passero One|d|4||Latn Latx
+Cause|h|123456789||Latn Latx
+Noto Sans Anatolian Hieroglyphs|s|4||Latn Latx
+Aref Ruqaa Ink|e|47||Latn Latx Arab
+Ribeye Marrow|d|4||Latn Latx
+Bitcount Grid Single|d|123456789||Latn Latx
+Ranga|d|47||Latn Latx Deva
+Valley Sans|s|123456789|123456789|Latn Latx
+Edu SA Beginner|h|4567||Latn
+Kings|h|4||Latn Latx Viet
+Oldenburg|d|4||Latn Latx
+Noto Sans Adlam|s|4567||Latn Latx
+Tiro Gurmukhi|e|4|4|Latn Latx Guru
+Sixtyfour Convergence|m|4||Latn Latx
+Gidole|s|4||Latn Latx Viet Cyrl Grek
+Noto Sans Syriac|s|123456789||Latn Latx
+Kolker Brush|h|4||Latn Latx Viet
+Bungee Hairline|d|4||Latn Latx Viet
+Triodion|d|4||Latn Cyrl
+Noto Sans Egyptian Hieroglyphs|s|4||Latn Latx
+Uchen|e|4||Latn
+Bahiana|d|4||Latn Latx
+Playpen Sans Thai|h|12345678||Latn Latx Thai
+Tai Heritage Pro|e|47||Latn Latx Viet
+UoqMunThenKhung|e|4||Latn Cyrl Hani
+Mrs Sheppards|h|4||Latn Latx
+Noto Serif Tangut|e|4||Latn Latx
+Big Shoulders Inline|d|123456789||Latn Latx Viet
+Jacquarda Bastarda 9|d|4||Latn Latx
+Alumni Sans Collegiate One|s|4|4|Latn Latx Viet Cyrl
+Blaka|d|4||Latn Latx Arab
+Rubik Iso|d|4||Latn Latx Cyrl Hebr
+Noto Sans NKo|s|4||Latn Latx
+Tiro Tamil|e|4|4|Latn Latx Taml
+Peddana|e|4||Latn Telu
+Diplomata|d|4||Latn Latx
+Londrina Sketch|d|4||Latn
+Plaster|d|4||Latn Latx
+Rubik Storm|d|4||Latn Latx Cyrl Hebr
+Noto Sans Nag Mundari|s|4567||Latn Latx
+Bitcount|d|123456789||Latn Latx
+Flavors|d|4||Latn Latx
+Noto Sans Tai Viet|s|4||Latn Latx
+Bungee Tint|d|4||Latn Latx Viet
+Noto Sans Carian|s|4||Latn Latx
+Redacted Script|d|347||Latn Latx
+Alumni Sans SC|s|123456789|123456789|Latn Latx Viet Cyrl
+Explora|h|4||Latn Latx Viet
+Sirivennela|s|4||Latn Telu
+Moulpali|s|4||Latn Khmr
+Noto Sans Hatran|s|4||Latn Latx
+Ole|h|4||Latn Latx Viet
+Langar|d|4||Latn Latx Guru
+Bahianita|d|4||Latn Latx Viet
+Lilex|m|1234567|1234567|Latn Latx Viet Cyrl Grek
+Firjar|s|12345678||Latn Latx Arab
+Rubik Pixels|d|4||Latn Latx Cyrl Hebr
+Cossette Texte|s|47||Latn Latx
+Rhodium Libre|e|4||Latn Latx Deva
+Noto Sans Tifinagh|s|4||Latn Latx
+Are You Serious|h|4||Latn Latx Viet
+Flow Block|d|4||Latn Latx Viet Cyrl
+Hanalei Fill|d|4||Latn Latx
+Lumanosimo|h|4||Latn Latx
+Trochut|d|47|4|Latn
+Noto Serif Myanmar|e|123456789||Mymr
+Noto Sans Cuneiform|s|4||Latn Latx
+Noto Sans Vithkuqi|s|4567||Latn Latx
+Workbench|m|4||Latn
+Vibes|d|4||Latn Arab
+Noto Sans Hanunoo|s|4||Latn Latx
+Bitcount Ink|d|123456789||Latn Latx
+Kedebideri|s|456789||Latn
+Annapurna SIL|e|47||Latn Latx Deva
+Ingrid Darling|h|4||Latn Latx Viet
+Rubik Gemstones|d|4||Latn Latx Cyrl Hebr
+Aubrey|d|4||Latn
+Kalnia Glaze|d|1234567||Latn Latx
+Noto Sans Sunuwar|s|4||Latn Latx
+Tapestry|h|4||Latn Latx Viet
+Noto Sans Shavian|s|4||Latn Latx
+Slackside One|h|4||Latn Latx Kana Hani
+Noto Serif Old Uyghur|e|4||Latn Latx
+Winky Rough|s|3456789|3456789|Latn Latx
+Edu VIC WA NT Beginner|h|4567||Latn
+Butterfly Kids|h|4||Latn Latx
+Grechen Fuemen|h|4||Latn Latx Viet
+Revalia|d|4||Latn Latx
+Epunda Slab|e|3456789|3456789|Latn Latx
+Namdhinggo|e|45678||Latn Latx
+Grandiflora One|e|4||Latn Latx Hang
+Snowburst One|d|4||Latn Latx
+Ponomar|d|4||Latn Cyrl
+Rubik Burned|d|4||Latn Latx Cyrl Hebr
+Protest Guerrilla|d|4||Latn Latx Viet
+Splash|h|4||Latn Latx Viet
+Noto Sans Kaithi|s|4||Latn Latx
+Suravaram|e|4||Latn Telu
+Rubik Puddles|d|4||Latn Latx Cyrl Hebr
+Phetsarath|s|47||Laoo
+Rubik 80s Fade|d|4||Latn Latx Cyrl Hebr
+Tirra|s|456789||Latn Latx
+Rubik Beastly|d|4||Latn Latx Cyrl Hebr
+Noto Sans Marchen|s|4||Latn Latx
+Noto Sans Old Italic|s|4||Latn Latx
+Savate|s|23456789|23456789|Latn Latx
+Rubik Glitch Pop|d|4||Latn Latx Cyrl Hebr
+Noto Serif Oriya|e|4567||Latn Latx Orya
+Noto Sans Multani|s|4||Latn Latx
+Parastoo|e|4567||Latn Latx Viet Arab
+Rubik Vinyl|d|4||Latn Latx Cyrl Hebr
+Taprom|d|4||Latn Khmr
+Noto Sans Takri|s|4||Latn Latx
+Bpmf Huninn|s|4||Latn Latx Hani
+Edu SA Hand|h|4567||Latn Latx
+Libertinus Serif Display|d|4||Latn Latx Viet Cyrl Grek
+Gajraj One|d|4||Latn Latx Deva
+Noto Sans Bamum|s|4567||Latn Latx
+Sassy Frass|h|4||Latn Latx Viet
+Noto Sans Batak|s|4||Latn Latx
+Noto Sans Cypro Minoan|s|4||Latn Latx
+Labrada|e|123456789|123456789|Latn Latx Viet
+Noto Sans Old Permic|s|4||Latn Latx
+Rubik Scribble|d|4||Latn Latx Cyrl Hebr
+Rubik Microbe|d|4||Latn Latx Cyrl Hebr
+Geomini|s|2345678||Latn Latx
+Syne Tactile|d|4||Latn Latx
+Agu Display|d|4||Latn Latx Viet
+Bpmf Iansui|h|4||Latn Latx Hani
+Combo|d|4||Latn Latx
+Noto Sans Ugaritic|s|4||Latn Latx
+Noto Serif Toto|e|4567||Latn Latx
+Zen Loop|d|4|4|Latn Latx
+Noto Serif Balinese|e|4||Latn Latx
+Noto Sans Old Persian|s|4||Latn Latx
+Geostar|d|4||Latn
+Jaini Purva|d|4||Latn Latx Deva
+Cherish|h|4||Latn Latx Viet
+Petemoss|h|4||Latn Latx Viet
+Narnoor|s|45678||Latn Latx
+Libertinus Mono|m|4||Latn Latx
+Saira Stencil|d|123456789|123456789|Latn Latx Viet
+Matemasie|s|4||Latn Latx
+Noto Sans Duployan|s|47||Latn Latx
+Kumar One Outline|d|4||Latn Latx Gujr
+Estonia|h|4||Latn Latx Viet
+Coral Pixels|d|4||Latn Latx
+Noto Sans Syloti Nagri|s|4||Latn Latx
+Matangi|s|3456789||Latn Latx Deva
+Ruge Boogie|h|4||Latn Latx Viet
+Noto Serif Ahom|e|4||Latn Latx
+Karla Tamil Upright|s|47||Taml
+Noto Sans Balinese|s|4567||Latn Latx
+Noto Sans Old Turkic|s|4||Latn Latx
+Noto Serif Dogra|e|4||Latn Latx
+M PLUS Code Latin|s|1234567||Latn Latx Viet
+Playpen Sans Deva|h|12345678||Latn Latx Deva
+Noto Sans Yi|s|4||Latn Latx
+Rock 3D|d|4||Latn Kana Hani
+Noto Sans Chakma|s|4||Latn Latx
+Tagesschrift|d|4||Latn Latx
+Edu NSW ACT Hand Pre|h|4567||Latn Latx
+Noto Sans Glagolitic|s|4||Latn Latx
+Noto Sans Syriac Eastern|s|123456789||Latn Latx
+Danfo|e|4||Latn Latx Viet
+Noto Sans Grantha|s|4||Latn Latx
+Lisu Bosa|e|23456789|23456789|Latn Latx
+Noto Sans Vai|s|4||Latn Latx
+Sankofa Display|s|4||Latn Latx Viet
+Noto Traditional Nushu|s|34567||Latn Latx
+Bpmf Zihi Kai Std|s|4||Latn Latx Hani
+Isometra|e|4||Latn Latx
+Noto Sans Indic Siyaq Numbers|s|4||Latn Latx
+Asap Sharp|s|123456789|123456789|Latn Latx Viet
+Hibur Mono|m|4||Latn Latx Ethi
+Scoutie Sans|s|2345678|2345678|Latn Latx Viet
+Noto Sans Tai Le|s|4||Latn Latx
+Noto Sans Medefaidrin|s|4567||Latn Latx
+Bytesized|s|4||Latn Latx
+Karla Tamil Inclined|s|47||Taml
+Noto Sans Nandinagari|s|4||Latn Latx
+Edu VIC WA NT Hand|h|4567||Latn Latx
+Noto Sans Buginese|s|4||Latn Latx
+Noto Serif Vithkuqi|e|4567||Latn Latx
+Flow Rounded|d|4||Latn Latx Viet Cyrl
+Rubik Maps|d|4||Latn Latx Cyrl Hebr
+Chokokutai|d|4||Latn Latx Viet Kana Hani
+Moirai One|d|4||Latn Latx Hang
+Noto Sans Sundanese|s|4567||Latn Latx
+Noto Serif Makasar|e|4||Latn Latx
+Edu AU VIC WA NT Guides|h|4567||Latn Latx
+Yuji Hentaigana Akari|h|4||Latn Latx Kana Hani
+Palette Mosaic|d|4||Latn Kana Hani
+Rubik Maze|d|4||Latn Latx Cyrl Hebr
+Edu QLD Beginner|h|4567||Latn
+Ponnala|d|4||Latn Telu
+Noto Sans Mayan Numerals|s|4||Latn Latx
+Rubik Marker Hatch|d|4||Latn Latx Cyrl Hebr
+Bitcount Prop Double|d|123456789||Latn Latx
+Edu AU VIC WA NT Dots|h|4567||Latn Latx
+Rubik Doodle Triangles|d|4||Latn Latx Cyrl Hebr
+Tiny5 Duo|d|123456789|123456789|Latn Latx Viet Cyrl Grek Armn
+Agrave Pro|h|1234567||Latn Latx
+Mingzat|s|4||Latn Latx
+Noto Serif Yezidi|e|4567||Latn Latx
+Noto Sans Old Hungarian|s|4||Latn Latx
+Montenegrin Gothic One|e|4||Latn Latx
+Noto Sans Kharoshthi|s|4||Latn Latx
+Shafarik|d|4||Latn Latx Cyrl
+Noto Serif Ottoman Siyaq|e|4||Latn Latx
+Alien Block|d|4||Latn Latx
+Noto Sans Wancho|s|4||Latn Latx
+Exile|d|4||Latn Latx
+Noto Sans Khojki|s|4||Latn Latx
+Noto Sans Sharada|s|4||Latn Latx
+Maname|e|4||Latn Latx Viet Sinh
+Noto Sans Nabataean|s|4||Latn Latx
+Tac One|s|4||Latn Latx Viet
+Caacupe One|d|4||Latn Latx
+Noto Sans Osage|s|4||Latn Latx
+Strichpunkt Sans|s|456789||Latn Latx
+Padyakke Expanded One|e|4||Latn Latx Knda
+Blaka Ink|d|4||Latn Latx Arab
+Noto Sans Inscriptional Pahlavi|s|4||Latn Latx
+Noto Serif NP Hmong|e|4567||Latn
+Bitcount Single Ink|d|123456789||Latn Latx
+Rubik Lines|d|4||Latn Latx Cyrl Hebr
+Hanalei|d|4||Latn Latx
+Noto Sans Brahmi|s|4||Latn Latx
+Noto Serif Hentaigana|e|23456789||Latn Latx
+Noto Sans Cham|s|123456789||Latn Latx
+Moo Lah Lah|d|4||Latn Latx Viet
+Edu AU VIC WA NT Pre|h|4567||Latn Latx
+Noto Sans Caucasian Albanian|s|4||Latn Latx
+Noto Sans NKo Unjoined|s|4567||Latn Latx
+Noto Sans Adlam Unjoined|s|4567||Latn Latx
+Puppies Play|h|4||Latn Latx Viet
+Noto Sans Tai Tham|s|4567||Latn Latx
+Noto Sans Mahajani|s|4||Latn Latx
+Noto Sans Imperial Aramaic|s|4||Latn Latx
+Finlandica Headline|s|123456789|123456789|Latn Latx Viet Cyrl
+Pochaevsk|d|4||Latn Cyrl
+Edu AU VIC WA NT Arrows|h|4567||Latn Latx
+Noto Sans Old North Arabian|s|4||Latn Latx
+Noto Sans Limbu|s|4||Latn Latx
+Noto Sans Newa|s|4||Latn Latx
+Yarndings 20 Charted|d|4||Latn
+BJCree|e|4567||Latn
+Noto Sans Syriac Western|s|123456789||Latn Latx
+Bitcount Grid Single Ink|d|123456789||Latn Latx
+Xmind|s|123456789|123456789|Latn Latx Cyrl Grek
+Noto Sans Avestan|s|4||Latn Latx
+Redaction 70|d|47|4|Latn Latx
+Redaction|e|47|4|Latn Latx
+Noto Serif Grantha|e|4||Latn Latx
+Warnes|d|4||Latn Latx
+Yuyu|h|4||Latn Latx
+Yuyu Short|h|4||Latn Latx
+Noto Sans Tagbanwa|s|4||Latn Latx
+Noto Sans Deseret|s|4||Latn Latx
+Noto Sans Siddham|s|4||Latn Latx
+Kay Pho Du|e|4567||Latn Latx
+Kanchenjunga|s|4567||Latn
+Noto Serif Todhri|e|4||Latn Latx
+Bitcount Prop Double Ink|d|123456789||Latn Latx
+Noto Sans Inscriptional Parthian|s|4||Latn Latx
+Noto Sans New Tai Lue|s|4567||Latn Latx
+Redaction 20|e|47|4|Latn Latx
+Libertinus Keyboard|d|4||Latn Latx
+Yuji Hentaigana Akebono|h|4||Latn Latx Kana Hani
+Noto Sans Ogham|s|4||Latn Latx
+Bitcount Grid Double Ink|d|123456789||Latn Latx
+Bitcount Prop Single Ink|d|123456789||Latn Latx
+Noto Sans Rejang|s|4||Latn Latx
+Jacquard 12 Charted|d|4||Latn Latx
+Noto Sans SignWriting|s|4||Latn Latx
+Noto Serif Khitan Small Script|e|4||Latn Latx
+Noto Sans Old South Arabian|s|4||Latn Latx
+Noto Sans Lydian|s|4||Latn Latx
+Redaction 50|d|47|4|Latn Latx
+Noto Sans Sogdian|s|4||Latn Latx
+Noto Sans Zanabazar Square|s|4||Latn Latx
+Noto Sans Buhid|s|4||Latn Latx
+Betania Patmos|h|4||Latn Latx
+Redaction 100|d|47|4|Latn Latx
+Noto Sans Soyombo|s|4||Latn Latx
+Jersey 15 Charted|d|4||Latn Latx
+Noto Sans Cypriot|s|4||Latn Latx
+Noto Sans Kawi|s|4567||Latn Latx
+Noto Sans Tirhuta|s|4||Latn Latx
+Noto Znamenny Musical Notation|s|4||Latn Latx
+Noto Sans Miao|s|4||Latn Latx
+Noto Sans Palmyrene|s|4||Latn Latx
+Idiqlat|e|234||Latn
+Micro 5 Charted|d|4||Latn Latx
+Noto Sans Meroitic|s|4||Latn Latx
+Jersey 20 Charted|d|4||Latn Latx
+Jersey 10 Charted|d|4||Latn Latx
+Jacquard 24 Charted|d|4||Latn Latx
+Noto Sans Bassa Vah|s|4567||Latn Latx
+Betania Patmos In|h|4||Latn Latx
+Jersey 25 Charted|d|4||Latn Latx
+Yarndings 12|d|4||Latn
+Noto Sans Hanifi Rohingya|s|4567||Latn Latx
+Noto Sans Nushu|s|4||Latn Latx
+Edu VIC WA NT Hand Pre|h|4567||Latn Latx
+Noto Sans Lepcha|s|4||Latn Latx
+Betania Patmos In GDL|h|4||Latn Latx
+Yarndings 20|d|4||Latn
+Betania Patmos GDL|h|4||Latn Latx
+Noto Sans Khudawadi|s|4||Latn Latx
+Noto Sans Mende Kikakui|s|4||Latn Latx
+Noto Sans Elymaic|s|4||Latn Latx
+Redaction 35|d|47|4|Latn Latx
+Yarndings 12 Charted|d|4||Latn
+Noto Sans Saurashtra|s|4||Latn Latx
+Noto Sans Linear B|s|4||Latn Latx
+Noto Sans Old Sogdian|s|4||Latn Latx
+Noto Sans Modi|s|4||Latn Latx
+Ramsina|e|4||Latn
+Noto Sans Gunjala Gondi|s|4567||Latn Latx
+Noto Sans Tamil Supplement|s|4||Latn Latx
+Noto Sans Psalter Pahlavi|s|4||Latn Latx
+Jacquarda Bastarda 9 Charted|d|4||Latn Latx
+Noto Sans Chorasmian|s|4||Latn Latx
+Noto Sans Masaram Gondi|s|4||Latn Latx
+Noto Sans Mandaic|s|4||Latn Latx
+Noto Sans Kayah Li|s|4567||Latn Latx
+Noto Sans Pau Cin Hau|s|4||Latn Latx
+Redaction 10|e|47|4|Latn Latx
+Noto Sans Manichaean|s|4||Latn Latx
+Noto Sans Mro|s|4||Latn Latx

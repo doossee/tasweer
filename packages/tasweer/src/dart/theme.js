@@ -1,6 +1,7 @@
 // What a whole app looks like: the colours, the styles of text and the corners of its theme, light and dark, and those that its code has names for, each with the place where it is written.
 // A theme may be made in many ways: at the app itself, in a class, by a function that is told whether it is dark. The code is followed from the app to there.
 import { cssOf, Eye, modeIn } from './eye.js'
+import { fontsOf } from './fonts.js'
 import { aroundOf, nodeAt, SEED, wayTo } from './paths.js'
 import { shapesIn } from './shapes.js'
 import { isChange, stylesIn } from './styles.js'
@@ -53,7 +54,7 @@ const propOf = (name) => `--color-${name.replaceAll('.', '-')}`
  * @param {{ mods: object[], libraries: import('./libraries.js').Libraries, root: string, main?: string | null, roles: string[], given: string[], rare?: string[], isByRoles?: boolean, text: Parameters<typeof stylesIn>[2] }} app `main` is the file that it starts from, `roles` are the names that its Flutter has for the colours of a theme, `rare` those of the older ones that its pages ask for, and `given` the classes that they ask for colours of the app itself. One that is not `isByRoles` has nothing but these on its pages
  * @returns {import('../skin.js').Skin}
  */
-export function skinIn({ mods, libraries, root, main = null, roles, given, rare = [], isByRoles = true, text, rounds = [] }) {
+export function skinIn({ mods, libraries, root, main = null, roles, given, rare = [], isByRoles = true, text, rounds = [], families = new Set() }) {
   const eye = new Eye({ mods, libraries, root, main })
   const placeOf = ({ mod, node }, value) => ({ file: mod.file, way: wayTo(mod.ast, node), value })
   const whole = ({ color, spot, of }, free) => ({ color, ...(of && { of }), at: [placeOf(spot, color)], ...(free && { free }) })
@@ -117,6 +118,7 @@ export function skinIn({ mods, libraries, root, main = null, roles, given, rare 
     colors: colors.filter(({ values }) => Object.keys(values).length).sort((a, b) => order(a.name) - order(b.name) || (order(a.name) === -1 ? roles.indexOf(a.name) - roles.indexOf(b.name) : 0)),
     styles: styles.map((one) => ({ ...one, values: byTheme(one.values) })),
     shapes: shapes.map((one) => ({ ...one, values: byTheme(one.values), ...(one.parts && { parts: one.parts.map((part) => ({ ...part, values: byTheme(part.values) })) }) })),
+    fonts: fontsOf(eye, ground, families),
     raw: [],
     corners: [],
   }
