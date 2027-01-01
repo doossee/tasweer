@@ -25,7 +25,7 @@ function valueOf(name, value, isReact) {
 
 /**
  * One line of the look: `own` is how the code writes it, with the value in the places of `at`, `lead` what stands before it, and `remark` what is said of it behind the comma.
- * @typedef {{ name: string, value: string | null, own: string, at: [number, number], lead: string, remark: string, isNumber?: boolean, isDashed?: boolean }} Line `value` is null where only the running page knows it
+ * @typedef {{ name: string, value: string | null, own: string, at: [number, number], lead: string, remark: string, isNumber?: boolean, isDashed?: boolean, isShort?: boolean }} Line `value` is null where only the running page knows it, and with `isShort` one word is the name as well as the value
  * @typedef {{ lines: Line[], isEnded: boolean, rest: string, start: number, end: number, sign: ',' | ';', isReact?: boolean, isInTag: boolean, quote: string, isDashed?: boolean, attr: object }} Style
  *   `isEnded` when the last line has its comma too, `rest` is what stands after that, `isInTag` when all of it stands between the quotes of an attribute, and `quote` stands around words in it
  */
@@ -70,7 +70,7 @@ export function ofLines(code, object, about) {
     // Nobody knows what `...more` says.
     if (key === null) return { ...at, name: '', value: null }
     const said = bare(one.value)
-    return { ...at, at: [said.start - one.start, said.end - one.start], ...about(key, said) }
+    return { ...at, at: [said.start - one.start, said.end - one.start], ...(one.shorthand && { isShort: true }), ...about(key, said) }
   })
   return { ...linesIn(code.slice(from, object.end - 1), ',', places), start: from, end: object.end - 1, sign: ',' }
 }
@@ -151,7 +151,7 @@ export function changed(style, { puts, gone, more }) {
   const kept = lines.flatMap((one) => {
     if (one === place && fresh.length) return [{ ...fresh[0], lead: one.lead }, ...fresh.slice(1)]
     if (gone.has(one)) return []
-    return [puts.has(one) ? { ...one, own: one.own.slice(0, one.at[0]) + textOf(one.name, puts.get(one), one) + one.own.slice(one.at[1]) } : one, ...more.filter(([, , after]) => after === one).map(made)]
+    return [puts.has(one) ? { ...one, own: one.own.slice(0, one.at[one.isShort ? 1 : 0]) + (one.isShort ? ': ' : '') + textOf(one.name, puts.get(one), one) + one.own.slice(one.at[1]) } : one, ...more.filter(([, , after]) => after === one).map(made)]
   })
   if (!place) kept.push(...fresh)
   if (!kept.length) return null

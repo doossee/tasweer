@@ -371,6 +371,7 @@ const calls = {
     return calls.install({ root })
   },
   generate: ({ root }) => calls.install({ root, what: 'generate' }),
+  web: ({ root }) => calls.install({ root, what: 'web' }),
   async install({ root, what }) {
     await projects.install(root, what)
     if (projects.map.get(root)?.status === 'running' && settings.active === root) return open(root)

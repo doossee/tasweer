@@ -24,6 +24,7 @@ import { vite } from './vite.js'
  * @property {(root: string, found: Found, how: How) => Promise<string>} start returns the address of the site
  * @property {(root: string) => { name: string, args: string[], dir: string, near?: string[] }} [install] the command that brings what the project needs, and folders where it is looked for before all others. Without one it is the package manager of the project
  * @property {(root: string) => { name: string, args: string[], dir: string, near?: string[] }} [generate] the command that writes the code which git does not keep, because a program makes it out of the other
+ * @property {(root: string) => { name: string, args: string[], dir: string, near?: string[] }} [web] the command that brings what it takes to show an app for phones in a browser
  * @typedef {Record<string, any>} Found
  * @typedef {object} How
  * @property {boolean} open whether to show the editor in the browser of the person once it is there

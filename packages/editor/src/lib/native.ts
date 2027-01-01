@@ -51,6 +51,8 @@ function makerIn(makers: Fiber[], model: Model, { id, owner }: ElementInfo): num
 }
 /** All objects of a style, which may be a list with lists in it. */
 const objectsIn = (style: unknown): Record<string, unknown>[] => (Array.isArray(style) ? style.flatMap(objectsIn) : style && typeof style === "object" ? [style as Record<string, unknown>] : [])
+/** Whether one of them says the same as another. What makes things move may keep to itself how they do that. */
+const isCopy = (one: Record<string, unknown>, of: Record<string, unknown>) => { const keys = Object.keys(one); return keys.length > 0 && keys.every((key) => one[key] === of[key]) && Object.keys(of).every((key) => key in one || /^(animation|transition)/.test(key)) }
 
 const isOver = (one: Entry, other: Entry, isWeb: boolean) => (isWeb && one.isInline !== other.isInline ? one.isInline : one.level !== other.level ? one.level > other.level : one.at > other.at)
 const topOf = (all: Entry[], isWeb: boolean) => all.reduce<Entry | null>((best, one) => (!best || isOver(one, best, isWeb) ? one : best), null)
@@ -125,7 +127,7 @@ export function nativeOn(written: Written, model: Model, block: Block, domsOf: D
   const readOn = (one: Element): State => {
     const makers = makersOf(one)
     // Some of them only tell others something, and have no look: a provider of a language.
-    const all = objectsIn(makers.find((maker) => "style" in (maker.memoizedProps ?? {}) || idOf(maker))?.memoizedProps?.style)
+    const shown = objectsIn(makers.find((maker) => "style" in (maker.memoizedProps ?? {}) || idOf(maker))?.memoizedProps?.style)
     const seat = seats.get(one)
     const { id, host, prop } = seat ?? { id: "", host: one, prop: "style" }
     const outers = makersOf(host)
@@ -133,13 +135,16 @@ export function nativeOn(written: Written, model: Model, block: Block, domsOf: D
     const { own: keys, maybe = [], isSafe, isGiven: takes } = ownIn(prop, id)
     const told = seat ? objectsIn(outers[mine]?.memoizedProps?.[prop]) : []
     const own = told.filter(keyOf)
+    // Some hand on a copy of each one that they are told.
+    const copied: typeof own = []
+    const all = shown.map((style) => { const one = keyOf(style) ? undefined : own.find((one) => !shown.includes(one) && !copied.includes(one) && isCopy(style, one)); if (one) copied.push(one); return one ?? style })
     // Some make one object of all that they are told, and then it is not known any more. Where that comes before the block itself, the code has to say what it is told.
     const lost = (own.length || !seat ? own : keys.flatMap((key): Record<string, unknown>[] => { const made = maybe.includes(key) ? undefined : win.__tasweerLook?.by(key); return made ? [made] : [] })).filter((style) => !all.includes(style))
     if (isSafe && seat && all.length > 1 && !keyOf(all.at(-1)!) && Object.keys(all.at(-1)!).every((key) => /^(padding|margin)(Top|Right|Bottom|Left)$/.test(key))) all.pop()
     const sum: Record<string, unknown> = Object.assign({}, ...lost)
     const at = lost.length ? all.findIndex((style) => !keyOf(style) && Object.keys(sum).some((key) => style[key] === sum[key])) : -1
     const styles = at < 0 ? all : [...all.slice(0, at), ...lost, Object.fromEntries(Object.entries(all[at]).filter(([key, value]) => sum[key] !== value)), ...all.slice(at + 1)]
-    const layers = styles.map((style) => ({ ...layerOf(style), ...(lost.includes(style) && { isInline: true }) }))
+    const layers = styles.map((style) => ({ ...layerOf(style), ...((lost.includes(style) || copied.includes(style)) && { isInline: true }) }))
     const outer = new Set(one === host && takes ? outers.slice(mine + 1).flatMap(({ memoizedProps }) => objectsIn(memoizedProps?.style)) : [])
     const isGiven = ({ style, key }: Layer) => outer.has(style) && !isNamed(key, "style", id)
     const rules = (some: Layer[]) => some.map(({ rule }) => rule)

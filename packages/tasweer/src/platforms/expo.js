@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { StartError } from '../errors.js'
 import { asked, own } from '../packages.js'
+import { withNode } from './node.js'
 
 /** The first one that is taken here. */
 const LEAST = 54
@@ -26,19 +27,23 @@ export const expo = {
   programs: ['expo'],
 
   async check(root) {
-    const [expo, react, ...web] = ['expo', 'react', ...FOR_WEB].map((name) => own(root, name))
+    const [expo, react] = ['expo', 'react'].map((name) => own(root, name))
     if (!expo || !react) throw new StartError(`в ${root} не установлены зависимости. Установите их и запустите снова.`, 'install')
     if (expo.major < LEAST) throw new StartError(`нужен Expo ${LEAST} или новее, а в проекте ${expo.version}.`)
-    if (web.some((one) => !one)) throw new StartError(`Tasweer показывает приложение в браузере, а для этого в проекте не хватает пакетов ${FOR_WEB.join(' и ')}. Выполните npx expo install ${FOR_WEB.join(' ')} и запустите снова.`)
+    const lacks = FOR_WEB.filter((name) => !own(root, name))
+    if (lacks.length) throw new StartError(`Tasweer показывает приложение в браузере, а для этого в проекте нет ${lacks.length > 1 ? 'пакетов' : 'пакета'} ${lacks.join(' и ')}. Выполните npx expo install ${lacks.join(' ')} и запустите снова.`, 'web')
     return { expo, tailwind: own(root, 'tailwindcss'), madeWith: `Expo ${expo.version}` }
   },
+
+  /** Expo itself knows which versions go together. */
+  web: (root) => ({ name: 'npx', args: ['expo', 'install', ...FOR_WEB.filter((name) => !own(root, name))], dir: root }),
 
   begin: async (root, found) => (await import('./begin.js')).begin(root, found, { src: srcOf(root) }),
 
   async start(root, found, { open, port, doing }) {
     const { openExpo } = await import('../expo.js')
     doing('Expo собирает приложение', PATIENCE)
-    const env = { ...process.env, NODE_ENV: 'development', EXPO_OFFLINE: '1', EXPO_NO_TELEMETRY: '1', EXPO_NO_TYPESCRIPT_SETUP: '1', EXPO_NO_DEPENDENCY_VALIDATION: '1', EXPO_NO_DOCTOR: '1', EXPO_UNSTABLE_BONJOUR: '0', BROWSER: 'none' }
+    const env = { ...withNode(root, process.env), NODE_ENV: 'development', EXPO_OFFLINE: '1', EXPO_NO_TELEMETRY: '1', EXPO_NO_TYPESCRIPT_SETUP: '1', EXPO_NO_DEPENDENCY_VALIDATION: '1', EXPO_NO_DOCTOR: '1', EXPO_UNSTABLE_BONJOUR: '0', BROWSER: 'none' }
     // With this Metro would not look after the files at all.
     delete env.CI
     const { url } = await openExpo(root, { port, isOnly: Boolean(port), env })

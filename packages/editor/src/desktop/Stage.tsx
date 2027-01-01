@@ -66,10 +66,10 @@ export function ProjectStatus({ project }: { project: DesktopProject }) {
     <div className="my-auto flex w-full max-w-lg flex-col items-center gap-4 text-center">
       <h1 className="text-xl font-medium">{status === "failed" ? `${name} не запустился` : name}</h1>
       {error ? <p className="max-h-64 max-w-full overflow-y-auto wrap-break-word whitespace-pre-wrap text-subtle select-text">{error}</p> : <p className="text-muted-foreground">Проект остановлен</p>}
-      {needs === "install" || needs === "generate" ? (
+      {needs === "install" || needs === "generate" || needs === "web" ? (
         <Button onClick={() => desktop.call(needs, { root })}>
-          {needs === "install" ? <Download /> : <Hammer />}
-          {needs === "install" ? "Установить зависимости" : "Сделать недостающий код"}
+          {needs === "generate" ? <Hammer /> : <Download />}
+          {{ install: "Установить зависимости", generate: "Сделать недостающий код", web: "Установить эти пакеты" }[needs]}
         </Button>
       ) : needs ? (
         <Button onClick={() => desktop.call(needs)}>

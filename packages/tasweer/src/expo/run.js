@@ -1,7 +1,7 @@
 // Expo itself, in a process of its own. Metro makes the code of the pages for it, and asks us for every file of the project before it makes anything
 // of it: it gets the file with our marks, and with the drafts. Nothing of that is written into the project.
 import fs from 'node:fs'
-import { createRequire } from 'node:module'
+import Module, { createRequire } from 'node:module'
 import http from 'node:http'
 import net from 'node:net'
 import path from 'node:path'
@@ -149,6 +149,19 @@ const fail = (error) => {
   if (process.send) process.send({ failed: String(error?.message ?? error) }, () => process.exit(1))
   else process.exit(1)
 }
+/** What an app says of itself. One that is only meant for phones is shown in the browser here all the same. */
+const withWeb = (config) => Object.create(config, { getConfig: { enumerable: true, value: (...given) => {
+  const found = config.getConfig(...given)
+  const { platforms } = found.exp
+  return platforms && !platforms.includes('web') ? { ...found, exp: { ...found.exp, platforms: [...platforms, 'web'] } } : found
+} } })
+const { _load: load } = Module
+let config = null
+Module._load = function (name, ...rest) {
+  const found = load.call(this, name, ...rest)
+  return name === '@expo/config' ? (config ??= withWeb(found)) : found
+}
+
 const serverPart = (name) => need(path.join(path.dirname(expo.resolve('@expo/cli/package.json')), 'build/src/start/server', name))
 /** The folder with the pages: each file in it is one. Which one it is has changed between the versions, so Expo says it itself. */
 const routesIn = (exp) => {
