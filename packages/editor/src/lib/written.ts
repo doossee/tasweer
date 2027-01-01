@@ -35,8 +35,8 @@ const AT_HOST = /:host\(((?:[^()]|\([^()]*\))*)\)/g
 /** A rule of the page and one of the code in the same words. */
 const asOnPage = (selector: string) => selector.replace(HOST, ":host").replace(SCOPE, "")
 export const asInCode = (selector: string) => selector.replace(UNSCOPED, (_, within = "") => within).replace(BEYOND, " ").trim().replace(AT_HOST, "$1:host")
-/** The mark that the tags of a component have, as its rules ask for it. */
-export const markIn = (selector: string) => selector.replace(HOST, "[_ngcontent-$1]").match(SCOPE)?.[0] ?? null
+/** The mark that the tags of a component have, as its rules ask for it. In Vue what stands in its slots has one more sign behind that. */
+export const markIn = (selector: string) => selector.replace(HOST, "[_ngcontent-$1]").match(SCOPE)?.[0].replace(/^(\[data-v-[\w-]+)-s\]$/, "$1]") ?? null
 
 /** Where a new rule can stand: after one of those that a sheet has, or at its end. `order` is the place that the page gives it then, and `behind` tells which of several rules with the same words it is, unless it is the last one. */
 export type Place = { file?: string; sheet?: number; after?: string; behind?: { at: string[]; nth: number }; /** In the same layer as that one, which the page counts so. */ isInside?: true; layer?: number[]; order: number; /** What the rules there are about has this mark. Null where nobody knows it. */ mark?: string | null }

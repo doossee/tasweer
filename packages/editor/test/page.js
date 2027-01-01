@@ -39,7 +39,8 @@ const styleOf = (text, parentRule) => {
     get length() { return lines.size },
     get cssText() { return [...lines].map(([name, { value, priority }]) => `${name}: ${value}${priority && ' !important'};`).join(' ') },
     set cssText(text) { lines = read(text) },
-    getPropertyValue: (name) => lines.get(name)?.value ?? '',
+    // What is said of all is the answer to everything, whatever it is called.
+    getPropertyValue: (name) => (lines.get(name) ?? lines.get('all'))?.value ?? '',
     getPropertyPriority: (name) => lines.get(name)?.priority ?? '',
     setProperty: (name, value, priority = '') => void lines.set(name, { value, priority }),
     removeProperty: (name) => void lines.delete(name),

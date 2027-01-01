@@ -4,7 +4,7 @@ import { classKey, propertyOf, splitClass, tokens } from "tasweer/classes"
 import type { Changes, EditInput, ElementInfo, Model } from "@/lib/api"
 import { slotOf } from "@/lib/kinds"
 import type { Lines } from "@/lib/lines"
-import { blockAt, ownOn, togetherOf } from "@/lib/own"
+import { blockAt, domsIn, ownOn, togetherOf } from "@/lib/own"
 import { without } from "@/lib/preview"
 import { conditionLabel, listOf, PROPERTIES } from "@/lib/properties"
 import type { Tree } from "@/lib/tree"
@@ -42,7 +42,7 @@ export function takeLook(model: Model, el: ElementInfo, dom: Element | undefined
   const taken = { name: nameOf(model, el), component, classes: slotOf(model, el, dom)?.classes ?? "", props: variantsOf(model, el) }
   if (!model.theme.mute || component) return taken
   const block = written && blockAt(model, tree, el.id, dom)
-  return block ? without(() => { const own = ownOn(written, model, block); return { ...taken, classes: own.words(), lines: own.lines() } }) : null
+  return block ? without(() => { const own = ownOn(written, model, block, domsIn(tree)); return { ...taken, classes: own.words(), lines: own.lines() } }) : null
 }
 
 /** The edits that make an element look like the one the look was taken from, or the reason why it cannot be done. */
@@ -71,7 +71,7 @@ export function giveLooks(model: Model, taken: Taken, picks: { id: string; dom: 
   })
   const edits = given.flatMap((one) => (Array.isArray(one) ? one : []))
   const blocks = [...new Map(given.flatMap((one) => (typeof one === "object" && "doms" in one ? [[one.el.id, one] as const] : []))).values()]
-  const told = lines && written ? without(() => blocks.map((block) => ({ el: block.el, ...ownOn(written, model, block, blocks).takeOn(lines, taken.classes) }))) : []
+  const told = lines && written ? without(() => blocks.map((block) => ({ el: block.el, ...ownOn(written, model, block, domsIn(tree), blocks).takeOn(lines, taken.classes) }))) : []
   const edit = togetherOf(told.map(({ el, changes }) => ({ type: "piece", name: nameOf(model, el), piece: "", id: el.id, changes })))
   const left = told.flatMap(({ missed }) => missed)
   const missed = [...new Set(left.map(({ state }) => state))].map((state) => `${listOf(left.flatMap((one) => (one.state === state ? [one.property] : [])), {})} ${conditionLabel(state, model.theme)}`.trim())

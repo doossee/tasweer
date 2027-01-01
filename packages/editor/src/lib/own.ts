@@ -13,7 +13,7 @@ import { chainTo, COMPUTER, given, splitKey } from "@/lib/properties"
 import { restated, sidesOf } from "@/lib/sides"
 import { lookOf, type Tree, type TreeNode } from "@/lib/tree"
 import { nameOf, timesSeen } from "@/lib/words"
-import { asInCode, canGo, classesIn, hasRoom, isByName, isForState, marked, markIn, place, SENDS, strongest, type Place, type Written } from "@/lib/written"
+import { asInCode, canGo, classesIn, hasRoom, isByName, isForState, marked, markIn, nameFrom, place, SENDS, strongest, type Place, type Written } from "@/lib/written"
 
 /** Tags that components of frameworks put on the page. */
 const PUTS: Record<string, string> = { link: "a", navlink: "a", routerlink: "a", "router-link": "a", nuxtlink: "a", "nuxt-link": "a", image: "img", nuxtimg: "img", "nuxt-img": "img", form: "form", script: "script" }
@@ -139,7 +139,9 @@ function readCode({ elements, components }: Pick<Model, "elements" | "components
     const some = last.classes.length ? wearers(keyOf(file, last.classes[0])) : last.tag ? (byTag.get(last.tag) ?? []) : all
     return some.filter((el) => (!scope || scope.includes(el.file) || scope.includes(el.owner ?? "")) && fits(el, last, file) && stands(el, steps.length - 2))
   }
-  return { about, wearers, hasId: (id: string) => ids.has(id), inFile: (file: string) => all.filter((el) => el.file === file).flatMap((el) => [...names.get(el.id)!]) }
+  /** Whether the code says in words that a block may have such a class, and not only that some name of a CSS module comes there: `styles[tone]`. */
+  const isSure = ({ id }: ElementInfo, classes: string[], file: string) => classes.every((name) => names.get(id)!.has(keyOf(file, name)))
+  return { about, wearers, isSure, hasId: (id: string) => ids.has(id), inFile: (file: string) => all.filter((el) => el.file === file).flatMap((el) => [...names.get(el.id)!]) }
 }
 
 /** What stands for the mark of a component that the page does not have yet: it weighs as much. */
@@ -164,6 +166,9 @@ function limitOn({ cascade, doc, turns }: Written, doms: Element[]): Turn | null
 /** What narrow screens alone have is a class for this one here, `max-narrow:p-4`. */
 const NARROW = "narrow"
 
+/** What stands on the page for a block of the code. */
+type DomsOf = (id: string) => Element[]
+export const domsIn = (tree: Pick<Tree, "byId"> | undefined): DomsOf => (id) => tree?.byId.get(id)?.flatMap(({ doms }) => doms) ?? []
 /** A block of the code as it stands on this page: `dom` is the copy that is looked at, and `doms` are all of them. */
 export type Block = { el: ElementInfo; dom: HTMLElement; doms: Element[] }
 export type Own = ReturnType<typeof ownOn>
@@ -171,7 +176,7 @@ export type Own = ReturnType<typeof ownOn>
  * Which rules of the project are about a block alone and which about others as well, and where another look of it is written: for this one, or for all that go by the same.
  * Those that are changed `together` with it are as one block here, and what is only about them is their own.
  */
-export function ownOn(written: Written, model: Model, block: Block, together: Block[] = [block]) {
+export function ownOn(written: Written, model: Model, block: Block, domsOf: DomsOf, together: Block[] = [block]) {
   const { el, dom, doms } = block
   const { cascade, sourceOf, isSigned, takes, rooms } = written
   /** A rule that says one thing of everybody with its only class, and for other screens nothing else either. */
@@ -181,8 +186,23 @@ export function ownOn(written: Written, model: Model, block: Block, together: Bl
   const limit = limitOn(written, together.map(({ dom }) => dom))
   const copies = new Set(together.flatMap(({ doms }) => doms))
   const ids = new Set(together.map(({ el }) => el.id))
+  /** Whether a block may have such classes. Where the code does not say them in words, `styles[tone]`, the page knows whether it has. */
+  const mayWear = (one: ElementInfo, classes: string[], file: string, isSeen: (dom: Element) => boolean) => {
+    const doms = ids.has(one.id) || code.isSure(one, classes, file) ? [] : domsOf(one.id)
+    return !doms.length || doms.some(isSeen)
+  }
+  /** Whether a rule is about something on the page, in whatever state that is. */
+  const isOn = (dom: Element, { each }: PageRule) =>
+    each.some(({ text }) => {
+      try {
+        return dom.matches(STATES.reduce(posed, text).replaceAll(":not(*)", ":where(*)"))
+      } catch {
+        return false
+      }
+    })
   /** Whom a rule of the project may be about. Null for one about everything of a kind on all of the site, `h1`, which is no look of single blocks. */
-  const whom = (source: SheetRule, mark: string | null): Set<string> | null => {
+  const whom = (source: SheetRule, rule: PageRule): Set<string> | null => {
+    const mark = markIn(rule.selector)
     const plain = asInCode(source.selector)
     // What goes beyond the component by a word of its own is not only about that.
     const scope = mark !== null && plain === source.selector ? written.holdersOf(source) : null
@@ -194,7 +214,7 @@ export function ownOn(written: Written, model: Model, block: Block, together: Bl
       if (tag === null && !ids.length && !classes.length && !isHost) return true
       return !scope && !steps.some((step) => step.isHost || step.ids.some(code.hasId) || step.classes.some((name) => code.wearers(keyOf(source.file, name)).length))
     }
-    return all.some(isWide) ? null : new Set(all.flatMap((one) => code.about(one, source.file, scope).map(({ id }) => id)))
+    return all.some(isWide) ? null : new Set(all.flatMap((one) => code.about(one, source.file, scope).flatMap((its) => (mayWear(its, stepsOf(one).at(-1)!.classes, source.file, (dom) => isOn(dom, rule)) ? its.id : []))))
   }
   /** The page shows more than what the code has a block for: an article, or what a library makes. */
   const isElsewhere = ({ each }: PageRule) =>
@@ -211,7 +231,7 @@ export function ownOn(written: Written, model: Model, block: Block, together: Bl
   for (const state of ["", ...STATES])
     for (const [rule] of cascade.about(dom, state)) {
       const source = kinds.has(rule) ? null : sourceOf(rule)
-      const all = source && whom(source, markIn(rule.selector))
+      const all = source && whom(source, rule)
       if (all && !(isSmall(source) && isWord(classesIn(source.selector)[0]))) kinds.set(rule, { source, whom: all, isMine: all.has(el.id) && [...all].every((id) => ids.has(id)) && !isElsewhere(rule) })
     }
   // A class for one thing beside others, `.muted`, says nothing of what the block is.
@@ -249,7 +269,11 @@ export function ownOn(written: Written, model: Model, block: Block, together: Bl
 
   /** Classes that it has at all times and nobody else has, those first that something is said about already. */
   const names = (() => {
-    const isOnly = (key: string) => code.wearers(key).every(({ id }) => ids.has(id))
+    const isOnly = (key: string) => {
+      const [file, name] = key.split("#")
+      const worn = name ? [...dom.classList].filter((cls) => nameFrom(cls, [name]) === name) : []
+      return code.wearers(key).every((one) => ids.has(one.id) || (worn.length > 0 && !mayWear(one, [name], file, (its) => worn.some((cls) => its.classList.contains(cls)))))
+    }
     const plain = (tokens(el.className?.classes ?? "") as string[]).filter((name) => !isWord(name) && !/^js-/.test(name) && [...written.doc.querySelectorAll(`.${CSS.escape(name)}`)].every((one) => copies.has(one)))
     const own = [...plain.map((name) => ({ name, key: name, file: null as string | null })), ...(el.byName ?? []).filter((one) => !/[*?]$/.test(one)).map((key) => ({ name: key.slice(key.indexOf("#") + 1), key, file: key.slice(0, key.indexOf("#")) }))].filter(({ key }) => isOnly(key))
     // Styles that this page does not have change nothing here.
@@ -466,7 +490,8 @@ export function ownOn(written: Written, model: Model, block: Block, together: Bl
     }
     const called = names.flatMap(({ name, file, last }) => {
       const base = [`.${CSS.escape(name)}`]
-      const near = last ? madeAt(base, [behind(last)]) : []
+      // What is about it there by a word for blocks of others, `:slotted(.note)`, says nothing of a rule without that.
+      const near = last ? madeAt(base, [behind(last)].filter(({ mark }) => !mark || dom.matches(mark))) : []
       return near.length ? near : madeAt(base, file ? rooms.filter((at) => at.file === file) : rooms.filter((at) => !isByName(at.file!)))
     })
     const own = madeAt(["&"], rooms).flatMap((one): Way[] => {
@@ -613,7 +638,7 @@ export function useOwn({ model, tree, chosen, written, isOn }: Asked) {
   const el = isOn && chosen && model.theme.mute ? wearerAt(model, chosen.id, dom) : null
   const own = useMemo(() => {
     const block = el && written && blockAt(model, tree, chosen!.id, dom)
-    return block ? without(() => ownOn(written, model, block)) : null
+    return block ? without(() => ownOn(written, model, block, domsIn(tree))) : null
   }, [el, written, dom, tree, model])
   const [picked, setPicked] = useState<{ id: string; isAll: boolean } | null>(null)
   // One that has nothing of its own is changed together with all that look the same, unless the person says otherwise.
@@ -644,7 +669,7 @@ export function useOwn({ model, tree, chosen, written, isOn }: Asked) {
     here: home ? `Только в ${home}` : "Только здесь",
     setAll: (isAll: boolean) => setPicked({ id: el.id, isAll }),
     /** In how many places of the site a change will be seen. */
-    timesFor: (changes: Changes) => (isAll ? without(() => own.timesFor(look, Object.keys(changes).map((key) => splitKey(key).property), (id) => tree?.byId.get(id)?.flatMap(({ doms }) => doms) ?? [])) : 1),
+    timesFor: (changes: Changes) => (isAll ? without(() => own.timesFor(look, Object.keys(changes).map((key) => splitKey(key).property), domsIn(tree))) : 1),
     usual: usualOf(dressed, dom, false),
     quick: quickOf(dressed, dom).filter((property) => look.only.includes(property) && !slot.own?.[property]),
     tryOn: (shown: Look) => look.tryOn(shown, null),
@@ -664,7 +689,7 @@ export function useOwnAll({ model, tree, picks, written, isOn }: Omit<Asked, "ch
     if (!isOn || !written || !tree || !model.theme.mute) return []
     const all = picks.flatMap((id) => blockAt(model, tree, id, tree.byId.get(id)?.[0]?.doms[0]) ?? [])
     const blocks = [...new Map(all.map((block) => [block.el.id, block])).values()]
-    return without(() => blocks.map((block) => ({ ...block, ...ownOn(written, model, block, blocks) })))
+    return without(() => blocks.map((block) => ({ ...block, ...ownOn(written, model, block, domsIn(tree), blocks) })))
   }, [isOn, written, tree, model, picks])
   const looks = useMemo(() => without(() => owns.map((own) => own.read(false))), [owns])
   const { slots, hold } = useHeldAll(owns.map(({ el }) => el.id).join(), looks)

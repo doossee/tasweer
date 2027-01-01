@@ -216,9 +216,10 @@ function allOn(doc: Document): PageRule[] {
     const { parent, at, layer, widths, isOff, isElse } = around
     for (const rule of [...rules] as AnyRule[]) {
       const kind = rule.constructor.name
-      const sign = rule.style?.length === 1 ? rule.style.getPropertyValue(SIGN).trim() : ""
-      if (sign) {
-        const name = decodeURI(sign.slice(1, -1))
+      // `all: unset` has an answer to this as well, but not between quotes.
+      const [, , sign] = (rule.style?.length === 1 && rule.style.getPropertyValue(SIGN).trim().match(/^(["'])(.*)\1$/)) || []
+      if (sign !== undefined) {
+        const name = decodeURI(sign)
         for (; first < found.length; first++) Object.assign(found[first], { file: name, isExact: Boolean(name) })
       } else if (kind === "CSSStyleRule" || kind === "CSSNestedDeclarations") {
         const selector = rule.selectorText === undefined ? parent : nested(rule.selectorText, parent)

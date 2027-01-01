@@ -120,6 +120,16 @@ test('the side of a block follows the hand, also where the block grows both ways
   assert.deepEqual(edgesOf(subject(block({}, () => ({ width: 300, height: 200 })), 'w-full')), {})
 })
 
+test('a block whose size does not count the room in it follows the hand just as well', () => {
+  const look = { boxSizing: 'content-box', paddingLeft: '20px', paddingRight: '20px', borderLeftWidth: '1px', borderRightWidth: '1px', paddingTop: '8px', paddingBottom: '8px' }
+  const inside = [block({}, () => ({ width: 0, height: 0 }))]
+  const of = subject(block(look, (style) => ({ width: (pixels(style.width) ?? 258) + 42, height: (pixels(style.minHeight) ?? 84) + 16 }), { kids: inside }), '')
+  const edges = edgesOf(of)
+  assert.deepEqual([edges.r, edges.b], [{ property: 'w', by: 1 }, { property: 'minH', by: 1 }])
+  assert.deepEqual([pull(of, 'edge-r', { x: 21 }, { exact: true }), pull(of, 'edge-r', { x: -15 }, { exact: true }), pull(of, 'edge-b', { y: 12 })], ['w-[279px]', 'w-[243px]', 'min-h-24'])
+  assert.deepEqual(gripsOf(of, edges).filter(({ key }) => key === 'edge-r' || key === 'edge-rb').map(({ name }) => name), ['258', '258 × 84'])
+})
+
 test('an icon stays as high as it is wide', () => {
   const icon = (classes, theme = old) => subject(block({ width: '16px', height: '16px' }, (style) => ({ width: pixels(style.width) ?? 16, height: pixels(style.height) ?? 16 }), { tag: 'svg' }), classes, { theme })
   assert.equal(pull(icon(''), 'edge-r', { x: 8 }), 'size-6')

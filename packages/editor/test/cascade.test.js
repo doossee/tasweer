@@ -108,6 +108,8 @@ test('one sheet of the page may hold several files, and each of them ends with a
   const { rules, said } = cascadeOn(doc)
   assert.deepEqual(rules.map(({ file }) => file), ['src/a b.css', 'src/styles.css', 'http://localhost/styles.css'])
   assert.equal(said(words, 'color').rule.file, 'src/styles.css')
+  const unset = pageOf(root, { 'http://localhost/styles.css': '.title { color: gray } .chip { all: unset } .title { gap: 0 } tasweer-sheet { --tasweer-file: "src/a.css"; }' })
+  assert.deepEqual(cascadeOn(unset).rules.map(({ file, selector }) => [file, selector]), ['.title', '.chip', '.title'].map((selector) => ['src/a.css', selector]), 'one that takes all away is no sign')
   // Those of packages stand between them. In a CSS module the rule has a class, and that gets another name like all of them.
   const mixed = pageOf(root, { 'http://localhost/page.css': '.lib { gap: 0 } .x1 { --tasweer-file: ""; } .title { color: gray } .x2 { --tasweer-file: "src/a.module.css"; } .lib { gap: 1px } .x1 { --tasweer-file: ""; } .title { color: black } .x2 { --tasweer-file: "src/b.css"; }' })
   assert.deepEqual(cascadeOn(mixed).rules.map(({ file }) => file), ['', 'src/a.module.css', '', 'src/b.css'])

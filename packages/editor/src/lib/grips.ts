@@ -281,6 +281,12 @@ function corners(subject: Subject): Grip[] {
   }))
 }
 
+/** What the size of a block does not count: the room in it and its frame come on top of that, unless the site says `box-sizing: border-box`. */
+function beyond(dom: Element, way: Way): number {
+  const style = lookOf(dom)
+  if (style.boxSizing !== "content-box") return 0
+  return (way === "x" ? [style.paddingLeft, style.paddingRight, style.borderLeftWidth, style.borderRightWidth] : [style.paddingTop, style.paddingBottom, style.borderTopWidth, style.borderBottomWidth]).reduce((sum, one) => sum + number(one), 0)
+}
 /** What the sides of a block are pulled by: the property that decides, and how much of it is one pixel of the hand. */
 export type Edges = Partial<Record<Side, { property: string; by: number }>>
 /** An icon is as wide as it is high, and an old Tailwind has two classes for that. */
@@ -296,7 +302,7 @@ function sizedBy({ dom, classes, theme, width, can }: Subject, way: Way): string
   // A picture that is given only its height gets its width from that.
   if (way === "x" && MEDIA.test(dom.localName) && isAuto(at) && !isAuto(high)) return "h"
   const most = acting(classes, ["maxW"], width, theme)
-  const wide = most && Math.abs(number(style.maxWidth) - dom.getBoundingClientRect().width) <= 1 ? "maxW" : "w"
+  const wide = most && Math.abs(number(style.maxWidth) + beyond(dom, "x") - dom.getBoundingClientRect().width) <= 1 ? "maxW" : "w"
   // A picture keeps its shape, so it gets higher when it gets wider.
   if (way === "x" || (!at && (/^(img|video)$/.test(dom.localName) || style.aspectRatio !== "auto"))) return wide
   // What holds something has to have room for it.
@@ -305,6 +311,9 @@ function sizedBy({ dom, classes, theme, width, can }: Subject, way: Way): string
 const isTall = (property: string) => property === "h" || property === "minH"
 const oneOf = (property: string) => PROPERTIES[property === PAIR ? "size" : property]
 const sized = (property: string, size: string): Look => Object.fromEntries(oneOf(property).css!.map((name) => [name, size]))
+
+/** How wide or high a block is the way that its size counts it. */
+const sizeOf = (dom: Element, rect: Rect, way: Way) => (way === "x" ? rect.right - rect.left : rect.bottom - rect.top) - beyond(dom, way)
 
 /** A side that hardly moves cannot be led by the hand. */
 const DEAD = 0.3
@@ -317,7 +326,7 @@ export function edgesOf(subject: Subject): Edges {
   const page = pageOf(dom)
   const edges: Edges = {}
   const moves = (property: string) => {
-    const now = isTall(property) ? rect.bottom - rect.top : rect.right - rect.left
+    const now = sizeOf(dom, rect, isTall(property) ? "y" : "x")
     for (const nudge of [-NUDGE, NUDGE]) {
       const next = tried([dom], sized(property, px(Math.max(0, now + nudge))), () => rectOf(dom))
       const by = Object.fromEntries((Object.keys(next) as (keyof Rect)[]).map((side) => [side, (next[side] - rect[side]) / nudge])) as Rect
@@ -352,7 +361,7 @@ const NEAR = 6
 function pulling(subject: Subject, side: Side, { property, by }: { property: string; by: number }) {
   const { dom, theme, width, shown } = subject
   const rect = rectOf(dom)
-  const now = isTall(property) ? rect.bottom - rect.top : rect.right - rect.left
+  const now = sizeOf(dom, rect, isTall(property) ? "y" : "x")
   const place = property === "w" ? placeOf(dom) : null
   const parts = place ? stepsOf("w", theme).flatMap((step) => {
     const [, one = "1", all = "1"] = step.util.match(/^w-(?:(\d)\/(\d)|full)$/) ?? []
@@ -360,7 +369,7 @@ function pulling(subject: Subject, side: Side, { property, by }: { property: str
   }) : []
   const { steps, one } = countedBy(subject, property === PAIR ? "w" : property)
   /** Nothing gets lower than what is in it. */
-  const least = property === "minH" ? tried([dom], { minHeight: "0px" }, () => dom.getBoundingClientRect().height) : 0
+  const least = property === "minH" ? tried([dom], { minHeight: "0px" }, () => dom.getBoundingClientRect().height - beyond(dom, "y")) : 0
   return (hand: Point, wish: Wish): Pulled => {
     const size = now + hand[WAY[side]] * by
     const part = !wish.exact && parts.map((p) => ({ ...p, far: Math.abs(p.size - size) * shown })).filter((p) => p.far < NEAR).sort((a, b) => a.far - b.far)[0]
@@ -386,17 +395,17 @@ function sides(subject: Subject, edges: Edges): Grip[] {
   const [w, h] = [rect.right - rect.left, rect.bottom - rect.top]
   const grip = (key: string, way: Grip["way"], label: string, at: Point, name: string, take: Grip["take"]): Grip => ({ key, kind: "edge", way, label, name, at, area: rect, kin: [], faint: false, take })
   /** A size in what the block counts in. */
-  const said = (property: string, n: number) => name(n / countedBy(subject, property === PAIR ? "w" : property).one)
+  const said = (property: string, way: Way) => name(sizeOf(dom, rect, way) / countedBy(subject, property === PAIR ? "w" : property).one)
   const all = (Object.entries(edges) as [Side, { property: string; by: number }][]).map(([side, edge]) => {
     const x = side === "l" ? rect.left : side === "r" ? rect.right : (rect.left + rect.right) / 2
     const y = side === "t" ? rect.top : side === "b" ? rect.bottom : (rect.top + rect.bottom) / 2
-    return grip(`edge-${side}`, WAY[side], oneOf(edge.property).label, { x, y }, said(edge.property, WAY[side] === "x" ? w : h), () => pulling(subject, side, edge))
+    return grip(`edge-${side}`, WAY[side], oneOf(edge.property).label, { x, y }, said(edge.property, WAY[side]), () => pulling(subject, side, edge))
   })
   const { r, b } = edges
   if (!r || !b || Math.min(w, h) * shown < SMALL) return all
   return [
     ...all,
-    grip("edge-rb", "both", "Размер", { x: rect.right, y: rect.bottom }, `${said(r.property, w)} × ${said(b.property, h)}`, () => {
+    grip("edge-rb", "both", "Размер", { x: rect.right, y: rect.bottom }, `${said(r.property, "x")} × ${said(b.property, "y")}`, () => {
       const wide = pulling(subject, "r", r)
       if (r.property === b.property) return wide
       const tall = pulling(subject, "b", b)

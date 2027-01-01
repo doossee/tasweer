@@ -26,7 +26,7 @@ const block = (id, tag, { cls = '', ...more } = {}) => ({
   id, tag, file: APP, owner: `${APP}#App`, parent: null, component: null, props: {}, dynamic: [], className: { target: id, classes: cls }, hasClassName: Boolean(cls), ...more,
 })
 /** A site without Tailwind: what stands on its page, what its code has for that, and its stylesheets. All that they say is what the browser shows. */
-function siteOf(root, sheets, blocks, { onPage = sheets, width, ...more } = {}) {
+function siteOf(root, sheets, blocks, { onPage = sheets, width, stands = {}, ...more } = {}) {
   const page = pageOf(root, Object.fromEntries(Object.entries(onPage).map(([file, css]) => [`/app/${file}`, css])), width)
   const cascade = cascadeOn(page)
   page.defaultView.getComputedStyle = (one) => {
@@ -42,7 +42,7 @@ function siteOf(root, sheets, blocks, { onPage = sheets, width, ...more } = {}) 
   /** The look of these blocks as one, each given with what stands for it on the page. */
   return (...some) => {
     const all = some.map(([id, ...doms]) => ({ el: model.elements[id], dom: doms[0], doms }))
-    return ownOn(written, model, all[0], all)
+    return ownOn(written, model, all[0], (id) => stands[id] ?? [], all)
   }
 }
 const about = { name: 'Блок', piece: '', id: 'one' }
@@ -268,6 +268,36 @@ test('only an important line wins over one that is, and nothing over what the co
   const bound = two('.note { color: v-bind(tone); opacity: 0.5 }', { onPage: '.note { color: var(--7a7a37b1-tone); opacity: 0.5 }' })
   for (const isAll of [true, false]) assert.deepEqual([firstOf(bound, isAll, color), firstOf(bound, isAll, { 'hover/color': 'hover:text-[#ff0000]' })?.[0]], [undefined, isAll ? 'new' : 'own'])
   assert.deepEqual([bound.isBound('color', ''), bound.isBound('color', 'hover'), bound.isBound('opacity', '')], [true, false, false])
+})
+
+test('a block in the slot of another component gets no rule there that cannot reach it', () => {
+  const inner = dom('p.inner[data-v-1][data-v-2-s]')
+  const root = dom('body', [dom('div.page[data-v-1]', [dom('article.card[data-v-2]', [inner])])])
+  const at = (file) => `src/${file}.vue?vue&type=style&index=0&lang.css`
+  const look = siteOf(root, {
+    'src/App.vue': '<template>\n  <p class="inner" />\n</template>\n\n<style scoped>\n.page { gap: 0 }\n</style>\n',
+    'src/Card.vue': '<template>\n  <slot />\n</template>\n\n<style scoped>\n.card { gap: 0 }\n:slotted(.inner) { font-size: 14px }\n</style>\n',
+  }, [block('one', 'p', { cls: 'inner', file: 'src/App.vue' })], { width: 390, onPage: { [at('App')]: '.page[data-v-1] { gap: 0 }', [at('Card')]: '.card[data-v-2] { gap: 0 } .inner[data-v-2-s] { font-size: 14px }' } })(['one', inner]).read(false)
+  assert.equal(placesOf(look, 'max-narrow:p-5')[0], 'new .inner in src/App.vue at (max-width: 767px)')
+  assert.equal(placesOf(look, 'max-narrow:text-[20px]')[0], 'new :slotted(.inner) in src/Card.vue after :slotted(.inner) at (max-width: 767px)')
+})
+
+test('the page is asked which class of a CSS module a block has where the code does not say it', () => {
+  const file = 'src/Panel.module.css'
+  const css = (name) => `.${name('panel')} { padding-top: 18px } .${name('warm')} { color: #820000; opacity: 0.9 } .${name('head')} { font-size: 18px }`
+  const made = (name) => `_${name}_1a2b3_1`
+  const title = dom(`h3.${made('head')}`)
+  const box = dom(`section.${made('panel')}.${made('warm')}`, [title])
+  // `styles[tone]` may be any of them.
+  const blocks = [block('box', 'section', { byName: [`${file}#panel`, `${file}#*`] }), block('one', 'h3', { byName: [`${file}#head`], parent: 'box' })]
+  const on = (stands) => siteOf(dom('body', [box]), { [file]: css((name) => name) }, blocks, { onPage: { [file]: css(made) }, stands })
+  const [known, unknown] = [on({ box: [box] }), on({})].map((own) => own(['one', title]))
+  assert.deepEqual([known.places, known.hasOwn, unknown.places], [0, true, 2])
+  assert.equal(placesOf(known.read(false), 'rounded-lg')[0], `rule .head in ${file}`)
+  // The one with such a class shares what it does have.
+  assert.deepEqual([on({ box: [box] })(['box', box]).places, on({ box: [box], one: [title] })(['box', box]).hasOwn], [0, true])
+  const warm = dom(`h3.${made('head')}.${made('warm')}`)
+  assert.equal(siteOf(dom('body', [box, warm]), { [file]: css((name) => name) }, [blocks[0], block('one', 'h3', { byName: [`${file}#head`, `${file}#warm`] })], { onPage: { [file]: css(made) }, stands: { box: [box] } })(['one', warm]).places, 2)
 })
 
 test('a text from the right to the left has its first side on the right', () => {
