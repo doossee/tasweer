@@ -34,6 +34,22 @@ test('a look for being pressed is not written where the one under the mouse is t
   assert.deepEqual(['hover', 'active'].map(goesTo).map(({ to, selector }) => [to, selector]), [['rule', '.tab:hover'], ['new', '.tab:active']])
 })
 
+test('a line on one side gets a kind for that side alone', () => {
+  const edge = dom('div.card')
+  const now = (lined) => (name) => (/-style$/.test(name) ? (lined.some((side) => name.includes(side)) ? 'solid' : 'none') : /-width$/.test(name) ? (lined.some((side) => name.includes(side)) ? '1px' : '0px') : '')
+  const wish = (lined, util, key = '/borderB') => {
+    const page = pageOf(dom('body', [edge]), { '/app/src/card.css': `.card { gap: 0; ${lined.map((side) => `border-${side}: 1px solid red`).join('; ')} }` })
+    page.defaultView.getComputedStyle = () => ({ ...PLAIN, getPropertyValue: now(lined) })
+    const look = readPiece([edge], writtenOn(page, { rules: [{ file: 'src/card.css', selector: '.card', at: [], nth: 0, says: [] }], library: null }), { theme, colorValues: {}, reach: { tops: [edge], isOwn: () => true } })
+    return Object.values(look.editOf({ [key]: util }, { name: 'Card', piece: 'Карточка' }).changes)[0].css
+  }
+  assert.deepEqual(wish(['bottom'], 'border-b-2'), { 'border-bottom-width': '2px' })
+  assert.deepEqual(wish([], 'border-b-2'), { 'border-bottom-width': '2px', 'border-bottom-style': 'solid' })
+  const all = (value, what = 'width') => Object.fromEntries(['top', 'right', 'bottom', 'left'].map((side) => [`border-${side}-${what}`, value]))
+  assert.deepEqual(wish([], 'border-2', '/borderWidth'), { ...all('2px'), 'border-style': 'solid' })
+  assert.deepEqual(wish(['left', 'bottom'], 'border-2', '/borderWidth'), { 'border-top-width': '2px', 'border-right-width': '2px', 'border-top-style': 'solid', 'border-right-style': 'solid' })
+})
+
 test('what is changed on all of the site is told in a few words', () => {
   const told = (common, usual = []) => commonIn({ common: new Set(common), usual })
   assert.deepEqual([told(['bg']), told(['px', 'py']), told(['radius', 'bg'], ['bg', 'radius'])], ['фон меняется', 'отступы внутри меняются', 'фон и скругление меняются'])

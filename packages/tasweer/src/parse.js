@@ -586,7 +586,12 @@ export function looksOf(mod, component, all) {
 function takesClass(param, body) {
   const pattern = param?.type === 'AssignmentPattern' ? param.left : param
   if (!pattern) return false
-  if (pattern.type !== 'ObjectPattern') return /\bclassName\b|\{\s*\.\.\./.test(body)
+  if (pattern.type === 'Identifier') {
+    const all = `${pattern.name.replaceAll('$', '\\$')}(?![\\w$])`
+    // `props.className`, `{...props}`, and `const { className } = props`. A `className` by itself is one of its own tags.
+    return new RegExp(`(?<![\\w$.])${all}\\.className\\b|\\.\\.\\.${all}|\\{(?:[^{}]|\\{[^{}]*\\})*(?:\\bclassName\\b|\\.\\.\\.)(?:[^{}]|\\{[^{}]*\\})*\\}\\s*=\\s*${all}`).test(body)
+  }
+  if (pattern.type !== 'ObjectPattern') return true
   return pattern.properties.some((p) => p.type === 'RestElement' || p.key?.name === 'className')
 }
 

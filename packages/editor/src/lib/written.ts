@@ -2,7 +2,7 @@
 import { propertyOf, splitClass } from "tasweer/classes"
 
 import type { Library, SheetRule, Sheets, Way } from "@/lib/api"
-import { cascadeOn, isStronger, posed, split, weigh, type PageRule, type Said } from "@/lib/cascade"
+import { cascadeOn, endOf, isStronger, posed, split, weigh, type PageRule, type Said } from "@/lib/cascade"
 
 type Token = { component: string | null; token: string }
 
@@ -68,6 +68,8 @@ const classesIn = (selector: string) => [...selector.matchAll(CLASSES)].map(([, 
 /** What a selector asks to be there, without what it asks to be missing. */
 const asked = (selector: string) => selector.replace(/:not\((?:[^()]|\([^()]*\))*\)/g, "")
 const escaped = (name: string) => CSS.escape(name)
+/** Whether two elements are made alike, as the lines of a list are. */
+export const isLike = (one: Element, other: Element) => one.localName === other.localName && one.getAttribute("class") === other.getAttribute("class")
 const isHere = (page: string, file: string) => `/${page.split("?")[0]}`.endsWith(`/${file}`)
 /** The number that the page has for a sheet in its file. Null where it tells the place that asks for the file instead. */
 const numberOn = (page: string) => (/[?&]src\b/.test(page) ? null : Number(page.match(/[?&]index=(\d+)/)?.[1] ?? 0))
@@ -90,6 +92,19 @@ function spelling(selector: string): string {
   return spelled.get(selector)!
 }
 
+const keys = new Map<string, string>()
+/** A list of selectors by what is in it. Tools that take nested rules apart put it in an order of their own, and the browser has a word for a choice, `:is(.a, .b) .c`. */
+function keyOf(selector: string): string {
+  const open = (one: string): string[] => {
+    const at = one.indexOf(":is(")
+    if (at < 0) return [one]
+    const end = endOf(one, at + 3)
+    return split(one.slice(at + 4, end)).flatMap((part) => open(one.slice(0, at) + part + one.slice(end + 1)))
+  }
+  if (!keys.has(selector)) keys.set(selector, [...new Set(split(spelling(selector)).flatMap(open))].sort().join(", "))
+  return keys.get(selector)!
+}
+
 /** What a line should say: a size of the page, a colour, or something else in the words of CSS. With `gone` it is to say nothing any more. */
 export type Want = { px: number } | { color: true } | { text: string } | { gone: true } | null
 /** What a change is to be about, and as far as possible about nothing else: the component that is open, or a single block. */
@@ -104,6 +119,8 @@ export type Reach = {
   isBlock?: boolean
   /** The first of `tops` is the tag that a component stands in, as Angular has them, and not yet one of its code. */
   isHost?: boolean
+  /** The class of the one place that is meant. Nothing may be written for it that is not about this class. */
+  only?: string
 }
 /** Lines of an element that are to be another, `padding-left`, and the state of it that they are for. */
 type Lines = Reach & {
@@ -160,7 +177,7 @@ export function writtenOn(doc: Document, { rules, library, homes = [], held = {}
   const win = doc.defaultView!
   const bySelector = new Map<string, SheetRule[]>()
   for (const rule of rules) {
-    const key = spelling(asInCode(rule.selector))
+    const key = keyOf(asInCode(rule.selector))
     bySelector.set(key, [...(bySelector.get(key) ?? []), rule])
   }
   const files = [...new Set([...rules.map(({ file }) => file), ...homes])].sort((a, b) => b.length - a.length)
@@ -189,7 +206,7 @@ export function writtenOn(doc: Document, { rules, library, homes = [], held = {}
   /** Whether it is there for one component alone: several may take their styles from the same file. */
   const isAlone = (rule: SheetRule) => { const all = holdersOf(rule); return all?.length === 1 && all[0] !== "" }
   const shown = new Set(cascade.rules.map(({ file }) => fileOf(file)))
-  const alikeTo = (rule: PageRule) => (rule.file.includes("/node_modules/") ? [] : (bySelector.get(spelling(asOnPage(named(rule.file, rule.selector)))) ?? []))
+  const alikeTo = (rule: PageRule) => (rule.file.includes("/node_modules/") ? [] : (bySelector.get(keyOf(asOnPage(named(rule.file, rule.selector)))) ?? []))
   const sheets = sheetsOn(cascade.rules, { alikeTo, fileOf, isSigned })
   const met = new Map<string, number>()
   for (const rule of cascade.rules) {
@@ -355,13 +372,13 @@ export function writtenOn(doc: Document, { rules, library, homes = [], held = {}
   const distinct = (some: Place[]) => some.filter((one, i) => some.findIndex((other) => other.file === one.file && other.mark === one.mark) === i)
   /** Whether a sheet is there wherever what is open stands. One that another component has brought may be missing on the next page, and in a CSS module every class is another one. */
   const isThere = (rule: Pick<SheetRule, "file" | "sheet">, { home, file }: Reach) => !/\.module\.\w+$/.test(rule.file) && (holdersOf(rule)?.some((one) => one === "" || one === home || one === file) ?? (!homes.length || homes.includes(rule.file)))
-  /** The sheets for a new rule about such a class, the best one first: where others are about it, then those for all of the site, and at last those of single components. */
-  const placesFor = (name: string, reach: Reach, isAnchored: boolean): Place[] => {
+  /** The sheets for a new rule about such a class, the best one first: where others are about it, then those for all of the site, and at last those of single components. Of those for all it is the one that has the most about the same library. */
+  const placesFor = (name: string, selector: string, reach: Reach, isAnchored: boolean): Place[] => {
     const about = rules.filter((rule) => classesIn(rule.selector).includes(name)).reverse()
     const near = about.filter((rule) => places.has(rule) && isThere(rule, reach)).map(placeAfter)
-    const [family] = name.match(/^[a-z]+-/i) ?? [null]
+    const families = [...new Set([name, ...classesIn(selector)].flatMap((one) => one.match(/^[a-z]+-/i) ?? []))]
     const counts = new Map<string, number>()
-    if (family) for (const { file, selector } of rules) if (selector.includes(`.${family}`)) counts.set(file, (counts.get(file) ?? 0) + 1)
+    if (families.length) for (const { file, selector } of rules) if (families.some((family) => selector.includes(`.${family}`))) counts.set(file, (counts.get(file) ?? 0) + 1)
     // Not every page has all of them, as far as anybody can tell.
     const common = homes.map((file): Place => ({ file, order: endOf(file) })).sort((a, b) => Number(isThere({ file: b.file! }, reach)) - Number(isThere({ file: a.file! }, reach)) || Number(b.order >= 0) - Number(a.order >= 0) || (counts.get(b.file!) ?? 0) - (counts.get(a.file!) ?? 0))
     const others = [...places.keys()].filter(({ file }) => /\.(vue|svelte|astro)$/.test(file)).reverse().map(placeAfter)
@@ -392,9 +409,10 @@ export function writtenOn(doc: Document, { rules, library, homes = [], held = {}
   }
   /** What makes a rule about an element be about nothing else than what is open, the closest first. Empty when there is nothing of the kind: the part looks the same on all of the site then. */
   const anchorsFor = (dom: Element, reach: Reach): Anchor[] => {
-    const { tops, isOwn, file, isBlock } = reach
+    const { tops, isOwn, file, isBlock, only } = reach
     const around: Element[] = []
     for (let at: Element | null = dom; at && isInside(at, tops); at = at.parentElement) around.push(at)
+    if (only !== undefined) return around.filter((one) => one.classList.contains(only)).slice(0, 1).map((at) => ({ at, name: only, start: `.${escaped(only)}`, mark: null }))
     /** The nearest of them with a class that is only there. */
     const named = (some: Element[], mark: string | null): Anchor[] => {
       for (const at of some) {
@@ -415,7 +433,8 @@ export function writtenOn(doc: Document, { rules, library, homes = [], held = {}
   }
   /** Whether a rule of the project is about nothing else than what is open. */
   const isOnlyAbout = ({ selector }: PageRule, source: SheetRule, reach: Reach): boolean => {
-    const { isOwn, isBlock } = reach
+    const { isOwn, isBlock, only } = reach
+    if (only !== undefined) return split(source.selector).every((one) => classesIn(asked(one)).includes(only))
     const tag = hostOf(reach)?.localName
     const mark = markFor(reach)
     const isMarked = mark !== null && markIn(selector) === mark && isAlone(source)
@@ -425,8 +444,42 @@ export function writtenOn(doc: Document, { rules, library, homes = [], held = {}
     })
   }
 
+  /** The others that go by a selector, one for each set of classes, and what gives each of them its look. */
+  const othersBy = (selector: string, { dom, names, state, tops, but }: Goal) => {
+    const met = new Set<string | null>()
+    return tops.flatMap((top) => [...top.querySelectorAll(posed(selector, state))]).flatMap((one) => {
+      const kind = one.getAttribute("class")
+      if (one === dom || met.has(kind)) return []
+      met.add(kind)
+      return [{ dom: one, line: strongest(names.map((name) => cascade.said(one, name, state, but))) }]
+    })
+  }
+  /** What tells those apart that have another look than a part, like a selected tab: the classes that give it to them. */
+  const apartBy = (selector: string, goal: Goal, winner: Said | null): string[] =>
+    [...new Set(othersBy(selector, goal).flatMap(({ dom, line }) => {
+      if (!line?.rule || line.dom !== dom || line.rule === winner?.rule) return []
+      return classesIn(asked(split(line.by.text, " >+~").at(-1) ?? "")).filter((name) => dom.classList.contains(name) && !goal.dom.classList.contains(name) && !MADE.test(name))
+    }))]
+
+  /** An element without a name, by where it stands in one that has some. With the class of one place nothing else may be meant by it than those that the code has made in the same way. */
+  const stepTo = (dom: Element, holder: Element, from: string, { tops, only }: Goal): string => {
+    const short = `${dom.parentElement === holder ? " >" : ""} ${dom.localName}`
+    if (only === undefined) return short
+    const placed = (one: Element) => {
+      const all = [...one.parentElement!.children]
+      const nth = all.indexOf(one) + 1
+      const isAlone = all.every((other) => other === one || other.localName !== one.localName || isLike(other, one))
+      return isAlone ? one.localName : `${one.localName}:${nth === 1 ? "first-child" : nth === all.length ? "last-child" : `nth-child(${nth})`}`
+    }
+    const steps: string[] = []
+    for (let at = dom; at !== holder; at = at.parentElement!) steps.unshift(placed(at))
+    const isOnly = (step: string) => tops.every((top) => [...top.querySelectorAll(from + step)].every((one) => isLike(one, dom)))
+    return [short, `${dom.parentElement === holder ? " >" : ""} ${placed(dom)}`].find(isOnly) ?? steps.map((one) => ` > ${one}`).join("")
+  }
+
   /** Selectors for a new rule that is about this part, the simplest one first. */
-  const selectorsFor = ({ dom, names, state, tops, but }: Goal, winner: Said | null, anchor: Anchor | null): string[] => {
+  const selectorsFor = (goal: Goal, winner: Said | null, anchor: Anchor | null): string[] => {
+    const { dom, names, state, tops, but, only } = goal
     const by = winner?.rule && winner.dom === dom ? [winner.by.text, ...names.flatMap((name) => { const line = cascade.said(dom, name, state, but); return line ? cascade.trail(line, state).flatMap(({ said }) => (said?.dom === dom && said.rule ? said.by.text : [])) : [] })] : []
     const around: Element[] = []
     for (let at = dom.parentElement; at && isInside(at, tops); at = at.parentElement) around.push(at)
@@ -439,12 +492,24 @@ export function writtenOn(doc: Document, { rules, library, homes = [], held = {}
     const called = (() => {
       const kinds = holder ? [] : by
       if (at !== anchor?.at) return [wordsFor(at, kinds) ?? at.localName]
+      if (only !== undefined) {
+        const words = wordsFor(at, kinds) ?? ""
+        const both = classesIn(words).includes(only) ? words : words + anchor.start
+        // What it holds, or what holds it, may have the class of the place too, and is not meant.
+        const isAlone = !tops.some((top) => [top, ...top.querySelectorAll(anchor.start)].some((one) => one !== at && one.matches(anchor.start)))
+        return isAlone ? [anchor.start, both] : [words && both !== anchor.start ? both : at.localName + both]
+      }
       if (anchor.name === null) return [anchor.start, anchor.start + (wordsFor(at, kinds) ?? "")]
       const theirs = theirName(at)
       return [wordsFor(at, kinds, [anchor.name], theirs)!, ...(theirs ? [wordsFor(at, kinds, [theirs, anchor.name])!] : [])]
     })()
     const when = /^(hover|active|focus-visible|disabled)$/.test(state) ? `:${state}` : ""
-    const ends = called.map((name) => `${name}${holder ? ` ${dom.parentElement === holder ? "> " : ""}${dom.localName}` : ""}${when}`)
+    const ends = called.map((name) => {
+      const last = holder ? name + stepTo(dom, holder, name, goal) : name
+      // Nobody else has the class of the place.
+      const apart = only !== undefined && at === anchor?.at && !holder ? [] : apartBy(last, goal, winner)
+      return `${last}${apart.map((one) => `:not(.${escaped(one)})`).join("")}${when}`
+    })
     const start = anchor?.start && anchor.at !== at ? `${anchor.start} ` : ""
     const more = around.filter((one) => one !== holder).flatMap((one) => wordsFor(one) ?? []).filter((one, i, all) => all.indexOf(one) === i && one !== anchor?.start)
     // The outermost says the most, and after it those that are the closest.
@@ -465,10 +530,12 @@ export function writtenOn(doc: Document, { rules, library, homes = [], held = {}
   const strongest = (lines: (Said | null)[]) => lines.filter((line) => line !== null).reduce<Said | null>((best, line) => (!best || isStronger(line, best) ? line : best), null)
   const place = ({ file, selector, at, nth }: SheetRule): Way => ({ to: "rule", file, selector, at, nth })
   /** The line that wins now, and the rule of the project that says it in that state. */
-  const standing = ({ dom, names, state, tops, but }: Lines) => {
+  const standing = (lines: Lines) => {
+    const { dom, names, state, tops, but, only } = lines
     const winner = strongest(names.map((name) => cascade.said(dom, name, state, but)))
     const source = winner && sourceOf(winner.rule)
-    return { winner, now: source && isPrecise(winner) && isInside(winner.dom, tops) && (isForState(winner, state) || source.applies) ? source : null }
+    const isIt = source && isPrecise(winner) && isInside(winner.dom, tops) && (isForState(winner, state) || source.applies) && (only === undefined || isOnlyAbout(winner.rule!, source, lines))
+    return { winner, now: isIt ? source : null }
   }
   /** The words of a tab stand in its middle only as long as all that goes by the same height gets another one. */
   const isTall = (names: string[]) => names.some((name) => /height$/.test(name))
@@ -477,28 +544,33 @@ export function writtenOn(doc: Document, { rules, library, homes = [], held = {}
 
   /**
    * The places that could say it, the best one first: where it is said now, or else a rule for what is open alone, if anything tells that from the rest of the site.
-   * If nothing does, it is the theme of the library, and then a rule for the part wherever it stands. None when nothing of the project can.
+   * If nothing does, it is the theme of the library, and then a rule for the part wherever it stands. None when nothing of the project can, or only for other places too.
    */
   const waysTo = (goal: Goal): Way[] => {
-    const { dom, names, state, tops, want, but } = goal
+    const { dom, names, state, tops, want, but, only } = goal
     const { winner, now } = standing(goal)
     const rival = strongest(names.map((name) => cascade.saidOn(dom, name, state, but)))
     // What stands in the `style` of the element itself wins over everything.
     if (rival && !rival.rule) return []
     if (want && "gone" in want) {
       // What goes is only taken from where it stands, and a name that all of the theme goes by is no part of this.
-      const theme = now ? null : saidBy(dom, names[0], tops, state, but)?.theme
+      const theme = now || only !== undefined ? null : saidBy(dom, names[0], tops, state, but)?.theme
       return now ? [place(now)] : theme?.component ? [{ to: "library", component: theme.component, token: theme.token }] : []
     }
     const anchors = anchorsFor(dom, goal)
+    if (only !== undefined && !anchors.length) return now ? [place(now)] : []
+    const named = nameOf(dom)
+    /** Those that have this from the same line as the part, and are to get another one together with it. */
+    const alike = named ? othersBy(`.${escaped(named)}`, goal).filter(({ line }) => line?.rule === winner?.rule) : []
     const others = cascade.about(dom, state).flatMap(([rule, by]) => {
       const source = sourceOf(rule)
       const line = source && source !== now && !rule.at.length && names.length ? { dom, rule, by, name: names[0], value: "", important: false } : null
       const isAbove = line && (!rival?.rule || (!rival.important && isStronger(line, rival)))
-      return line && isAbove && isPrecise(line) && (!state || isForState(line, state) || source!.applies) && (!anchors.length || isOnlyAbout(rule, source!, goal)) ? [{ source: source!, weight: by.weight }] : []
+      return line && isAbove && isPrecise(line) && (!state || isForState(line, state) || source!.applies) && (!anchors.length || isOnlyAbout(rule, source!, goal)) && alike.every(({ dom }) => dom.matches(posed(by.text, state))) ? [{ source: source!, weight: by.weight }] : []
     }).sort((a, b) => b.weight - a.weight)
     const like = others.slice(0, 1).map(({ source }) => place(source))
-    const byName = themed(winner, state).flatMap((token): Way[] => {
+    // A name of the theme is one for all places.
+    const byName = (only === undefined ? themed(winner, state) : []).flatMap((token): Way[] => {
       // One that the look goes by at all times is not only about the state.
       const isAlways = state !== "" && moves(token, dom, names[0], "", but)
       const found = !isAlways && solve(token, goal)
@@ -508,20 +580,21 @@ export function writtenOn(doc: Document, { rules, library, homes = [], held = {}
     const bound = () => {
       for (const anchor of anchors) {
         const all = selectorsFor(goal, winner, anchor)
-        const made = all.length > 0 && newRule(dom, state, rival, all, anchor.mark ? placesIn(anchor.mark, anchor.name) : placesFor(anchor.name ?? classesIn(all.at(-1)!)[0] ?? "", goal, true), anchor.mark !== null)
+        const made = all.length > 0 && newRule(dom, state, rival, all, anchor.mark ? placesIn(anchor.mark, anchor.name) : placesFor(anchor.name ?? classesIn(all.at(-1)!)[0] ?? "", all[0], goal, true), anchor.mark !== null)
         if (made) return [made]
       }
       return []
     }
     const common = () => {
       const all = selectorsFor(goal, winner, null)
-      const made = all.length > 0 && newRule(dom, state, rival, all, placesFor(classesIn(all[0])[0] ?? "", goal, false))
+      const made = all.length > 0 && newRule(dom, state, rival, all, placesFor(classesIn(all[0])[0] ?? "", all[0], goal, false))
       return made ? [made] : []
     }
     return [...(now ? [place(now)] : []), ...(isTall(names) ? byName : []), ...(anchors.length ? [...like, ...bound()] : [...(isTall(names) ? [] : byName), ...like, ...common()])]
   }
   /** Whether another look of these lines is seen outside of what is open as well: a rule or a theme for all of the site says them, or nothing tells the part from others of its kind. */
   const isCommon = (lines: Lines): boolean => {
+    if (lines.only !== undefined) return false
     const { winner, now } = standing(lines)
     if (now) return !isOnlyAbout(winner!.rule!, now, lines)
     return !anchorsFor(lines.dom, lines).length || (isTall(lines.names) && themed(winner, lines.state).length > 0)

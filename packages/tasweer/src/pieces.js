@@ -6,7 +6,7 @@ import { EditError } from './errors.js'
 import { holdersOf } from './holders.js'
 import { libraryEdit, libraryOf } from './library.js'
 import { isSfc } from './nodes.js'
-import { alikeIn, hasStyles, ruleAt, rulesIn, selectorOf, sheetsIn } from './sheets.js'
+import { alikeIn, hasStyles, nthFor, placeFor, ruleAt, rulesIn, selectorOf, sheetsIn, takesFrom, wordsIn } from './sheets.js'
 import { STYLES } from './skin.js'
 
 const newId = () => randomBytes(4).toString('hex')
@@ -50,13 +50,27 @@ export function cssColor(colors, said) {
 
 /** The stylesheet that a new rule goes to: the one that has the most of them for the same library, or else the main one. */
 function homeFor(project, selector) {
-  const [family] = selector.match(/\.[a-z]+-/i) ?? ['']
-  const count = (file) => (family ? project.disk(file).split(family).length - 1 : 0)
+  const families = [...new Set(selector.match(/\.[a-z]+-/gi))]
+  const count = (file) => families.reduce((sum, family) => sum + project.disk(file).split(family).length - 1, 0)
   return project.commonSheets().toSorted((a, b) => count(b) - count(a))[0] ?? null
 }
 
-const isSameRule = (e, { file, sheet, selector, at = [], nth = 0 }) => e.type === 'rule' && e.file === file && e.sheet === sheet && e.selector === selector && String(e.at ?? []) === String(at) && (e.nth ?? 0) === nth
+const isSameRule = (e, { file, sheet, selector, at = [], nth = 0 }) => e.type === 'rule' && !e.isGone && e.file === file && e.sheet === sheet && e.selector === selector && String(e.at ?? []) === String(at) && (e.nth ?? 0) === nth
 const isSameToken = (e, { file, component, token }) => e.type === 'library' && e.file === file && e.component === component && e.token === token
+
+/** One more change behind all others. What they have said of the same lines since the last one of its kind counts. */
+function withChange(before = {}, key, { css, util }) {
+  const { [key]: last, ...others } = before
+  const keys = Object.keys(before)
+  const since = last ? keys.slice(keys.indexOf(key) + 1).flatMap((one) => Object.keys(before[one].css)) : []
+  return { ...others, [key]: { css: { ...Object.fromEntries(Object.entries(last?.css ?? {}).filter(([name]) => !since.includes(name))), ...css }, util } }
+}
+/** Whether some stylesheet of the project takes its lines from the rules about these classes. */
+function isTaken(project, selector) {
+  const names = [...new Set(selector.match(/[.#%][a-z_-][\w-]*/gi))]
+  const files = names.length ? [...new Set([...project.filesLike(STYLES), ...project.files().map((file) => project.rel(file)).filter(isSfc)])] : []
+  return files.some((file) => sheetsIn(file, project.current(file)).some((one) => takesFrom(one, names)))
+}
 
 /**
  * Another look for a piece. Each part of it goes to the first of its places that has words for it.
@@ -98,13 +112,20 @@ export function stagePiece(project, { name, piece, id, changes }) {
       const isNew = way.to === 'new'
       const code = project.current(file)
       const rules = rulesIn(file, code)
-      const rule = isNew ? null : ruleAt(rules, { selector: way.selector, at: way.at, nth: way.nth })
-      if (!isNew && !rule) return false
+      const found = isNew ? null : ruleAt(rules, { selector: way.selector, at: way.at, nth: way.nth })
+      if (!isNew && !found) return false
       const place = { file, selector: way.selector, at: way.at ?? [], nth: 0 }
       // Two components of one file, or two `<style>` of one component: the same words may stand in each.
-      if (sheetsIn(file, code).length > 1) place.sheet = isNew ? (way.sheet ?? 0) : rule.sheet
-      if (!isNew) place.nth = alikeIn(rules, place).indexOf(rule)
-      add((e) => isSameRule(e, place), (last) => ({ type: 'rule', ...told, ...place, ...((isNew || last?.made) && { made: true, ...((way.after ?? last?.after) && { after: way.after ?? last.after }) }), changes: { ...last?.changes, [key]: { css: { ...last?.changes[key]?.css, ...lines }, util } } }))
+      if (sheetsIn(file, code).length > 1) place.sheet = isNew ? (way.sheet ?? 0) : found.sheet
+      place.nth = isNew ? nthFor(file, code, { ...place, after: way.after }, Object.keys(lines)) : alikeIn(rules, place).indexOf(found)
+      const rule = found ?? alikeIn(rules, place)[place.nth]
+      /** One that is there stays there. Of two places for a new one the later one is good for both. */
+      const afterFor = (last) => (!last ? way.after : rule || placeFor(file, code, { ...place, after: last.after }) >= placeFor(file, code, { ...place, after: way.after }) ? last.after : way.after)
+      add((e) => isSameRule(e, place), (last) => {
+        const after = afterFor(last)
+        const isKept = last?.isTaken || (Object.values(lines).includes(null) && isTaken(project, way.selector))
+        return { type: 'rule', ...told, ...place, had: last ? last.had : rule ? wordsIn(rule) : null, ...((isNew || last?.made) && { made: true, ...(after && { after }) }), ...(isKept && { isTaken: true }), changes: withChange(last?.changes, key, { css: lines, util }) }
+      })
       return true
     })
     if (!done) throw new EditError('В коде нет места, где это задать. Поручите это Claude.')
@@ -123,8 +144,11 @@ export function stagePiece(project, { name, piece, id, changes }) {
       const plain = project.current(edit.file)
       project.edits = rest.toSpliced(at, 0, next)
       if (project.stale().has(next)) throw new EditError('Этого места в коде больше нет. Обновите страницу редактора.')
-      // One that says what the code says without it is none.
-      if (project.current(edit.file) === plain) project.edits = rest
+      const now = project.current(edit.file)
+      const count = (code) => alikeIn(rulesIn(edit.file, code), edit).length
+      // One that says what the code says without it is none. And what comes after one that has taken its rule away is about another rule.
+      if (now === plain) project.edits = rest
+      else if (edit.type === 'rule' && count(now) < count(plain)) project.edits = rest.toSpliced(at, 0, { ...next, isGone: true })
     }
     return { files: [...new Set(wanted.map(({ edit }) => edit.file))], select: null }
   } catch (error) {

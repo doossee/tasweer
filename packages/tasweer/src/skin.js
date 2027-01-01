@@ -3,10 +3,9 @@
 import { EditError } from './errors.js'
 import { nameFor, sameColor } from './hues.js'
 import { bare, children, parseSource } from './nodes.js'
+import { silent } from './sheets.js'
 
 export const STYLES = /\.(css|scss|sass|less)$/
-/** The same text without its comments, so that everything in it stays where it was. */
-const quiet = (css) => css.replace(/\/\*[^]*?\*\//g, (comment) => comment.replace(/[^\n]/g, ' '))
 
 /**
  * A named value and where it stands. `way` leads to it through all that it stands in: `['.dark', '--card']` or `['themes', 'dark', 'card']`. `line` is the whole property of an object.
@@ -14,10 +13,10 @@ const quiet = (css) => css.replace(/\/\*[^]*?\*\//g, (comment) => comment.replac
  * @typedef {{ all: Named[], from: Map<string, string[]> }} Values `from` tells which other objects an object takes the rest of
  */
 
-function inStyles(css) {
+function inStyles(css, isPlain) {
   const all = []
   const blocks = []
-  const text = quiet(css)
+  const text = silent(css, isPlain)
   let start = 0
   for (let i = 0; i < text.length; i++) {
     const sign = text[i]
@@ -72,7 +71,7 @@ export function valuesIn(file, code) {
   if (found) return found.values
   let values = { all: [], from: new Map() }
   try {
-    values = STYLES.test(file) ? inStyles(code) : inCode(file, code)
+    values = STYLES.test(file) ? inStyles(code, file.endsWith('.css')) : inCode(file, code)
   } catch {} // Somebody may be in the middle of changing it.
   known.set(file, [{ code, values }, ...versions].slice(0, KEPT))
   return values

@@ -296,10 +296,12 @@ function besideGiven(node, at) {
   if (!/class(name)?$/i.test(name)) return undefined
   const join = at.way[0]?.body.flatMap((line) => line.specifiers ?? []).find(({ local }) => JOINS.has(local?.name))?.local.name
   const quote = at.code.match(/\bfrom\s+(["'])/)?.[1] ?? '"'
+  // `{ className }` is a name and its value in one.
+  const key = at.short ? `${name}: ` : ''
   return words(e.start, '', (s, classes) => {
-    if (join) return s.appendLeft(e.start, `${join}(${quote}${classes}${quote}, `).appendRight(e.end, ')')
+    if (join) return s.appendLeft(e.start, `${key}${join}(${quote}${classes}${quote}, `).appendRight(e.end, ')')
     const code = at.code.slice(given.start, given.end)
-    s.overwrite(e.start, e.end, `\`${classes} \${${code}${isFilled(name, at) ? '' : ` ?? ${quote}${quote}`}}\``)
+    s.overwrite(e.start, e.end, `${key}\`${classes} \${${code}${isFilled(name, at) ? '' : ` ?? ${quote}${quote}`}}\``)
   })
 }
 
@@ -399,7 +401,7 @@ export function lookOfList(attrs, at, target) {
 /** The classes that come with other things, `<Icon {...ICON} />`: where they are written, null when that is not known, and undefined when there are none. */
 export function classIn(spread, at) {
   const all = tablesOf(spread, at)
-  const found = all.flatMap((table) => table?.node.properties.filter((p) => nameOf(p) === (at.quote ? 'class' : 'className')).map((p) => ({ ...table, node: p.value })) ?? [])
+  const found = all.flatMap((table) => table?.node.properties.filter((p) => nameOf(p) === (at.quote ? 'class' : 'className')).map((p) => ({ ...table, node: p.value, short: p.shorthand })) ?? [])
   return found.length && all.length === 1 ? found.at(-1) : found.length ? null : undefined
 }
 

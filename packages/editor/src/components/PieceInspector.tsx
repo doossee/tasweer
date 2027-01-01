@@ -1,6 +1,7 @@
 import { Component, Square } from "lucide-react"
 
 import { SourceLink } from "@/components/Inspector"
+import { ReachNote, type Reaching } from "@/components/ReachNote"
 import { StyleFields } from "@/components/StyleFields"
 import { Badge } from "@/components/ui/badge"
 import { PanelNote, PanelSection, PanelTitle } from "@/components/ui/panel"
@@ -28,12 +29,6 @@ export type DesignDoing = {
   resolveColor(token: string): string
 }
 
-/** Where else a change will be seen. */
-export function reachIn({ here, wide, isWhole }: NonNullable<Design["reach"]>) {
-  if (isWhole) return "Изменится на всём сайте, везде, где есть такая же часть."
-  return `Изменится ${here}${wide ? `, но ${wide} сразу у всех таких частей на сайте` : ""}.`
-}
-
 /** What the component is made of: not everything that can be pressed is seen on the page. */
 export function PartList({ design, picked, onPick }: { design: Design; /** The block that is selected as a whole. */ picked?: string | null; onPick(part: PartOf): void }) {
   const { parts, label, title } = design
@@ -57,9 +52,9 @@ export function PartList({ design, picked, onPick }: { design: Design; /** The b
 }
 
 /** A part of the component that is open, with all that can be changed in its look. */
-export function PieceInspector({ design, model, doing }: { design: Design; model: Model; doing: DesignDoing }) {
-  const { look, slot, reach, component, title, open, label } = design
-  if (!look || !slot || !reach) return null
+export function PieceInspector({ design, model, doing, reach, ...ways }: { design: Design; model: Model; doing: DesignDoing; reach: string } & Reaching) {
+  const { look, slot, component, title, open, label } = design
+  if (!look || !slot) return null
   const [name, state] = label.split(", ")
   const code = component ?? model.elements[open.block ?? ""]
   return (
@@ -72,9 +67,7 @@ export function PieceInspector({ design, model, doing }: { design: Design; model
         </div>
         {code && <SourceLink file={code.file} line={code.line} />}
       </PanelSection>
-      <PanelSection className="mx-2 rounded-xl bg-component-muted px-2">
-        <p className="text-component">{reachIn(reach)}</p>
-      </PanelSection>
+      <ReachNote {...ways}>{reach}</ReachNote>
       <PartList design={design} onPick={doing.pick} />
       <PanelSection>
         <StyleFields
