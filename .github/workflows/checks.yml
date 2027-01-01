@@ -54,6 +54,8 @@ jobs:
         run: npm run smoke -w @tasweer/desktop
       - name: Make a new site on Angular, open it and change it
         run: npm run smoke:angular -w @tasweer/desktop
+      - name: Make a new app on React Native, open it and change it
+        run: npm run smoke:expo -w @tasweer/desktop
       - if: always()
         uses: actions/upload-artifact@v7
         with:

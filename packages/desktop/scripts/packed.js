@@ -32,7 +32,7 @@ export async function until(what, check, time = 60_000) {
 }
 
 /** The servers that work for the projects, each by its number and its command, together with what they have started themselves. */
-const running = () => execSync('ps ax -o pid,command', { maxBuffer: 1e8 }).toString().split('\n').filter((l) => /^\s*\d+ \S*(node|Tasweer|electron)\S* .*bin\/tasweer\.js|flutter_tools\.snapshot|frontend_server/.test(l))
+const running = () => execSync('ps ax -o pid,command', { maxBuffer: 1e8 }).toString().split('\n').filter((l) => /^\s*\d+ \S*(node|Tasweer|electron)\S* .*(bin\/tasweer|src\/expo\/run)\.js|flutter_tools\.snapshot|frontend_server/.test(l))
 const before = new Set(running())
 export const servers = () => running().filter((l) => !before.has(l))
 
