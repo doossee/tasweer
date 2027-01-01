@@ -5,6 +5,7 @@ import { applyPatch } from 'diff'
 import MagicString from 'magic-string'
 import { applyDart } from './dart/change.js'
 import { dropImports as dropDartImports, partsOf } from './dart/imports.js'
+import { dressed } from './dart/module.js'
 import { openGate } from './gate.js'
 import { setHead } from './head.js'
 import { changeIconIn } from './icons.js'
@@ -102,6 +103,7 @@ export function play(draft, edit, json = JSON.stringify(edit)) {
     const made = from.dart && edit.type !== 'patch' ? applyDart(from, edit) : null
     const code = made ? made.code : edit.type === 'patch' ? rewrite(draft, edit) : apply(from, edit)
     next = code === draft.code || code === from.code ? from : Object.assign(marked(made ?? parseModule(draft.file, code, true), edit.uid), { disk: from.disk })
+    if (next.dart) dressed(next)
   } catch (error) {
     if (error instanceof EditError) throw error
     throw new EditError('С этой правкой код уже не прочитать, поэтому она не сделана.', { cause: error })

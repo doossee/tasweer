@@ -12,7 +12,7 @@ import { iconNamed, isIconWidget, isSetOfIcons, placesIn, setBy, shownIn, styles
 import { Libraries, OF_FLUTTER } from '../dart/libraries.js'
 import { spokenIn } from '../dart/locales.js'
 import { gripOf, isLone } from '../dart/lone.js'
-import { isDart, keysIn, knowProject } from '../dart/module.js'
+import { dressed, isDart, keysIn, knowProject } from '../dart/module.js'
 import { askedOf, freeNames } from '../dart/names.js'
 import { itemFor } from '../dart/pairs.js'
 import { isAddress, packageOf, placesIn as picturesIn } from '../dart/pictures.js'
@@ -209,7 +209,7 @@ export class FlutterProject extends Project {
     const hit = this.cache.get(rel)
     const { version } = this.libraries
     if (hit?.rev === rev && hit.version === version && isSame(hit.readFrom) && (!hit.fields || hit.fields === this.fields())) return hit
-    const mod = Object.assign(parseModule(rel, code), { rev, version })
+    const mod = Object.assign(dressed(parseModule(rel, code)), { rev, version })
     this.cache.set(rel, mod)
     return mod
   }

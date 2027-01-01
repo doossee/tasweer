@@ -2,6 +2,7 @@
 import { children } from '../nodes.js'
 import { settle } from './built.js'
 import { Libraries, unitOf } from './libraries.js'
+import { later } from './later.js'
 import { fillIn, listIn } from './lists.js'
 import { AROUND, isDressed, lookOf } from './look.js'
 import { said } from './lex.js'
@@ -39,6 +40,16 @@ let known = { libraries: new Libraries({ resolve: () => null, read: () => null }
 /** @param {Known} project */
 export const knowProject = (project) => void (known = project)
 export const librariesNow = () => known
+/** Asks something of a file when other files may have been read since then, maybe those of another project. */
+function knowing(project, ask) {
+  const before = known
+  known = project
+  try {
+    return ask()
+  } finally {
+    known = before
+  }
+}
 
 /** What a widget holds, in names that it is told it by. All else that shows widgets is a part of its own: a title, an icon before the text. */
 export const CONTENT = /^(child|children|sliver|slivers|body|home)$/
@@ -110,6 +121,8 @@ export function parseDart(file, code, draft = false) {
   if (errors.length) throw refuse(errors[0])
   const path = `${root}/${file}`
   const elements = new Map()
+  /** What the looks have found on their way. */
+  const rests = { sizes: new Map(), colors: new Map(), readFrom: new Map(), fields: null }
   const unit = Object.assign(unitOf(path, code, tree), { tree, elements })
   const mod = {
     file, code, ast: tree, sfc: null, dart: true, unit, notes: comments,
@@ -117,16 +130,26 @@ export function parseDart(file, code, draft = false) {
     exports: new Map([...topNames(tree)].filter((name) => !name.startsWith('_')).map((name) => [name, name])), passed: new Map(), stars: [],
     names: topNames(tree), components: new Map(), cvas: new Map(),
     /** What the constants come to that the looks of this file name. */
-    sizes: new Map(), colors: new Map(),
+    get colors() {
+      return dressed(mod) && rests.colors
+    },
     /** What the code puts between all the widgets of a row: it is no element, but the gap of that row. */
     fills: [],
     /** The files that the looks of own widgets were read from, with the code that they had then. */
-    readFrom: new Map(),
+    get readFrom() {
+      return dressed(mod) && rests.readFrom
+    },
+    /** What the theme says of all fields, where the file has one. Looks of fields hold only as long as that stays the same. */
+    get fields() {
+      return dressed(mod) && rests.fields
+    },
   }
   const abroad = (name) => {
     const uri = known.homes?.(name)
     return uri ? libraries.named(libraries.host.resolve(uri), name) : null
   }
+  /** What is known where a widget stands. */
+  const placeAs = (way) => ({ code, scope: unit, libraries, way, abroad })
   const prefixes = new Set(unit.imports.map((i) => i.as).filter(Boolean))
   const things = new Map()
   const thingOf = (name, prefix) => {
@@ -209,21 +232,12 @@ export function parseDart(file, code, draft = false) {
    */
   const dress = (element, at, parent) => {
     const { id, tag, thing, how, told, node, way, around, cover, owner } = element
-    const byPlace = told.filter((t) => !t.named)
-    // Any widget stands somehow among others, also one that draws itself in its own way.
-    const inFlex = Boolean(around.length || (at.list && /^(Row|Column|Flex)$/.test(parent?.tag)))
-    const kind = thing.unit.path.startsWith(`${root}/`) ? '' : kindOf(thing, tag, libraries)
-    const worn = isDressed(kind) ? null : wornBy(thing, how, known)
-    if (worn) for (const [from, code] of worn.sources) mod.readFrom.set(from, code)
-    // The theme says how all fields look, so what is read here holds only as long as that stays the same.
-    const fields = FIELD.test(kind) ? known.fields?.() : undefined
-    if (fields) mod.fields = fields
-    if (worn && !worn.parts.length && !inFlex) return
-    const place = { code, scope: unit, libraries, way, abroad }
-    // Its look is the one that a copy has when nobody tells it another.
-    const about = { widget: mod.components.get(owner)?.fn ?? null, holds: CONTENT, isWidget: (call) => Boolean(widgetOf(call)), isMade, isShare: (value, around) => Boolean(shareIn(value, { ...place, way: around })) }
+    const project = known
     const names = new Map()
+    /** The widget as it is with what a copy of it says, or with all but one of that. */
     const seen = (but = null) => {
+      // Its look is the one that a copy has when nobody tells it another.
+      const about = { widget: mod.components.get(owner)?.fn ?? null, holds: CONTENT, isWidget: (call) => Boolean(widgetOf(call)), isMade, isShare: (value, around) => Boolean(shareIn(value, { ...placeAs(way), way: around })) }
       const known = (one) => {
         const found = untold(one, way, { ...about, but })
         found.names.forEach((told, name) => names.set(name, told))
@@ -231,23 +245,39 @@ export function parseDart(file, code, draft = false) {
       }
       return { call: known(node), around: around.map(known), known }
     }
-    element.look = {
-      ...seen(), tag: kind, parts: worn?.parts, told: new Set(told.map((t) => t.name)), needs: new Set([...told.filter((t) => t.required).map((t) => t.name), ...byPlace.flatMap((t, i) => (t.required ? i : [])), ...(worn?.needs ?? [])]), cover,
-      inFlex, isAcross: parent?.tag === 'Row' || [parent?.props.direction, parent?.props.scrollDirection].includes('horizontal'), isFixed: Boolean(fixedBy(way)), hasScheme: () => Boolean(thingOf('Theme', null)) && knowsTheme({ ...place, way }),
-      at: place, sizes: mod.sizes, colors: mod.colors, fields,
-      // What keeps its blocks apart may have its code in other files.
-      reads: (units) => units.forEach((other) => other === unit || mod.readFrom.set(other, other.code)),
+    const look = () => {
+      const byPlace = told.filter((t) => !t.named)
+      // Any widget stands somehow among others, also one that draws itself in its own way.
+      const inFlex = Boolean(around.length || (at.list && /^(Row|Column|Flex)$/.test(parent?.tag)))
+      const kind = thing.unit.path.startsWith(`${root}/`) ? '' : kindOf(thing, tag, libraries)
+      const worn = isDressed(kind) ? null : wornBy(thing, how, project)
+      if (worn) for (const [from, code] of worn.sources) rests.readFrom.set(from, code)
+      const fields = FIELD.test(kind) ? project.fields?.() : undefined
+      if (fields) rests.fields = fields
+      if (worn && !worn.parts.length && !inFlex) return null
+      const place = placeAs(way)
+      return {
+        ...seen(), tag: kind, parts: worn?.parts, told: new Set(told.map((t) => t.name)), needs: new Set([...told.filter((t) => t.required).map((t) => t.name), ...byPlace.flatMap((t, i) => (t.required ? i : [])), ...(worn?.needs ?? [])]), cover,
+        inFlex, isAcross: parent?.tag === 'Row' || [parent?.props.direction, parent?.props.scrollDirection].includes('horizontal'), isFixed: Boolean(fixedBy(way)), hasScheme: () => Boolean(thingOf('Theme', null)) && knowsTheme({ ...place, way }),
+        at: place, sizes: rests.sizes, colors: rests.colors, fields,
+        // What keeps its blocks apart may have its code in other files.
+        reads: (units) => units.forEach((other) => other === unit || rests.readFrom.set(other, other.code)),
+      }
     }
-    const { classes, can, busy } = lookOf(element.look)
-    element.className = { target: id, classes, parts: [{ classes }], can, busy }
-    // Which of it a copy may say itself, and has to where that is `busy`.
-    const asks = {}
-    for (const [name, told] of [...names]) {
-      const other = lookOf({ ...element.look, ...seen(name) }).busy
-      const [some, rest] = hasUsual(told) ? [other, busy] : [busy, other]
-      for (const property of some) if (!rest.includes(property)) (asks[property] ??= []).push(name)
+    const className = () => {
+      const { look } = element
+      if (!look) return null
+      const { classes, can, busy } = lookOf(look)
+      // Which of it a copy may say itself, and has to where that is `busy`.
+      const asks = {}
+      for (const [name, told] of [...names]) {
+        const other = lookOf({ ...look, ...seen(name) }).busy
+        const [some, rest] = hasUsual(told) ? [other, busy] : [busy, other]
+        for (const property of some) if (!rest.includes(property)) (asks[property] ??= []).push(name)
+      }
+      return { target: id, classes, parts: [{ classes }], can, busy, ...(Object.keys(asks).length && { asks }) }
     }
-    if (Object.keys(asks).length) element.className.asks = asks
+    later(element, { look: () => knowing(project, look), className: () => knowing(project, className) })
   }
   /** What is known of the place of each call that makes no widget itself. */
   const calls = new Map()
@@ -302,7 +332,7 @@ export function parseDart(file, code, draft = false) {
     const element = {
       id, tag, file, line,
       owner: ctx.owner,
-      props, dynamic, phrases: [...new Set(asked.map((one) => one.value))], asked, className: null, hasClassName: true,
+      props, dynamic, phrases: [...new Set(asked.map((one) => one.value))], asked, hasClassName: true,
       units: 0,
       texts: (pieces ?? []).flatMap(({ words: text }, i) => (text?.trim() ? [{ index: i, value: text.trim() }] : [])),
       hasElements: false, dynamicText: Boolean(words) && (!pieces || pieces.some((p) => p.slot)),
@@ -391,6 +421,12 @@ export function parseDart(file, code, draft = false) {
   visit(tree, { owner: null, ...ALONE, loop: false, way: null })
   settle(mod, calls, { at: { scope: unit, libraries }, placeOf, dress, isGround })
   for (const component of mod.components.values()) Object.assign(component, about(component, mod))
+  return mod
+}
+
+/** The same file, with the looks of all of its widgets found out. Where one of them cannot be read, that is known here and not when a page asks for it. */
+export function dressed(mod) {
+  for (const element of mod.elements.values()) void element.className
   return mod
 }
 
