@@ -269,6 +269,31 @@ final Map<Type, TasweerShape> shapes = <Type, TasweerShape>{...part0.tasweerShap
 `)
 })
 
+test('структура, которой по словам пакета отдельно не бывает, здесь всё равно делается', () => {
+  const code = `import 'dart:ffi';
+
+/// As package:win32 has them.
+sealed class VARIANT_0 extends Union {
+  @Int32()
+  external int value;
+}
+@Packed(1)
+sealed class VARIANT extends Struct {
+  external VARIANT_0 Anonymous;
+}
+abstract base class Point extends Struct {
+  @Double()
+  external double x;
+}
+sealed class Shape {}
+abstract class Place extends Struct {}
+`
+  const next = withNative(code)
+  assert.equal(linesOf(next), linesOf(code) + 2)
+  assert.deepEqual(next.match(/^.*class \w+/gm), ['base class VARIANT_0', 'base class VARIANT', 'base class Point', 'sealed class Shape', 'abstract class Place'])
+  assert.match(next, /VARIANT_0: TasweerShape\(\(\) => VARIANT_0\.tasweer\(\), <Object>\['Int32'\], isUnion: true\)/)
+})
+
 test('у списка и у структуры в библиотеке одного значения нет, и пакет с ними всё равно собирается', () => {
   const code = `import 'dart:ffi' as ffi;
 @ffi.Array.multi([32])

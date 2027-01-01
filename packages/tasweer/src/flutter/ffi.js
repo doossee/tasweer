@@ -151,9 +151,12 @@ export function withNative(code, own = {}) {
   }
   if (FROM_A_LIBRARY.test(near)) look(file)
   if (shapes.size) {
-    const all = [...shapes].map(([{ name, parent, notes, end }, parts]) => {
-      // By this one it is made, whatever others the class has.
+    const all = [...shapes].map(([{ name, parent, notes, start, end }, parts]) => {
+      // By this one it is made, whatever others the class has. One that is only ever read where it lies, as those of `package:win32` are, may say that there is none of it.
       pieces.push({ start: end - 1, end: end - 1, text: ` ${name}.tasweer();` })
+      const head = notes.at(-1)?.end ?? start
+      const [words, before, kept] = HIDDEN.exec(near.slice(head, end)) ?? []
+      if (words) pieces.push({ start: head + before.length, end: head + words.length, text: kept ?? 'base ' })
       const most = notes.find((one) => last(one.name) === 'Packed')
       return `${name}: ${at}TasweerShape(() => ${name}.tasweer(), <Object>[${parts.join(', ')}]${parent.name === 'Union' ? ', isUnion: true' : ''}${most ? `, most: ${textOf(most.args.list[0].value)}` : ''})`
     })
@@ -161,6 +164,8 @@ export function withNative(code, own = {}) {
   }
   return patched(near, pieces)
 }
+/** What a class says of which there can be nothing. */
+const HIDDEN = /^(\s*)(?:sealed\s+|abstract\s+(base\s+)?)(?=class\b)/
 const FROM_A_LIBRARY = /\b(asFunction|lookupFunction|addressOf)\b/
 const NUMBER = /^(Bool|Float|Double|(Int|Uint)(8|16|32|64)|(Un)?[Ss]igned(Char|Short|Int|Long|LongLong)|Char|Short|Int|Long|LongLong|U?[Ii]ntPtr|Size|WChar)$/
 /** Whether it can be read at its place as one value, which a list or a structure cannot. */
