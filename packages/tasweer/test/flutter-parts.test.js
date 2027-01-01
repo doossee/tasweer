@@ -65,6 +65,16 @@ test('что кладут туда, где стоит часть экрана, �
   assert.match(rest, /Widget _inner\(\) => Row\(children: \[Text\('а'\)\]\);$/)
 })
 
+test('новый заголовок рядом с частью экрана спрашивает тему там, где стоит, а не внутри её функции', async () => {
+  const lines = `Widget _header(BuildContext context) {
+  final theme = Theme.of(context);
+  return Row(children: [Text('а', style: theme.textTheme.titleLarge)]);
+}`
+  const heading = (place) => after(`_header(context), Text('б')`, lines, insert(place, { block: 'heading' }))
+  assert.deepEqual(await heading((at) => ({ after: at('Row') })), [`_header(context), Text('Заголовок', style: Theme.of(context).textTheme.headlineSmall), Text('б')`, lines])
+  assert.deepEqual(await heading((at) => ({ into: at('Row') })), [`_header(context), Text('б')`, lines.replace(/(titleLarge\))/, `$1, Text('Заголовок', style: theme.textTheme.headlineSmall)`)])
+})
+
 test('где функцию зовут дважды, у её блока нет своего места', async () => {
   const both = (make) => after(`_header(), Text('б'), _header()`, HEADER, [make])
   await assert.rejects(both(remove('Row')), { message: 'Это основа страницы или компонента, отдельно её не взять.' })
