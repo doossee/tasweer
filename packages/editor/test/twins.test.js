@@ -26,7 +26,8 @@ const way = (ids, key, within) => wayTo(model, tree, inside(...ids), key, within
 
 test('one place is told apart only where there are others, and where a file can hold a copy', () => {
   assert.deepEqual(['Card', 'Menu', 'PageA', 'Styled', null].map((key) => canDetach(model, key)), [true, false, false, false, false])
-  assert.equal(canDetach({ ...model, platform: 'flutter' }, 'Card'), false)
+  const app = { ...model, platform: 'flutter', components: Object.fromEntries(Object.entries(model.components).map(([key, one]) => [key, { ...one, file: `lib/${key}.dart` }])) }
+  assert.deepEqual(['Card', 'Menu', 'Styled'].map((key) => canDetach(app, key)), [true, false, true], 'in an app every widget of the project can have a copy')
   assert.equal(canDetach({ ...model, theme: { mute: true } }, 'Card'), false, 'without Tailwind a copy would go by the same rules')
   assert.deepEqual([['src/a.tsx', 'Form.Item'], ['src/a.tsx', 'div'], ['src/a.vue', 'Select']].map(([file, tag]) => canMark(model, { file, tag })), [true, false, false])
 })

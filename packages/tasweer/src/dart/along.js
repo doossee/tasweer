@@ -19,7 +19,7 @@ import { ways } from './ways.js'
 /** The ways to all lines of a file and of its classes, each with what it is in before it. */
 const linesIn = (file) => file.list.flatMap((line) => [[file, line], ...(line.type === 'Class' ? line.list.map((one) => [file, line, one]) : [])])
 const isFunction = ({ type }) => /^(Method|NamedFunction|Getter)$/.test(type)
-const functionsIn = (file) => linesIn(file).filter((way) => isFunction(way.at(-1)))
+export const functionsIn = (file) => linesIn(file).filter((way) => isFunction(way.at(-1)))
 /** What a line goes by in its file. */
 const nameOf = ([, ...way]) => way.map((one) => madeByLine(one)[0] ?? `at ${one.start}`).join(' ')
 
@@ -57,7 +57,7 @@ const isBlank = (code, at) => at < code.length && !lineAt(code, at).trim()
 /** Whether two lines stand one under the other, with nothing between them. */
 const isUnder = (code, above, start) => /^[^\n]*\n[^\S\n]*$/.test(code.slice(above, start))
 /** Writes something behind a line, as far from it as those around it are from each other. @param {boolean} [isClose] set where nothing is to stand between the two */
-function writeBehind(s, { code, ...mod }, line, text, isClose = false) {
+export function writeBehind(s, { code, ...mod }, line, text, isClose = false) {
   const [from, to] = [lineStart(code, startOf({ code, ...mod }, line)), lineEnd(code, line.end)]
   const indent = indentAt(code, line.start)
   // Short ones may stand one under the other without anything between them.
@@ -67,7 +67,7 @@ function writeBehind(s, { code, ...mod }, line, text, isClose = false) {
 }
 
 /** Takes lines away with the notes above them, and with one of the blank lines around them. */
-function cutLines(s, mod, lines) {
+export function cutLines(s, mod, lines) {
   const { code } = mod
   /** What goes at once: lines that stand one after the other. */
   const runs = []
@@ -85,8 +85,9 @@ function cutLines(s, mod, lines) {
     }
     const [from, to] = [lineStart(code, start), Math.min(lineEnd(code, end) + 1, code.length)]
     const isApart = from > 0 && isBlank(code, from - 1)
+    const isFirst = from === 0 || /\{\s*$/.test(lineAt(code, from - 1))
     const isLast = /^\s*(\}|$)/.test(code.slice(to))
-    s.remove(isApart && (isLast || isBlank(code, to)) ? lineStart(code, from - 1) : from, !isApart && isBlank(code, to) ? lineEnd(code, to) + 1 : to)
+    s.remove(isApart && (isLast || isBlank(code, to)) ? lineStart(code, from - 1) : from, isFirst && isBlank(code, to) ? lineEnd(code, to) + 1 : to)
   }
 }
 
@@ -120,7 +121,7 @@ function nextName(name, isTaken) {
   for (let n = Number(number || 1) + 1; ; n++) if (!isTaken(`${word}${n}`)) return `${word}${n}`
 }
 /** Whether a name is anywhere in a piece of code. */
-const isWordOf = (code, name) => new RegExp(`(?<![\\w$])${name.replace(/\$/g, '\\$&')}(?![\\w$])`).test(code)
+export const isWordOf = (code, name) => new RegExp(`(?<![\\w$])${name.replace(/\$/g, '\\$&')}(?![\\w$])`).test(code)
 
 /**
  * Copies of blocks, with functions of their own for what is in them.

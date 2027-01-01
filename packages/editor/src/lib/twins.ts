@@ -32,12 +32,12 @@ export function sayReach(reach: string, wide: string | null = null): string {
 }
 
 /**
- * Whether there is anything to tell apart: it stands in other places too. A copy is made beside it in its file, and only a file of React can hold both.
- * Where no classes of Tailwind say how it looks, a copy would go by the same rules as before, and the panel tells its blocks apart by themselves.
+ * Whether there is anything to tell apart: it stands in other places too. A copy is made beside it in its file, and only a file of React or of an app can hold both.
+ * Where no classes of Tailwind say how a site looks, a copy would go by the same rules as before, and the panel tells its blocks apart by themselves.
  */
 export function canDetach(model: Model, key: string | null | undefined): boolean {
   const component = model.components[key ?? ""]
-  return Boolean(component) && component.usages.length > 1 && /\.(jsx?|tsx)$/.test(component.file) && !isFlutter(model) && !model.theme.mute
+  return Boolean(component) && component.usages.length > 1 && (isFlutter(model) || (/\.(jsx?|tsx)$/.test(component.file) && !model.theme.mute))
 }
 
 /** The same for a block of a library that stands on the page by itself: its tag can be given a class. */

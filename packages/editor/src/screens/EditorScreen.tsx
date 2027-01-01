@@ -788,7 +788,9 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   }
   /** The place on the page of what is open, where a change would be seen in others too. */
   const aloneHere = () => {
-    if (!frame || open.stage || (open.mark && wearing.length < 2) || frame.tree.samples || !design.scope) return undefined
+    // In an app all that a component is made of is a block of the code, and is selected like any other.
+    const scope = isFlutter(model) ? entered && (chosen ?? frame?.tree.all.find((n) => model.elements[n.id]?.component === entered && n.doms[0]?.isConnected)) : design.scope
+    if (!frame || open.stage || (open.mark && wearing.length < 2) || frame.tree.samples || !scope) return undefined
     const { block } = open
     if (block) return canMark(model, model.elements[block]) ? () => void detach([block]) : undefined
     if (!canDetach(model, entered)) {
@@ -796,14 +798,14 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       const el = model.elements[design.node?.id ?? ""]
       return design.reach?.wide && el && isForeign(el) && canMark(model, el) ? () => void detach([el.id]) : undefined
     }
-    const way = wayTo(model, frame.tree, design.node ?? design.scope, entered!, cameFrom?.open.key)
+    const way = wayTo(model, frame.tree, design.node ?? scope, entered!, cameFrom?.open.key)
     if (!way.length) return undefined
     return () => {
-      const [dom] = design.scope!.doms
+      const [dom] = scope.doms
       const pressed = design.piece?.[0] ?? design.node?.doms[0]
       if (way.length > 1 || !isWorn(model, way[0], dom) || (pressed && pressed !== dom)) return void detach(way)
       setEntered(null)
-      setSelected(way[0], Math.max(0, frame.tree.byId.get(way[0])?.indexOf(design.scope!) ?? 0))
+      setSelected(way[0], Math.max(0, frame.tree.byId.get(way[0])?.indexOf(scope) ?? 0))
       letLoose(way[0])
     }
   }
