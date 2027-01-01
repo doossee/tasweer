@@ -445,8 +445,10 @@ function roomFor(mod, listed, ends, gap, to) {
 const HOLLOW = /^((Sliver|Animated)?Padding|Center|(Animated)?Align|(Sliver)?SafeArea|GestureDetector|InkWell|InkResponse|SliverToBoxAdapter|(Sliver|Animated)?Opacity|Clip(RRect|Oval|Rect|Path)|FittedBox|AspectRatio|FractionallySizedBox|Intrinsic(Width|Height)|RepaintBoundary|Transform|Tooltip|MouseRegion|Listener|Semantics)$/
 /** A button without its words, or a place for something that is gone, is of no use either: the outermost of all that goes together with a widget. */
 function withHolders(mod, element) {
-  const { slot, listNode } = element
+  const { slot, listNode, whole, top } = element
   const { attr, holder } = slot ?? {}
+  // Another way of a condition has something to show in the same place.
+  if (shows(whole, top)) return element
   if (listNode || !holder || holder.thing.unit.path.startsWith(`${librariesNow().root}/`) || !holder.list || !holder.whole || holder.page) return element
   const [tag] = holder.tag.split('.')
   const isNeeded = holder.told.find((t) => t.name === attr.name)?.required
@@ -677,12 +679,12 @@ const change = {
     return inSteps(mod, (s, now) => takeOut(s, now, need(now, id), isNear, block.own?.as), (s, now) => put(s, now, { ...edit, isNear }, block))
   },
   remove(mod, edit) {
-    const element = movable(mod, edit.id)
-    const { top } = element
-    if (edit.was !== undefined && sourceOf(mod, element.whole) !== edit.was) throw new EditError('Блок в коде уже другой.')
-    if (!edit.to && shows(element.whole, top)) return inSteps(mod, (s) => takeWay(s, mod, element, top))
+    const block = movable(mod, edit.id)
+    if (edit.was !== undefined && sourceOf(mod, block.whole) !== edit.was) throw new EditError('Блок в коде уже другой.')
     // One that goes to another file takes all of the condition along, and leaves what it stood in.
-    return inSteps(mod, (s) => takeOut(s, mod, edit.to ? element : withHolders(mod, element)))
+    const element = edit.to ? block : withHolders(mod, block)
+    const isOneWay = !edit.to && shows(element.whole, element.top)
+    return inSteps(mod, (s) => (isOneWay ? takeWay(s, mod, element, element.top) : takeOut(s, mod, element)))
   },
   duplicate(mod, edit) {
     const first = movable(mod, edit.id)

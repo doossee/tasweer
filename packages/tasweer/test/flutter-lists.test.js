@@ -225,6 +225,16 @@ test('место для пальца без содержимого не раст
   assert.equal(await shownBy(`GestureDetector(onTap: () {}, child: Card(child: Text('а')))`, remove('Card')), 'GestureDetector(onTap: () {}, child: const SizedBox.shrink())')
 })
 
+test('вместе с блоком не уходит то, что условие показывает на его месте в другой раз', async () => {
+  const before = '    final isOpen = true;\n'
+  for (const [code, left] of [
+    [`Column(children: [isOpen ? Center(child: Text('а')) : Card(), Text('б')])`, `Column(children: [isOpen ? const SizedBox.shrink() : Card(), Text('б')])`],
+    [`Column(children: [if (isOpen) Center(child: Padding(padding: EdgeInsets.zero, child: Text('а'))) else Card()])`, 'Column(children: [if (!isOpen) Card()])'],
+    [`Card(child: Center(child: isOpen ? InkWell(child: Text('а')) : Text('б')))`, `Card(child: Center(child: isOpen ? const SizedBox.shrink() : Text('б')))`],
+    [`Column(children: [isOpen ? Center(child: Text('а')) : const SizedBox.shrink(), Text('б')])`, `Column(children: [Text('б')])`],
+  ]) assert.equal(await shownBy(code, remove('Text'), { before }), left)
+})
+
 test('блок уходит вместе с тем, что отвечает на нажатие, а рядом с целым экраном ничего не встаёт', async () => {
   const button = (inner) => `Tooltip(message: 'дом', child: InkWell(onTap: () {}, child: ${inner}))`
   assert.equal(await shownBy(`Column(children: [Card(child: ${button('Icon(Icons.home)')}), Text('низ')])`, move('Icon', 0, (at) => ({ after: at('Text') }))), `Column(children: [Card(), Text('низ'), ${button('Icon(Icons.home)')}])`)
