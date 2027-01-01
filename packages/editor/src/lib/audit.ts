@@ -6,7 +6,7 @@ import { isDrawing } from "@/lib/drawings"
 import { isFlutter } from "@/lib/flutter"
 import { lighter } from "@/lib/lighter"
 import { bentTo, fileName, holderOf, hostOf, isImage, isOneOfMany, seenUrl, sourceOf, spotOf, tooWide, widthOn } from "@/lib/photos"
-import type { Tree } from "@/lib/tree"
+import { fiberOf, type Fiber, type Tree } from "@/lib/tree"
 
 /** In the order in which they matter to a visitor. */
 export const FLAWS = ["closed", "heavy", "blurred", "bent", "far", "silent"] as const
@@ -52,6 +52,24 @@ function sizeOf(key: string, src: string, then: () => void): Size | null | undef
 
 /** Whoever cannot see it hears nothing of it. An empty description is one too: it says that the picture is only there for its looks. */
 const isSilent = (dom: Element) => isImage(dom) && !dom.matches("[alt], [aria-label], [aria-labelledby], [title], [role=none], [role=presentation], [aria-hidden=true], [aria-hidden=true] *")
+/** Words for a picture of an app on React Native. */
+const WORDS = ["alt", "accessibilityLabel", "aria-label", "accessibilityLabelledBy", "aria-labelledby"]
+/** Such an app says with one of these that a picture has nothing to tell. */
+const UNTOLD: Record<string, unknown[]> = { accessible: [false], "aria-hidden": [true], accessibilityElementsHidden: [true], importantForAccessibility: ["no", "no-hide-descendants"], role: ["none", "presentation"], accessibilityRole: ["none"] }
+/** Its page has an empty description for every picture without one, and only its code knows better. What other things stand on is there for its looks. */
+function isMute(dom: Element): boolean {
+  let id: unknown
+  const told: Record<string, unknown>[] = []
+  // A tag hands on to others what it was told, the sign of its place in the code too.
+  for (let fiber: Fiber | null | undefined = fiberOf(dom); fiber; fiber = fiber.return) {
+    const props = fiber.memoizedProps
+    if (!props?.["data-tsv"]) continue
+    if (props["data-tsv"] !== (id ??= props["data-tsv"])) break
+    if (props.source != null) told.push(props)
+  }
+  const isTold = (props: Record<string, unknown>) => props.children != null || WORDS.some((name) => props[name] != null) || Object.entries(UNTOLD).some(([name, values]) => values.includes(props[name]))
+  return told.length > 0 && !told.some(isTold) && !dom.closest("[aria-hidden=true]")
+}
 
 /** From here on a picture holds the page back. Same as in packages/tasweer/src/assets.js. */
 const HEAVY = 1 << 20
@@ -79,7 +97,7 @@ export async function audit(model: Model, page: Page, again: () => void): Promis
       else found[flaw].set(key, { key, src, doms: [dom], size, bytes, itself, moves, light, shown })
     }
     // What an app says to those who cannot see it is not on its page.
-    if (!isFlutter(model) && isSilent(dom)) add("silent", id)
+    if (!isFlutter(model) && (model.theme.native ? isMute(dom) : isSilent(dom))) add("silent", id)
     // The page has taken one of several files, and it alone knows which one and what has come of that.
     if (isOneOfMany(dom)) {
       const { complete, naturalWidth } = dom as HTMLImageElement

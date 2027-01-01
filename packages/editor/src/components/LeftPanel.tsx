@@ -8,6 +8,8 @@ import { RowButton } from "@/components/ui/row-button"
 import type { Model } from "@/lib/api"
 import { pullOut } from "@/lib/drag"
 import type { Match } from "@/lib/match"
+import { paintName } from "@/lib/names"
+import { plainIn, useLooks } from "@/lib/nativeskin"
 import { canOffer } from "@/lib/offers"
 import { point } from "@/lib/pointed"
 import { describeChange } from "@/lib/properties"
@@ -92,7 +94,11 @@ type Found = { model: Model; /** The page that is open. */ doc?: Document; match
 
 export function Findings({ model, doc, matches, selected, onReveal, onAbout }: Found) {
   const custom = model.custom
-  const strays = model.strays.filter((s) => !custom.some((c) => c.id === s.id))
+  const looks = useLooks(model)
+  const strays = [
+    ...model.strays.map(({ id, classes }) => ({ id, said: classes.map((cls) => (classKey(cls) ? describeChange(classKey(cls)!, cls, model.theme) : cls)).join(", "), code: classes.join(" ") })),
+    ...(looks ? plainIn(model, looks) : []).map(({ id, colors }) => ({ id, said: colors.map(([name, value]) => `${paintName(name)}: ${value}`).join(", "), code: colors.map((one) => one.join(": ")).join(", ") })),
+  ].filter((s) => !custom.some((c) => c.id === s.id))
   const where = (id: string) => model.components[model.elements[id].owner ?? ""]?.name
   const title = (id: string) => {
     const el = model.elements[id]
@@ -104,7 +110,8 @@ export function Findings({ model, doc, matches, selected, onReveal, onAbout }: F
     ...(about.spare.includes("icon") ? [["Значок", "Во вкладке браузера"]] : []),
     ...(misnamed(doc, about) ? [[about.lang ? "Английский" : "Не указан", "Язык сайта в коде"]] : []),
   ]
-  if (!custom.length && !strays.length && !spare.length) return <PanelNote className="p-3">Всё собрано из компонентов и цветов дизайн-системы.</PanelNote>
+  if (model.theme.native && !looks) return null
+  if (!custom.length && !strays.length && !spare.length) return <PanelNote className="p-3">{!model.theme.mute ? "Всё собрано из компонентов и цветов дизайн-системы." : looks && model.colors.length ? "Все цвета блоков взяты из цветов приложения." : "Самописного вместо компонентов не нашлось."}</PanelNote>
   return (
     <>
       {custom.length > 0 && <PanelNote className="px-2 py-1.5">Самописное вместо компонента</PanelNote>}
@@ -125,7 +132,7 @@ export function Findings({ model, doc, matches, selected, onReveal, onAbout }: F
         <RowButton key={s.id} size="lg" className="px-2" aria-selected={selected === s.id} onClick={() => onReveal(s.id)}>
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="truncate text-foreground">{title(s.id)}</span>
-            <span className="truncate text-xs text-muted-foreground" title={s.classes.join(" ")}>{s.classes.map((cls) => (classKey(cls) ? describeChange(classKey(cls)!, cls, model.theme) : cls)).join(", ")}</span>
+            <span className="truncate text-xs text-muted-foreground" title={s.code}>{s.said}</span>
           </span>
         </RowButton>
       ))}

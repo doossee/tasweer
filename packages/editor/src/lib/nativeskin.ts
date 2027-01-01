@@ -1,13 +1,26 @@
 // The colours of an app on React Native where they are seen: which of its themes a page shows, which of the names stand there, and how the page looks with another colour behind one of them.
+import { useEffect, useState } from "react"
 import { aboutOf } from "tasweer/native"
 
-import type { NativeLooks, Skin, SkinColor } from "@/lib/api"
+import { getSheets, type Model, type NativeLooks, type Skin, type SkinColor } from "@/lib/api"
 import { paint } from "@/lib/colors"
 import { reactIn } from "@/lib/marks"
 import { isInk } from "@/lib/names"
 import { objectsIn } from "@/lib/native"
 import type { Trial } from "@/lib/skin"
 import { HOST_TAGS, lookOf, speaks, type Fiber } from "@/lib/tree"
+
+/** What the code of an app on React Native says of its styles. Null for any other project. */
+export function useLooks(model: Model): NativeLooks | null {
+  const [looks, setLooks] = useState<NativeLooks | null>(null)
+  useEffect(() => {
+    if (!model.theme.native) return
+    let isLate = false
+    getSheets().then(({ native }) => void (isLate || setLooks(native ?? null)), () => {})
+    return () => void (isLate = true)
+  }, [model])
+  return looks
+}
 
 /** A colour that an element of the page has by its name, in these lines. `value` is what the app has for it now. Where the code works out which one it takes, `theme[type]`, there is no name. */
 export type Spot = { dom: HTMLElement; name: string | null; lines: string[]; value: string }
@@ -63,6 +76,16 @@ export function paintedOn(doc: Document, spots: Spot[], css: Map<string, string>
   }
   const named = new Set<string | null>(spots.map(({ name }) => name))
   return new Set([...css].flatMap(([name, color]) => (named.has(name) || inks.has(paint(color)) || (!isInk(name) && grounds.has(paint(color))) ? [name] : [])))
+}
+
+/** Blocks with colours that stand in the code by themselves, where the app has names for its colours: one of those that have such a style, and the colours by what they are for. */
+export function plainIn(model: Model, { places }: NativeLooks): { id: string; colors: [name: string, value: string][] }[] {
+  const found = new Map<string, [string, string][]>()
+  for (const { plain, by } of Object.values(places)) {
+    const id = plain && by.find((id) => { const owner = model.elements[id]?.owner; return owner && !model.components[owner]?.system })
+    if (id) found.set(id, [...(found.get(id) ?? []), ...Object.entries(plain!)])
+  }
+  return [...found].map(([id, colors]) => ({ id, colors }))
 }
 
 /** What a colour for words stands on: `colors.onPrimary` on `colors.primary`, and all other words on the background. */

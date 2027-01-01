@@ -78,7 +78,7 @@ import { bestMatch, samples, type Match } from "@/lib/match"
 import { seenOf } from "@/lib/asis"
 import { canOffer, findOffers, madeFor } from "@/lib/offers"
 import { ASK, aroundAll, bearerOf, blockOf, buttonAround, chainOf, firstWords, HOLDS_PAGES, holdsPages, homeIn, homeOf, homesOf, isBox, isHeld, isInFrame, isOpen, linesOf, neighbours, reachable, rectOf, shownBy, step, tagOf, whyFixed, wholeOf, wordsOn, type Tree, type TreeNode } from "@/lib/tree"
-import { fileName, holderOf, pictureIn, sourceOf, spotOf, usePhotos, type Goal, type Spot } from "@/lib/photos"
+import { fileName, holderOf, pictureIn, sourceOf, spotOf, unbentIn, usePhotos, type Goal, type Spot } from "@/lib/photos"
 import { askClipboard, canAsk, isOpen as isClipboardOpen, SVG } from "@/lib/pasted"
 import { keep, usePictures } from "@/lib/pictures"
 import { useOwn, useOwnAll } from "@/lib/own"
@@ -2115,13 +2115,15 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   }
   /** Pictures fill their places without being pulled out of shape. What the code dresses in a way of its own is a matter for Claude. */
   const unbend = (doms: Element[]) => {
-    const slots = doms.flatMap((dom) => {
+    const isNative = model.theme.native
+    const slots = (isNative ? [] : doms).flatMap((dom) => {
       const holder = holderOf(model, frame!.tree, dom, null)
       const own = frame!.tree.byDom.get(dom)
       return [holder?.doms.includes(dom) ? holder : null, own].flatMap((node) => (node && model.elements[node.id] && slotOf(model, model.elements[node.id], dom)) || []).slice(0, 1)
     })
-    const edit = [...new Map(slots.map(({ target, picked }) => [`${target} ${picked}`, { type: "class" as const, target, picked, changes: { "/fit": "object-cover" } }])).values()]
-    if (edit.length && model.theme.on) return void send("edit", { edit, title: here("картинка"), page: onSite(path) })
+    const told = isNative ? doms.flatMap((dom) => unbentIn(model, frame!.tree, dom) ?? []) : slots.map(({ target, picked }): EditInput => ({ type: "class", target, picked, changes: { "/fit": "object-cover" } }))
+    const edit = [...new Map(told.map((one) => [JSON.stringify(one), one])).values()]
+    if (edit.length && (model.theme.on || isNative)) return void send("edit", { edit, title: here("картинка"), page: onSite(path) })
     leave()
     askClaude(`Верни пропорции картинкам, которые страница растягивает: ${[...new Set(doms.map((dom) => fileName(sourceOf(dom)!)))].join(", ")}. Пусть они заполняют своё место, а лишнее обрезается.`)
   }

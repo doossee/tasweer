@@ -7,13 +7,13 @@ import { PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
 import { Segmented, SegmentedItem } from "@/components/ui/segmented"
 import { Swatch } from "@/components/ui/swatch"
-import { getSheets, type Edit, type EditInput, type Model, type NativeLooks, type Skin, type SkinColor, type SkinPlace, type SkinValue } from "@/lib/api"
+import { type Edit, type EditInput, type Model, type Skin, type SkinColor, type SkinPlace, type SkinValue } from "@/lib/api"
 import { CALLED } from "@/lib/called"
 import { contrastOf, hexOf, paint, rgbOf, writtenLike, type Rgb } from "@/lib/colors"
 import { isApp, turnDark } from "@/lib/flutter"
 import { pressOf } from "@/lib/keys"
 import { colorWords, cornerName, inCode, isInk, rawName } from "@/lib/names"
-import { hasCome, nativeTheme, paintedOn, pairIn, spotsOn, tryNative, turnFrames, type Spot } from "@/lib/nativeskin"
+import { hasCome, nativeTheme, paintedOn, pairIn, spotsOn, tryNative, turnFrames, useLooks, type Spot } from "@/lib/nativeskin"
 import { cssOf, groundUnder, isStyles, namedOn, onPage, shownOn, themeOn, toldOn, type Trial } from "@/lib/skin"
 import type { Tree } from "@/lib/tree"
 import { cn } from "@/lib/utils"
@@ -58,18 +58,6 @@ function noteOn(color: SkinColor, { isMade, of }: SkinValue): string {
 const TURNS = 1200
 /** A page of React Native changes with every element of it, and is looked at again after this. */
 const CALM = 150
-
-/** What the code of an app on React Native says of its styles. Null for any other project. */
-function useLooks(model: Model): NativeLooks | null {
-  const [looks, setLooks] = useState<NativeLooks | null>(null)
-  useEffect(() => {
-    if (!model.theme.native) return
-    let isLate = false
-    getSheets().then(({ native }) => void (isLate || setLooks(native ?? null)), () => {})
-    return () => void (isLate = true)
-  }, [model])
-  return looks
-}
 
 const Title = ({ children }: { children: ReactNode }) => <h3 className="px-2 pb-1 text-xs font-medium text-muted-foreground">{children}</h3>
 

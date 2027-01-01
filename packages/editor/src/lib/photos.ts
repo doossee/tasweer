@@ -22,6 +22,8 @@ const behind = (dom: Element) => lookOf(dom).backgroundImage.match(ADDRESS)?.[1]
 /** React Native draws a picture behind a box of its own, and lays the same one over it, unseen, for the menu of the browser. */
 const isShadow = (dom: HTMLImageElement) => lookOf(dom).opacity === "0" && dom.previousElementSibling !== null && behind(dom.previousElementSibling) === dom.src
 export const isImage = (dom: Element) => dom.localName === "img" && !isShadow(dom as HTMLImageElement)
+/** That box of its own. */
+const isDrawnBy = (dom: Element) => dom.nextElementSibling?.localName === "img" && isShadow(dom.nextElementSibling as HTMLImageElement)
 /** Whether a picture is what its block shows, and not only what lies behind something else there. */
 export const isShown = (model: Model, { dom, ids }: Spot) => isImage(dom) || Boolean(model.elements[ids[0]]?.picture)
 /** Whoever points at words, or at a field, does not mean the picture behind them. */
@@ -204,10 +206,19 @@ export function tooWide(dom: Element, file: string, size: Size): number | null {
 const [ROUGHLY, PIXELS] = [0.04, 2]
 /** The box of the page that a picture is pulled to, when it has another shape than the picture. A drawing keeps its shape in any box. */
 export function bentTo(dom: Element, file: string, { width, height }: Size): Size | null {
-  if (!isImage(dom) || isVector(file) || lookOf(dom).objectFit !== "fill") return null
-  const box = { width: (dom as HTMLImageElement).width, height: (dom as HTMLImageElement).height }
+  const isPulled = isImage(dom) ? lookOf(dom).objectFit === "fill" : isDrawnBy(dom) && lookOf(dom).backgroundSize === "100% 100%"
+  if (!isPulled || isVector(file)) return null
+  const { offsetWidth, offsetHeight } = dom as HTMLElement
+  const box = isImage(dom) ? { width: (dom as HTMLImageElement).width, height: (dom as HTMLImageElement).height } : { width: offsetWidth, height: offsetHeight }
   const off = Math.abs(box.width - (box.height * width) / height)
   return box.width && box.height && off > Math.max(PIXELS, box.width * ROUGHLY) ? box : null
+}
+
+/** The setting of a tag of React Native that pulls its picture out of shape, told to fill the frame instead. Null where its code says that in another way. */
+export function unbentIn(model: Model, tree: Tree, dom: Element): EditInput | null {
+  const el = model.elements[holderOf(model, tree, dom, null)?.id ?? ""]
+  const name = el && ["resizeMode", "contentFit"].find((name) => ["stretch", "fill"].includes(String(el.props[name])))
+  return name ? { type: "prop", id: el.id, name, value: "cover" } : null
 }
 
 /** The page takes one of several files for its screen, so the one that is seen says little of the others. Those that the site makes itself all come from one. One that is drawn into its address only keeps the place until the others come. */

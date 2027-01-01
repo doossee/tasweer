@@ -14,8 +14,9 @@ const livesOf = (project) => new Map([...project.scan().mods].map(([file, mod]) 
 const addressOf = ({ key, id, prop }, file) => (id === undefined ? { file, of: key.slice(file.length + 1) } : { id, prop, nth: Number(key.slice(key.lastIndexOf('/') + 1)) })
 
 /**
- * @typedef {{ file?: string, of?: string, id?: string, prop?: string, nth?: number, says: Record<string, 0 | 1>, by: string[], isMade?: true, paints?: Record<string, string>, themes?: string[] }} PlaceTold `says` has the names in a style, each with 0 where the
- *   code works the value out, and `by` the blocks that have this style. `isMade` where it is one of a sheet, `paints` are the colours that the app has names for, and `themes` those that change with its theme and can be said there
+ * @typedef {{ file?: string, of?: string, id?: string, prop?: string, nth?: number, says: Record<string, 0 | 1>, by: string[], isMade?: true, paints?: Record<string, string>, plain?: Record<string, string>, themes?: string[] }} PlaceTold `says` has the names in a style, each with 0 where the
+ *   code works the value out, and `by` the blocks that have this style. `isMade` where it is one of a sheet, `paints` are the colours that the app has names for, `plain` those that stand there by themselves although the app has names for others,
+ *   and `themes` the names that change with its theme and can be said there
  * @typedef {{ over?: string[], under?: string[], isLast?: true, isSwapped?: true }} OutsideTold what becomes of a style that comes from outside: `over` are those that go over it, and `under` those that it goes over. `isLast` where nothing at all
  *   goes over it, and with `isSwapped` nothing else is left once there is one: `style={styles.card} {...rest}`
  * @typedef {{ own: string[], maybe?: string[], of?: string[], isGiven?: true, isCode?: true, isSafe?: true, isOver?: true, isLost?: true } & OutsideTold} DressTold what an attribute of a tag names: styles by their keys, `maybe` those that the code only puts on for a while, tables that it takes any one from, whether something
@@ -93,12 +94,14 @@ async function tellColors(colors, lives, all, places) {
     const live = lives.get(file)
     for (const { key, node, id } of own.values()) {
       if (!places[key]) continue
-      const paints = {}
+      const [paints, plain] = [{}, {}]
       for (const line of node.properties) {
-        const name = line.type === 'ObjectProperty' && /color$/.test(aboutOf(String(nameOf(line))).lines[0]) ? await colors.nameAt(file, live, line.value) : null
+        if (line.type !== 'ObjectProperty' || !/color$/.test(aboutOf(String(nameOf(line))).lines[0])) continue
+        const name = await colors.nameAt(file, live, line.value)
         if (name) paints[nameOf(line)] = name
+        else if (colors.offered.length && line.value.type === 'StringLiteral' && !/^(transparent|inherit|currentColor)$/i.test(line.value.value)) plain[nameOf(line)] = line.value.value
       }
-      if (Object.keys(paints).length) places[key].paints = paints
+      for (const [what, its] of Object.entries({ paints, plain })) if (Object.keys(its).length) places[key][what] = its
       const there = id === undefined ? await colors.themesAt(live, node) : []
       if (there.length) places[key].themes = there
     }

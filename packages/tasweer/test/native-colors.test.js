@@ -81,6 +81,10 @@ test('один список цветов: редактор знает их по 
   assert.deepEqual(places['app/index.jsx#styles.box'].paints, { backgroundColor: 'COLORS.light-gray' })
   assert.deepEqual(places['app/index.jsx#styles.title'].paints, { color: 'COLORS.primary' })
   assert.equal(places['app/other.jsx#styles.box'].paints, undefined)
+  // Цвет, которого среди них нет, стоит мимо. Пока у приложения нет своих цветов, мимо не стоит ни один.
+  assert.deepEqual([places['app/other.jsx#styles.box'].plain, places['app/index.jsx#styles.box'].plain], [{ backgroundColor: '#123456' }, undefined])
+  const bare = { 'app/other.jsx': ONE['app/other.jsx'] }
+  assert.equal((await looksFor(appWith(bare).project)).places['app/other.jsx#styles.box'].plain, undefined)
   const box = 'app/index.jsx:6:5'
   assert.equal(await after(app, 'app/index.jsx', paint(box, 'COLORS.gray', styleOf('box', 'app/index.jsx'))), `- box: { backgroundColor: COLORS['light-gray'], padding: SIZES.small },\n+ box: { backgroundColor: COLORS.gray, padding: SIZES.small },`)
   assert.equal(await after(app, 'app/index.jsx', paint(box, 'COLORS.light-gray', styleOf('title', 'app/index.jsx'))), `- title: { color: COLORS.primary },\n+ title: { color: COLORS.primary, backgroundColor: COLORS['light-gray'] },`)

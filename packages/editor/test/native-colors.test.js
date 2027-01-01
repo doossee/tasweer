@@ -2,11 +2,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { knowSteps } from 'tasweer/classes'
+import { looksFor } from '../../tasweer/src/native/looks.js'
 import { phoneWith } from './phone.js'
 import { appBy } from './random-app.js'
 
 const { giveLooks, takeLook } = await import('../src/lib/look.ts')
-const { groundOf, hasCome, nativeTheme, paintedOn, spotsOn, tryNative } = await import('../src/lib/nativeskin.ts')
+const { groundOf, hasCome, nativeTheme, paintedOn, plainIn, spotsOn, tryNative } = await import('../src/lib/nativeskin.ts')
 
 const APP = {
   'App.tsx': `import { StyleSheet, Text, View } from 'react-native'
@@ -124,6 +125,17 @@ test('a field shows the name that the code has, and no name for what only looks 
   const look = (word) => page.look(blocksOn(page).find(({ one }) => one.textContent === word).id)
   const classes = (word, isAll = false) => look(word).read(isAll).slot.classes.split(' ').filter((one) => /^(text|bg)-(\[#|\w+\.)/.test(one)).join(' ')
   assert.deepEqual([classes('Title', true), classes('Quiet'), classes('Note')], ['text-COLORS.primary', 'text-theme.quiet', 'text-[#3b5bdb]'])
+})
+
+test('colours that stand past the names of the app are told of, by a block that has them', async () => {
+  const past = async (files) => { const app = phoneWith(files); return plainIn(await app.project.model(), await looksFor(app.project)) }
+  const [found, ...others] = await past(APP)
+  const { elements } = await phoneWith(APP).project.model()
+  assert.deepEqual([elements[found.id].texts[0].value, found.colors, others], ['Note', [['color', '#3b5bdb']], []])
+  // The same block twice is one of them, and what is not seen is no colour.
+  const files = { ...APP, 'App.tsx': APP['App.tsx'].replace("<View style={styles.page}>", "<View style={[styles.page, { borderColor: 'red', shadowColor: 'transparent' }]}>").replace('backgroundColor: COLORS.white', "backgroundColor: '#eee'") }
+  const all = await past(files)
+  assert.deepEqual(all.map(({ colors }) => Object.fromEntries(colors)).toSorted((a, b) => Object.keys(b).length - Object.keys(a).length), [{ backgroundColor: '#eee', borderColor: 'red' }, { color: '#3b5bdb' }])
 })
 
 test('a look that goes to another block brings its colours by their names', async () => {

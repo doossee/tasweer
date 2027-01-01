@@ -178,6 +178,9 @@ const PAINTS: Record<string, string> = {
   stroke: "Цвет линии", stopColor: "Цвет",
   "tick.fill": "Цвет подписей", "label.fill": "Цвет подписи", "axisLine.stroke": "Линия оси", "tickLine.stroke": "Чёрточки", "cursor.fill": "Полоса под мышкой", "cursor.stroke": "Линия под мышкой",
   "style.color": "Цвет текста", "style.background": "Фон", "style.backgroundColor": "Фон", "style.borderColor": "Цвет рамки",
+  // A style of React Native has these.
+  borderTopColor: "Рамка сверху", borderRightColor: "Рамка справа", borderBottomColor: "Рамка снизу", borderLeftColor: "Рамка слева", borderStartColor: "Рамка в начале", borderEndColor: "Рамка в конце",
+  borderBlockColor: "Рамка сверху и снизу", borderBlockStartColor: "Рамка сверху", borderBlockEndColor: "Рамка снизу", outlineColor: "Обводка", shadowColor: "Тень", textShadowColor: "Тень текста", textDecorationColor: "Подчёркивание", caretColor: "Курсор в поле",
 }
 export const paintName = (name: string) => known(PAINTS, name) ?? propName(name.split(".").at(-1)!)
 /** `icon-sm` is made of two known words, and `number-pad` is one. */
