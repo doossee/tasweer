@@ -537,6 +537,10 @@ export function speaks(line, name) {
   return line === name || Boolean(ALSO[name]?.includes(line) || PARTS[name]?.includes(line)) || (box !== null && sidesIn(line, box).length > 0)
 }
 
+const isKin = (key) => (cls) => kinOf(classKey(cls)) === kinOf(key)
+/** Whether a rule says a property of the editor already, by these names in CSS or by a class. */
+export const tells = ({ says, applies }, key, names) => says.some((one) => names.some((name) => speaks(one.name, name))) || applies.some(({ classes }) => tokens(classes).some(isKin(key)))
+
 const FOCUS = /:focus(-visible|-within)?(?![\w-])/
 /** How a selector says the states of an element. */
 const STATES = { hover: /:hover(?![\w-])/, active: /:active(?![\w-])/, focus: FOCUS, 'focus-visible': FOCUS, disabled: /:disabled(?![\w-])/ }
@@ -554,7 +558,6 @@ const behind = (open, place, text) => (open === null || open === place ? [{ star
 /** @returns {Put[]} */
 function changesIn(code, rule, { changes, isTaken }) {
   const [asClasses, asLines] = [{}, new Map()]
-  const isKin = (key) => (cls) => kinOf(classKey(cls)) === kinOf(key)
   for (const [asked, { css, util: cls = null }] of Object.entries(changes)) {
     const [key, util] = plainIn(rule, asked, cls)
     const names = Object.keys(css)
@@ -606,7 +609,7 @@ function spotFor(sheets, rules, { after, sheet: which }) {
 /**
  * Which of the rules in the same words says the things that a new one is to say: one that stands behind its place, or else the last one above it if nothing in between speaks of them.
  * Where there is no such rule yet, it is the number that the new one has among them.
- * @param {{ selector: string, at?: string[], after?: string, sheet?: number }} edit
+ * @param {{ selector: string, at?: string[], after?: string, sheet?: number, beside?: string }} edit what a rule says of the property `beside` stays as it is, and is not for the new one to say
  * @param {string[]} names of CSS
  */
 export function nthFor(file, code, edit, names) {
@@ -616,7 +619,7 @@ export function nthFor(file, code, edit, names) {
   const next = alike.findIndex(({ top }) => top.end > place)
   if (next >= 0) return next
   const last = alike.at(-1)
-  const isFree = last && !rules.some((rule) => rule.start > last.close && rule.start < place && (rule.applies.length || rule.says.some((one) => names.some((name) => speaks(one.name, name)))))
+  const isFree = last && !(edit.beside && tells(last, edit.beside, names)) && !rules.some((rule) => rule.start > last.close && rule.start < place && (rule.applies.length || rule.says.some((one) => names.some((name) => speaks(one.name, name)))))
   return isFree ? alike.length - 1 : alike.length
 }
 

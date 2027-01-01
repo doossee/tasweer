@@ -6,14 +6,15 @@ import { EditError } from './errors.js'
 import { holdersOf } from './holders.js'
 import { libraryEdit, libraryOf } from './library.js'
 import { isSfc } from './nodes.js'
-import { alikeIn, hasStyles, nthFor, placeFor, ruleAt, rulesIn, selectorOf, sheetsIn, takesFrom, wordsIn } from './sheets.js'
+import { alikeIn, hasStyles, nthFor, placeFor, ruleAt, rulesIn, selectorOf, sheetsIn, takesFrom, tells, wordsIn } from './sheets.js'
 import { STYLES } from './skin.js'
 
 const newId = () => randomBytes(4).toString('hex')
 
 /**
  * @typedef {{ file: string, sheet?: number, line: number, selector: string, at: string[], nth: number, says: [name: string, value: string, important?: true][], applies: string }} SheetRule
- * @typedef {{ to: 'rule', file: string, selector: string, at?: string[], nth?: number } | { to: 'new', selector: string, after?: string, file?: string, sheet?: number } | { to: 'library', component: string, token: string, px?: number, text?: string | number }} Way
+ * @typedef {{ to: 'rule', file: string, selector: string, at?: string[], nth?: number } | { to: 'new', selector: string, after?: string, file?: string, sheet?: number, isBeside?: boolean } | { to: 'library', component: string, token: string, px?: number, text?: string | number }} Way
+ *   with `isBeside` a rule in the same words keeps what it says of the same thing, and has it again once the new one is gone
  * @typedef {{ css: Record<string, string | null>, util?: string | null, color?: string, ways: Way[] }} Wish `css` has the lines, and `color` is the name of a colour of the site that stands in them
  */
 
@@ -117,10 +118,13 @@ export function stagePiece(project, { name, piece, id, changes }) {
       const place = { file, selector: way.selector, at: way.at ?? [], nth: 0 }
       // Two components of one file, or two `<style>` of one component: the same words may stand in each.
       if (sheetsIn(file, code).length > 1) place.sheet = isNew ? (way.sheet ?? 0) : found.sheet
-      place.nth = isNew ? nthFor(file, code, { ...place, after: way.after }, Object.keys(lines)) : alikeIn(rules, place).indexOf(found)
+      const names = Object.keys(lines)
+      const kept = way.isBeside ? alikeIn(rules, place).findLast((one) => tells(one, key, names)) : undefined
+      const behind = kept && placeFor(file, code, { ...place, after: way.after }) < kept.top.end ? way.selector : way.after
+      place.nth = isNew ? nthFor(file, code, { ...place, after: behind, beside: kept && key }, names) : alikeIn(rules, place).indexOf(found)
       const rule = found ?? alikeIn(rules, place)[place.nth]
       /** One that is there stays there. Of two places for a new one the later one is good for both. */
-      const afterFor = (last) => (!last ? way.after : rule || placeFor(file, code, { ...place, after: last.after }) >= placeFor(file, code, { ...place, after: way.after }) ? last.after : way.after)
+      const afterFor = (last) => (!last ? behind : rule || placeFor(file, code, { ...place, after: last.after }) >= placeFor(file, code, { ...place, after: behind }) ? last.after : behind)
       add((e) => isSameRule(e, place), (last) => {
         const after = afterFor(last)
         const isKept = last?.isTaken || (Object.values(lines).includes(null) && isTaken(project, way.selector))

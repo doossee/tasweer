@@ -206,6 +206,54 @@ test('a rule that others take their look from stays when it says nothing any mor
   assert.equal(await gone('src/a.scss', css, { 'src/b.scss': note.replace('.card', '.cards') }), '')
 })
 
+test('a part that is hidden and shown again leaves nothing behind, neither in the draft nor in the code', async () => {
+  const arrow = { file: 'src/styles.css', selector: '.ant-tabs-arrow' }
+  const hide = { '/display': { css: { display: 'none' }, util: 'hidden', ways: [{ to: 'new', ...arrow }] } }
+  const show = (way) => ({ '/display': { css: { display: null }, util: null, ways: [{ ...way, ...arrow }] } })
+  const { project, stage } = await projectWith()
+  await stage(hide)
+  const hidden = `${CSS}\n.ant-tabs-arrow {\n  display: none;\n}\n`
+  assert.equal(project.current('src/styles.css'), hidden)
+  await stage(show({ to: 'rule' }))
+  assert.deepEqual([project.edits.length, project.current('src/styles.css') === CSS], [0, true])
+  // The next day it stands in the code, in a rule of its own or among other lines.
+  const shownIn = async (css) => {
+    const later = await projectWith({ 'src/styles.css': css })
+    await later.stage(show({ to: 'rule' }))
+    return later.project.current('src/styles.css')
+  }
+  assert.equal(await shownIn(hidden), CSS)
+  const gray = '.ant-tabs-arrow {\n  color: gray;\n}\n'
+  assert.equal(await shownIn(gray.replace('}', '  display: none;\n}')), gray)
+})
+
+test('what the code says of how a part is laid out is there again once the part is shown', async () => {
+  const arrow = { file: 'src/styles.css', selector: '.ant-tabs-arrow' }
+  const hide = (after) => ({ '/display': { css: { display: 'none' }, util: 'hidden', ways: [{ to: 'new', selector: arrow.selector, isBeside: true, ...(after && { after }) }] } })
+  const show = { '/display': { css: { display: null }, util: null, ways: [{ to: 'rule', ...arrow, nth: 1 }] } }
+  const none = '\n.ant-tabs-arrow {\n  display: none;\n}\n'
+  const [note, tail] = ['.note {\n  gap: 0;\n}\n\n', '\n.tail {\n  gap: 0;\n}\n']
+  for (const said of ['display: inline-flex;', '@apply inline-flex;']) {
+    const own = `.ant-tabs-arrow {\n  color: gray;\n  ${said}\n}\n`
+    // At the end, or where it has to stand behind another rule and would come before the one that is there.
+    for (const [after, hidden] of [[undefined, note + own + tail + none], ['.note', note + own + none + tail]]) {
+      const { project, stage } = await projectWith({ 'src/styles.css': note + own + tail })
+      await stage(hide(after))
+      assert.equal(project.current('src/styles.css'), hidden)
+      await stage(show)
+      assert.deepEqual([project.edits.length, project.current('src/styles.css')], [0, note + own + tail])
+      const later = await projectWith({ 'src/styles.css': hidden })
+      await later.stage(show)
+      assert.equal(later.project.current('src/styles.css'), note + own + tail)
+    }
+  }
+  // One that says nothing of it has room for the line.
+  const color = '.ant-tabs-arrow {\n  color: gray;\n}\n'
+  const { project, stage } = await projectWith({ 'src/styles.css': color })
+  await stage(hide())
+  assert.equal(project.current('src/styles.css'), color.replace('}', '  display: none;\n}'))
+})
+
 test('the theme of the library gets a value in the words that it goes by', async () => {
   const { project, stage, lines } = await projectWith()
   await stage({ '/color': { css: { color: '' }, color: 'card-line', ways: [token('itemColor')] } })
