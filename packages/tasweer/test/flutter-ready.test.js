@@ -77,7 +77,7 @@ test('вид кнопки меняется, а всё, что ей сказан�
   // One of them can only be made while the app runs, so nothing around it is made before that.
   assert.equal(await shownBy(`const Column(children: [OutlinedButton(onPressed: null, child: Text('а')), Text('б')])`, turn('solid', 'OutlinedButton')), `const Column(children: [FilledButton(onPressed: null, child: Text('а')), Text('б')])`)
   const few = await edited(pageWith(button('FilledButton')).replace(`material.dart'`, `material.dart' show BuildContext, FilledButton, StatelessWidget, Text, Widget`), turn('outline', 'FilledButton'))
-  assert.match(few.code(PAGE), /show BuildContext, FilledButton, StatelessWidget, Text, Widget, OutlinedButton;/)
+  assert.match(few.code(PAGE), /show BuildContext, StatelessWidget, Text, Widget, OutlinedButton;/)
   await assert.rejects(shownBy(button('FilledButton'), turn('ghost', 'FilledButton')), /Такого варианта у виджета нет/)
   // The kinds are those that this Flutter has: there is no `TextButton` in it.
   const { settings, props } = await told(await edited(button('FilledButton'), []), 'FilledButton')
