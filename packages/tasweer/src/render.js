@@ -436,7 +436,7 @@ function repeats(cva, changes) {
 
 /** Source of the module after one edit. */
 export function apply(mod, edit) {
-  if (mod.dart) return applyDart(mod, edit)
+  if (mod.dart) return applyDart(mod, edit).code
   const s = penFor(mod)
   if (!Object.hasOwn(change, edit.type)) throw new EditError('Неизвестный тип правки.')
   if (edit.typed && mod.sfc) mod.sfc.typed = true

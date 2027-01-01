@@ -6,6 +6,18 @@ import { MARK } from './parse.js'
 /** Id of the n-th element that an edit brought to the page. */
 export const bornId = (file, uid, n = 0) => `${file}:+${uid}:${n}`
 
+/**
+ * Ids for all that an edit has brought, one after another, but for those that stand there already.
+ * @returns {() => string} gives the next one
+ */
+export function bornIn({ file, elements }, uid) {
+  let n = 0
+  return () => {
+    while (elements.has(bornId(file, uid, n))) n++
+    return bornId(file, uid, n++)
+  }
+}
+
 /** Why there is no such block among the drafts: the page may show one that is only being tried on. */
 export const missing = (id) => new EditError(id?.includes(':+trial:') ? 'Этого блока пока нет в коде. Сначала закончите выбор в «Изменениях».' : 'Элемент не найден: файл изменился. Обновите страницу редактора.')
 

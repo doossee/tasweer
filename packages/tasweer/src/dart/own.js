@@ -6,6 +6,7 @@ import { listOf } from './lone.js'
 import { librariesNow } from './module.js'
 import { Pen } from './pen.js'
 import { insert, rowOf } from './rows.js'
+import { standing } from './standing.js'
 import { inSteps, isKeyed } from './steps.js'
 import { argOf, bare, chosenIn, fixedBy, madeIn, placesOf, textOf, unfix } from './values.js'
 
@@ -61,14 +62,15 @@ const isRadio = ({ tag }) => /^(Radio|RadioListTile|CupertinoRadio)$/.test(tag)
 /** Those that a widget has to be told from. */
 function besideIn(mod, element) {
   const all = [...mod.elements.values()].filter((one) => one !== element)
-  if (!isRadio(element)) return all.filter((one) => one.listNode && one.listNode === element.listNode)
+  const { listNode } = standing(element)
+  if (!isRadio(element)) return all.filter((one) => listNode && standing(one).listNode === listNode)
   const group = (one) => (argOf(one.node, 'groupValue') ? textOf(mod, argOf(one.node, 'groupValue').value) : null)
   return all.filter((one) => isRadio(one) && one.owner === element.owner && group(one) === group(element))
 }
 
 /** Gives one widget that has come to its place a value or a key of its own. @returns {((s: import('magic-string').default) => void) | null} null when it needs none */
 function owning(mod, element) {
-  const name = isItem(element) || isRadio(element) ? 'value' : isKeyed(element) ? 'key' : null
+  const name = isItem(element) || isRadio(element) ? 'value' : isKeyed(standing(element)) ? 'key' : null
   if (!name) return null
   const arg = argOf(element.node, name)
   const others = besideIn(mod, element).flatMap((one) => argOf(one.node, name)?.value ?? [])
@@ -118,7 +120,7 @@ function chosenFirst(mod, element) {
 /** The values of the items in such a list. */
 const valuesIn = (mod, element) => {
   const list = listOf(mod, element, 'items')
-  return list ? [...mod.elements.values()].filter((one) => one.listNode === list && isItem(one)).flatMap((one) => argOf(one.node, 'value')?.value ?? []) : []
+  return list ? [...mod.elements.values()].filter((one) => standing(one).listNode === list && isItem(one)).flatMap((one) => argOf(one.node, 'value')?.value ?? []) : []
 }
 /** Chooses another item where the chosen one has gone with an edit. */
 function choosing(before, mod, element) {
@@ -138,7 +140,7 @@ function choosing(before, mod, element) {
  */
 export function withOwn(before, now) {
   /** What stands with others where it did not stand before. */
-  const isNewThere = ({ id, holds }) => !before.elements.has(id) || before.elements.get(id).holds?.id !== holds?.id
+  const isNewThere = (element) => !before.elements.has(element.id) || standing(before.elements.get(element.id)).holds?.id !== standing(element).holds?.id
   const next = (mod) => {
     for (const element of mod.elements.values()) {
       const change = (isNewThere(element) && owning(mod, element)) || choosing(before, mod, element)

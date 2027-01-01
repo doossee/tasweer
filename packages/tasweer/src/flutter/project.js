@@ -3,7 +3,8 @@ import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { knowSteps, sizesOf, tokens } from '../classes.js'
-import { blockOf, unitsIn } from '../dart/change.js'
+import { inHand, namesOf, ownFor, sourceWith } from '../dart/along.js'
+import { blockOf, linesWith, unitsIn } from '../dart/change.js'
 import { fieldsIn } from '../dart/fields.js'
 import { stepOf } from '../dart/gaps.js'
 import { wayOf } from '../dart/imports.js'
@@ -11,16 +12,17 @@ import { iconNamed, isIconWidget, isSetOfIcons, placesIn, setBy, shownIn, styles
 import { Libraries, OF_FLUTTER } from '../dart/libraries.js'
 import { spokenIn } from '../dart/locales.js'
 import { gripOf, isLone } from '../dart/lone.js'
-import { isDart, keysIn, knowProject } from '../dart/module.js'
+import { dressed, isDart, keysIn, knowProject } from '../dart/module.js'
 import { askedOf, freeNames } from '../dart/names.js'
 import { itemFor } from '../dart/pairs.js'
 import { isAddress, packageOf, placesIn as picturesIn } from '../dart/pictures.js'
-import { reach } from '../dart/reach.js'
+import { reach, wayToPlace } from '../dart/reach.js'
 import { readyCode, readyIn, settingsOf } from '../dart/ready.js'
 import { wideIn } from '../dart/room.js'
 import { apartBy, thingsIn } from '../dart/spacing.js'
 import { isBar, spotFor, spotsOf } from '../dart/spots.js'
 import { asShares } from '../dart/stand.js'
+import { standing } from '../dart/standing.js'
 import { colorAt, skinIn } from '../dart/theme.js'
 import { countsOf, sizedAs, sumOf } from '../dart/units.js'
 import { isSame } from '../dart/uses.js'
@@ -95,7 +97,7 @@ const firsts = new WeakMap()
 function boxesIn(mod, { look, className }) {
   if (!tokens(className?.classes).some((util) => util.startsWith('gap-[') && sizesOf(util))) return undefined
   // Of what stands in one place of a list the outer widget is the first.
-  if (!firsts.has(mod)) firsts.set(mod, new Map([...mod.elements.values()].reverse().map(({ unitNode, id }) => [unitNode, id])))
+  if (!firsts.has(mod)) firsts.set(mod, new Map([...mod.elements.values()].map(standing).reverse().map(({ unitNode, id }) => [unitNode, id])))
   return thingsIn(look).map((thing) => (thing && firsts.get(mod).get(thing)) ?? null)
 }
 
@@ -213,7 +215,7 @@ export class FlutterProject extends Project {
     const hit = this.cache.get(rel)
     const { version } = this.libraries
     if (hit?.rev === rev && hit.version === version && isSame(hit.readFrom) && (!hit.fields || hit.fields === this.fields())) return hit
-    const mod = Object.assign(parseModule(rel, code), { rev, version })
+    const mod = Object.assign(dressed(parseModule(rel, code)), { rev, version })
     this.cache.set(rel, mod)
     return mod
   }
@@ -286,7 +288,7 @@ export class FlutterProject extends Project {
 
   /** What only the server needs to know of a widget leads from one thing to the next without an end. */
   async infoOf(element, mod, mods) {
-    const { thing, how, told, around, cover, top, words, pieces, nameAt, at, way, holds, look, asked, ...el } = element
+    const { thing, how, told, around, cover, top, words, pieces, nameAt, at, way, holds, look, asked, stand, steps, ...el } = standing(element)
     const info = await super.infoOf(el, mod, mods)
     const { can, busy, asks } = el.className ?? {}
     const { thing: set } = shownIn(mod, element, this.libraries) ?? {}
@@ -297,7 +299,7 @@ export class FlutterProject extends Project {
     const props = component ? info.props : { ...Object.fromEntries(Object.entries(info.props).filter(([name, value]) => typeof value !== 'string' || !(isAddress(value) || isChosen(name)))), ...ready.props }
     return {
       ...info, props, settings: ready?.settings.length ? ready.settings : undefined, className: info.className && { ...info.className, can, busy, asks, units: unitsIn(mod) ?? undefined, boxes: boxesIn(mod, element) }, component, icon: (set && this.addressOfSet(set)) || undefined,
-      apart: (element.listNode && isLone(mod, element)) || undefined,
+      apart: (el.listNode && isLone(mod, { listNode: el.listNode, way })) || undefined,
       spots: spotsOf(element),
       ...gripOf(element),
       ...stepOf(mod, element),
@@ -645,7 +647,7 @@ export class FlutterProject extends Project {
     if (edit.type !== 'insert' || edit.needs) return
     if (edit.icon) return void Object.assign(edit, this.iconCode(edit.icon, live.elements.get(edit.place.into)))
     edit.needs = []
-    if (edit.block) edit.code = (/^(text|heading)$/.test(edit.block) && itemFor(live, edit.place)) || this.block(edit.block, live, live.elements.get(addressOf(edit.place)))
+    if (edit.block) edit.code = (/^(text|heading)$/.test(edit.block) && itemFor(live, edit.place)) || this.block(edit.block, live, wayToPlace(live, edit.place))
     else if (edit.componentKey) {
       const [file, name] = edit.componentKey.split('#')
       const component = mods.get(file)?.components.get(name)
@@ -664,10 +666,10 @@ export class FlutterProject extends Project {
     return Object.entries(this.constants().sizes.spacing).find(([, px]) => px === size)?.[0] ?? String(size)
   }
 
-  /** The code of a plain block, as this version of Flutter has it. */
-  block(kind, live, goal) {
-    const at = goal && { code: live.code, scope: live.unit, libraries: this.libraries, way: goal.way }
-    const hasTheme = Boolean(at && this.drawn('Theme') && knowsTheme(at))
+  /** The code of a plain block, as this version of Flutter has it. @param {object[]} way down to the place that it is for */
+  block(kind, live, way) {
+    const at = { code: live.code, scope: live.unit, libraries: this.libraries, way }
+    const hasTheme = Boolean(way.length && this.drawn('Theme') && knowsTheme(at))
     const units = unitsIn(live)
     const sized = (size, of) => sizedAs(size, of, units)
     const style = (name, px) => (hasTheme ? themed(['textTheme', name], at) : `TextStyle(fontSize: ${sized(String(px), 'text')}, fontWeight: FontWeight.w600)`)
@@ -683,7 +685,7 @@ export class FlutterProject extends Project {
   }
 
   async packed(live, id, place, mods, { bare = false } = {}) {
-    const element = live.elements.get(id)
+    const element = standing(live.elements.get(id))
     if (!element) throw missing(id)
     const target = fileOf(addressOf(place))
     const home = mods.get(target)
@@ -692,10 +694,13 @@ export class FlutterProject extends Project {
     const goal = there.elements.get(addressOf(place))
     if (!goal) throw missing(addressOf(place))
     const whole = (!bare && element.whole) || element.top
-    const { uses, names, open } = reach(live, whole, there, place)
-    const needs = [...[...uses.keys()].flatMap((name) => this.needed(name, live, there, goal)), ...this.extended(live, whole, there)]
+    const { uses, names, values, open, along } = reach(live, whole, there, place, ownFor(live, whole, there))
+    const needs = [...[...uses.keys()].flatMap((name) => this.needed(name, live, there, goal)), ...this.extended(live, [whole, ...values, ...along.map(({ way }) => way.at(-1))], there)]
     const block = blockOf(live, whole === element.whole ? element : { ...element, whole, listNode: null }, { mod: there, place }, names, open)
-    return { code: unmarked(block.code(false)), needs }
+    if (!along.length) return { code: unmarked(block.code(false)), needs }
+    const lines = linesWith(live, along, block).map((line) => ({ ...line, code: inHand(line.code, id) }))
+    const gone = namesOf(along)
+    return { code: inHand(block.code(false), id), needs, lines, goes: { along: gone, was: sourceWith(live, whole, gone) } }
   }
 
   /** What a name of one file is in another: nothing to bring when both know it, or the library that has it. */
@@ -703,7 +708,7 @@ export class FlutterProject extends Project {
     const { libraries } = this
     const { unit } = live
     const line = unit.imports.find((i) => i.as === name)
-    const isSame = live.file === there.file
+    const isSame = live.file === there.file || libraries.libraryOf(unit)[0].path === libraries.libraryOf(there.unit)[0].path
     if (line) {
       const uri = this.wholeUri(line.uri, unit.path)
       const known = there.unit.imports.some((i) => i.as === name && libraries.where(i.uri, there.unit.path) === libraries.where(uri, unit.path))
@@ -720,10 +725,11 @@ export class FlutterProject extends Project {
     return from ? [{ component: name, importPath: own ?? this.wholeUri(from, unit.path) }] : []
   }
   /** Extensions that a block uses: their own names are nowhere in it, and `context.l10n` works only where they are known. */
-  extended(live, whole, there) {
+  extended(live, pieces, there) {
     if (live.file === there.file) return []
     const { libraries } = this
-    const asked = askedOf(whole)
+    const asked = new Map()
+    for (const piece of pieces) for (const [name, of] of askedOf(piece)) asked.set(name, new Set([...(asked.get(name) ?? []), ...of]))
     // What is written out tells what it is, and an extension is on one thing.
     const KIN = { num: /^(num|int|double)$/, String: /^String$/, List: /^(List|Iterable)$/, Map: /^Map$/, BuildContext: /^BuildContext$/ }
     const isUsed = ({ members, on }) => members.some((name) => [...(asked.get(name) ?? [])].some((of) => !of || !on || !Object.values(KIN).some((kin) => kin.test(on.name)) || KIN[of].test(on.name)))

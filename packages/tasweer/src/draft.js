@@ -4,11 +4,13 @@
 import { applyPatch } from 'diff'
 import { isAngular } from './angularfile.js'
 import { mark } from './attrs.js'
+import { applyDart } from './dart/change.js'
 import { dropImports as dropDartImports, partsOf } from './dart/imports.js'
+import { dressed } from './dart/module.js'
 import { openGate } from './gate.js'
 import { setHead } from './head.js'
 import { changeIconIn } from './icons.js'
-import { bornId } from './ids.js'
+import { bornId, bornIn } from './ids.js'
 import { tidied } from './imports.js'
 import { sameEnds } from './layout.js'
 import { libraryPuts } from './library.js'
@@ -33,17 +35,18 @@ const read = (file, code, brought = [], isDraft = false) => Object.assign(parseM
 /** Give every element its id. `uid` names the edit that made the elements without one. */
 function marked(mod, uid) {
   const s = penFor(mod)
-  let n = 0
+  const next = bornIn(mod, uid)
   let changed = false
   for (const el of mod.elements.values()) {
     if (el.mark) continue
-    mark(s, el, uid ? bornId(mod.file, uid, n++) : el.id)
+    mark(s, el, uid ? next() : el.id)
     changed = true
   }
   return changed ? read(mod.file, s.toString(), mod.brought) : mod
 }
 
-const start = (mod) => (mod.start ??= Object.assign(marked(mod), { disk: mod }))
+/** The file that edits begin with. A draft is one already. */
+const start = (mod) => (mod.disk ? mod : (mod.start ??= Object.assign(marked(mod), { disk: mod })))
 
 const patched = (code, patch) => {
   const next = applyPatch(code, patch, { fuzzFactor: 1 })
@@ -93,26 +96,33 @@ function rewrite(draft, edit) {
   return s.toString()
 }
 
+/** What the last edit has made of each draft. An edit is tried first, and then it goes to the list of the others. */
+const played = new WeakMap()
 /** What Svelte and Angular say of a tag that HTML ends early: where a `<div>` begins, a `<p>` is over. */
 const ENDED = /`<\/([\w-]+)>` attempted to close|Unexpected closing tag "([\w-]+)"/
 
 const broughtBy = (draft, edit) => [...(draft.brought ?? []), ...(edit.brings ?? [])]
 
 /** One edit over a draft. Throws EditError and changes nothing when it does not fit. */
-export function play(draft, edit) {
+export function play(draft, edit, json = JSON.stringify(edit)) {
+  // A change of Dart may take several steps, and each of them looks for its blocks anew.
+  const from = draft.dart ? start(draft) : draft
+  const last = played.get(from)
+  if (last?.json === json) return last.next === from ? draft : last.next
   let next
   try {
-    // A change of Dart may take several steps, and each of them looks for its blocks anew.
-    const code = edit.type === 'patch' ? rewrite(draft, edit) : apply(draft.dart ? start(draft) : draft, edit)
-    if (code === draft.code || code === draft.start?.code) return draft
-    next = read(draft.file, code, broughtBy(draft, edit), true)
+    const made = from.dart && edit.type !== 'patch' ? applyDart(from, edit) : null
+    const code = made ? made.code : edit.type === 'patch' ? rewrite(draft, edit) : apply(from, edit)
+    next = code === draft.code || code === from.code ? from : Object.assign(marked(made ?? read(draft.file, code, broughtBy(draft, edit), true), edit.uid), { disk: from.disk })
+    if (next.dart) dressed(next)
   } catch (error) {
     if (error instanceof EditError) throw error
     const [, ...tags] = (edit.type !== 'patch' && String(error.message).match(ENDED)) || []
     const tag = tags.find(Boolean)
     throw new EditError(tag ? `Внутрь <${tag}> такой блок не положить: для браузера <${tag}> на нём кончается.` : 'С этой правкой код уже не прочитать, поэтому она не сделана.', { cause: error })
   }
-  return Object.assign(marked(next, edit.uid), { disk: draft.disk })
+  played.set(from, { json, next })
+  return next === from ? draft : next
 }
 
 /**
@@ -131,7 +141,7 @@ export function fold(mod, edits) {
     if (steps[i]?.json !== json) {
       steps.length = i
       try {
-        steps.push({ json, draft: play(draft, edit) })
+        steps.push({ json, draft: play(draft, edit, json) })
       } catch (error) {
         if (!(error instanceof EditError)) throw error
         steps.push({ json, draft, error })

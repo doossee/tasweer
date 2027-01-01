@@ -11,6 +11,7 @@ import { Assets, digest, isSame } from './assets.js'
 import { carry, rewritten } from './carry.js'
 import { changeClasses, classKey, isToken, knowSteps, propertyOf, splitClass, tokens } from './classes.js'
 import { classesAsked } from './cssmodules.js'
+import { standing } from './dart/standing.js'
 import { isMute, isSheet, readCss, tailwindColors, tailwindIn } from './styles.js'
 import { applyPatch, createTwoFilesPatch } from 'diff'
 import { bornId, fold, foldText, output, play } from './draft.js'
@@ -1482,7 +1483,7 @@ export class Project {
       const tags = misplacedIn(played.code)
       if (tags && !misplacedIn(live.code)) throw new EditError(`Блок <${tags[0]}> внутрь <${tags[1]}> не положить: браузер его оттуда вынесет, и Svelte с такой страницей не соберётся.`)
     }
-    if (edit.type === 'move') await this.checkHooks(reach(live, live.elements.get(edit.id).whole, live, edit.place, { along }).hooks, mod.file, mods)
+    if (edit.type === 'move' && !live.dart) await this.checkHooks(reach(live, live.elements.get(edit.id).whole, live, edit.place, { along }).hooks, mod.file, mods)
 
     const mine = this.editsFor(mod)
     const before = fold(mod, mine)
@@ -1679,14 +1680,13 @@ export class Project {
   /** Move a block to another file: gone from one, born in the other, together with what it imports. */
   async carry(input, mod, mods, along) {
     const live = this.live(mod)
-    const { shares = [], ...ready } = await this.packed(live, input.id, input.place, mods, { along })
+    const { shares = [], goes, ...ready } = await this.packed(live, input.id, input.place, mods, { along })
     checkGuards(live, live.elements.get(input.id), this.live(mods.get(fileOf(addressOf(input.place)))), input.place)
-    const { whole } = movable(live, input.id)
+    const { whole } = live.dart ? standing(live.elements.get(input.id)) : movable(live, input.id)
     const pair = newId()
     const shared = await this.share(mod.file, shares, pair)
     // What is changed in it here later has not gone there, so it has to stay then.
-    const was = sourceOf(live, whole)
-    const gone = await this.stage({ type: 'remove', id: input.id, name: input.name, pair, was, to: fileOf(addressOf(input.place)) })
+    const gone = await this.stage({ type: 'remove', id: input.id, name: input.name, pair, ...(whole && { was: sourceOf(live, whole) }), ...goes, to: fileOf(addressOf(input.place)) })
     const born = await this.stage({ type: 'insert', place: input.place, ...ready, name: input.name, pair, from: mod.file }, along)
     return { files: [...new Set([...shared, ...gone.files, ...born.files])], select: born.select }
   }
@@ -1824,7 +1824,7 @@ export class Project {
     let goal = place
     for (const { id, live, helps, seen } of blocks) {
       const { mods } = this.scan()
-      const { whole, node: { star } = {} } = live.elements.get(id) ?? {}
+      const { whole, node: { star } = {} } = standing(live.elements.get(id)) ?? {}
       // `*matCellDef="let row"` and the like are no conditions: without them the block is something else.
       const asks = star && star.name !== 'ngIf' ? undefined : (whole?.expression ?? (whole?.test ? whole : undefined))
       const ready = await this.packed(live, id, place, mods, { helps, along }).catch(async (error) => {
@@ -1840,7 +1840,7 @@ export class Project {
         isStill = true
         return still
       })
-      const { shares = [], ...block } = ready
+      const { shares = [], goes: _, ...block } = ready
       if (along.size) {
         names ??= namesTogether(this.live(mods.get(fileOf(addressOf(place)))), place, along)
         block.code = calledAs(block.code, names)
@@ -2359,10 +2359,10 @@ export class Project {
     const copies = this.edits.filter((e) => ['duplicate', 'twin'].includes(e.type) || (e.type === 'insert' && e.from && (e.of || !e.pair)))
     const covers = (e, el) => {
       if (el.id === e.id || el.id === e.of || el.id.startsWith(bornId(e.file, e.uid, ''))) return true
-      const [first, last] = [e.id, e.last].map((id) => live.elements.get(id))
+      const [first, last] = [e.id, e.last].map((id) => standing(live.elements.get(id)))
       return Boolean(first && last && el.list === first.list && el.unit >= first.unit && el.unit <= last.unit)
     }
-    for (let el = element; el; el = live.elements.get(el.parent) ?? el.slot?.holder) if (copies.some((e) => covers(e, el))) return true
+    for (let el = standing(element); el; el = standing(live.elements.get(el.parent) ?? el.slot?.holder)) if (copies.some((e) => covers(e, el))) return true
     return false
   }
 

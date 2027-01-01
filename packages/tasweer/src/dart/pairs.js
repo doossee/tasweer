@@ -1,12 +1,13 @@
 // Lists of the code that belong together. Tabs and the pages under them stand in two of them, `TabBar(tabs: […])` and `TabBarView(children: […])`, with a number beside them that says how many
 // there are, `length: 3`, and a row of buttons has a list of which of them are pressed. The app stops where these do not agree. So what an edit does with one list is done with the other as well.
 import { EditError } from '../errors.js'
-import { unmarked } from '../ids.js'
 import { children } from '../nodes.js'
+import { copiesOf } from './along.js'
 import { wayTo } from './names.js'
 import { listAt, listOf, pickedIn, writtenOut } from './lone.js'
 import { insert, noteOf, remove, rowOf, startOf } from './rows.js'
-import { copyOf, inSteps, pieceOf } from './steps.js'
+import { standing } from './standing.js'
+import { inSteps } from './steps.js'
 import { argOf, bare, fixedBy, madeIn, placesOf, textOf } from './values.js'
 
 const isBar = ({ tag }) => /^TabBar(\.|$)/.test(tag)
@@ -17,13 +18,13 @@ const pagesIn = (mod, view) => listOf(mod, view, 'children')
 const ITEM = 'Текст'
 /** What stands for a text in a place that has a kind of its own for it: a tab, or an item of the bar at the foot of the app. */
 export function itemFor(mod, { before, after }) {
-  const { listNode } = mod.elements.get(before ?? after) ?? {}
+  const { listNode } = standing(mod.elements.get(before ?? after)) ?? {}
   const bar = listNode && [...mod.elements.values()].find((one) => (isBar(one) && tabsIn(mod, one) === listNode) || (isFoot(one) && listOf(mod, one, 'destinations') === listNode))
   return !bar ? null : isBar(bar) ? `Tab(text: '${ITEM}')` : `NavigationDestination(icon: Icon(Icons.circle_outlined), label: '${ITEM}')`
 }
 
 /** The ids of what stands in a list. One that a loop makes has none here. */
-const idsIn = (mod, list) => list.list.map((unit) => [...mod.elements.values()].find((element) => element.unitNode === unit && element.whole === unit)?.id ?? null)
+const idsIn = (mod, list) => list.list.map((unit) => [...mod.elements.values()].map(standing).find((element) => element.unitNode === unit && element.whole === unit)?.id ?? null)
 /** A number that the code writes out, or null. */
 const numberIn = (mod, value) => (bare(value)?.type === 'Number' ? Number(textOf(mod, value)) : null)
 const isNamed = (e, value) => bare(e)?.type === 'Name' && bare(value)?.type === 'Name' && bare(e).name === bare(value).name
@@ -53,16 +54,22 @@ function turnOf(old, fresh, edit) {
  * @param {string} empty what stands there for one that is no copy
  */
 function alike(now, listNow, { gone, come, moved }, empty) {
-  const list = listNow(now)
-  const unit = (nth) => list.list[nth]
   const steps = []
   if (gone.length) steps.push((s, mod) => remove(s, mod, rowOf(listNow(mod)), ...gone.map((nth) => listNow(mod).list[nth])))
   for (const { at, of } of come) {
-    const [text, note] = of === null ? [empty, ''] : [unmarked(pieceOf(copyOf(now, unit(of)), now, startOf(now, unit(of)), unit(of).end)), noteOf(now, rowOf(list), unit(of))]
-    steps.push((s, mod) => insert(s, mod, rowOf(listNow(mod)), at, text, note))
+    steps.push((s, mod) => {
+      const list = listNow(mod)
+      if (of === null) return insert(s, mod, rowOf(list), at, empty)
+      const unit = list.list[of]
+      const copies = copiesOf(mod, [unit])
+      copies.write(s)
+      insert(s, mod, rowOf(list), at, copies.words(unit), noteOf(mod, rowOf(list), unit))
+    })
   }
   if (moved) {
-    const [text, note] = [now.code.slice(startOf(now, unit(moved.from)), unit(moved.from).end), noteOf(now, rowOf(list), unit(moved.from))]
+    const list = listNow(now)
+    const unit = list.list[moved.from]
+    const [text, note] = [now.code.slice(startOf(now, unit), unit.end), noteOf(now, rowOf(list), unit)]
     steps.push((s, mod) => remove(s, mod, rowOf(listNow(mod)), listNow(mod).list[moved.from]), (s, mod) => insert(s, mod, rowOf(listNow(mod)), moved.to, text, note))
   }
   return steps
@@ -86,10 +93,10 @@ function countersIn(mod) {
   return found
 }
 /** What counts the pages for a bar or a view: the one that it is told, or the nearest around it. */
-function counterOf({ node, holds }, counters) {
-  const told = argOf(node, 'controller')?.value
+function counterOf(element, counters) {
+  const told = argOf(element.node, 'controller')?.value
   if (told) return counters.find(({ name }) => name && name === bare(told).name) ?? null
-  for (let up = holds; up; up = up.holds) if (up.tag === 'DefaultTabController') return counters.find((one) => one.node === up.node) ?? null
+  for (let up = standing(element).holds; up; up = standing(up).holds) if (up.tag === 'DefaultTabController') return counters.find((one) => one.node === up.node) ?? null
   const near = counters.filter(({ name }) => !name)
   return near.length === 1 ? near[0] : null
 }
@@ -178,7 +185,7 @@ function withScreens(now, bar, turn, all) {
   if (!lists || old.includes(null) || lists.some(({ list }) => list.length !== old.length)) throw new EditError('Пункты этой панели открывают страницы по их номеру, а страницы записаны в другом месте. Попросите Claude.')
   const steps = lists.flatMap((list, nth) => {
     const [first] = list.list
-    const empty = [...now.elements.values()].some((one) => one.listNode === list) ? emptyIn(now, list) : bare(first).type === 'String' ? `'${ITEM}'` : textOf(now, first)
+    const empty = [...now.elements.values()].some((one) => standing(one).listNode === list) ? emptyIn(now, list) : bare(first).type === 'String' ? `'${ITEM}'` : textOf(now, first)
     return alike(now, (mod) => listsBy(mod, mod.elements.get(bar.id))[nth], turn, empty)
   })
   return inSteps(now, ...steps, (s, mod) => {

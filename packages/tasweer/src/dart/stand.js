@@ -1,7 +1,7 @@
 // How a block stands where an edit has put it. A field takes all the room that its row has, and a list all of the page, and neither can do without an end of that. So what has none
 // in its new place is told how much there is for it: a share of the row, or a size. Where neither helps, the edit is not done.
 import { EditError } from '../errors.js'
-import { bornId } from '../ids.js'
+import { bornId, bornIn } from '../ids.js'
 import { markOf } from './lex.js'
 import { redress } from './look.js'
 import { librariesNow } from './module.js'
@@ -9,6 +9,7 @@ import { narrowAt } from './narrow.js'
 import { Pen } from './pen.js'
 import { fateOf, GONE, isEnded, isMeasured, isStretched, mainOf, siteOf, STOPS, UNKNOWN, WANTS, WHOLE, WORSE } from './room.js'
 import { remove, rowOf } from './rows.js'
+import { standing } from './standing.js'
 import { inSteps } from './steps.js'
 import { countsOf, habitOf, sizedAs } from './units.js'
 import { argOf, bare, isCounted, madeIn, unfix } from './values.js'
@@ -66,24 +67,28 @@ export function asShares(mod, element, changes) {
 }
 
 /** Gives the widgets that an edit has brought the ids that they are going to have. */
-function named(mod, uid) {
+export function named(mod, uid) {
   const fresh = [...mod.elements.values()].filter((element) => !element.mark)
   if (!fresh.length) return mod
-  return inSteps(mod, (s) => fresh.forEach(({ node, id }, n) => s.appendLeft((node.types ?? node.args).start, markOf(uid ? bornId(mod.file, uid, n) : id))))
+  const next = bornIn(mod, uid)
+  return inSteps(mod, (s) => fresh.forEach(({ node, id }) => s.appendLeft((node.types ?? node.args).start, markOf(uid ? next() : id))))
 }
 
+/** Writes at a widget, which may have no look of its own. */
+const penOf = (s, mod, { way, look }) => new Pen(s, mod, way, look ?? { needs: new Set(), at: { code: mod.code, scope: mod.unit, libraries: librariesNow().libraries, way } })
 /** Puts a widget around another one. `told` is what it is told beside that. */
-function around(s, mod, { cover, way, look }, name, told = '') {
+function around(s, mod, element, name, told = '') {
+  const { cover, way } = element
   const isConst = !isCounted(told)
   if (!isConst) unfix(s, mod, [...way.slice(0, way.indexOf(cover)), { type: 'New' }])
-  new Pen(s, mod, way, look ?? { needs: new Set(), at: null }).wrap(cover, name, told, isConst)
+  penOf(s, mod, element).wrap(cover, name, told, isConst)
 }
 /** The same for something that others can see, and that can be chosen later. */
 const holding = (mod, edit, name, n) => `${name}${markOf(bornId(mod.file, edit.uid, 1010 + n))}`
 
 /** Takes away what says how the widgets of a row share the room that is left. */
 function unshare(s, mod, row) {
-  const pen = new Pen(s, mod, row.way, row.look)
+  const pen = penOf(s, mod, row)
   const gone = new Set()
   for (const element of inRow(mod, row)) {
     const share = shareOf(element)
@@ -117,11 +122,11 @@ function sized(s, mod, element, axis, { edit, before, n }) {
   const has = (one) => element.told.some((told) => told.name === one)
   if (has('shrinkWrap') && has('physics') && mainOf(valueIn(mod, element)) === axis) {
     const physics = argOf(element.node, 'physics') ? {} : { physics: 'const NeverScrollableScrollPhysics()' }
-    return new Pen(s, mod, element.way, element.look).many(element.node, { shrinkWrap: 'true', ...physics })
+    return penOf(s, mod, element).many(element.node, { shrinkWrap: 'true', ...physics })
   }
   const text = sizeBefore(before, element.id, axis) ?? sizedAs(size, kind, habitOf(countsOf(mod), librariesNow().counts?.()))
   // A box says itself how large it is.
-  if (/^(Animated)?Container$/.test(element.tag) && element.className?.can.includes(property) && !argOf(element.node, name)) return new Pen(s, mod, element.way, element.look).many(element.node, { [name]: text })
+  if (/^(Animated)?Container$/.test(element.tag) && element.className?.can.includes(property) && !argOf(element.node, name)) return penOf(s, mod, element).many(element.node, { [name]: text })
   around(s, mod, element, holding(mod, edit, 'SizedBox', n), `${name}: ${text}, `)
 }
 
@@ -152,18 +157,22 @@ function near(mod, ids, isFresh) {
   }
   return [...mod.elements.values()].filter((element) => found.has(element)).flatMap((element) => [element, ...(isFlex(element) && isFresh(element) ? namedIn(mod, element) : [])])
 }
-const isIn = (node, other) => node.start >= other.start && node.end <= other.end
 /** The widget that a new one is a copy of, where that stands beside it: the two have the same room. */
 function twinOf(before, now, element) {
   const isNew = ({ id }) => !before.elements.has(id)
   const all = [...now.elements.values()]
-  const within = ({ node }) => all.filter((one) => isIn(one.node, node))
-  for (let top = element; top && isNew(top); top = top.holds) {
-    const list = within(top)
+  /** A widget and all that it holds, be it that a function gives that. */
+  const within = ({ id }) => all.filter((one) => {
+    for (let at = one; at; at = standing(at).holds) if (at.id === id) return true
+    return false
+  })
+  for (let top = element; top && isNew(top); top = standing(top).holds) {
+    const { listNode } = standing(top)
+    const list = listNode ? within(top) : []
     const nth = list.indexOf(element)
-    if (!top.listNode || nth < 0) continue
+    if (nth < 0) continue
     for (const other of all) {
-      if (other.listNode !== top.listNode || isNew(other)) continue
+      if (standing(other).listNode !== listNode || isNew(other)) continue
       const twins = within(other)
       if (twins.length === list.length && twins.every(({ tag }, n) => tag === list[n].tag)) return before.elements.get(twins[nth].id) ?? null
     }
@@ -183,9 +192,9 @@ function troublesIn(before, now, ids, isFresh) {
     const fate = fateIn(now, element, axis)
     if (fate < WORSE || isNarrow(now, element)) return []
     const isLost = (one) => hasEnd(before, one, axis) === false && fateIn(before, one, axis) >= GONE
-    const was = before.elements.get(element.id)
-    const twin = was || fate < GONE ? null : twinOf(before, now, element)
-    const isOld = was ? (fate < GONE ? hasEnd(before, was, axis) === false : isLost(was)) : Boolean(twin) && isLost(twin)
+    // A copy is as its block is: what that has done without is not for this edit to put right either.
+    const was = before.elements.get(element.id) ?? twinOf(before, now, element)
+    const isOld = Boolean(was) && (fate < GONE ? hasEnd(before, was, axis) === false : isLost(was))
     return isOld ? [] : [{ element, axis, fate }]
   }))
 }
@@ -193,7 +202,7 @@ function troublesIn(before, now, ids, isFresh) {
 /**
  * Puts right what an edit has left without an end.
  * @param {object} before the file as it was
- * @param {object} now the file with the edit
+ * @param {object} now the file with the edit, where all that it has brought has an id
  * @returns {object} the file with all of it that works
  */
 export function withRoom(before, now, edit) {
@@ -201,7 +210,7 @@ export function withRoom(before, now, edit) {
   const isTurned = Object.hasOwn(changes, '/direction')
   // What somebody has told a widget himself is not told otherwise behind his back.
   const isTold = edit.type === 'prop' || (edit.type === 'class' && !isTurned)
-  let mod = named(now, edit.uid)
+  let mod = now
   const asked = [edit.id, edit.target, edit.last]
   if (edit.type !== 'prop' && [edit.id, edit.place?.before, edit.place?.after].some((id) => isApp(before.elements.get(id)))) throw whole()
   const ids = new Set([...mod.elements.keys()].filter((id) => !before.elements.has(id) || asked.includes(id)))
@@ -230,6 +239,8 @@ function mending(mod, troubles, { edit, before, n, isTurned, isTold, isNew }) {
   /** Whether one of them cannot do without. */
   const isNeeded = (axis) => (one) => (isShare(one) ? !isTurned : fateIn(mod, one, axis) >= WANTS)
   const isLoose = (trouble) => sharesIn(trouble).length > 0 && !sharesIn(trouble).some(isNeeded(trouble.axis))
+  /** A row that has come from somewhere else has its blocks as somebody has written them. */
+  const isWritten = (row) => Boolean(edit.from) && isNew(row)
 
   for (const trouble of troubles) {
     const { element, axis, fate } = trouble
@@ -241,7 +252,7 @@ function mending(mod, troubles, { edit, before, n, isTurned, isTold, isNew }) {
     if (fate >= WANTS && !(isTurned && fate === GONE)) {
       if (end !== false && element.id === edit.target && edit.changes?.['/stretch'] === null) throw unsized(axis)
       if (end !== false) return (s) => around(s, mod, element, 'Expanded')
-    } else if ((axis === 'x' || fate === UNKNOWN) && fate <= UNKNOWN && (end || (end !== false && isNew(row))) && !inRow(mod, row).some((one) => shareOf(one) || isShare(one))) return (s) => around(s, mod, element, 'Flexible')
+    } else if ((axis === 'x' || fate === UNKNOWN) && fate <= UNKNOWN && (end || (end !== false && isNew(row))) && !isWritten(row) && !inRow(mod, row).some((one) => shareOf(one) || isShare(one))) return (s) => around(s, mod, element, 'Flexible')
   }
 
   const trouble = troubles.findLast(({ fate }) => fate >= (isTurned ? STOPS : GONE))
@@ -262,6 +273,6 @@ function mending(mod, troubles, { edit, before, n, isTurned, isTold, isNew }) {
   }
   if (isTold) throw unsized(axis)
   // At the end of a tile a row is as wide as what it holds.
-  if (isFlex(element) && mainOf(valueIn(mod, element)) === axis && endOf(mod, element, axis) === null) return (s) => new Pen(s, mod, element.way, element.look).many(element.node, { mainAxisSize: 'MainAxisSize.min' })
+  if (isFlex(element) && mainOf(valueIn(mod, element)) === axis && endOf(mod, element, axis) === null) return (s) => penOf(s, mod, element).many(element.node, { mainAxisSize: 'MainAxisSize.min' })
   return (s) => sized(s, mod, element, axis, { edit, before, n })
 }

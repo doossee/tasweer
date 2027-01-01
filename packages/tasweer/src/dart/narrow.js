@@ -71,6 +71,13 @@ function askedIn(call, at) {
 export function givenIn(call, at) {
   return kindOf(at.libraries && askedIn(call, at)?.asked.returns)
 }
+/** The class of it, and of a list the class of what is in there. @param {At} at @returns {Thing | null} */
+export function thingIn(call, at) {
+  const { asked, unit } = askedIn(call, at) ?? {}
+  const given = plain(typed(asked?.returns, unit), at)
+  const { kind, unit: home } = (/^(List|Iterable)$/.test(given?.kind.name) && plain(inside(given), at)) || given || {}
+  return kind?.name ? at.libraries.find(home, kind.name, kind.prefix) : null
+}
 
 /** What a call wants to be told in one of its places. */
 function toldTo(way, i, at) {

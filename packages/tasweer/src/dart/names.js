@@ -47,7 +47,8 @@ export const comesTo = (body) => (body?.type === 'Gives' ? body.value : body?.ty
 const own = new WeakMap()
 /** Names that a function, a block, a loop or a class makes for what is inside it. */
 export function madeBy(node) {
-  if (own.has(node)) return own.get(node)
+  const known = own.get(node)
+  if (known) return known
   const names = new Set()
   const add = (list) => list?.list.forEach(({ name }) => names.add(name))
   switch (node.type) {
@@ -159,16 +160,26 @@ export function* namedIn(name, way) {
   for (const child of children(node)) yield* namedIn(name, [...way, child])
 }
 
-/** Names used in `node` and not made in it. */
-export const freeNames = (node) => [...new Set(references(node).map((r) => r.name))]
+/** The same for a file each time that somebody asks: nobody changes what has been read. */
+function ofFile(find) {
+  const known = new WeakMap()
+  return (node) => {
+    if (node.type !== 'File') return find(node)
+    if (!known.has(node)) known.set(node, find(node))
+    return known.get(node)
+  }
+}
+
+/** Names used in `node` and not made in it. @type {(node: object) => string[]} */
+export const freeNames = ofFile((node) => [...new Set(references(node).map((r) => r.name))])
 
 /** What a value is that is written out, by its node. */
 const WRITTEN = { Number: 'num', String: 'String', List: 'List', Table: 'Map' }
 /**
  * What a piece of code asks of its values, `context.l10n` or `16.w`.
- * @returns {Map<string, Set<string | null>>} the names, and of what they are asked: a class where the code itself tells it, or null
+ * @type {(node: object) => Map<string, Set<string | null>>} the names, and of what they are asked: a class where the code itself tells it, or null
  */
-export function askedOf(node) {
+export const askedOf = ofFile((node) => {
   const found = new Map()
   const visit = (n) => {
     if (n.type === 'Member') {
@@ -179,7 +190,7 @@ export function askedOf(node) {
   }
   visit(node)
   return found
-}
+})
 
 /**
  * Other names for what a piece of code takes from around it.
@@ -214,6 +225,8 @@ export function knowsItself(way) {
   if (member.type === 'Field') return member.words.has('late')
   return member.type !== 'Constructor' || way[at + 2] === member.body
 }
+/** The class that a line for the code at the end of a way can go into. It is null for the file itself: what knows nothing of the thing that it is in cannot ask for what such a thing has. */
+export const classFor = (way) => (knowsItself(way) ? way.findLast(({ type }) => type === 'Class') : null)
 /** What a class has once for all, and not in each of its things. */
 export const isStatic = ({ list }, name) => list.some((m) => m.words?.has('static') && (m.name === name || (m.type === 'Field' && m.list.some((one) => one.name === name))))
 /** The function, block, loop or class that a name belongs to at the end of the way. The whole file is one too, and null is somewhere else. */
