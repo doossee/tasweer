@@ -237,6 +237,14 @@ test('карточка встаёт вместе с заголовком и те
   }
 })
 
+test('с придуманными данными компоненты Angular не предлагаются: тег в шаблоне узнаёт о них иначе, чем в React', async (t) => {
+  const site = await shop(t, { 'src/app/ui/note.ts': `import { Component, input } from '@angular/core';\n\n@Component({ selector: 'app-note', template: '<p>{{ title() }}</p>' })\nexport class Note {\n  title = input.required<string>();\n}\n` })
+  const keys = Object.keys(site.model().components)
+  assert.ok(keys.includes('src/app/ui/note.ts#Note'))
+  const { shapes } = await site.project.findShapes({ keys })
+  assert.deepEqual(shapes, Object.fromEntries(keys.map((key) => [key, null])))
+})
+
 test('рядом со страницей в её папке лежат и другие компоненты: они ставятся сами по себе', async (t) => {
   const site = await shop(t, {
     'src/app/app.ts': made('App', 'app-root', '<main><h1>Чай</h1></main>'),

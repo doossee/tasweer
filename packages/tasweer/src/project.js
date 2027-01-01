@@ -1984,7 +1984,8 @@ export class Project {
     }
     const found = keys.map(async (key) => {
       const [file, name] = key.split('#')
-      const ast = /\.[jt]sx?$/.test(file) ? treeOf(file) : null
+      // In Angular a component is a class, and a tag of it is told other things than one of React.
+      const ast = /\.[jt]sx?$/.test(file) && !modOf(file)?.sfc ? treeOf(file) : null
       return [key, ast && (await shapesOf({ file, ast, name }, read))]
     })
     const parts = keys.filter((key) => {
