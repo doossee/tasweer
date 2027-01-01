@@ -13,7 +13,7 @@ import { chainTo, COMPUTER, given, splitKey } from "@/lib/properties"
 import { restated, sidesOf } from "@/lib/sides"
 import { lookOf, type Tree, type TreeNode } from "@/lib/tree"
 import { nameOf, timesSeen } from "@/lib/words"
-import { asInCode, canGo, classesIn, isByName, isForState, marked, markIn, place, SENDS, strongest, type Place, type Written } from "@/lib/written"
+import { asInCode, canGo, classesIn, hasRoom, isByName, isForState, marked, markIn, place, SENDS, strongest, type Place, type Written } from "@/lib/written"
 
 /** Tags that components of frameworks put on the page. */
 const PUTS: Record<string, string> = { link: "a", navlink: "a", routerlink: "a", "router-link": "a", nuxtlink: "a", "nuxt-link": "a", image: "img", nuxtimg: "img", "nuxt-img": "img", form: "form", script: "script" }
@@ -297,6 +297,8 @@ export function ownOn(written: Written, model: Model, block: Block, together: Bl
       if (outer.length > 1) yield `${outer.join(" ")} ${base}`
     }
     for (const times of [3, 4, 5]) yield base.repeat(times)
+    // In a sheet whose rules weigh nothing, so that others win over them.
+    if (rival?.rule && !rival.by.weight) yield `:where(${base})`
   }
 
   /** All on the page that go by a rule. */
@@ -310,7 +312,7 @@ export function ownOn(written: Written, model: Model, block: Block, together: Bl
     }
   }
   /** Whether a first class on the block would switch other styles: `p:not([class])` is about tags without any, and `ul[class]` about all that have one. */
-  const isBare = !dom.hasAttribute("class") && cascade.all.some(({ each }) => each.some(({ text }) => {
+  const isBare = !dom.hasAttribute("class") && cascade.every.some(({ each }) => each.some(({ text }) => {
     if (!text.includes("[class]")) return false
     const posing = STATES.reduce(posed, text)
     let end = 0
@@ -357,12 +359,12 @@ export function ownOn(written: Written, model: Model, block: Block, together: Bl
   }
 
   /** What a rule weighs that is still to be written, and how far down the page it will be. */
-  const weights = new WeakMap<Way, { weight: number; order: number }>()
+  const weights = new WeakMap<Way, { weight: number; order: number; layer?: number[] }>()
   /** A line as it is once it stands in such a place. */
   const lineAt = (way: Way, name: string): Said | null => {
     const its = weights.get(way)
     const [rule, by] = (way.to === "rule" && cascade.about(dom).find(([one]) => { const source = kinds.get(one)?.source; return source?.file === way.file && source.selector === way.selector && source.nth === (way.nth ?? 0) && String(source.at) === String(way.at ?? []) })) || []
-    return rule ? { dom, rule, by: by!, name, value: "", important: false } : its ? { ...written.coming(dom, { ...way, order: its.order }, its.weight), name } : null
+    return rule ? { dom, rule, by: by!, name, value: "", important: false } : its ? { ...written.coming(dom, { ...way, ...its }, its.weight), name } : null
   }
   /**
    * The places for another look, the best one first. With `isAll` it is one of all that go by the same rule, and otherwise of this block alone.
@@ -387,26 +389,43 @@ export function ownOn(written: Written, model: Model, block: Block, together: Bl
       return cascade.isOnAt(rule, from ?? 0) && cascade.isOnAt(rule, to ?? 1e5) ? [kind] : []
     })
     const end = state && `:${state}`
+    /** What the site says of it for a state, in the dark or on paper, and that wins over all it says the rest of the time. */
+    const elsewhere = new Map(lines.map((name) => {
+      const now = cascade.saidOn(dom, name, state, but)
+      const inStates = STATES.flatMap((one) => { const line = one === state ? null : cascade.saidOn(dom, name, one, but); return line?.rule && line.rule !== now?.rule && isForState(line, one) ? [line] : [] })
+      return [name, [...inStates, ...(state ? [] : cascade.saidElse(dom, name))].filter((line) => !now || isStronger(line, now))]
+    }))
+    const leavesRest = (line: Said) => lines.every((name) => elsewhere.get(name)!.every((there) => !isStronger({ ...line, name }, there)))
+    const isGentle = (way: Way) => {
+      const line = way.to === "style" ? { dom, rule: null, by: { text: "", weight: Infinity }, name: "", value: "", important: false } : lineAt(way, lines[0])
+      return !line || leavesRest(line)
+    }
+    /** Those go first that leave all of this as it is. */
+    const gentle = (ways: Way[]) => { const soft = new Set(ways.filter(isGentle)); return [...soft, ...ways.filter((way) => !soft.has(way))] }
     const weightOf = (selector: string, at: Place) => Math.min(...split(selector).map((one) => weigh(marked(at, one.replaceAll("&", ".a")))))
     /** All of a list in the same way. */
     const fresh = (bases: string[], at: Place): string | null => {
       const [some, ...others] = bases.map((base) => [...wordings(base, at, rival, isAll)])
+      let found: string | null = null
       for (const [i, one] of some.entries()) {
         const all = [one, ...others.flatMap((list) => list[i] ?? [])].map((one) => one + end)
-        if (all.length === bases.length && written.wins(written.coming(dom, at, weightOf(all.join(), at)), rival)) return all.join(", ")
+        const line = written.coming(dom, at, weightOf(all.join(), at))
+        if (all.length !== bases.length || !written.wins(line, rival)) continue
+        if (leavesRest(line)) return all.join(", ")
+        found ??= all.join(", ")
       }
-      return null
+      return found
     }
     const behind = (rule: SheetRule): Place => written.placeAfter(rule) ?? { file: rule.file, ...(rule.sheet && { sheet: rule.sheet }), after: rule.selector, order: written.endOf(rule.file) }
     const made = (bases: string[], some: Place[]): Way[] =>
       some.flatMap((at) => {
         const selector = fresh(bases, at)
-        const { order, mark, ...where } = at
+        const { order, mark, layer, ...where } = at
         if (!selector) return []
         const weight = weightOf(selector, at)
         const room = { to: "new" as const, selector, ...where }
-        const put = (way: Way, order: number) => (weights.set(way, { weight, order }), [way])
-        const line = (order: number) => written.coming(dom, { ...where, order }, weight)
+        const put = (way: Way, order: number) => (weights.set(way, { weight, order, layer }), [way])
+        const line = (order: number) => written.coming(dom, { ...where, layer, order }, weight)
         const late = windowsFor(line(order), about)
         const asks = ({ from, to }: Windows) => Number(from !== null) + Number(to !== null)
         if (!asks(late)) return put(room, order)
@@ -425,24 +444,33 @@ export function ownOn(written: Written, model: Model, block: Block, together: Bl
     const again = !now && !state && isIts(rival?.rule, isAll) ? sourceOf(rival!.rule) : null
     const known = [...(now ? [place(now)] : []), ...ranked(like).slice(0, 1).map(({ source }) => place(source)), ...(again ? inFull(again) : [])]
     const others = (some: Way[]) => some.filter((one) => !known.some((other) => JSON.stringify(other) === JSON.stringify(one)))
-    if (isAll) return [...known, ...others(main ? inFull(main.source) : [])]
+    if (isAll) return gentle([...known, ...others(main ? inFull(main.source) : [])])
     const inTagAlone: Way[] = !state && !isInStates && isApt(written.coming(dom, { order: Infinity }, Infinity), about) ? [{ to: "style" }] : []
-    if (isBare) return [...known, ...inTagAlone]
+    if (isBare) return gentle([...known, ...inTagAlone])
     const rooms = homes()
+    const top = rival && sourceOf(rival.rule)
+    const spot = top && written.placeAfter(top)
+    const isThere = (at: Place) => at.file === spot?.file && (at.sheet ?? 0) === (spot?.sheet ?? 0)
+    /** Right behind what says it now. What is said for a state or in the dark often stands further down, and goes on winning there. */
+    const between = spot && hasRoom(top) ? rooms.filter(isThere).slice(0, 1).map(({ mark }): Place => ({ ...spot, mark, ...(top.around && { isInside: true, layer: rival.rule!.layer }) })) : []
+    const madeAt = (bases: string[], usual: Place[]): Way[] => {
+      const ways = made(bases, usual)
+      return ways.some(isGentle) || !usual.some(isThere) ? ways : [...made(bases, between).filter(isGentle), ...ways]
+    }
     const called = names.flatMap(({ name, file, last }) => {
       const base = [`.${CSS.escape(name)}`]
-      const near = last ? made(base, [behind(last)]) : []
-      return near.length ? near : made(base, file ? rooms.filter((at) => at.file === file) : rooms.filter((at) => !isByName(at.file!)))
+      const near = last ? madeAt(base, [behind(last)]) : []
+      return near.length ? near : madeAt(base, file ? rooms.filter((at) => at.file === file) : rooms.filter((at) => !isByName(at.file!)))
     })
-    const own = made(["&"], rooms).flatMap((one): Way[] => {
+    const own = madeAt(["&"], rooms).flatMap((one): Way[] => {
       if (one.to !== "new") return []
-      const way: Way = { to: "own", selector: one.selector, ...(one.at && { at: one.at }), file: one.file!, ...(one.sheet && { sheet: one.sheet }), ...(!isByName(one.file!) && { busy: busyOn(written.doc, cascade.all) }) }
+      const way: Way = { to: "own", selector: one.selector, ...(one.at && { at: one.at }), ...(one.after && { after: one.after, ...(one.behind && { behind: one.behind }), ...(one.isInside && { isInside: one.isInside }) }), file: one.file!, ...(one.sheet && { sheet: one.sheet }), ...(!isByName(one.file!) && { busy: busyOn(written.doc, cascade.all) }) }
       weights.set(way, weights.get(one)!)
       return [way]
     })
     // Where the code dresses it in its tag alone, the rest goes there too. What it says wins over all that is said for a state.
     const tag = inTag && !mine.length && !names.some(({ last }) => last) ? inTagAlone : []
-    return [...tag, ...known, ...others(called).slice(0, 2), ...own.slice(0, 3)]
+    return gentle([...tag, ...known, ...others(called).slice(0, 2), ...own.slice(0, 3)])
   }
 
   const mains = [...kinds].flatMap(([rule, kind]) => (kind === main ? [rule] : []))

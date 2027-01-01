@@ -8,8 +8,8 @@ import { isSfc } from './nodes.js'
  * @typedef {{ start: number, end: number, text: string }} Put what takes the place of a piece of the code
  * @typedef {{ name: string, value: string, important: boolean, start: number, end: number, from: number, to: number }} Said a line of a rule: `start` and `end` are those of its value
  * @typedef {{ classes: string, start: number, end: number, from: number, to: number }} Applied classes that Tailwind puts there
- * @typedef {{ selectors: string[], at: string[], start: number, open: number, close: number, line: number, says: Said[], applies: Applied[], mixes: { from: number, to: number }[], inner: number | null, top: { start: number, end: number }, sheet: number }} Rule
- *   `at` are the conditions around it, `mixes` the places where it takes in lines of others, `inner` is where the first rule in it begins, `top` all that it stands in, and `sheet` which one of its file it is in
+ * @typedef {{ selectors: string[], at: string[], start: number, open: number, close: number, line: number, says: Said[], applies: Applied[], mixes: { from: number, to: number }[], inner: number | null, top: { start: number, end: number }, around?: string[], low?: { start: number, end: number }, sheet: number }} Rule
+ *   `at` are the conditions around it, and `around` them with the layers, if it is in any: `low` is then all that it stands in inside of the last one. `mixes` the places where it takes in lines of others, `inner` is where the first rule in it begins, `top` all that it stands in, and `sheet` which one of its file it is in
  */
 
 const REMARK = /("(?:[^"\\]|\\[^])*"|'(?:[^'\\]|\\[^])*')|\/\*[^]*?\*\/|(?<=^|[\s;{}])\/\/[^\n]*/g
@@ -72,6 +72,9 @@ const within = (outer, own) =>
   })
 
 const CONDITION = /^@(media|supports|container)\b/
+const isLayer = (head) => /^@layer\b/.test(head)
+/** The layer that a rule is in, in words. */
+const layersOf = ({ around = [] }) => around.filter(isLayer).join()
 const SAYS = /^(\s*)((?:--)?[a-z_-][\w-]*)(\s*:\s*)([^]+?)\s*$/i
 const APPLY = /^(\s*)@apply(\s+)([^]+?)\s*$/
 /** A line of Sass or Less that brings others along: `@include round(8px)`, `.round(8px)`, `@styles()`. */
@@ -82,7 +85,7 @@ function read(css, isPlain, offset, lineAt) {
   /** @type {Rule[]} */
   const rules = []
   const stack = []
-  let at = { selectors: [], conditions: [], rule: null, top: null, isOdd: false }
+  let at = { selectors: [], conditions: [], around: [], rule: null, top: null, low: null, isOdd: false }
   let from = 0
   const say = (i) => {
     const statement = text.slice(from, i)
@@ -115,16 +118,19 @@ function read(css, isPlain, offset, lineAt) {
       const isCondition = CONDITION.test(head)
       const isPlainRule = !head.startsWith('@') && !head.endsWith(':')
       const selectors = utility ? [`.${utility}`] : isPlainRule ? within(at.selectors, selectorsOf(head)) : at.selectors
-      const isOdd = at.isOdd || !(utility || isCondition || isPlainRule || /^@layer\b/.test(head))
+      const isOdd = at.isOdd || !(utility || isCondition || isPlainRule || isLayer(head))
       const conditions = isCondition ? [...at.conditions, head] : at.conditions
-      const rule = !isOdd && selectors.length ? { selectors, at: conditions, start, open: offset + i, close: 0, line: lineAt(start), says: [], applies: [], mixes: [], inner: null, top } : null
+      const around = isCondition || isLayer(head) ? [...at.around, head] : at.around
+      const low = isLayer(head) ? null : (at.low ?? { start, end: 0 })
+      const rule = !isOdd && selectors.length ? { selectors, at: conditions, ...(around.some(isLayer) && { around, low }), start, open: offset + i, close: 0, line: lineAt(start), says: [], applies: [], mixes: [], inner: null, top } : null
       if (rule) rules.push(rule)
-      at = { selectors, conditions, rule, top, isOdd }
+      at = { selectors, conditions, around, rule, top, low, isOdd }
       from = i + 1
     } else if (text[i] === '}' && stack.length) {
       say(i)
       if (at.rule) at.rule.close = offset + i
       at.top.end = offset + i + 1
+      if (at.low) at.low.end = at.top.end
       at = stack.pop()
     }
   }
@@ -305,6 +311,16 @@ export const signed = (file, code, isMixed = false) => putAll(code, signsFor(fil
 export const selectorOf = (rule) => rule.selectors.join(', ')
 /** The rules with these very words, in one sheet of the file or in all of them. */
 export const alikeIn = (rules, { selector, at = [], sheet }) => rules.filter((rule) => selectorOf(rule) === selector && String(rule.at) === String(at) && (sheet === undefined || rule.sheet === sheet))
+/** The rules of a file the way the editor hears of them. @returns {import('./pieces.js').SheetRule[]} */
+export function toldIn(file, code) {
+  const met = new Map()
+  return rulesIn(file, code).map((rule) => {
+    const selector = selectorOf(rule)
+    const key = [selector, ...rule.at].join('\n')
+    met.set(key, (met.get(key) ?? -1) + 1)
+    return { file, ...(rule.sheet && { sheet: rule.sheet }), line: rule.line, selector, at: rule.at, ...(rule.around && { around: rule.around }), nth: met.get(key), says: rule.says.map(({ name, value, important }) => [name, value, ...(important ? [true] : [])]), applies: rule.applies.map(({ classes }) => classes.replace(/\s*!important$/, '')).join(' ') }
+  })
+}
 /** All that a rule says, in its own words. */
 export const wordsIn = ({ says, applies }) => [...says.map(({ name, value }) => `${name}: ${value}`), ...applies.map(({ classes }) => classes)].join('; ')
 /**
@@ -665,15 +681,18 @@ const blockFor = (code, rules, at, sheet, from) => rules.findLast(({ at: its, to
 /** Where something begins with the remarks that stand right above it. */
 const withRemarks = (code, from, start) => start - (code.slice(from, start).match(/(?:^[ \t]*(?:\/\*(?:(?!\*\/)[^])*\*\/[ \t]*|\/\/[^\n]*)\r?\n)+[ \t]*(?![^])/m)?.[0].trimStart().length ?? 0)
 
-/** Where a new rule goes: behind the last one with the words of `after`, or the one of them that `behind` tells, right above the first one with those of `before` that is not of its own kind, or to the end of its sheet. */
-function spotFor(sheets, code, rules, { selector, at, after, behind, before, sheet: which }) {
+/** Where a new rule goes: behind the last one with the words of `after`, or the one of them that `behind` tells, and with `isInside` in the same layer, right above the first one with those of `before` that is not of its own kind, or to the end of its sheet. */
+function spotFor(sheets, code, rules, { selector, at = [], after, behind, isInside, before, sheet: which }) {
   const isThere = (rule) => [undefined, rule.sheet].includes(which)
   const own = alikeIn(rules, { selector, at })
   const next = before === undefined ? undefined : rules.find((rule) => selectorOf(rule) === before && isThere(rule) && !own.includes(rule))?.top
-  const exact = behind && !next ? alikeIn(rules, { selector: after, at: behind.at, sheet: which })[behind.nth] : undefined
-  const like = (exact ?? rules.findLast((rule) => isThere(rule) && (next ? rule.top.end <= next.start : selectorOf(rule) === after)))?.top
+  const exact = behind && !next ? alikeIn(rules, { selector: after, at: behind.at })[behind.nth] : undefined
+  const last = exact && isThere(exact) ? exact : rules.findLast((rule) => isThere(rule) && (next ? rule.top.end <= next.start : selectorOf(rule) === after))
+  // Where the layer itself is for some windows alone, there is no place in it for all of them.
+  const isLow = Boolean(isInside && !next && last?.low) && last.around.slice(0, last.around.filter(isLayer).length).every(isLayer)
+  const like = isLow ? last.low : last?.top
   const sheet = which === undefined ? sheets.findLast((one) => !(like ?? next) || isIn(one, (like ?? next).end)) : sheets[which]
-  return { like, next, sheet, place: like?.end ?? (next ? withRemarks(code, sheet.start, next.start) : sheet ? sheet.start + sheet.css.trimEnd().length : 0) }
+  return { like, next, sheet, layers: isLow ? layersOf(last) : '', place: like?.end ?? (next ? withRemarks(code, sheet.start, next.start) : sheet ? sheet.start + sheet.css.trimEnd().length : 0) }
 }
 /** How much a selector weighs: its ids, its classes, its tags. Null for one that goes by what stands between its brackets. */
 function weightOf(selector) {
@@ -685,7 +704,7 @@ function weightOf(selector) {
  * Which of the rules in the same words says the things that a new one is to say: one that stands behind its place, or else the last one above it if nothing in between may win over it.
  * Above the rule `before` it can only be one that stands there already. And where a rule further down would win over what stands between, `.btn` over `.btn-main`, there is to be another one
  * that `isNear`: in a block of its own, and not in the one that the sheet has for the same windows.
- * @param {{ selector: string, at?: string[], after?: string, behind?: { at: string[], nth: number }, before?: string, sheet?: number }} edit
+ * @param {{ selector: string, at?: string[], after?: string, behind?: { at: string[], nth: number }, isInside?: boolean, before?: string, sheet?: number }} edit
  * @param {string[]} names of CSS
  * @param {{ isFar?: (rule: Rule) => boolean, isOther?: (rule: Rule) => boolean }} [known] whether a rule is about something else than the block that the change is for, and than all that the selector is about
  * @returns {{ nth: number, rule: Rule | null, isNear?: boolean }} without a rule it is the number that the new one has among them
@@ -693,19 +712,21 @@ function weightOf(selector) {
 export function ruleFor(file, code, edit, names, { isFar = () => false, isOther = isFar } = {}) {
   const rules = rulesIn(file, code)
   const alike = alikeIn(rules, edit)
-  const { like, place, next, sheet } = spotFor(sheetsIn(file, code), code, rules, edit)
+  const { like, place, next, sheet, layers } = spotFor(sheetsIn(file, code), code, rules, edit)
   const isSaid = (rule) => rule.applies.length > 0 || rule.says.some((one) => names.some((name) => speaks(one.name, name)))
   // One that weighs more wins over it wherever it stands, and one that weighs less never does.
   const isFree = (selectors, from, to, isOut) => {
     const own = selectors.map(weightOf)
     return !rules.some((rule) => rule.start > from && rule.start < to && rule.selectors.map(weightOf).some((weight) => weight === null || own.includes(weight) || own.includes(null)) && isSaid(rule) && !isOut(rule))
   }
-  const above = alike.filter(({ top }) => top.end <= place)
-  const behind = next ? undefined : alike[above.length]
-  if (behind && (!like || isSaid(behind) || isFree(behind.selectors, like.end, behind.start, isOther))) return { nth: above.length, rule: behind }
-  const last = above.at(-1)
-  if (last && isFree(last.selectors, last.close, place, isFar)) return { nth: above.length - 1, rule: last }
-  const block = like && !next && edit.at?.length === 1 ? blockFor(code, rules, edit.at, sheet, like.end) : null
+  const above = alike.filter(({ close }) => close < place)
+  // One of another layer wins over other rules than one that would stand here.
+  const isApt = (rule) => layersOf(rule) === layers
+  const behind = next ? undefined : alike.slice(above.length).find(isApt)
+  if (behind && (!like || isSaid(behind) || isFree(behind.selectors, like.end, behind.start, isOther))) return { nth: alike.indexOf(behind), rule: behind }
+  const last = above.findLast(isApt)
+  if (last && isFree(last.selectors, last.close, place, isFar)) return { nth: alike.indexOf(last), rule: last }
+  const block = like && !layers && !next && edit.at?.length === 1 ? blockFor(code, rules, edit.at, sheet, like.end) : null
   return { nth: above.length, rule: null, isNear: Boolean(block) && !isFree(selectorsOf(edit.selector), like.end, block.end, isOther) }
 }
 
@@ -719,7 +740,7 @@ function newRule(file, sheets, code, rules, edit) {
   if (!more.length) return []
   // Styles whose classes have other names on the page are no place for one that the code calls by its own.
   if (!edit.after && isSfc(file) && !roomIn(file, code)) return newStyles(file, code, { selector, at }, more)
-  const { like, next, sheet, place } = spotFor(sheets, code, rules, edit)
+  const { like, next, sheet, layers, place } = spotFor(sheets, code, rules, edit)
   if (!sheet) throw new EditError('Этого места в файле стилей больше нет.')
   const isEmpty = !sheet.css.trim()
   // The last line of a sheet may still be open: `@use "x"`.
@@ -731,7 +752,7 @@ function newRule(file, sheets, code, rules, edit) {
   const step = unitOf(code)
   const unit = lead && step.startsWith(lead) && step !== lead ? step.slice(lead.length) : step
   // At the end means behind all that the sheet has, and not in a block with the same condition further up.
-  const block = at.length === 1 && !next && !edit.isNear ? blockFor(code, rules, at, sheet, like?.end ?? last?.start) : null
+  const block = at.length === 1 && !layers && !next && !edit.isNear ? blockFor(code, rules, at, sheet, like?.end ?? last?.start) : null
   if (block) {
     const end = code.slice(0, block.end - 1).trimEnd().length
     const [isFlat, inner] = [!code.slice(end, block.end - 1).includes('\n'), (leadAt(code, block.start) ?? '') + unit]

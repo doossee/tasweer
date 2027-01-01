@@ -17,6 +17,8 @@ export type PageRule = {
   widths: string[]
   /** It only works in windows of another width than this one. */
   isOff?: boolean
+  /** It only works in the dark, on paper, or where something else is not so now. */
+  isElse?: boolean
   layer: number[]
   order: number
 }
@@ -126,7 +128,10 @@ export function stepsOf(selector: string): Step[] {
     else if (attr) PIECE.lastIndex = endOf(selector, from - 1) + 1
     else if (element || state) {
       if (state === "host") at.isHost = true
-      if (selector[from] === "(") PIECE.lastIndex = endOf(selector, from) + 1
+      if (selector[from] !== "(") continue
+      const end = endOf(selector, from)
+      // `:where(.card)` asks for the same as `.card`.
+      PIECE.lastIndex = /^(where|is)$/.test(state) && split(selector.slice(from + 1, end)).length === 1 ? from + 1 : end + 1
     }
   }
   return steps
@@ -179,7 +184,7 @@ type AnyRule = CSSRule & { selectorText?: string; style?: CSSStyleDeclaration; c
 const SIGN = "--tasweer-file"
 
 /** The rules of the page that work on this screen, in the order that the page has them. */
-export const rulesOn = (doc: Document) => allOn(doc).filter(({ isOff }) => !isOff)
+export const rulesOn = (doc: Document) => allOn(doc).filter(({ isOff, isElse }) => !isOff && !isElse)
 /** The same together with those that would work if the window was wider or narrower. */
 function allOn(doc: Document): PageRule[] {
   const win = doc.defaultView!
@@ -201,14 +206,14 @@ function allOn(doc: Document): PageRule[] {
   /** The first of those that nobody has said the file of. */
   let first = 0
   const paths = new Map<PageRule, string>()
-  type Around = { parent: string; at: string[]; layer: string; widths: string[]; isOff: boolean }
-  /** What stands in a condition, or null where the width of the window is not what keeps it from being met. */
-  const under = (condition: string, around: Around): Around | null => {
+  type Around = { parent: string; at: string[]; layer: string; widths: string[]; isOff: boolean; isElse: boolean }
+  /** What stands in a condition. The width of the window may keep it from being met, or something else. */
+  const under = (condition: string, around: Around): Around => {
     const [isMet, isWide] = [win.matchMedia(condition).matches, hasWidth(condition)]
-    return isMet || isWide ? { ...around, widths: isWide ? [...around.widths, condition] : around.widths, isOff: around.isOff || !isMet } : null
+    return { ...around, widths: isWide ? [...around.widths, condition] : around.widths, isOff: around.isOff || (isWide && !isMet), isElse: around.isElse || (!isWide && !isMet) }
   }
   const read = (rules: CSSRuleList, file: string, around: Around) => {
-    const { parent, at, layer, widths, isOff } = around
+    const { parent, at, layer, widths, isOff, isElse } = around
     for (const rule of [...rules] as AnyRule[]) {
       const kind = rule.constructor.name
       const sign = rule.style?.length === 1 ? rule.style.getPropertyValue(SIGN).trim() : ""
@@ -218,23 +223,22 @@ function allOn(doc: Document): PageRule[] {
       } else if (kind === "CSSStyleRule" || kind === "CSSNestedDeclarations") {
         const selector = rule.selectorText === undefined ? parent : nested(rule.selectorText, parent)
         if (rule.style!.length) {
-          const one: PageRule = { selector, each: split(selector).map((text) => ({ text, weight: weigh(text) })), style: rule.style!, file, at, widths, ...(isOff && { isOff }), layer: [], order: found.length }
+          const one: PageRule = { selector, each: split(selector).map((text) => ({ text, weight: weigh(text) })), style: rule.style!, file, at, widths, ...(isOff && { isOff }), ...(isElse && { isElse }), layer: [], order: found.length }
           paths.set(one, layer)
           found.push(one)
         }
         if (rule.cssRules?.length) read(rule.cssRules, file, { ...around, parent: selector })
       } else if (kind === "CSSMediaRule") {
-        const within = under(rule.conditionText!, around)
-        if (within) read(rule.cssRules!, file, { ...within, at: [...at, `@media ${rule.conditionText}`] })
+        read(rule.cssRules!, file, { ...under(rule.conditionText!, around), at: [...at, `@media ${rule.conditionText}`] })
       } else if (kind === "CSSSupportsRule") (win as unknown as { CSS: typeof CSS }).CSS.supports(rule.conditionText!) && read(rule.cssRules!, file, { ...around, at: [...at, `@supports ${rule.conditionText}`] })
       // A layer that only another window has is not there yet, and does not come before others.
-      else if (isOff && /^CSS(Layer|Import)/.test(kind)) continue
+      else if ((isOff || isElse) && /^CSS(Layer|Import)/.test(kind)) continue
       else if (kind === "CSSLayerStatementRule") rule.nameList!.forEach((name) => layerAt(layer, name))
       else if (kind === "CSSLayerBlockRule") read(rule.cssRules!, file, { ...around, layer: layerAt(layer, rule.name || `(${nameless++})`) })
       else if (kind === "CSSScopeRule") read(rule.cssRules!, file, around)
       else if (kind === "CSSImportRule" && rule.styleSheet) {
         const within = rule.media?.mediaText ? under(rule.media.mediaText, around) : around
-        if (!within || (within.isOff && typeof rule.layerName === "string")) continue
+        if ((within.isOff || within.isElse) && typeof rule.layerName === "string") continue
         const layered = rule.layerName === null || rule.layerName === undefined ? layer : layerAt(layer, rule.layerName || `(${nameless++})`)
         try {
           read(rule.styleSheet.cssRules, file, { ...within, layer: layered })
@@ -243,9 +247,9 @@ function allOn(doc: Document): PageRule[] {
     }
   }
   for (const sheet of [...doc.styleSheets, ...(doc.adoptedStyleSheets ?? [])]) {
-    const top: Around = { parent: "", at: [], layer: "", widths: [], isOff: false }
-    const around = sheet.disabled ? null : sheet.media.mediaText ? under(sheet.media.mediaText, top) : top
-    if (!around) continue
+    const top: Around = { parent: "", at: [], layer: "", widths: [], isOff: false, isElse: false }
+    if (sheet.disabled) continue
+    const around = sheet.media.mediaText ? under(sheet.media.mediaText, top) : top
     const from = sheet.ownerNode as Element | null
     first = found.length
     try {
@@ -333,6 +337,8 @@ export const isStronger = (a: Said, b: Said) => {
   return a.by.weight !== b.by.weight ? a.by.weight > b.by.weight : a.rule.order > b.rule.order
 }
 
+/** The word around everything that turns on a theme, `.dark ` or `[data-theme="light"] `. */
+const THEMED = /^[\w:(]*[.[][^\s>]*(?:dark|light|night|theme)[^\s>]*\s*(?:>\s*|\s)(?=\S)/i
 /** The names of the variables in a value, as they come. */
 export const variablesIn = (value: string) => [...new Set([...value.matchAll(/var\(\s*(--[\w-]+)/g)].map(([, name]) => name))]
 
@@ -340,7 +346,8 @@ export type Cascade = ReturnType<typeof cascadeOn>
 /** Reads the page as it is now. Once it has changed, it has to be read anew. */
 export function cascadeOn(doc: Document) {
   const win = doc.defaultView!
-  const all = allOn(doc)
+  const every = allOn(doc)
+  const [all, others] = [every.filter(({ isElse }) => !isElse), every.filter(({ isElse }) => isElse)]
   const [rules, off] = [all.filter(({ isOff }) => !isOff), all.filter(({ isOff }) => isOff)]
   const known = new Map<string, Map<Element, [PageRule, Selector][]>>()
   const texts = new Map<string, string>()
@@ -390,6 +397,22 @@ export function cascadeOn(doc: Document) {
     }
     return best
   }
+  /** What a theme says that the site turns on by a word around everything, `.dark .card`, and the selector without that word. */
+  const themed = rules.flatMap((rule) => rule.each.flatMap((by) => {
+    const [when] = by.text.match(THEMED) ?? []
+    return when ? [{ rule, by, when, rest: { ...by, text: by.text.slice(when.length) } }] : []
+  }))
+  /** The lines that win in another theme, on paper, or where something else is not so now that is no matter of the width. */
+  const saidElse = (dom: Element, name: string): Said[] => {
+    const best = new Map<string, Said>()
+    const there = themed.filter(({ by, rest }) => !isMet(dom, by, "") && isMet(dom, rest, ""))
+    for (const { rule, by, when } of [...met(others, dom, "").map(([rule, by]) => ({ rule, by, when: rule.at.join() })), ...there]) {
+      const line = saidIn(rule.style, name)
+      const one = line && { dom, rule, by, ...line }
+      if (one && (!best.has(when) || isStronger(one, best.get(when)!))) best.set(when, one)
+    }
+    return [...best.values()]
+  }
   /** The line that says `name`, `padding-left`, about an element in a state, or about the one that it has it from. */
   const said = (dom: Element, name: string, state = "", but: But = []): Said | null => {
     const isPassedOn = name.startsWith("--") || INHERITED.has(name)
@@ -416,5 +439,5 @@ export function cascadeOn(doc: Document) {
       )
     return [...found].map(([name, said]) => ({ name, said }))
   }
-  return { rules, all, about, saidOn, said, trail, isOnAt, turnsOf }
+  return { rules, all, /** With those that have nothing to say as long as it is light, and no paper. */ every, about, saidOn, saidElse, said, trail, isOnAt, turnsOf }
 }

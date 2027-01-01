@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { hasStyles, ruleAt, ruleFor, rulesIn, setRule, sheetsIn, signed, takesFrom } from '../src/sheets.js'
+import { hasStyles, ruleAt, ruleFor, rulesIn, setRule, sheetsIn, signed, takesFrom, toldIn, wordsIn } from '../src/sheets.js'
 
 const CSS = `:root { --card: 255 255 255; }
 
@@ -346,6 +346,36 @@ test('of several rules in the same words a new look goes to one that stands far 
   assert.equal(where({ at: ['@media print'], nth: 0 }), all.join('') + made)
   // Somebody may have taken it away since.
   assert.equal(where({ at: [], nth: 5 }), all.join('') + made)
+})
+
+test('a new rule can stand in the same layer as the one before it', () => {
+  const color = { '/color': { css: { color: 'red' } } }
+  const put = (code, more) => {
+    const edit = { selector: '.a', after: '.btn', isInside: true, ...more }
+    const { nth, rule } = ruleFor('a.css', code, edit, ['color'])
+    return setRule('a.css', code, { ...edit, made: true, nth, had: rule && wordsIn(rule), changes: color })
+  }
+  const [btn, hover] = ['  .btn {\n    gap: 0;\n  }\n', '  .btn:hover {\n    color: navy;\n  }\n']
+  const [inLayer, alone] = ['  .a {\n    color: red;\n  }\n', '.a {\n  color: red;\n}\n']
+  const parts = (...rules) => `@layer parts {\n${rules.join('\n')}}\n`
+  assert.equal(put(parts(btn, hover)), parts(btn, inLayer, hover))
+  assert.equal(put(parts(btn, hover), { isInside: undefined }), `${parts(btn, hover)}\n${alone}`)
+  // For some windows, and behind a rule that is for some of them itself.
+  const phone = '@media (max-width: 600px)'
+  const inPhone = (rule) => `  ${phone} {\n${rule.replace(/^(?=.)/gm, '  ')}  }\n`
+  assert.equal(put(parts(btn, hover), { at: [phone] }), parts(btn, inPhone(inLayer), hover))
+  assert.equal(put(parts(inPhone(btn), hover), { behind: { at: [phone], nth: 0 } }), parts(inPhone(btn), inLayer, hover))
+  // A layer inside another one, and one that is for some windows alone: that is no place for all of them.
+  assert.equal(put(`@layer all {\n${btn}\n  @layer parts {\n    .btn { gap: 0 }\n  }\n}\n`), `@layer all {\n${btn}\n  @layer parts {\n    .btn { gap: 0 }\n\n    .a {\n      color: red;\n    }\n  }\n}\n`)
+  const within = `${phone} {\n  @layer parts {\n    .btn { gap: 0 }\n  }\n}\n`
+  assert.equal(put(within, { behind: { at: [phone], nth: 0 } }), `${within}\n${alone}`)
+  // One that stands in another layer says nothing for this place, whether it comes before or after it.
+  const other = '  .a {\n    gap: 0;\n  }\n'
+  assert.equal(put(`${parts(other)}${parts(btn)}`, { isInside: undefined }), `${parts(other)}${parts(btn)}\n${alone}`)
+  assert.equal(put(`${alone.replace('red', 'gold')}\n${parts(btn, hover)}`), `${alone.replace('red', 'gold')}\n${parts(btn, inLayer, hover)}`)
+  assert.equal(put(parts(btn, other, hover)), parts(btn, other.replace(';\n', ';\n    color: red;\n'), hover))
+  // The editor hears of it in the words of the code.
+  assert.deepEqual(toldIn('a.css', `${phone} { .a { gap: 0 } @layer all { @layer parts { .a { gap: 0 } } } }`).map(({ at, around, nth }) => [at, around, nth]), [[[phone], undefined, 0], [[phone], [phone, '@layer all', '@layer parts'], 1]])
 })
 
 test('a rule is found again after somebody has put another one before it', () => {

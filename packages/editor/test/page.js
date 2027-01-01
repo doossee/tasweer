@@ -116,9 +116,9 @@ export function dom(what, children = [], style = '') {
 }
 
 const MEETS = { '<': (a, b) => a < b, '<=': (a, b) => a <= b, '>': (a, b) => a > b, '>=': (a, b) => a >= b }
-/** Whether a window of some width meets a condition, `(min-width: 600px) and (width < 900px)`. All that is no width is met. */
+/** Whether a window of some width meets a condition, `(min-width: 600px) and (width < 900px)`. It is a light one and no paper, and all else that is no width is met. */
 const isMetBy = (query, width) =>
-  [...query.matchAll(/\(([^()]*)\)/g)].every(([, said]) => {
+  !/\bprint\b|prefers-color-scheme: dark/.test(query) && [...query.matchAll(/\(([^()]*)\)/g)].every(([, said]) => {
     const [, side, limit] = said.match(/^(min|max)-width: ([\d.]+)px$/) ?? []
     const [, sign, n] = said.match(/^width ([<>]=?) ([\d.]+)px$/) ?? []
     return side ? MEETS[side === 'min' ? '>=' : '<='](width, Number(limit)) : !sign || MEETS[sign](width, Number(n))
@@ -131,7 +131,7 @@ export function pageOf(root, sheets, width = 1200) {
     const sheet = { disabled: false, media: { mediaText: '' }, ownerNode: { getAttribute: () => file } }
     return Object.assign(sheet, { cssRules: rulesIn(text, sheet) })
   })
-  const doc = { defaultView, styleSheets, adoptedStyleSheets: [], querySelectorAll: (selector) => root.querySelectorAll(selector) }
+  const doc = { defaultView, styleSheets, adoptedStyleSheets: [], querySelectorAll: (selector) => root.querySelectorAll(selector), createElement: (name) => dom(name) }
   const visit = (one) => { one.ownerDocument = doc; one.children.forEach(visit) }
   visit(root)
   return doc

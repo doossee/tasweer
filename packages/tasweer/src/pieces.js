@@ -10,14 +10,15 @@ import { libraryEdit, libraryOf } from './library.js'
 import { everyClass } from './looks.js'
 import { isSfc } from './nodes.js'
 import { apply } from './render.js'
-import { alikeIn, hasStyles, placeFor, roomIn, ruleAt, ruleFor, rulesIn, selectorOf, sheetsIn, takesFrom, wordsIn } from './sheets.js'
+import { alikeIn, hasStyles, placeFor, roomIn, ruleAt, ruleFor, rulesIn, sheetsIn, takesFrom, toldIn, wordsIn } from './sheets.js'
 import { STYLES } from './skin.js'
 
 const newId = () => randomBytes(4).toString('hex')
 
 /**
- * @typedef {{ file: string, sheet?: number, line: number, selector: string, at: string[], nth: number, says: [name: string, value: string, important?: true][], applies: string }} SheetRule
- * @typedef {{ to: 'rule', file: string, selector: string, at?: string[], nth?: number } | { to: 'new', selector: string, at?: string[], after?: string, behind?: { at: string[], nth: number }, before?: string, file?: string, sheet?: number } | { to: 'library', component: string, token: string, px?: number, text?: string | number } | { to: 'own', selector: string, at?: string[], after?: string, file: string, sheet?: number } | { to: 'style' }} Way
+ * @typedef {{ file: string, sheet?: number, line: number, selector: string, at: string[], around?: string[], nth: number, says: [name: string, value: string, important?: true][], applies: string }} SheetRule
+ * @typedef {{ to: 'rule', file: string, selector: string, at?: string[], nth?: number } | { to: 'new', selector: string, at?: string[], after?: string, behind?: { at: string[], nth: number }, isInside?: boolean, before?: string, file?: string, sheet?: number } | { to: 'library', component: string, token: string, px?: number, text?: string | number } | { to: 'own', selector: string, at?: string[], after?: string, behind?: { at: string[], nth: number }, isInside?: boolean, file: string, sheet?: number } | { to: 'style' }} Way
+ *   `around` is `at` with the layers, for a rule that is in any. With `isInside` a new one stands in the same layer as the rule that it goes behind
  *   `own` is a rule for the block alone, which gets a class for that: the sign `&` in its selector, `h1&`, stands for this class. `style` is the attribute of its tag
  * @typedef {{ css: Record<string, string | null>, util?: string | null, color?: string, ways: Way[] }} Wish `css` has the lines, and `color` is the name of a colour of the site that stands in them
  */
@@ -30,15 +31,7 @@ export function sheetsOf(project) {
   const { selectors } = project
   const parts = selectors ? [...[...selectors.codes].filter(([file, code]) => hasStyles(file, code)).map(([file]) => file), ...[...selectors.templates.keys()].filter((file) => hasStyles(file, codeOf(file)))] : project.files().map((file) => project.rel(file)).filter(isSfc)
   const files = [...new Set([...homes, ...project.filesLike(STYLES), ...parts])].filter((file) => !project.isBrought(file))
-  const rules = files.flatMap((file) => {
-    const met = new Map()
-    return rulesIn(file, codeOf(file)).map((rule) => {
-      const selector = selectorOf(rule)
-      const key = [selector, ...rule.at].join('\n')
-      met.set(key, (met.get(key) ?? -1) + 1)
-      return { file, ...(rule.sheet && { sheet: rule.sheet }), line: rule.line, selector, at: rule.at, nth: met.get(key), says: rule.says.map(({ name, value, important }) => [name, value, ...(important ? [true] : [])]), applies: rule.applies.map(({ classes }) => classes.replace(/\s*!important$/, '')).join(' ') }
-    })
-  })
+  const rules = files.flatMap((file) => toldIn(file, codeOf(file)))
   /** Where in the files of components the rules about their own blocks go. One that is not in here gets its first styles with them. */
   const rooms = Object.fromEntries(files.flatMap((file) => { const room = isSfc(file) ? roomIn(file, codeOf(file)) : null; return room ? [[file, room]] : [] }))
   return { rules, library: libraryOf(project), homes, ...holdersOf(project, { sheets: files, homes, codeOf }), rooms, isSigned: project.lang === 'angular' }
@@ -74,15 +67,15 @@ function fits(live, edit) {
   }
 }
 /** Which rule a new one stands behind, or right above. */
-const spotOf = ({ after, behind, before }) => ({ ...(after && { after }), ...(after && behind && { behind }), ...(before && { before }) })
+const spotOf = ({ after, behind, isInside, before }) => ({ ...(after && { after }), ...(after && behind && { behind }), ...(after && isInside && { isInside }), ...(before && { before }) })
 /** The classes of what a rule is about, and not of what that stands in. */
 const classesOf = (selector) => [...selector.replace(/:not\((?:[^()]|\([^()]*\))*\)/g, '').split(/[\s>+~]+/).at(-1).matchAll(/\.((?:\\.|[\w-]|[^\x00-\x7f])+)/gu)].map(([, name]) => name.replace(/\\(.)/g, '$1'))
-/** Classes of each block of the code. */
-const classesWorn = (project) =>
+/** Classes of each block of the code. Some of them, `ids`, are about to get one more. */
+const classesWorn = (project, ids, more) =>
   [...project.scan().mods.values()].flatMap((mod) => {
     const live = project.live(mod)
     const asked = classesAsked(live).blocks
-    return [...live.elements.values()].map((el) => [...everyClass(el.className), ...(asked.get(el.id) ?? []).flatMap(({ name }) => name ?? [])])
+    return [...live.elements.values()].map((el) => [...everyClass(el.className), ...(asked.get(el.id) ?? []).flatMap(({ name }) => name ?? []), ...(ids.includes(el.id) ? more : [])])
   })
 /** Whether one block may be what two rules are about at once. Where no tag has the classes of the other one in words, the code may give them to any. */
 function mayMeet(worn, one, other) {
@@ -145,10 +138,10 @@ export async function stagePiece(project, { name, piece, id, changes }, together
   const ownPlace = (way) => {
     const room = isSfc(way.file) ? roomIn(way.file, project.current(way.file)) : null
     if (room?.isNone) return null
-    dubbed ??= live && classFor(project, id, { file: way.file, sheet: way.sheet ?? room?.sheet, source: sources.get(way.file), busy: way.busy, together })
+    if (!dubbed) [dubbed, worn] = [live && classFor(project, id, { file: way.file, sheet: way.sheet ?? room?.sheet, source: sources.get(way.file), busy: way.busy, together }), null]
     if (!dubbed) return null
     const { file, sheet } = dubbed
-    return { to: 'new', selector: way.selector.replaceAll('&', `.${dubbed.name}`), ...(way.at && { at: way.at }), file, ...(sheet !== undefined && { sheet }), ...(file === way.file && spotOf({ after: way.after, behind: way.behind })) }
+    return { to: 'new', selector: way.selector.replaceAll('&', `.${dubbed.name}`), ...(way.at && { at: way.at }), file, ...(sheet !== undefined && { sheet }), ...(file === way.file && spotOf({ after: way.after, behind: way.behind, isInside: way.isInside })) }
   }
   for (const [key, { css, util = null, color, ways }] of Object.entries(changes)) {
     const paint = color === undefined ? null : cssColor(colors, color)
@@ -187,7 +180,7 @@ export async function stagePiece(project, { name, piece, id, changes }, together
       if (sheets.length > 1) place.sheet = isNew ? (way.sheet ?? 0) : found.sheet
       // One that goes by its lines has no braces for a new rule.
       if (isNew && (way.after || !isSfc(file) || roomIn(file, code)) && sheets[place.sheet ?? 0]?.isLined) return false
-      const isOther = (rule) => isFar(rule) || !rule.selectors.some((one) => mayMeet((worn ??= classesWorn(project)), way.selector, one))
+      const isOther = (rule) => isFar(rule) || !rule.selectors.some((one) => mayMeet((worn ??= classesWorn(project, together?.ids ?? [id], dubbed ? [dubbed.name] : [])), way.selector, one))
       const { nth, rule, isNear } = isNew ? ruleFor(file, code, { ...place, ...spotOf(way) }, Object.keys(lines), { isFar, isOther }) : { nth: alikeIn(rules, place).indexOf(found), rule: found }
       place.nth = nth
       // One that is made above others moves them down by one.

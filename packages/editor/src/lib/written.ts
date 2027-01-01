@@ -25,7 +25,7 @@ function bookOf(library: Library) {
 }
 
 /** Marks that a framework puts on the rules of one component, so that they are about nothing else. */
-const SCOPE = /:where\((?:\.svelte-|\.astro-|\[data-)[^)]*\)|\[data-(?:v|astro-cid|s)-[\w-]+\]|\.(?:svelte|astro)-[\w-]+|\[_ngcontent-[\w-]+\]/g
+const SCOPE = /:where\((?:\.svelte-|\.astro-|\[data-(?:v|astro-cid|s)-)[^)]*\)|\[data-(?:v|astro-cid|s)-[\w-]+\]|\.(?:svelte|astro)-[\w-]+|\[_ngcontent-[\w-]+\]/g
 /** The tag that a component of Angular stands in has a mark of its own. */
 const HOST = /\[_nghost-([\w-]+)\]/g
 /** The same in the code: what is to stay without such a mark. */
@@ -39,7 +39,10 @@ export const asInCode = (selector: string) => selector.replace(UNSCOPED, (_, wit
 export const markIn = (selector: string) => selector.replace(HOST, "[_ngcontent-$1]").match(SCOPE)?.[0] ?? null
 
 /** Where a new rule can stand: after one of those that a sheet has, or at its end. `order` is the place that the page gives it then, and `behind` tells which of several rules with the same words it is, unless it is the last one. */
-export type Place = { file?: string; sheet?: number; after?: string; behind?: { at: string[]; nth: number }; order: number; /** What the rules there are about has this mark. Null where nobody knows it. */ mark?: string | null }
+export type Place = { file?: string; sheet?: number; after?: string; behind?: { at: string[]; nth: number }; /** In the same layer as that one, which the page counts so. */ isInside?: true; layer?: number[]; order: number; /** What the rules there are about has this mark. Null where nobody knows it. */ mark?: string | null }
+const isLayer = (head: string) => /^@layer\b/.test(head)
+/** Whether another rule can go into the same layer and count there for all windows. */
+export const hasRoom = ({ around = [] }: SheetRule) => around.slice(0, around.filter(isLayer).length).every(isLayer)
 const kindOf = (file = "") => file.match(/\.(vue|svelte|astro)$/)?.[1]
 /** A selector piece by piece. A name may begin with a digit, and that has a space of its own after it. */
 const partsOf = (selector: string) => selector.split(/(?<!\\[\da-f]{1,6})\s+/i)
@@ -443,19 +446,19 @@ export function writtenOn(doc: Document, { rules, library, homes = [], held = {}
 
   /** Where on the page each sheet ends. */
   const ends = new Map<string | null, number>()
-  for (const [file, order] of [...cascade.all.map(({ file, order }) => [fileOf(file), order] as const), ...[...places].map(([{ file }, { order }]) => [file, order] as const)]) ends.set(file, Math.max(ends.get(file) ?? 0, order))
+  for (const [file, order] of [...cascade.every.map(({ file, order }) => [fileOf(file), order] as const), ...[...places].map(([{ file }, { order }]) => [file, order] as const)]) ends.set(file, Math.max(ends.get(file) ?? 0, order))
   /** Less than nothing for one that the page does not have, as far as anybody can tell. */
   const endOf = (file: string) => ends.get(file) ?? -1
   /** What a sheet stands in as a whole, and all that comes there later as well: `@import "cards.css" layer(parts)`, or one for phones alone. */
   const around = new Map<string, Pick<PageRule, "layer" | "widths">>()
-  for (const [{ file, at }, { layer, widths }] of places) {
-    const own = at.reduce((sum, one) => sum + (/^@layer\b/.test(one) ? one.split(".").length : 0), 0)
+  for (const [{ file, at, around: all = [] }, { layer, widths }] of places) {
+    const own = all.reduce((sum, one) => sum + (isLayer(one) ? one.split(".").length : 0), 0)
     // A rule with a condition of its own does not tell which of them are those.
     around.set(file, { layer: [...layer.slice(0, -1 - own), Infinity], widths: at.some((one) => hasWidth(one) || isWorded(one)) ? (around.get(file)?.widths ?? []) : widths })
   }
   /** A line of a rule that is still to be written, right behind the one that has this place, as the page will have it. */
-  const coming = (dom: Element, { file = "", order }: Pick<Place, "file" | "order">, weight: number): Said =>
-    ({ dom, rule: { file, at: [], layer: [Infinity], widths: [], ...around.get(file), order: order + 0.5 } as Partial<PageRule> as PageRule, by: { text: "", weight }, name: "", value: "", important: false })
+  const coming = (dom: Element, { file = "", order, layer }: Pick<Place, "file" | "order" | "layer">, weight: number): Said =>
+    ({ dom, rule: { file, at: [], layer: [Infinity], widths: [], ...around.get(file), ...(layer && { layer }), order: order + 0.5 } as Partial<PageRule> as PageRule, by: { text: "", weight }, name: "", value: "", important: false })
   /** Whether such a one wins over what is there now. */
   const wins = (line: Said, rival: Said | null) => cascade.isOnAt(line.rule!, doc.defaultView!.innerWidth) && (!rival?.rule || isStronger(line, rival))
   const placeAfter = (rule: SheetRule): Place => {

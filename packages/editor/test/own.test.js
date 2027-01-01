@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { rulesIn, selectorOf } from '../../tasweer/src/sheets.js'
+import { toldIn } from '../../tasweer/src/sheets.js'
 import { themeOf, withUsual } from '../../tasweer/src/theme.js'
 import './alias.js'
 import { dom, pageOf } from './page.js'
@@ -36,12 +36,7 @@ function siteOf(root, sheets, blocks, { onPage = sheets, width, ...more } = {}) 
     }
     return new Proxy({ getPropertyValue: get }, { get: (its, key) => its[key] ?? get(String(key).replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)) })
   }
-  const met = new Map()
-  const rules = Object.entries(sheets).flatMap(([file, css]) => rulesIn(file, css).map((rule) => {
-    const key = [file, selectorOf(rule), rule.at].join()
-    met.set(key, (met.get(key) ?? -1) + 1)
-    return { file, line: rule.line, selector: selectorOf(rule), at: rule.at, nth: met.get(key), says: rule.says.map(({ name, value }) => [name, value]), applies: '' }
-  }))
+  const rules = Object.entries(sheets).flatMap(([file, css]) => toldIn(file, css))
   const written = writtenOn(page, { rules, library: null, homes: Object.keys(sheets).filter((file) => !file.includes('.module.')), ...more })
   const model = { elements: Object.fromEntries(blocks.map((one) => [one.id, one])), components: { [`${APP}#App`]: { key: `${APP}#App`, name: 'App', kind: 'page', usages: [], cva: null } }, theme, colorValues: {} }
   /** The look of these blocks as one, each given with what stands for it on the page. */
@@ -52,7 +47,7 @@ function siteOf(root, sheets, blocks, { onPage = sheets, width, ...more } = {}) 
 }
 const about = { name: 'Блок', piece: '', id: 'one' }
 /** The places for a change, in short, the best one first. */
-const inShort = (ways) => ways.map(({ to, selector, file, after, before, at }) => [to, selector, file && file !== 'src/app.css' && `in ${file}`, after && `after ${after}`, before && `before ${before}`, at?.length && `at ${at.join(' ').replace('@media ', '')}`].filter(Boolean).join(' '))
+const inShort = (ways) => ways.map(({ to, selector, file, after, isInside, before, at }) => [to, selector, file && file !== 'src/app.css' && `in ${file}`, after && `after ${after}`, isInside && 'inside', before && `before ${before}`, at?.length && `at ${at.join(' ').replace('@media ', '')}`].filter(Boolean).join(' '))
 /** The same for one class that a block is to have, or for one that is taken off: `-bg`. Null where there is no place for it. */
 const placesOf = (look, said) => {
   const [, state, util] = said.match(/^(?:(hover|active|max-narrow):)?(.*)$/)
@@ -135,11 +130,7 @@ test('those that are changed together are as one, and what is only about them is
 test('what a tag says itself is changed there, and says nothing of states', () => {
   const styled = (says, more) => {
     const one = dom('div', [], Object.entries(says).map(([name, value]) => `${name}: ${value}`).join('; '))
-    // A browser tells the kind of a value by itself.
-    one.ownerDocument = null
-    const own = siteOf(dom('body', [one]), { 'src/app.css': CSS_OF_ALL }, [block('one', 'div', { inline: says, ...more })])
-    one.ownerDocument.createElement = () => dom('div')
-    return own(['one', one])
+    return siteOf(dom('body', [one]), { 'src/app.css': CSS_OF_ALL }, [block('one', 'div', { inline: says, ...more })])(['one', one])
   }
   const box = styled({ color: 'rgb(255, 0, 0)' })
   assert.deepEqual([box.hasOwn, box.read(false).slot.classes], [true, 'text-[#ff0000]'])
@@ -207,7 +198,7 @@ test('a look comes to another block line by line, and what has no place is told'
 test('what comes for a state wins over what comes with it for the rest of the time', () => {
   const [button, title] = [dom('a.go'), dom('h1.title')]
   const own = siteOf(dom('body', [button, dom('div.wide', [dom('div.box', [title])])]), {
-    'src/app.css': '.go { color: rgb(1, 1, 1); opacity: 0.5 } .go:hover { color: rgb(2, 2, 2); opacity: 0.7 } .title:hover { opacity: 0.9 } .wide .box .title { margin-top: 0px }',
+    'src/app.css': '.go { color: rgb(1, 1, 1); opacity: 0.5 } .go:hover { color: rgb(2, 2, 2); opacity: 0.7 } .title:hover { opacity: 0.9 } .wide .box .title { margin-top: 0px; opacity: 1 }',
   }, [block('go', 'a', { cls: 'go' }), block('wide', 'div', { cls: 'wide' }), block('box', 'div', { cls: 'box', parent: 'wide' }), block('one', 'h1', { cls: 'title', parent: 'box' })])
   const [from, to] = [own(['go', button]), own(['one', title])]
   const { changes } = to.takeOn(from.lines(), from.words())
@@ -215,6 +206,36 @@ test('what comes for a state wins over what comes with it for the rest of the ti
   assert.deepEqual([first['/color'], first['/opacity']], ['rule .wide .box .title', 'rule .wide .box .title'])
   assert.equal(first['hover/color'], 'new .title.title:hover after .wide .box .title', 'alone it would be `.title:hover`, and that loses')
   assert.equal(first['hover/opacity'], 'new .title.title:hover after .wide .box .title', 'the rule that says it already is too weak for this as well')
+})
+
+test('a look for all the time leaves the one under the mouse, in the dark and on paper alone', () => {
+  const at = (css, said = 'bg-[#ff0000]', what = 'b.btn') => {
+    const doms = { one: dom(what), two: dom(what) }
+    const root = dom('html', [dom('body', [dom('main', Object.values(doms))])])
+    return placesOf(siteOf(root, { 'src/app.css': css }, Object.entries(doms).map(([id, { localName, className }]) => block(id, localName, { cls: className })))(['one', doms.one]).read(false), said)
+  }
+  const [white, blue, black] = ['background-color: rgb(255, 255, 255)', 'background-color: rgb(1, 2, 255)', 'background-color: rgb(1, 1, 1)']
+  // What has more weight, or says something else, goes on by itself.
+  for (const css of [`.btn { ${white} } .btn:hover { ${blue} }`, `.btn { ${white} } .dark .btn { ${black} }`, `.btn { ${white} } @media print { .btn { opacity: 1 } }`]) assert.deepEqual([css, at(css)], [css, ['own &']])
+  // Further down a rule of its own would win over these.
+  assert.equal(at(`.btn { ${white} } @media (prefers-color-scheme: dark) { .btn { ${black} } }`)[0], 'own & after .btn')
+  assert.equal(at(`.btn { ${white} } @media print { .btn { ${black} } }`)[0], 'own & after .btn')
+  assert.equal(at(`.btn { ${white} } :where([data-theme]) .btn { ${black} }`)[0], 'own & after .btn')
+  assert.equal(at(`.btn { ${white}; margin-top: 1px } .box .btn { opacity: 1 } :where(.btn:hover) .btn { color: red } @media (prefers-color-scheme: dark) { .btn { ${black} } }`, 'text-[#ff0000]')[0], 'own &')
+  // One in a layer wins over no other there, and one that weighs nothing neither.
+  assert.equal(at(`@layer parts { .btn { ${white} } .btn:hover { ${blue} } }`)[0], 'own & after .btn inside')
+  assert.equal(at(`@layer parts { @media (min-width: 10px) { .btn { ${white} } } .btn:hover { ${blue} } }`)[0], 'own & after .btn inside at (min-width: 10px)')
+  assert.equal(at(`@media (min-width: 10px) { @layer parts { .btn { ${white} } .btn:hover { ${blue} } } }`)[0], 'own & at (min-width: 10px)', 'a place in there would be for these windows alone')
+  assert.equal(at(`:where(.btn) { ${white} } :where(.btn:focus) { ${blue} }`)[0], 'own :where(&) after :where(.btn)')
+  // For a state there is no other way than to win over that.
+  assert.equal(at(`.btn { ${white} } .btn:hover { ${blue} }`, 'hover:bg-[#ff0000]')[0], 'own &:hover')
+  assert.equal(at(`.btn:hover { ${blue} } .btn:active { ${black} }`, 'hover:bg-[#ff0000]')[0], 'own &:hover after .btn:hover')
+  // What the tag says wins over everything, so a look that the site has for the mouse goes elsewhere.
+  const inTag = (css) => {
+    const one = dom('b.btn', [], 'color: red')
+    return placesOf(siteOf(dom('body', [one, dom('b.btn')]), { 'src/app.css': css }, [block('one', 'b', { cls: 'btn', inline: { color: 'red' } }), block('two', 'b', { cls: 'btn' })])(['one', one]).read(false), 'bg-[#ff0000]')[0]
+  }
+  assert.deepEqual([inTag(`.btn { ${white} }`), inTag(`.btn { ${white} } .btn:hover { ${blue} }`)], ['style', 'own &'])
 })
 
 test('a side that stays what it is keeps the words that the code has for it', () => {
@@ -328,9 +349,7 @@ test('a state looks the same on all screens, and a tag has one look for all of t
   const css = '.title { opacity: 0.5 }'
   assert.equal(placesOf(single(css).read(false), 'hover:bg-[#ff0000]')[0], 'new .title:hover after .title')
   const one = dom('div', [], 'color: rgb(255, 0, 0)')
-  one.ownerDocument = null
   const own = siteOf(dom('body', [one]), { 'src/app.css': css }, [block('one', 'div', { inline: { color: 'rgb(255, 0, 0)' } })], { width: 390 })
-  one.ownerDocument.createElement = () => dom('div')
   const look = own(['one', one]).read(false)
   assert.equal(placesOf(look, 'max-narrow:text-[#00ff00]'), null)
   assert.deepEqual(placesOf(look, 'max-narrow:rounded-lg'), ['own & at (max-width: 767px)'])

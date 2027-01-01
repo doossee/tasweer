@@ -171,10 +171,14 @@ test('вид, который записан в самом теге, там и м
   assert.deepEqual([project.edits, project.current('src/App.tsx')], [[], next])
 
   await stage(idOf('src/App.tsx', 'h1'), red(tag, own('src/App.css')))
-  await stage(idOf('src/App.tsx', 'p'), size(20, tag, { to: 'rule', file: 'src/App.css', selector: '.lead' }))
-  assert.equal(project.current('src/App.tsx'), next.replace('<h1 style', '<h1 className="hero-title" style'), 'цвет считает код, а у абзаца в теге ничего нет')
+  await stage(idOf('src/App.tsx', 'p'), size(20, { to: 'rule', file: 'src/App.css', selector: '.lead' }))
+  const dressed = next.replace('<h1 style', '<h1 className="hero-title" style')
+  assert.equal(project.current('src/App.tsx'), dressed, 'цвет считает код, и в теге его не поменять')
   assert.match(project.current('src/App.css'), /\.lead \{\n {2}color: gray;\n {2}font-size: 20px;\n\}\n\n\.hero-title \{\n {2}color: #ff0000;/)
   await assert.rejects(() => stage(idOf('src/App.tsx', 'h1'), red(tag)), /нет места/)
+  // У абзаца в теге ещё ничего нет, и это там первая строка.
+  await stage(idOf('src/App.tsx', 'p'), size(21, tag))
+  assert.equal(project.current('src/App.tsx'), dressed.replace('<p ', '<p style={{ fontSize: 21 }} '))
 })
 
 test('правила ждут, когда блока с их классом в коде больше нет', async () => {
@@ -409,4 +413,21 @@ test('слово из общих стилей встаёт рядом с код�
   assert.equal(put('{className}'), '{`lead ${className ?? \'\'}`}')
   assert.equal(put('{styles.a + (on ? " x" : "")}'), '{"lead " + styles.a + (on ? " x" : "")}')
   assert.equal(put('{styles[on ? "a" : "b"]}'), '{`${styles[on ? "a" : "b"]} lead`}')
+})
+
+test('a rule for a new class stays behind the one that it is like, where others about the block come later', async () => {
+  const phone = '@media (max-width: 600px)'
+  const sheet = (about) => `.btn {\n  padding: 8px;\n}\n\n@media (prefers-color-scheme: dark) {\n  ${about} {\n    color: gold;\n  }\n}\n\n${phone} {\n  .page {\n    margin: 0;\n  }\n}\n`
+  const put = async (css, more) => {
+    const { project, idOf, stage } = await projectWith({ 'src/App.css': css, 'src/App.jsx': `import './App.css'\n\nexport default function App() {\n  return <i className="card"><b className="btn">Ok</b></i>\n}\n` })
+    await stage(idOf('src/App.jsx', 'b'), red(own('src/App.css', '&', { after: '.btn', behind: { at: [], nth: 0 }, ...more })))
+    const name = project.current('src/App.jsx').match(/className="btn ([\w-]+)"/)[1]
+    return project.current('src/App.css').replaceAll(`.${name}`, '.new')
+  }
+  const near = `.btn {\n  padding: 8px;\n}\n\n${phone} {\n  .new {\n    color: #ff0000;\n  }\n}\n`
+  assert.equal(await put(sheet('.btn'), { at: [phone] }), sheet('.btn').replace('.btn {\n  padding: 8px;\n}\n', near))
+  // What is about others is no reason for a block of its own.
+  assert.equal(await put(sheet('.card'), { at: [phone] }), sheet('.card').replace('margin: 0;\n  }', 'margin: 0;\n  }\n\n  .new {\n    color: #ff0000;\n  }'))
+  const layered = (rule = '') => `@layer parts {\n  .btn {\n    padding: 8px;\n  }\n${rule}\n  .btn:hover {\n    color: gold;\n  }\n}\n`
+  assert.equal(await put(layered(), { isInside: true }), layered('\n  .new {\n    color: #ff0000;\n  }\n'))
 })
