@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import './alias.js'
 
-const { canDetach, canMark, reachIn, sayReach, SITEWIDE, wayTo } = await import('../src/lib/twins.ts')
+const { canDetach, canMark, reachIn, sayReach, sharing, SITEWIDE, wayTo } = await import('../src/lib/twins.ts')
 
 /** Two pages show Money, which shows two cards. A Dialog is all that a Notice and a Question show, and the notice stands on both pages. */
 const el = (id, owner, component = null) => [id, { id, owner, component, tag: component ?? 'div' }]
@@ -45,4 +45,12 @@ test('it is told how many places see what is changed in one', () => {
 test('a component that only hands another one on is on the page as that', () => {
   assert.deepEqual(way(['a:1', 'a:notice', 'dialog:1'], 'Dialog'), ['a:notice', 'notice:1'])
   assert.deepEqual(way(['a:1', 'a:notice', 'dialog:1'], 'Notice'), ['a:notice'])
+})
+
+test('a place with a look of its own is none of those that change together', () => {
+  const marked = (...ids) => ({ ...model, elements: Object.fromEntries(Object.entries(model.elements).map(([id, one]) => [id, ids.includes(id) ? { ...one, mark: 'own' } : one])) })
+  const cards = model.components.Card
+  assert.deepEqual(sharing(model, cards), ['money:card', 'money:more', 'menu:card'])
+  assert.deepEqual(sharing(marked('money:more'), cards), ['money:card', 'menu:card'])
+  assert.deepEqual(sharing(marked(...cards.usages), cards), cards.usages, 'there are no others')
 })

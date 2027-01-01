@@ -18,7 +18,7 @@ import { CALLED } from "@/lib/called"
 import { isClear } from "@/lib/colors"
 import { COMPLAINING, complaintIn, FAULT, faultIn, isPosed } from "@/lib/complaints"
 import { openingAt, partOf, seenPart, type Seen } from "@/lib/cuts"
-import { groundIn, isMade, lineOf, ownAt, wears, type Design } from "@/lib/design"
+import { groundIn, isMade, lineOf, ownAt, standsOut, wears, type Design } from "@/lib/design"
 import { distances } from "@/lib/distances"
 import { type Condition, isApp, mirrorOf } from "@/lib/flutter"
 import { canReplace, isDrawing } from "@/lib/drawings"
@@ -641,8 +641,9 @@ export function DeviceFrame(props: Props) {
   }
   const aimedAt = (hit: TreeNode | null) => {
     const own = design.isOpen ? ownAt(model, hit, design.open) : null
-    // Another copy of the component lies beside the one place that is open.
-    return lineOf(model, own ?? meant(model, tree!, wholeDrawing(hit), design.mark ? null : entered, chosen[0]), hit, own !== null)
+    // What lies beside all that is open is a part of the page like any other.
+    const isApart = design.mark || (design.isOpen && standsOut(model, hit, design.open))
+    return lineOf(model, own ?? meant(model, tree!, wholeDrawing(hit), isApart ? null : entered, chosen[0]), hit, own !== null)
   }
   /** What a press there would select. */
   const under = (e: Pointer & Pick<MouseEvent, "metaKey" | "ctrlKey">) => {
@@ -658,7 +659,7 @@ export function DeviceFrame(props: Props) {
   /** The same as the way to it. Undefined where a press is about the block of the code itself. */
   const wayTo = (node: TreeNode | null, dom: Element | null | undefined, deep = false) => {
     if (!node || !design.isOpen) return undefined
-    if (!isTaken(node)) return !design.mark && model.elements[node.id]?.component === entered && entered !== null ? null : undefined
+    if (!isTaken(node)) return !design.mark && !standsOut(model, node, design.open) && model.elements[node.id]?.component === entered && entered !== null ? null : undefined
     const piece = pieceOn(node, dom, deep)
     return (piece.length > 0 && pathTo(piece, groundIn(model, tree!, node, design.open))) || [0]
   }
