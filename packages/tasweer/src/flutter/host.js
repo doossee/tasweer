@@ -40,6 +40,8 @@ const engineAt = (name) => path.join(path.dirname(createRequire(import.meta.url)
 const [AGAIN, THERE] = ['/__tasweer/flutter/again', '/__tasweer/flutter/there']
 /** So long an app that is on its way to its page is waited for. */
 const WAY = 3000
+/** How long everything has to be quiet before the page is told of files that say the same as before. */
+const SOON = 200
 /** The app asks for its files here, by their places in the project. */
 const ASSETS = '/assets/'
 /** Before Flutter 3.44 these have the address of the tool in them, and a page may not read from another server than its own. */
@@ -152,8 +154,8 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   const isThere = (project, file) => project.exists(file) || project.created().includes(file)
   /** What the app is made of, and the data that it takes along. Pictures it asks for one by one. */
   const isPart = (file) => file.startsWith('lib/') || isWords(file) || (isText(file) && !isPicture(file) && isTaken(assetsIn(desk.page.pubspec()), file))
-  /** A file as the app has it. */
-  const hadOf = (project, file) => (shadow.texts.has(file) ? shadow.texts.get(file) : project.disk(file))
+  /** A file as the app has it. Null for one that is new. */
+  const hadOf = (project, file) => (shadow.texts.has(file) ? shadow.texts.get(file) : shadow.has(file) ? project.disk(file) : null)
   /** Words of the code that stand for a picture: `honey`, when the app shows `assets/$name.png`. They are remembered, because an edit of one may be taken back. */
   const pictured = new Set()
   /** Whether something that the app has read once is another one now. Words are not, as long as the page can put the new ones in their places. */
@@ -183,6 +185,39 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     if (!problem) tell('ran', { version })
     return problem
   }
+  /** What the files had for each other when the page has been told of the widgets in all of them. */
+  let known = {}
+  let later
+  const isKnown = ({ libraries }) => known.libraries === libraries && known.version === libraries.version
+  const isSame = (one, other) => JSON.stringify(one) === JSON.stringify(other)
+  /** What a name stands for in a file is known only once the file that has it is there, and may be another thing when that has changed. So the page hears anew of files too that say the same as before. */
+  const tellOthers = async () => {
+    const { page: project } = desk
+    // An edit that the app could not be made with has been taken back.
+    project.learn()
+    if (isKnown(project)) return
+    const { libraries } = project
+    const { version } = libraries
+    const [told, wears] = [{}, {}]
+    for (const [name, had] of Object.entries(places.files)) {
+      const file = `lib/${name}`
+      if (!isThere(project, file)) continue
+      const now = shownIn(project, file)
+      // One that has changed meanwhile is told when the app gets it.
+      if (now.text !== shadow.texts.get(file) || (isSame(now.places, had) && isSame(now.wears, places.wears[name]))) continue
+      ;[told[name], wears[name]] = [now.places, now.wears]
+    }
+    known = { libraries, version }
+    if (!Object.keys(told).length) return
+    places = { ...places, files: { ...places.files, ...told }, wears: { ...places.wears, ...wears } }
+    tell('places', { version: places.version, files: told, wears, gone: gone.told((pattern) => shadow.like(pattern)) })
+  }
+  /** It can wait until the editor has what it asks for, and until nobody pulls at a colour any more. */
+  const tellSoon = () => {
+    clearTimeout(later)
+    later = setTimeout(() => inTurn(tellOthers).catch((error) => logger.error(error.stack)), SOON)
+  }
+
   /**
    * Shows these files as they are now.
    * @returns {Promise<string | null>} what is wrong with them, when the app cannot be made with that code
@@ -190,6 +225,8 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   const show = async (files) => {
     // While other files come into the folder, the edits for them are not those of the project yet.
     const { page: project } = desk
+    project.hear(files)
+    if (!isKnown(project)) tellSoon()
     const texts = new Map()
     const [told, wears] = [{}, {}]
     let hasOther = false
@@ -315,6 +352,7 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   const stopWatching = () => {
     for (const one of watchers) one.close()
     clearTimeout(timer)
+    clearTimeout(later)
   }
   const files = [...new Set([...filesIn(root), ...phrases.filter(isWords), ...project.created(), ...project.edits.map((e) => e.file).filter(isPart)])]
   shadow.tidy(files)
@@ -330,6 +368,7 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   }
   for (const file of project.data()) if (!shadow.texts.has(file)) shadow.texts.set(file, project.disk(file))
   places = { version: 0, files: told, wears }
+  known = { libraries: project.libraries, version: project.libraries.version }
 
   project.compile = (files) => inTurn(() => compile(files))
 
