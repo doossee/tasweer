@@ -4,7 +4,7 @@ import { propertyOf } from './classes.js'
 import { EditError } from './errors.js'
 import { nameFor, sameColor } from './hues.js'
 import { bare, children, isSfc, parseSource } from './nodes.js'
-import { sheetsIn } from './sheets.js'
+import { sheetsIn, silent } from './sheets.js'
 
 export const STYLES = /\.(css|scss|sass|less)$/
 /** Whether the colours of a file are in the words of CSS: it is a stylesheet, or a component with its own styles. */
@@ -12,8 +12,6 @@ export const isStyled = (file) => STYLES.test(file) || isSfc(file)
 const ROOT = /^(:root|:host|html|body|\*|:where\((:root|html)\)|@(layer|theme|supports)\b.*)$/
 /** Rules like these are about everything on the site, and `:host` is about one component. */
 const isForAll = (scope) => scope.split(/\s*,\s*/).some((one) => ROOT.test(one) && one !== ':host')
-/** The same text without its comments, so that everything in it stays where it was. */
-const quiet = (css) => css.replace(/\/\*[^]*?\*\//g, (comment) => comment.replace(/[^\n]/g, ' '))
 
 /**
  * A named value and where it stands. `way` leads to it through all that it stands in: `['.dark', '--card']` or `['themes', 'dark', 'card']`. `line` is the whole property of an object.
@@ -21,10 +19,10 @@ const quiet = (css) => css.replace(/\/\*[^]*?\*\//g, (comment) => comment.replac
  * @typedef {{ all: Named[], from: Map<string, string[]> }} Values `from` tells which other objects an object takes the rest of
  */
 
-function inStyles(css) {
+function inStyles(css, isPlain) {
   const all = []
   const blocks = []
-  const text = quiet(css)
+  const text = silent(css, isPlain)
   let start = 0
   for (let i = 0; i < text.length; i++) {
     const sign = text[i]
@@ -48,8 +46,8 @@ function inStyles(css) {
 /** What the styles in a component say of all of the site, `<style> :root { --accent: red }`. What they say of the component itself is not for others. */
 function inSheets(file, code) {
   const isVue = file.endsWith('.vue')
-  const all = sheetsIn(file, code).filter(({ isLined, isOpen }) => !isLined && (isOpen || !isVue)).flatMap(({ css, start, isOpen }) =>
-    inStyles(css).all.flatMap((one) => {
+  const all = sheetsIn(file, code).filter(({ isLined, isOpen }) => !isLined && (isOpen || !isVue)).flatMap(({ css, start, isOpen, isPlain }) =>
+    inStyles(css, isPlain).all.flatMap((one) => {
       const scopes = one.way.slice(0, -1)
       const isAbout = (scope) => scope.startsWith('@') || /^:global\b/.test(scope) || (isForAll(scope) && (isOpen || /:root/.test(scope) || file.endsWith('.astro'))) || (isOpen && /dark|light|theme/i.test(scope))
       return scopes.length && scopes.every(isAbout) ? [{ ...one, way: [...scopes.map((scope) => scope.replace(/^:global\((.*)\)$/, '$1')), one.way.at(-1)], start: one.start + start, end: one.end + start }] : []
@@ -92,7 +90,7 @@ export function valuesIn(file, code) {
   if (found) return found.values
   let values = { all: [], from: new Map() }
   try {
-    values = STYLES.test(file) ? inStyles(code) : isSfc(file) ? inSheets(file, code) : inCode(file, code)
+    values = STYLES.test(file) ? inStyles(code, file.endsWith('.css')) : isSfc(file) ? inSheets(file, code) : inCode(file, code)
   } catch {} // Somebody may be in the middle of changing it.
   known.set(file, [{ code, values }, ...versions].slice(0, KEPT))
   return values

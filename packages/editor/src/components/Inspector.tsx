@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react"
-import { ArrowDown, ArrowUp, Columns2, Copy, ExternalLink, Paintbrush, Plus, Replace, Rows2, Square, Trash2 } from "lucide-react"
+import { ArrowDown, ArrowUp, Columns2, Copy, ExternalLink, MapPin, Paintbrush, Plus, Replace, Rows2, Square, Trash2 } from "lucide-react"
 
 import type { Send } from "@/App"
 import { ClassFields, KEPT, OwnNote } from "@/components/ClassFields"
@@ -13,6 +13,7 @@ import { OutcomeFields } from "@/components/OutcomeFields"
 import { PaintFields } from "@/components/PaintFields"
 import { PropFields, propsOf } from "@/components/PropFields"
 import type { Doing } from "@/components/Selection"
+import { ReachNote, type Reaching } from "@/components/ReachNote"
 import { ThingFields } from "@/components/ThingFields"
 import { ThingRows } from "@/components/ThingRows"
 import { StyleFields } from "@/components/StyleFields"
@@ -41,14 +42,15 @@ import type { Within } from "@/lib/grips"
 import type { Look } from "@/lib/preview"
 import { splitKey, worksOn } from "@/lib/properties"
 import { useStyle } from "@/lib/style"
+import { ALONE, canDetach, sharing } from "@/lib/twins"
 import { neighbours, type Tree, type TreeNode } from "@/lib/tree"
 import type { ThingDoing, Things } from "@/lib/things"
 import { cn } from "@/lib/utils"
 import { variantEdit } from "@/lib/variants"
 import { isComponent, nameOf, places, plural, REPEATS, timesOf, wordsOf, type Part } from "@/lib/words"
 
-/** `look`: which of its variants is meant, and `part` and `dom`, what inside of it. */
-export type Opening = { look?: Record<string, string>; part?: TreeNode | null; dom?: Element | null; /** In all its variants, apart from the page. */ stage?: boolean; /** The page to go back to, when it was found on another one. */ from?: string }
+/** `look`: which of its variants is meant, and `part` and `dom`, what inside of it. With `shared` it is what all places show, and one with a look of its own is taken only where there is no other. */
+export type Opening = { look?: Record<string, string>; part?: TreeNode | null; dom?: Element | null; /** In all its variants, apart from the page. */ stage?: boolean; /** The page to go back to, when it was found on another one. */ from?: string; /** Only the places with this class. */ mark?: string; shared?: boolean }
 export type Actions = {
   /** Returns what came of it, or nothing when it was refused. */
   stage(edit: EditInput | EditInput[]): Promise<Model | null>
@@ -58,6 +60,8 @@ export type Actions = {
   openBlock(id: string, dom?: Element | null): void
   /** Opens a page where the component stands, and the component on it. */
   find(key: string): void
+  /** Has only this place look different, and not all that show the same component. */
+  alone(id: string): void
   resolveColor(token: string): string
   /** Shows a look on the page while it is being chosen. `within`: not on the element itself, but on what it holds. `keeps`: some of it is not for this part. */
   preview(look: Look | null, within?: Within, keeps?: (part: Element, name: string) => boolean): void
@@ -180,6 +184,8 @@ type ElementProps = {
   own: OwnLook | null
   isReading: boolean
   onOwn: OwnDoing
+  /** This copy of a component gets a look of its own beside what that one gives it. */
+  free: boolean
   /** The icon that it is, or has. */
   icon: IconDoing | null
   /** Colours that its code gives it by themselves. */
@@ -202,7 +208,7 @@ type ElementProps = {
   onCopy?: (() => void) | null
 }
 
-export function ElementInspector({ model, id, block, match, dom, copies, width, shown, files, page, part, spread, parts, onCopy, picture, tree, made, own, isReading, onOwn, icon, paints, outcomes, things, onThing, actions, doing, send, onSelect, onSwap, onMove, onUnbend, onLighten, onTake }: ElementProps) {
+export function ElementInspector({ model, id, block, match, dom, copies, width, shown, files, page, part, spread, parts, onCopy, picture, tree, made, own, isReading, onOwn, free, icon, paints, outcomes, things, onThing, actions, doing, send, onSelect, onSwap, onMove, onUnbend, onLighten, onTake }: ElementProps) {
   const keyName = useKeyName()
   const el = model.elements[id]
   const { stage } = actions
@@ -233,7 +239,8 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
   const { mute } = model.theme
   /** The words of a button or a row in an app are blocks of their own, and are changed here too. */
   const texts = [el, ...Object.values(model.elements).filter((one) => one.grip === id)].flatMap((one) => one.texts.map((t) => ({ ...t, id: one.id })))
-  const isOwn = !instance || hasOwnLook(model, el)
+  const isOwn = !instance || free || hasOwnLook(model, el)
+  const isAlone = !canDetach(model, home?.key)
   const wraps = block.moves && !isAfloat(dom) && !isInChart(model, block)
 
   return (
@@ -311,11 +318,19 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
           ))}
           <OutcomeFields outcomes={outcomes.filter(({ name, from }) => from.length || name in look)} onStage={stage} />
           <PropFields el={el} props={settings} onChange={setProp} />
-          <Button variant="component" onClick={() => actions.open(home!.key, { look: home!.look })}>
-            <Paintbrush />
-            Изменить вид
-          </Button>
-          <PanelNote>{isOwn ? "Ниже меняется вид этой копии. Общее для всех копий меняется внутри компонента." : `Цвет, скругление и форма меняются в самом ${home!.name}, сразу везде, где он стоит.`}</PanelNote>
+          <div className="flex gap-2 *:flex-1">
+            <Button variant="component" onClick={() => actions.open(home!.key, { look: home!.look })}>
+              <Paintbrush />
+              Изменить вид
+            </Button>
+            {!isAlone && !free && (
+              <Button variant="secondary" title={ALONE} onClick={() => actions.alone(id)}>
+                <MapPin />
+                Только здесь
+              </Button>
+            )}
+          </div>
+          <PanelNote>{isOwn ? "Ниже меняется вид этой копии. Общее для всех копий меняется внутри компонента." : `Цвет, скругление и форма меняются в самом ${home!.name}, ${isAlone ? "сразу везде, где он стоит." : "сразу везде, а «Только здесь» меняет одно это место."}`}</PanelNote>
         </PanelSection>
       )}
 
@@ -369,8 +384,8 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
             resolveColor={actions.resolveColor}
             width={width}
             style={style}
-            usual={instance && !slot.can ? [] : usualOf(wearer, dom, model.theme.pair)}
-            only={onlyIn(slot, Boolean(instance))}
+            usual={instance && !slot.can && !free ? [] : usualOf(wearer, dom, model.theme.pair)}
+            only={onlyIn(slot, Boolean(instance) && !free)}
             onPreview={actions.preview}
             onChange={([given]) => stage({ type: "class", ...given })}
             onAsk={actions.ask}
@@ -439,7 +454,7 @@ function Usages({ model, usages, onShow }: { model: Model; usages: ElementInfo[]
   const [all, setAll] = useState(false)
   const lines = new Map<string, ElementInfo[]>()
   for (const u of usages) {
-    const said = [model.components[u.owner ?? ""]?.name ?? u.file.split("/").at(-1), wordsOf(model, u.id)].filter(Boolean).join(": ")
+    const said = [[model.components[u.owner ?? ""]?.name ?? u.file.split("/").at(-1), wordsOf(model, u.id)].filter(Boolean).join(": "), u.mark && "свой вид"].filter(Boolean).join(" · ")
     lines.set(said, [...(lines.get(said) ?? []), u])
   }
   const shown = [...lines].slice(0, all ? undefined : FIRST)
@@ -472,18 +487,21 @@ type ComponentProps = {
   look: Record<string, string>
   actions: Actions
   /** It is seen where it stands, and its parts are pressed there. */
-  onSite: Pick<Design, "dress" | "decider" | "width"> | null
+  onSite: Pick<Design, "dress" | "decider" | "width" | "mark"> | null
+  /** Where a change of it will be seen there. */
+  reach?: string
   /** Shows a line of one of its places on the page while it is being chosen. */
   onPreview?(slot: Slot, key: string, look: Look | null): void
   /** The list of what it is made of. */
   parts?: ReactNode
-}
+} & Reaching
 
-export function ComponentInspector({ model, component, look, actions, onSite, onPreview, parts }: ComponentProps) {
+export function ComponentInspector({ model, component, look, actions, onSite, reach, onAlone, onShared, onPreview, parts }: ComponentProps) {
   const { cva } = component
   const own = onSite?.dress?.own ?? {}
   const usages = component.usages.map((id) => model.elements[id])
-  const files = new Set(usages.map((u) => u.file)).size
+  const shared = sharing(model, component).map((id) => model.elements[id])
+  const files = new Set(shared.map((u) => u.file)).size
   const using = (group: string, value: string) => usages.filter((u) => String(u.props[group] ?? cva!.defaults[group]) === value).length
   const base = cva?.base ?? component.slot
   const fixed = fixedLook(model, component)
@@ -509,23 +527,33 @@ export function ComponentInspector({ model, component, look, actions, onSite, on
       onChange={(changes) => actions.stage({ type: "class", target: slot.target, changes })}
     />
   )
+  const header = <InspectorHeader title={component.name} kind="component" file={component.file} line={component.line} />
+  const toPress = (
+    <PanelSection>
+      <PanelNote>Нажмите на любую часть {component.name}, и здесь появятся её цвет, размер, отступы и скругление.</PanelNote>
+    </PanelSection>
+  )
+  // What its code says of the look is for all places.
+  if (onSite?.mark)
+    return (
+      <>
+        {header}
+        <ReachNote onAlone={onAlone} onShared={onShared}>{reach!}</ReachNote>
+        {toPress}
+        {parts}
+      </>
+    )
   return (
     <>
-      <InspectorHeader title={component.name} kind="component" file={component.file} line={component.line} />
+      {header}
       {fixed && !onSite ? (
         <PanelSection>
           <FixedLook {...fixed} actions={actions} onChange={usages.length ? () => actions.find(component.key) : undefined} />
         </PanelSection>
       ) : (
-        <PanelSection className="mx-2 rounded-xl bg-component-muted px-2">
-          <p className="text-component">{usages.length ? `Изменится в ${places(usages.length)}, в ${plural(files, "файле", "файлах", "файлах")}` : "Пока нигде не используется"}</p>
-        </PanelSection>
+        <ReachNote onAlone={onAlone}>{shared.length ? `Изменится в ${places(shared.length)}, в ${plural(files, "файле", "файлах", "файлах")}` : "Пока нигде не используется"}</ReachNote>
       )}
-      {fixed && onSite && (
-        <PanelSection>
-          <PanelNote>Нажмите на любую часть {component.name}, и здесь появятся её цвет, размер, отступы и скругление.</PanelNote>
-        </PanelSection>
-      )}
+      {fixed && onSite && toPress}
       {Object.keys(own).length > 0 && (
         <PanelSection>
           <OwnNote own={own} slot={base ?? {}} onReset={actions.likeOthers} />

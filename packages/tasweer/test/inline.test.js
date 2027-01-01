@@ -36,7 +36,7 @@ test('what a tag says of its look is read by the names of CSS', () => {
     padding: '8px', 'z-index': '2', 'line-height': '1.5', '-webkit-line-clamp': '2', 'margin-top': '-4px', color: null, '--gap': '3', width: '10%',
   })
   assert.equal(says('jsx', '{more}'), null, 'only the code knows')
-  assert.equal(parseModule('a.jsx', 'export const A = () => <p>Hi</p>').elements.values().map((element) => saidInTag(null, element)).next().value, undefined, 'it says nothing')
+  assert.equal([...parseModule('a.jsx', 'export const A = () => <p>Hi</p>').elements.values()].map((element) => saidInTag(null, element))[0], undefined, 'it says nothing')
   assert.deepEqual(says('vue', `style="gap: 1rem; color: red" :style="{ color: c, 'font-size': '12px' }"`), { gap: '1rem', color: null, 'font-size': '12px' })
   assert.equal(says('vue', ':style="[a, { gap: 1 }]"'), null)
   assert.deepEqual(says('svelte', 'style="gap: 1rem"'), { gap: '1rem' })

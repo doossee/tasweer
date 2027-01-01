@@ -5,11 +5,12 @@ import type { Doing } from "@/components/Selection"
 import { MenuItem, MenuLine, MenuSub, MenuSubContent, MenuSubTrigger } from "@/components/ui/menu"
 import { openInEditor, type Model } from "@/lib/api"
 import { canWrap, type Block } from "@/lib/blocks"
-import { lookHome } from "@/lib/design"
+import { isForeign, lookHome } from "@/lib/design"
 import { isFlutter } from "@/lib/flutter"
 import { nameKeys } from "@/lib/keys"
 import { nameOfThing, stepsOf, type Thing, type ThingDoing } from "@/lib/things"
 import type { TreeNode } from "@/lib/tree"
+import { ALONE, canDetach, canMark } from "@/lib/twins"
 import { isComponent, labelOf, nameOf } from "@/lib/words"
 
 type Props = {
@@ -26,6 +27,8 @@ type Props = {
   /** There may be something to paste, a block or a picture, and there is a copied look. */
   clip: boolean
   look: boolean
+  /** A part of what is open, where that is no block of the code by itself. */
+  part?: { /** What is around it, the nearest first. */ around: { name: string; pick(): void }[]; /** The file and the line of what has made it. */ code: [string, number] | null; onAlone?(): void } | null
   actions: Actions
   doing: Doing & { ask(): void; whole(): void; copy(): void; cut(): void; paste(): void; copyLook(): void; pasteLook(): void; reload(): void; /** An app forgets all that it has kept. */ startOver?(): void }
   onSelect(node: TreeNode): void
@@ -33,7 +36,7 @@ type Props = {
 }
 
 /** Everything that can be done with what is under the pointer, with the keys that do the same. */
-export function ElementMenu({ model, blocks, outside, alike, thing, onThing, clip, look, actions, doing, onSelect, onSelectAll }: Props) {
+export function ElementMenu({ model, blocks, outside, alike, thing, onThing, clip, look, part, actions, doing, onSelect, onSelectAll }: Props) {
   const el = blocks.length ? model.elements[blocks[0].picked] : null
   const one = blocks.length === 1
   const paste = (
@@ -41,6 +44,39 @@ export function ElementMenu({ model, blocks, outside, alike, thing, onThing, cli
       Вставить
     </MenuItem>
   )
+  const ask = (
+    <MenuItem key="ask" command="claude" onSelect={doing.ask}>
+      Спросить Claude
+    </MenuItem>
+  )
+  if (!el && part)
+    return inParts([
+      [ask],
+      [
+        part.around.length > 0 && (
+          <MenuSub key="around">
+            <MenuSubTrigger>Выбрать то, что вокруг</MenuSubTrigger>
+            <MenuSubContent>
+              {part.around.map(({ name, pick }, i) => (
+                <MenuItem key={i} keys={i ? undefined : nameKeys("Shift+Enter")} className="text-component" onSelect={pick}>
+                  {name}
+                </MenuItem>
+              ))}
+            </MenuSubContent>
+          </MenuSub>
+        ),
+        part.onAlone && (
+          <MenuItem key="alone" title={ALONE} onSelect={part.onAlone}>
+            Изменить только здесь
+          </MenuItem>
+        ),
+        part.code && (
+          <MenuItem key="code" onSelect={() => openInEditor(...part.code!)}>
+            Открыть код
+          </MenuItem>
+        ),
+      ],
+    ])
   if (!el)
     return (
       <>
@@ -54,11 +90,6 @@ export function ElementMenu({ model, blocks, outside, alike, thing, onThing, cli
     )
   const instance = one && isComponent(model, el) ? model.components[el.component!] : null
   const home = instance && lookHome(model, el.id)
-  const ask = (
-    <MenuItem key="ask" command="claude" onSelect={doing.ask}>
-      Спросить Claude
-    </MenuItem>
-  )
   const order = (of: Thing) => {
     const { across, back, on } = stepsOf(of)
     return of.list.ordered && [
@@ -167,6 +198,11 @@ export function ElementMenu({ model, blocks, outside, alike, thing, onThing, cli
       instance && (
         <MenuItem key="open" onSelect={() => actions.open(home!.key, { look: home!.look })}>
           Изменить вид {home!.name}
+        </MenuItem>
+      ),
+      (instance ? canDetach(model, home!.key) : one && isForeign(el) && canMark(model, el)) && (
+        <MenuItem key="alone" title={ALONE} onSelect={() => actions.alone(el.id)}>
+          Изменить только здесь
         </MenuItem>
       ),
       one && (

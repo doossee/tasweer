@@ -8,13 +8,13 @@ import { isSfc } from './nodes.js'
  * @typedef {{ start: number, end: number, text: string }} Put what takes the place of a piece of the code
  * @typedef {{ name: string, value: string, important: boolean, start: number, end: number, from: number, to: number }} Said a line of a rule: `start` and `end` are those of its value
  * @typedef {{ classes: string, start: number, end: number, from: number, to: number }} Applied classes that Tailwind puts there
- * @typedef {{ selectors: string[], at: string[], start: number, open: number, close: number, line: number, says: Said[], applies: Applied[], inner: number | null, top: { start: number, end: number }, sheet: number }} Rule
- *   `at` are the conditions around it, `inner` is where the first rule in it begins, `top` all that it stands in, and `sheet` which one of its file it is in
+ * @typedef {{ selectors: string[], at: string[], start: number, open: number, close: number, line: number, says: Said[], applies: Applied[], mixes: { from: number, to: number }[], inner: number | null, top: { start: number, end: number }, sheet: number }} Rule
+ *   `at` are the conditions around it, `mixes` the places where it takes in lines of others, `inner` is where the first rule in it begins, `top` all that it stands in, and `sheet` which one of its file it is in
  */
 
 const REMARK = /("(?:[^"\\]|\\[^])*"|'(?:[^'\\]|\\[^])*')|\/\*[^]*?\*\/|(?<=^|[\s;{}])\/\/[^\n]*/g
 /** The same text without its comments, so that everything in it stays where it was. In plain CSS two slashes begin none. */
-const silent = (css, isPlain) => css.replace(REMARK, (all, words) => (words !== undefined || (isPlain && all.startsWith('//')) ? all : all.replace(/[^\n]/g, ' ')))
+export const silent = (css, isPlain) => css.replace(REMARK, (all, words) => (words !== undefined || (isPlain && all.startsWith('//')) ? all : all.replace(/[^\n]/g, ' ')))
 
 const CLOSES = { '(': ')', '[': ']' }
 /** Where the thing that begins here ends: words, brackets or an escaped sign. Nothing in there opens a rule or ends one. */
@@ -64,8 +64,12 @@ function plain(selector) {
   return out.replace(/\s+/g, ' ').trim()
 }
 const selectorsOf = (head) => split(head, /,/).map(plain)
-/** What a rule in another one is about. */
-const within = (outer, own) => (outer.length ? own.flatMap((one) => outer.map((around) => (one.includes('&') ? one.replaceAll('&', around) : `${around} ${one}`))) : own)
+/** What a rule in another one is about. Where it names that several times, each time may be another one of a list. */
+const within = (outer, own) =>
+  !outer.length ? own : own.flatMap((one) => {
+    const [first, ...parts] = (one.includes('&') ? one : `& ${one}`).split('&')
+    return parts.reduce((all, part) => all.flatMap((text) => outer.map((around) => text + around + part)), [first])
+  })
 
 const CONDITION = /^@(media|supports|container)\b/
 const SAYS = /^(\s*)((?:--)?[a-z_-][\w-]*)(\s*:\s*)([^]+?)\s*$/i
@@ -187,6 +191,9 @@ export function roomIn(file, code) {
   // Svelte has room for no more than one.
   return all.some((one) => one.isLined) && /\.svelte$/i.test(file) ? { isNone: true } : null
 }
+/** What the code says between quotes: some signs have a slash before them there. */
+const unquoted = (text) => text.replace(/\\(?:u\{([\da-f]+)\}|u([\da-f]{4})|x([\da-f]{2})|(\r?\n)|([^]))/gi, (_, a, b, c, gap, sign) => (gap ? '' : sign ? ({ n: '\n', t: '\t', r: '\r' }[sign] ?? sign) : String.fromCodePoint(Number.parseInt(a ?? b ?? c, 16))))
+
 /** The last versions of each file: the one on the disk, and the ones with drafts. */
 const known = new Map()
 const KEPT = 4
@@ -208,7 +215,9 @@ export function rulesIn(file, code) {
     }
     return low + 1
   }
-  const rules = sheetsIn(file, code).flatMap(({ css, isPlain, start }, sheet) => read(css, isPlain, start, lineAt).map((rule) => ({ ...rule, sheet })))
+  const rules = sheetsIn(file, code).flatMap(({ css, isPlain, start, quote }, sheet) =>
+    read(css, isPlain, start, lineAt).map((rule) => ({ ...rule, sheet, ...(quote && { selectors: rule.selectors.map(unquoted), says: rule.says.map((one) => ({ ...one, value: unquoted(one.value) })) }) }))
+  )
   known.set(file, [{ code, rules }, ...versions].slice(0, KEPT))
   return rules
 }
@@ -246,6 +255,16 @@ export function namedIn(css, isPlain) {
 }
 /** The others that each sheet of a file takes in, as it calls them there. */
 export const broughtIn = (file, code) => sheetsIn(file, code).map(({ css, isPlain }) => namedIn(css, isPlain).map(({ name }) => name))
+/**
+ * Whether a sheet takes lines from the rules about these names, `.card`: by `@extend` of Sass, as a mixin of Less, or by `composes` in a CSS module. It needs them to be there, even when they say nothing.
+ * @param {string[]} names
+ */
+export const takesFrom = ({ css, isPlain }, names) =>
+  names.some((said) => {
+    const [name, word] = [`${said.replace('.', '\\.')}(?![\\w-])`, `${said.slice(1)}(?![\\w-])`]
+    const mixed = `(?:^|[;{}])\\s*(?:[.#][\\w-]+\\s*>?\\s*)*${name}\\s*(?:\\([^{}]*\\))?\\s*(?:!important\\s*)?;`
+    return new RegExp(`@extend\\s[^;{}]*${name}|:extend\\([^)]*${name}|\\bcomposes\\s*:[^;{}]*(?<![\\w-])${word}|${mixed}`).test(silent(css, isPlain))
+  })
 /** What stands in a sheet of Sass that goes by its lines and has no braces: a line that begins a rule. */
 const LINED = /^(?![\s$@=+%/)}])\S/m
 /**
@@ -285,11 +304,22 @@ export const signed = (file, code, isMixed = false) => putAll(code, signsFor(fil
 export const selectorOf = (rule) => rule.selectors.join(', ')
 /** The rules with these very words, in one sheet of the file or in all of them. */
 export const alikeIn = (rules, { selector, at = [], sheet }) => rules.filter((rule) => selectorOf(rule) === selector && String(rule.at) === String(at) && (sheet === undefined || rule.sheet === sheet))
-/** One of the rules by what it is about. There may be several with the same words, and `nth` tells which. */
-export const ruleAt = (rules, wanted) => alikeIn(rules, wanted)[wanted.nth ?? 0]
+/** All that a rule says, in its own words. */
+export const wordsIn = ({ says, applies }) => [...says.map(({ name, value }) => `${name}: ${value}`), ...applies.map(({ classes }) => classes)].join('; ')
+/**
+ * One of the rules by what it is about. There may be several with the same words, and `nth` tells which. Somebody may have put one more before it since then, so with `had` it is the one that says that,
+ * if there is only one of the kind. With null for it there has been none yet.
+ */
+export function ruleAt(rules, { nth = 0, had, ...wanted }) {
+  if (had === null) return undefined
+  const alike = alikeIn(rules, wanted)
+  const same = had === undefined || (alike[nth] && wordsIn(alike[nth]) === had) ? [] : alike.filter((rule) => wordsIn(rule) === had)
+  return same.length === 1 ? same[0] : alike[nth]
+}
 
 const SIDES = ['top', 'right', 'bottom', 'left']
 const CORNERS = ['top-left', 'top-right', 'bottom-right', 'bottom-left']
+const KINDS = ['width', 'style', 'color']
 /** What one line may say of several things at once, in the order that it says them. */
 const BOXES = {
   padding: SIDES.map((side) => `padding-${side}`),
@@ -298,45 +328,87 @@ const BOXES = {
   gap: ['row-gap', 'column-gap'],
   ...Object.fromEntries(['items', 'content', 'self'].map((what) => [`place-${what}`, [`align-${what}`, `justify-${what}`]])),
   'border-radius': CORNERS.map((corner) => `border-${corner}-radius`),
-  ...Object.fromEntries(['width', 'style', 'color'].map((what) => [`border-${what}`, SIDES.map((side) => `border-${side}-${what}`)])),
+  ...Object.fromEntries(KINDS.map((what) => [`border-${what}`, SIDES.map((side) => `border-${side}-${what}`)])),
+  overflow: ['overflow-x', 'overflow-y'],
 }
-/** The same sides by the way that a text goes. */
-const LOGICAL = Object.fromEntries(['padding', 'margin'].flatMap((box) => [
-  [`${box}-inline`, [`${box}-left`, `${box}-right`]], [`${box}-block`, [`${box}-top`, `${box}-bottom`]],
-  [`${box}-inline-start`, [`${box}-left`]], [`${box}-inline-end`, [`${box}-right`]], [`${box}-block-start`, [`${box}-top`]], [`${box}-block-end`, [`${box}-bottom`]],
-]))
+/** The same sides by the way that a text goes, and by older names. */
+const FLOW = { inline: ['left', 'right'], block: ['top', 'bottom'], 'inline-start': ['left'], 'inline-end': ['right'], 'block-start': ['top'], 'block-end': ['bottom'] }
+const LOGICAL = Object.fromEntries([
+  ...Object.entries(FLOW).flatMap(([way, sides]) => [
+    [`inset-${way}`, sides], ...['padding', 'margin'].map((box) => [`${box}-${way}`, sides.map((side) => `${box}-${side}`)]), ...KINDS.map((what) => [`border-${way}-${what}`, sides.map((side) => `border-${side}-${what}`)]),
+  ]),
+  ...['start-start', 'start-end', 'end-end', 'end-start'].map((corner, i) => [`border-${corner}-radius`, [`border-${CORNERS[i]}-radius`]]),
+  ['grid-gap', ['row-gap', 'column-gap']], ['grid-row-gap', ['row-gap']], ['grid-column-gap', ['column-gap']],
+])
+/** Lines that say of a line around how wide it is, of what kind and in what colour, with the sides that they say it for. */
+const EDGES = { border: SIDES, ...Object.fromEntries([...SIDES.map((side) => [side, [side]]), ...Object.entries(FLOW)].map(([way, sides]) => [`border-${way}`, sides])) }
 const boxOf = (name) => Object.keys(BOXES).find((box) => box === name || BOXES[box].includes(name)) ?? null
+/** What a line says of a box: the names of those of its sides that it is about. */
+function sidesIn(line, box) {
+  if (line === box) return BOXES[box]
+  const [, what] = box.match(/^border-(width|style|color)$/) ?? []
+  const names = what && EDGES[line] ? EDGES[line].map((side) => `border-${side}-${what}`) : (LOGICAL[line] ?? [line])
+  return names.filter((name) => BOXES[box].includes(name))
+}
 
+/** Words that send on to somebody else. */
+const GIVEN = /^(inherit|initial|unset|revert|revert-layer)$/i
 /** The value for each of the sides. Null when nobody can tell without the page. */
 function spread(name, value) {
   const names = BOXES[name] ?? LOGICAL[name] ?? [name]
   const words = wordsOf(value)
-  if (names.length > 1 && (words.length > names.length || words.includes('/') || (words.length === 1 && /var\(|[$@#]/.test(value)))) return null
+  if (names.length > 1 && (words.length > names.length || words.some((word) => GIVEN.test(word) || /^[*/%+]|[*/+-]$/.test(word)) || (words.length === 1 && /var\(|[$@#]/.test(value)))) return null
   const [first, second = first, third = first, fourth = second] = words
   return Object.fromEntries(names.map((one, i) => [one, [first, second, third, fourth][i]]))
 }
-const gather = ([top, right, bottom, left]) => (left !== right ? [top, right, bottom, left] : bottom !== top ? [top, right, bottom] : right !== top ? [top, right] : [top]).join(' ')
-
-const STYLE = /^(none|hidden|dotted|dashed|solid|double|groove|ridge|inset|outset)$/
-const WIDTH = /^(-?[\d.]+[a-z]*|thin|medium|thick)$/
-/** A line around says how wide it is, of what kind and in what colour: the same with one of them changed. */
-function lineWith(value, what, next) {
-  const words = value === 'none' ? [] : wordsOf(value)
-  const is = { width: (word) => WIDTH.test(word), style: (word) => STYLE.test(word), color: (word) => !WIDTH.test(word) && !STYLE.test(word) }
-  const at = words.findIndex(is[what])
-  if (at >= 0) return words.with(at, next).join(' ')
-  const have = { width: words.find(is.width), style: words.find(is.style), color: words.find(is.color), [what]: next }
-  return [have.width, have.style ?? 'solid', have.color].filter(Boolean).join(' ')
+/** The other way round. Two of them are said like four of which each comes twice. */
+function gather(values) {
+  const [top, right, bottom = top, left = right] = values
+  return (left !== right ? [top, right, bottom, left] : bottom !== top ? [top, right, bottom] : right !== top ? [top, right] : [top]).join(' ')
 }
+
+const WORDS = {
+  width: /^([-+]?[\d.]+[a-z]*|thin|medium|thick|(calc|min|max|clamp)\(.*\))$/i,
+  style: /^(none|hidden|dotted|dashed|solid|double|groove|ridge|inset|outset)$/i,
+  color: /^(#[\da-f]+|[a-z]+|(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|light-dark)\(.*\))$/i,
+}
+/**
+ * A line around says how wide it is, of what kind and in what colour: the same with one of them changed. Without its colour it still is one, and without the others it is none.
+ * Null when nobody can tell which word says it.
+ */
+function lineWith(value, what, next) {
+  if (next === null && what !== 'color') return ''
+  const words = /^none$/i.test(value) ? [] : wordsOf(value)
+  if (GIVEN.test(value) || (!words.length && what === 'color')) return null
+  const kinds = words.map((word) => KINDS.find((kind) => WORDS[kind].test(word)) ?? null)
+  // Of three words the one that nobody knows is the one that is missing.
+  const missing = KINDS.filter((kind) => !kinds.includes(kind))
+  if (words.length === 3 && missing.length === 1 && kinds.includes(null)) kinds[kinds.indexOf(null)] = missing[0]
+  const at = kinds.indexOf(what)
+  if (at >= 0) return (next === null ? words.toSpliced(at, 1) : words.with(at, next)).join(' ')
+  if (kinds.includes(null)) return null
+  const have = { ...Object.fromEntries(words.map((word, i) => [kinds[i], word])), [what]: next }
+  return [have.width, have.style ?? (words.length && next === null ? null : 'solid'), have.color].filter(Boolean).join(' ')
+}
+
 /** A background that is a colour and nothing else. */
 const isPaint = (value) => wordsOf(value).length === 1 && !PICTURE.test(value)
 const PICTURE = /^(url|image|image-set|(repeating-)?(linear|radial|conic)-gradient)\(/i
 /** Words of a background that are no colour. */
 const LAYS = /^(none|repeat(-[xy])?|no-repeat|round|space|cover|contain|auto|center|top|right|bottom|left|scroll|fixed|local|text|(border|padding|content)-(box|area)|\/|[-+]?[\d.]+[a-z%]*|calc\(.*\))$/i
 const DRAWN = /^(underline|overline|line-through|none)$/
-/** Lines that people mostly say by a wider name, together with others: what that says when this is another way, or is not said any more. Null where it has to be said beside it. */
+/** Wider lines that say a thing together with others, or in other words. */
+const ALSO = {
+  ...Object.fromEntries(['font-size', 'font-weight', 'font-style', 'font-family', 'line-height'].map((name) => [name, ['font']])),
+  'background-color': ['background'], 'background-image': ['background'], 'background-position': ['background'], 'text-decoration-line': ['text-decoration'],
+  'flex-direction': ['flex-flow'], 'flex-wrap': ['flex-flow'], 'flex-grow': ['flex'], 'flex-shrink': ['flex'], 'flex-basis': ['flex'], 'grid-template-columns': ['grid-template', 'grid'], 'grid-column': ['grid-area'],
+  ...Object.fromEntries(['', 'min-', 'max-'].flatMap((limit) => [[`${limit}width`, [`${limit}inline-size`]], [`${limit}height`, [`${limit}block-size`]]])),
+}
+/** And those that say only a part of it. */
+const PARTS = { flex: ['flex-grow', 'flex-shrink', 'flex-basis'], 'grid-column': ['grid-column-start', 'grid-column-end'], 'background-position': ['background-position-x', 'background-position-y'] }
+/** What such a wider line says when the thing is another way, or is not said any more. Null where it has to be said beside it. */
 const WIDER = {
-  'background-color': ['background', (value, next) => {
+  'background-color': (value, next) => {
     if (isPaint(value)) return next ?? ''
     const words = wordsOf(value)
     const paints = words.filter((word) => !PICTURE.test(word) && !LAYS.test(word))
@@ -344,18 +416,19 @@ const WIDER = {
     // What stands behind a variable may as well be a place. Of several pictures only the last one has a colour.
     const isSure = paints.length === 1 && (next === null || !/^(var\(|[$@])/.test(paints[0])) && !words.some((word) => word.endsWith(','))
     return isSure ? words.flatMap((word) => (word === paints[0] ? (next ?? []) : [word])).join(' ') : null
-  }],
-  'background-image': ['background', (value, next) => {
+  },
+  'background-image': (value, next) => {
     const words = wordsOf(value)
     if (next === null && !words.some((word) => PICTURE.test(word) || /^(var\(|[$@])/.test(word))) return value
     return words.length === 1 && (value === 'none' || !isPaint(value) || /^(var\(|[$@])/.test(value)) ? (next ?? '') : null
-  }],
-  'text-decoration-line': ['text-decoration', (value, next) => {
+  },
+  'text-decoration-line': (value, next) => {
     const words = wordsOf(value)
     const at = words.findIndex((word) => DRAWN.test(word))
     if (next === null || (next === 'none' && at >= 0)) return next ?? ''
     return at < 0 ? null : words.with(at, next).join(' ')
-  }],
+  },
+  ...Object.fromEntries(Object.keys(ALSO).filter((name) => /width|height$/.test(name) && name !== 'line-height').map((name) => [name, (_, next) => next ?? ''])),
 }
 /** What a line is where it is not to be anything. */
 const NONE = { 'background-color': 'transparent', 'background-image': 'none', 'text-decoration-line': 'none' }
@@ -367,71 +440,104 @@ const NONE = { 'background-color': 'transparent', 'background-image': 'none', 't
  */
 export function tell({ says }, wanted) {
   const [puts, gone, more] = [new Map(), new Set(), []]
-  const last = (names) => says.findLast((one) => names.includes(one.name) && !gone.has(one))
+  /** The one of several lines that counts in the end. */
+  const deciding = (some) => some.findLast(({ important }) => important) ?? some.at(-1) ?? null
+  /** One more line, as strong as the one that it is to win over. */
+  const add = (name, value, over) => more.push([name, over?.important ? `${value} !important` : value])
   const boxes = new Map()
   for (const [name, value] of wanted) {
     const box = boxOf(name)
-    if (box) for (const one of box === name ? BOXES[box] : [name]) boxes.set(box, (boxes.get(box) ?? new Map()).set(one, value))
-    else {
-      const own = last([name])
-      const [wider, inside] = WIDER[name] ?? []
-      const whole = wider ? last([wider]) : null
-      const next = whole && (value === null || !(own && says.indexOf(own) > says.indexOf(whole))) ? inside(puts.get(whole) ?? whole.value, value) : null
-      if (value === null) for (const one of says) if (one.name === name) gone.add(one)
-      if (next !== null) next ? puts.set(whole, next) : gone.add(whole)
-      else if (value === null) whole && more.push([name, NONE[name]])
-      else if (own && !(whole && says.indexOf(whole) > says.indexOf(own))) puts.set(own, value)
-      else more.push([name, value])
+    if (box) {
+      for (const one of box === name ? BOXES[box] : [name]) boxes.set(box, (boxes.get(box) ?? new Map()).set(one, value))
+      continue
     }
+    for (const one of says) if (PARTS[name]?.includes(one.name)) gone.add(one)
+    const its = says.filter((one) => one.name === name)
+    const wide = deciding(says.filter((one) => ALSO[name]?.includes(one.name) && !gone.has(one)))
+    const line = deciding(says.filter((one) => one === wide || its.includes(one)))
+    const isHid = line === wide
+    const next = wide && (value === null || isHid) ? (WIDER[name]?.(puts.get(wide) ?? wide.value, value) ?? null) : null
+    if (value === null || (isHid && next === null)) for (const one of its) gone.add(one)
+    if (next !== null) next ? puts.set(wide, next) : gone.add(wide)
+    else if (value === null) wide && NONE[name] && add(name, NONE[name], wide)
+    else if (isHid) add(name, value, wide)
+    else puts.set(line, value)
   }
-  for (const [box, next] of boxes) {
+  for (const [box, asked] of boxes) {
     const names = BOXES[box]
-    const about = says.filter(({ name }) => name === box || names.includes(name) || LOGICAL[name]?.some((one) => names.includes(one)))
-    const line = box.match(/^border-(width|style|color)$/)?.[1]
-    const whole = line && last(['border'])
-    // `border: 1px solid red` says it for all the sides.
-    if (whole && !about.length && next.size === 4 && new Set(next.values()).size === 1) {
-      const [value] = next.values()
-      if (value === null) gone.add(whole)
-      else puts.set(whole, lineWith(puts.get(whole) ?? whole.value, line, value))
-      continue
+    const [, what] = box.match(/^border-(width|style|color)$/) ?? []
+    const about = says.filter((one) => !gone.has(one) && sidesIn(one.name, box).length)
+    const from = new Map(names.map((name) => [name, deciding(about.filter((one) => sidesIn(one.name, box).includes(name)))]))
+    const isAll = asked.size === names.length
+    const left = new Map(asked)
+    /** What a line says for several sides is changed in it, as long as that is right for each of them that has it from there. */
+    const inPlace = (line, make) => {
+      const its = names.filter((name) => from.get(name) === line)
+      if (!its.some((name) => left.has(name))) return
+      const said = make(its)
+      if (said === null) return
+      said ? puts.set(line, said) : gone.add(line)
+      for (const name of its) left.delete(name)
     }
-    const sides = [...next].filter(([, value]) => value !== null)
-    /** What one side says for itself: `border-top: 1px solid red`. */
-    const edges = line && !about.length ? [...next].map(([name, value]) => ({ side: name.split('-')[1], value })).map((one) => ({ ...one, own: last([`border-${one.side}`]) })) : []
-    if (edges.length && edges.every(({ own }) => own)) {
-      for (const { own, value } of edges) value === null ? gone.add(own) : puts.set(own, lineWith(puts.get(own) ?? own.value, line, value))
-      continue
+    const lines = new Set([...from.values()].filter(Boolean))
+    const isEdge = (line) => line !== null && line.name in EDGES
+    for (const line of lines)
+      if (isEdge(line)) {
+        inPlace(line, (its) => {
+          const values = new Set(its.map((name) => left.get(name)))
+          return values.size > 1 || values.has(undefined) ? null : lineWith(puts.get(line) ?? line.value, what, left.get(its[0]))
+        })
+      } else if (!isAll && LOGICAL[line.name]) {
+        inPlace(line, (its) => {
+          const [old, sides] = [spread(line.name, line.value), LOGICAL[line.name]]
+          const all = sides.map((name) => (left.has(name) ? left.get(name) : its.includes(name) ? old?.[name] : left.get(its[0])))
+          if (all.includes(undefined)) return null
+          if (!all.includes(null)) return gather(all)
+          for (const [i, name] of sides.entries()) if (all[i] !== null && its.includes(name)) add(name, all[i], line)
+          return ''
+        })
+      }
+    // One side is another way than the rest of the line that it is in.
+    const isOther = (line) => isEdge(line) || (!isAll && line !== null && line.name in LOGICAL)
+    const apart = [...left].filter(([name]) => isOther(from.get(name)))
+    const values = apart.map(([, value]) => value)
+    const isWhole = apart.length === names.length
+    for (const [name] of apart) {
+      left.delete(name)
+      for (const one of about) if (one.name === name) gone.add(one)
     }
-    // Where all sides have the same edge, one that has none any more says so. Its kind and its colour go with it.
-    if (whole && edges.length && edges.every(({ value }) => value === null)) {
-      if (line === 'width') for (const { side, own } of edges) own ? gone.add(own) : more.push([`border-${side}`, 'none'])
-      continue
+    if (isWhole && !values.includes(null)) add(box, gather(values), deciding([...lines]))
+    else if (isWhole && what === 'color' && values.every((value) => value === null)) add(box, 'currentcolor', deciding([...lines]))
+    else for (const [name, value] of apart) value !== null ? add(name, value, from.get(name)) : what === 'width' && add(name.replace('-width', ''), 'none', from.get(name))
+    if (!left.size) continue
+
+    const rest = about.filter((one) => !isOther(one) && !gone.has(one))
+    const live = [...lines].filter((line) => rest.includes(line))
+    const now = Object.fromEntries(names.filter((name) => live.includes(from.get(name))).map((name) => [name, spread(from.get(name).name, from.get(name).value)?.[name] ?? null]))
+    const isKnown = isAll || (!Object.values(now).includes(null) && new Set(live.map(({ important }) => important)).size < 2)
+    // Where each side has a line of its own, or nobody can tell what the others have, only these sides are said anew.
+    const isApart = !isKnown || [...left.keys()].every((name) => from.get(name)?.name === name)
+    if (!isApart) {
+      // The line that has said the most of it stays where it was. For a side that somebody else says it does not matter what stands there.
+      const whole = rest.findLast(({ name }) => name === box)
+      const had = whole ? spread(box, whole.value) : null
+      const all = names.map((name) => (asked.has(name) ? asked.get(name) : (now[name] ?? had?.[name])) ?? null)
+      const isSaid = !all.includes(null)
+      const stays = isSaid && whole && (whole.important || !live.some(({ important }) => important)) ? whole : null
+      const isOne = stays || (isSaid && names.every((name) => left.has(name) || name in now))
+      for (const one of rest) if (one !== stays && (isOne || !names.includes(one.name))) gone.add(one)
+      if (stays) puts.set(stays, gather(all))
+      else if (isOne) add(box, gather(all), deciding(live))
+      if (isOne) continue
     }
-    // Each side has a line of its own, and nothing else speaks of it.
-    const alone = new Map([...next.keys()].map((name) => [name, about.filter((one) => one.name === name)]))
-    if (about.length && [...alone].every(([name, lines]) => lines.length && !about.some((one) => one.name !== name && says.indexOf(one) > says.indexOf(lines.at(-1)) && (one.name === box || LOGICAL[one.name]?.includes(name))))) {
-      for (const [name, lines] of alone) next.get(name) === null ? lines.forEach((one) => gone.add(one)) : puts.set(lines.at(-1), next.get(name))
-      continue
+    for (const name of isApart ? left.keys() : names.filter((name) => left.has(name) || name in now)) {
+      const [line, value] = [from.get(name), left.has(name) ? left.get(name) : now[name]]
+      if (value !== null && line?.name === name) puts.set(line, value)
+      else {
+        for (const one of rest) if (one.name === name) gone.add(one)
+        if (value !== null) add(name, value, line)
+      }
     }
-    // Where all sides get something else, it does not matter what they had.
-    const now = next.size === names.length ? {} : about.reduce((sum, one) => {
-      const said = spread(one.name, one.value)
-      return sum && said && { ...sum, ...said }
-    }, {})
-    if (!now) {
-      more.push(...sides)
-      continue
-    }
-    const all = { ...now, ...Object.fromEntries(next) }
-    const values = names.map((name) => all[name] ?? null)
-    const isWhole = values.every((value) => value !== null)
-    const lines = isWhole ? [[box, box === 'gap' && values[0] !== values[1] ? values.join(' ') : gather(names.length === 2 ? [...values, ...values] : values)]] : names.flatMap((name) => (all[name] == null ? [] : [[name, all[name]]]))
-    // The line that has said the most of it stays where it was.
-    const stays = isWhole ? about.findLast(({ name }) => name === box) : null
-    for (const one of about) if (one !== stays) gone.add(one)
-    if (stays) puts.set(stays, lines[0][1])
-    else more.push(...lines)
   }
   return { puts, gone, more }
 }
@@ -467,12 +573,10 @@ function withoutRule(code, rule, gone) {
   return { ...put, start: put.start - above, end: put.end + below }
 }
 
-const isBorder = (name) => /^border-.*(width|style|color)$/.test(name)
 /** Whether a line says something of what goes by this name. */
 export function speaks(line, name) {
   const box = boxOf(name)
-  if (line === name || (box && (boxOf(line) === box || LOGICAL[line]?.some((one) => boxOf(one) === box)))) return true
-  return (line === 'background' && name === 'background-color') || (isBorder(name) && /^border(-(top|right|bottom|left))?$/.test(line))
+  return line === name || Boolean(ALSO[name]?.includes(line) || PARTS[name]?.includes(line)) || (box !== null && sidesIn(line, box).length > 0)
 }
 
 const FOCUS = /:focus(-visible|-within)?(?![\w-])/
@@ -484,8 +588,13 @@ function plainIn({ selectors }, key, util) {
   return selectors.some((one) => STATES[state]?.test(one)) ? [key.slice(state.length), util && util.replace(`${state}:`, '')] : [key, util]
 }
 
+/** How long the remarks are that stand behind a line. */
+const remarkAt = (code, place) => code.slice(place).match(/^(?:[^\S\n]*(?:\/\*(?:(?!\*\/)[^\n])*\*\/|\/\/[^\r\n]*))*/)[0].length
+/** More at some place. The line before it may not have ended yet, and then it ends where `open` is. */
+const behind = (open, place, text) => (open === null || open === place ? [{ start: place, end: place, text: (open === null ? '' : ';') + text }] : [{ start: open, end: open, text: ';' }, { start: place, end: place, text }])
+
 /** @returns {Put[]} */
-function changesIn(code, rule, changes) {
+function changesIn(code, rule, { changes, isTaken }) {
   const [asClasses, asLines] = [{}, new Map()]
   const isKin = (key) => (cls) => kinOf(classKey(cls)) === kinOf(key)
   for (const [asked, { css, util: cls = null }] of Object.entries(changes)) {
@@ -496,7 +605,7 @@ function changesIn(code, rule, changes) {
     const said = isAlways ? rule.says.findLast((one) => names.some((name) => speaks(one.name, name))) : undefined
     // A rule that is made of classes stays one, and so does what each of them is about.
     if ((applied && !(said && said.from > applied.from)) || (util && !said && rule.applies.length && !rule.says.length)) asClasses[key] = util
-    else if (isAlways) for (const name of names) asLines.set(name, css[name])
+    else if (isAlways) for (const name of names) asLines.delete(name), asLines.set(name, css[name])
     else throw new EditError('Для этого состояния здесь нет места.')
   }
   const puts = []
@@ -510,10 +619,11 @@ function changesIn(code, rule, changes) {
   }
   for (const [one, value] of values) if (!gone.has(one) && value !== one.value) puts.push({ start: one.start, end: one.end, text: value })
   const statements = [...rule.says, ...rule.applies].sort((a, b) => a.from - b.from)
-  // What takes the place of something else stands there too, but never before what others bring along: that would win.
-  const instead = statements.findLast((one) => gone.has(one)) ?? statements.at(-1)
+  // What takes the place of something else stands there too, but never before what it has to win over, and that is also all that others bring along.
+  const over = statements.findLast((one) => one.name && !gone.has(one) && more.some(([name]) => speaks(one.name, name)))
+  const instead = statements.findLast((one) => gone.has(one) && !(over && over.from > one.from)) ?? statements.at(-1)
   const place = rule.mixes.findLast(({ from }) => !instead || from > instead.from) ?? instead
-  const whole = gone.size && gone.size === statements.length && !more.length && withoutRule(code, rule, gone)
+  const whole = gone.size && gone.size === statements.length && !more.length && !isTaken && withoutRule(code, rule, gone)
   if (whole) return [whole]
   for (const one of gone) if (one !== place || !more.length) puts.push(without(code, one))
   if (!more.length) return puts
@@ -521,7 +631,7 @@ function changesIn(code, rule, changes) {
   const gap = isFlat ? ' ' : `\n${lead}`
   const text = more.map(([name, value]) => `${name}: ${value};`).join(gap)
   if (gone.has(place)) puts.push({ start: place.from, end: place.to, text })
-  else if (place) puts.push({ start: place.to, end: place.to, text: `${code[place.to - 1] === ';' ? '' : ';'}${gap}${text}` })
+  else if (place) puts.push(...behind(code[place.to - 1] === ';' ? null : place.to, place.to + (isFlat ? 0 : remarkAt(code, place.to)), gap + text))
   else if (code.slice(rule.open + 1, rule.close).trim()) puts.push({ start: rule.open + 1, end: rule.open + 1, text: gap + text })
   else puts.push({ start: rule.open + 1, end: rule.close, text: `${gap}${text}\n${lead.slice(unitOf(code).length)}` })
   return puts
@@ -554,20 +664,60 @@ const blockFor = (code, rules, at, sheet, from) => rules.findLast(({ at: its, to
 /** Where something begins with the remarks that stand right above it. */
 const withRemarks = (code, from, start) => start - (code.slice(from, start).match(/(?:^[ \t]*(?:\/\*(?:(?!\*\/)[^])*\*\/[ \t]*|\/\/[^\n]*)\r?\n)+[ \t]*(?![^])/m)?.[0].trimStart().length ?? 0)
 
+/** Where a new rule goes: behind the last one with the words of `after`, right above the first one with those of `before` that is not of its own kind, or to the end of its sheet. */
+function spotFor(sheets, code, rules, { selector, at, after, before, sheet: which }) {
+  const isThere = (rule) => [undefined, rule.sheet].includes(which)
+  const own = alikeIn(rules, { selector, at })
+  const next = before === undefined ? undefined : rules.find((rule) => selectorOf(rule) === before && isThere(rule) && !own.includes(rule))?.top
+  const like = rules.findLast((rule) => isThere(rule) && (next ? rule.top.end <= next.start : selectorOf(rule) === after))?.top
+  const sheet = which === undefined ? sheets.findLast((one) => !(like ?? next) || isIn(one, (like ?? next).end)) : sheets[which]
+  return { like, next, sheet, place: like?.end ?? (next ? withRemarks(code, sheet.start, next.start) : sheet ? sheet.start + sheet.css.trimEnd().length : 0) }
+}
+/** How much a selector weighs: its ids, its classes, its tags. Null for one that goes by what stands between its brackets. */
+function weightOf(selector) {
+  const text = selector.replace(/\\./g, '_').replace(/"[^"]*"|'[^']*'/g, '')
+  const count = (rx) => text.match(rx)?.length ?? 0
+  return text.includes('(') ? null : count(/#/g) * 1e6 + count(/\.|\[|(?<!:):(?!:)/g) * 1e3 + count(/::|(?:^|[\s>+~])[a-z]/gi)
+}
+/**
+ * Which of the rules in the same words says the things that a new one is to say: one that stands behind its place, or else the last one above it if nothing in between may win over it.
+ * Above the rule `before` it can only be one that stands there already.
+ * @param {{ selector: string, at?: string[], after?: string, before?: string, sheet?: number }} edit
+ * @param {string[]} names of CSS
+ * @param {(rule: Rule) => boolean} [isFar] whether a rule is known to be about something else
+ * @returns {{ nth: number, rule: Rule | null }} without a rule it is the number that the new one has among them
+ */
+export function ruleFor(file, code, edit, names, isFar = () => false) {
+  const rules = rulesIn(file, code)
+  const alike = alikeIn(rules, edit)
+  const { place, next } = spotFor(sheetsIn(file, code), code, rules, edit)
+  const above = alike.filter(({ top }) => top.end <= place)
+  const behind = next ? undefined : alike[above.length]
+  if (behind) return { nth: above.length, rule: behind }
+  const last = above.at(-1)
+  const own = last?.selectors.map(weightOf)
+  // One that weighs more wins over it wherever it stands, and one that weighs less never does.
+  const mayWin = (rule) => rule.selectors.map(weightOf).some((weight) => weight === null || own.includes(weight) || own.includes(null)) && (rule.applies.length || rule.says.some((one) => names.some((name) => speaks(one.name, name)))) && !isFar(rule)
+  const isFree = last && !rules.some((rule) => rule.start > last.close && rule.start < place && mayWin(rule))
+  return isFree ? { nth: above.length - 1, rule: last } : { nth: above.length, rule: null }
+}
+
+/** Where in the code that is. */
+export const placeFor = (file, code, edit) => spotFor(sheetsIn(file, code), code, rulesIn(file, code), edit).place
+
 /** A rule that the sheet does not have yet. It stands after the one that it is like, so that it wins over it, or before the one that is to win over it. */
-function newRule(file, sheets, code, rules, { selector, at = [], after, before, sheet: which, changes }) {
+function newRule(file, sheets, code, rules, edit) {
+  const { selector, at = [], changes } = edit
   const { more } = tell({ says: [] }, new Map(Object.values(changes).flatMap(({ css }) => Object.entries(css).filter(([, value]) => value !== null))))
   if (!more.length) return []
-  const isThere = (rule) => [undefined, rule.sheet].includes(which)
-  const next = before === undefined ? null : rules.find((rule) => selectorOf(rule) === before && isThere(rule))?.top
-  const like = rules.findLast((rule) => isThere(rule) && (next ? rule.top.end <= next.start : selectorOf(rule) === after))?.top
   // Styles whose classes have other names on the page are no place for one that the code calls by its own.
-  if (!after && isSfc(file) && !roomIn(file, code)) return newStyles(file, code, { selector, at }, more)
-  const sheet = which === undefined ? sheets.findLast((one) => !(like ?? next) || isIn(one, (like ?? next).end)) : sheets[which]
+  if (!edit.after && isSfc(file) && !roomIn(file, code)) return newStyles(file, code, { selector, at }, more)
+  const { like, next, sheet, place } = spotFor(sheets, code, rules, edit)
   if (!sheet) throw new EditError('Этого места в файле стилей больше нет.')
   const isEmpty = !sheet.css.trim()
+  // The last line of a sheet may still be open: `@use "x"`.
+  const open = like || next || (outline(sheet)?.isEnded ?? true) ? null : sheet.start + silent(sheet.css, sheet.isPlain).trimEnd().length
   const last = rules.findLast(({ top }) => isIn(sheet, top.end))?.top
-  const place = like?.end ?? (next && withRemarks(code, sheet.start, next.start)) ?? sheet.start + sheet.css.trimEnd().length
   const near = like ?? next ?? last
   // In the file of a component all of its styles may stand further to the right.
   const lead = near ? (leadAt(code, near.start) ?? '') : ''
@@ -581,22 +731,23 @@ function newRule(file, sheets, code, rules, { selector, at = [], after, before, 
     return [{ start: end, end, text: isFlat ? ` ${written({ selector, at: [] }, more, '').replace(/\n/g, ' ')}` : `\n\n${written({ selector, at: [] }, more, unit).replace(/^/gm, inner)}` }]
   }
   if (next && !like) return [{ start: place, end: place, text: `${written({ selector, at }, more, unit).replace(/^/gm, lead).slice(lead.length)}\n\n${lead}` }]
-  return [{ start: place, end: place, text: `${isEmpty ? (sheet.start ? '\n' : '') : '\n\n'}${written({ selector, at }, more, unit).replace(/^/gm, lead)}${/^\r?\n/.test(code.slice(place)) ? '' : '\n'}` }]
+  return behind(open, place, `${isEmpty ? (sheet.start ? '\n' : '') : '\n\n'}${written({ selector, at }, more, unit).replace(/^/gm, lead)}${/^\r?\n/.test(code.slice(place)) ? '' : '\n'}`)
 }
 
 /** What stands between quotes in the code goes by its rules: one line has no other lines in it, and some signs have a slash before them. */
-function quoted(put, sheets) {
+function quoted(put, sheets, code) {
   const { quote } = sheets.find((one) => isIn(one, put.start)) ?? {}
   if (!quote) return put
-  const text = put.text.replace(/\\/g, '\\\\').replaceAll(quote, `\\${quote}`)
-  return { ...put, text: quote === '`' ? text.replaceAll('${', '\\${') : text.replace(/\s*\n\s*/g, (gap, at) => (at ? ' ' : put.start === sheets.find((one) => isIn(one, put.start)).start ? '' : ' ')).trimEnd() }
+  // What the code puts in there by itself stays as it is.
+  const text = put.text.split(/(\$\{(?:[^{}]|\{[^{}]*\})*\})/).map((part, i) => (i % 2 && quote === '`' && code.includes(part) ? part : part.replace(/\\/g, '\\\\').replaceAll(quote, `\\${quote}`).replaceAll('${', quote === '`' ? '\\${' : '${'))).join('')
+  return { ...put, text: quote === '`' ? text : text.replace(/\s*\n\s*/g, (gap, at) => (at ? ' ' : put.start === sheets.find((one) => isIn(one, put.start)).start ? '' : ' ')).trimEnd() }
 }
 
 /**
  * What to write where for another look of what a rule is about.
- * @param {{ selector: string, at?: string[], nth?: number, made?: boolean, after?: string, before?: string, sheet?: number, changes: Record<string, { css: Record<string, string | null>, util?: string | null }> }} edit
+ * @param {{ selector: string, at?: string[], nth?: number, had?: string | null, made?: boolean, after?: string, before?: string, sheet?: number, isTaken?: boolean, changes: Record<string, { css: Record<string, string | null>, util?: string | null }> }} edit
  *   `changes` go by the properties of the editor, `/radius`: each says what it is in CSS, and the class that Tailwind has for it. With `made` the rule may have to be written first,
- *   behind the one that `after` names, or right before the first one that `before` does. In a file with several sheets `sheet` tells which of them, and `nth` counts in that one
+ *   behind the one that `after` names, or right above the first one that `before` does. In a file with several sheets `sheet` tells which of them, and `nth` counts in that one. `had` is what the rule said before, and one that `isTaken` by others stays where it is
  * @returns {Put[]}
  */
 export function putsFor(file, code, edit) {
@@ -604,7 +755,7 @@ export function putsFor(file, code, edit) {
   const rule = ruleAt(rules, edit)
   if (!rule && !edit.made) throw new EditError('Этого места в файле стилей больше нет.')
   const sheets = sheetsIn(file, code)
-  return (rule ? changesIn(code, rule, edit.changes) : newRule(file, sheets, code, rules, edit)).map((put) => quoted(put, sheets)).sort((a, b) => a.start - b.start)
+  return (rule ? changesIn(code, rule, edit) : newRule(file, sheets, code, rules, edit)).map((put) => quoted(put, sheets, code)).sort((a, b) => a.start - b.start)
 }
 export const putAll = (code, puts) => puts.toSorted((a, b) => b.start - a.start || b.end - a.end).reduce((text, { start, end, text: next }) => text.slice(0, start) + next + text.slice(end), code)
 export const setRule = (file, code, edit) => putAll(code, putsFor(file, code, edit))

@@ -122,6 +122,8 @@ export type ElementInfo = {
   hasElements: boolean
   dynamicText: boolean
   component: string | null
+  /** The class by which this place has a look of its own, apart from all the others. */
+  mark?: string
   /** With `asChild` it is what stands in it, and it gives that no look: the trigger of a window. */
   bare?: true
   /** The set of icons that it comes from. */
@@ -412,6 +414,12 @@ type ServerEdit =
   | { type: 'asset'; kept: string; name?: string }
   /** Names of a file that a block in another one needs from now on. */
   | { type: 'share'; names: string[]; name: string }
+  /** A component `as` like the one of that `name`, for places that are to look different. With each of those goes a `swap`. */
+  | { type: 'twin'; name: string; as: string; out?: boolean }
+  | { type: 'swap'; id: string; name: string; component: string; importPath: string | null }
+  /** A place gives its `component` the class `name`, and the components that have taken none until now take it. */
+  | { type: 'wear'; id: string; name: string; component: string }
+  | { type: 'lend'; name: string; but?: string[]; holds?: string[] }
   | { type: 'phrase'; id: string; was: string; value: string }
   /** `value` is the address of the picture on the site. */
   | { type: 'head'; name: 'icon' | 'image'; value: string; site?: string }
@@ -583,6 +591,8 @@ export type Model = {
   left?: string | null
   /** A pasted block shows what the page showed of it when it was copied: its data are not known in its new place. */
   isStill?: boolean
+  /** One place has got a look of its own. That of the component `key`, or of a library where that is null, is changed from now on, and only for places with the class `mark` where there is one. */
+  alone?: { key: string | null; mark?: string; /** For each block of a component that was copied which one it is in the copy. */ born?: Record<string, string>; /** A component around it that is the same everywhere. */ by?: string } | null
   /** The last edit has changed several places at once. `was` is what a phrase said, or null when one place cannot be told from the others. */
   shared?: { uses: number; was: string | null } | null
   edits: Edit[]

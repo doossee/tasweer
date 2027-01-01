@@ -143,4 +143,4 @@ const brush = {
     return { data: parts ? [...parts.slice(1).map((two) => Number.parseInt(two, 16)), 255] : [0, 0, 0, 0] }
   },
 }
-globalThis.document ??= { createElement: () => ({ getContext: () => brush }) }
+globalThis.document ??= { documentElement: { dataset: {} }, createElement: () => ({ getContext: () => brush }) }

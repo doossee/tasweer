@@ -7,7 +7,7 @@ import { holdersOf } from './holders.js'
 import { libraryEdit, libraryOf } from './library.js'
 import { isSfc } from './nodes.js'
 import { apply } from './render.js'
-import { alikeIn, hasStyles, roomIn, ruleAt, rulesIn, selectorOf, sheetsIn } from './sheets.js'
+import { alikeIn, hasStyles, placeFor, roomIn, ruleAt, ruleFor, rulesIn, selectorOf, sheetsIn, takesFrom, wordsIn } from './sheets.js'
 import { STYLES } from './skin.js'
 import { classFor, sourceOf } from './dubs.js'
 
@@ -56,8 +56,8 @@ export function cssColor(colors, said) {
 
 /** The stylesheet that a new rule goes to: the one that has the most of them for the same library, or else the main one. */
 function homeFor(project, selector) {
-  const [family] = selector.match(/\.[a-z]+-/i) ?? ['']
-  const count = (file) => (family ? project.disk(file).split(family).length - 1 : 0)
+  const families = [...new Set(selector.match(/\.[a-z]+-/gi))]
+  const count = (file) => families.reduce((sum, family) => sum + project.disk(file).split(family).length - 1, 0)
   return project.commonSheets().toSorted((a, b) => count(b) - count(a))[0] ?? null
 }
 
@@ -71,11 +71,25 @@ function fits(live, edit) {
     return false
   }
 }
-/** Which rule a new one stands after or before. */
-const beside = (...given) => { const { after, before } = given.find((one) => one?.after ?? one?.before) ?? {}; return after ? { after } : before ? { before } : {} }
+/** Which rule a new one stands behind, or right above. */
+const spotOf = ({ after, before }) => ({ ...(after && { after }), ...(before && { before }) })
 const isAbout = (selector, name) => new RegExp(`\\.${name}(?![\\w-])`).test(selector)
-const isSameRule = (e, { file, sheet, selector, at = [], nth = 0 }) => e.type === 'rule' && e.file === file && e.sheet === sheet && e.selector === selector && String(e.at ?? []) === String(at) && (e.nth ?? 0) === nth
+const isSameRule = (e, { file, sheet, selector, at = [], nth = 0 }) => e.type === 'rule' && !e.isGone && e.file === file && e.sheet === sheet && e.selector === selector && String(e.at ?? []) === String(at) && (e.nth ?? 0) === nth
 const isSameToken = (e, { file, component, token }) => e.type === 'library' && e.file === file && e.component === component && e.token === token
+
+/** One more change behind all others. What they have said of the same lines since the last one of its kind counts. */
+function withChange(before = {}, key, { css, util }) {
+  const { [key]: last, ...others } = before
+  const keys = Object.keys(before)
+  const since = last ? keys.slice(keys.indexOf(key) + 1).flatMap((one) => Object.keys(before[one].css)) : []
+  return { ...others, [key]: { css: { ...Object.fromEntries(Object.entries(last?.css ?? {}).filter(([name]) => !since.includes(name))), ...css }, util } }
+}
+/** Whether some stylesheet of the project takes its lines from the rules about these classes. */
+function isTaken(project, selector) {
+  const names = [...new Set(selector.match(/[.#%][a-z_-][\w-]*/gi))]
+  const files = names.length ? [...new Set([...project.filesLike(STYLES), ...project.files().map((file) => project.rel(file)).filter(isSfc)])] : []
+  return files.some((file) => sheetsIn(file, project.current(file)).some((one) => takesFrom(one, names)))
+}
 
 /**
  * Another look for a piece. Each part of it goes to the first of its places that has words for it.
@@ -105,6 +119,11 @@ export async function stagePiece(project, { name, piece, id, changes }, together
   }
   /** The class that the block goes by from now on, where a rule is to be about it alone. */
   let dubbed = null
+  /** A rule about a class that only other blocks have got among the drafts. */
+  const isFar = ({ selectors }) => {
+    const [mine, others] = [true, false].map((isMine) => before.flatMap((e) => (e.type === 'dub' && (e.id === id) === isMine ? [e.name] : [])))
+    return selectors.every((one) => others.some((name) => !mine.includes(name) && isAbout(one.split(' ').at(-1), name)))
+  }
   const ownPlace = (way) => {
     const room = isSfc(way.file) ? roomIn(way.file, project.current(way.file)) : null
     if (room?.isNone) return null
@@ -125,7 +144,7 @@ export async function stagePiece(project, { name, piece, id, changes }, together
         const { live, element } = project.find(id)
         const change = { type: 'inline', id, changes: { [key]: { css: lines, util } } }
         if (!element || !fits(live, change)) return false
-        add((e) => e.type === 'inline' && e.id === id && e.file === live.file, (last) => ({ ...change, ...told, file: live.file, changes: { ...last?.changes, [key]: { css: { ...last?.changes[key]?.css, ...lines }, util } } }))
+        add((e) => e.type === 'inline' && e.id === id && e.file === live.file, (last) => ({ ...change, ...told, file: live.file, changes: withChange(last?.changes, key, { css: lines, util }) }))
         return true
       }
       if (way.to === 'library') {
@@ -142,16 +161,29 @@ export async function stagePiece(project, { name, piece, id, changes }, together
       const isNew = way.to === 'new'
       const code = project.current(file)
       const rules = rulesIn(file, code)
-      const rule = isNew ? null : ruleAt(rules, { selector: way.selector, at: way.at, nth: way.nth })
-      if (!isNew && !rule) return false
+      const found = isNew ? null : ruleAt(rules, { selector: way.selector, at: way.at, nth: way.nth })
+      if (!isNew && !found) return false
       const place = { file, selector: way.selector, at: way.at ?? [], nth: 0 }
       // Two components of one file, or two `<style>` of one component: the same words may stand in each.
       const sheets = sheetsIn(file, code)
-      if (sheets.length > 1) place.sheet = isNew ? (way.sheet ?? 0) : rule.sheet
+      if (sheets.length > 1) place.sheet = isNew ? (way.sheet ?? 0) : found.sheet
       // One that goes by its lines has no braces for a new rule.
       if (isNew && (way.after || !isSfc(file) || roomIn(file, code)) && sheets[place.sheet ?? 0]?.isLined) return false
-      if (!isNew) place.nth = alikeIn(rules, place).indexOf(rule)
-      add((e) => isSameRule(e, place), (last) => ({ type: 'rule', ...told, ...place, ...((isNew || last?.made) && { made: true, ...beside(way, last) }), changes: { ...last?.changes, [key]: { css: { ...last?.changes[key]?.css, ...lines }, util } } }))
+      const { nth, rule } = isNew ? ruleFor(file, code, { ...place, ...spotOf(way) }, Object.keys(lines), isFar) : { nth: alikeIn(rules, place).indexOf(found), rule: found }
+      place.nth = nth
+      // One that is made above others moves them down by one.
+      const isUpper = !rule && Boolean(way.before)
+      const other = wanted.find(({ edit }) => isSameRule(edit, place) && isUpper !== (edit.had === null && Boolean(edit.before)))
+      if (other) (isUpper ? other.edit : place).nth++
+      /** One that is there stays there. Of two places for a new one the later one is good for both. */
+      const spotWith = (last) => {
+        const [its, mine] = [last ?? way, way].map(spotOf)
+        return rule || placeFor(file, code, { ...place, ...its }) >= placeFor(file, code, { ...place, ...mine }) ? its : mine
+      }
+      add((e) => isSameRule(e, place) && Boolean(rule || !before.includes(e)), (last) => {
+        const isKept = last?.isTaken || (Object.values(lines).includes(null) && isTaken(project, way.selector))
+        return { type: 'rule', ...told, ...place, had: last ? last.had : rule ? wordsIn(rule) : null, ...((isNew || last?.made) && { made: true, ...spotWith(last) }), ...(isKept && { isTaken: true }), changes: withChange(last?.changes, key, { css: lines, util }) }
+      })
       return true
     })
     if (!done) throw new EditError('В коде нет места, где это задать. Поручите это Claude.')
@@ -176,8 +208,11 @@ export async function stagePiece(project, { name, piece, id, changes }, together
       project.edits = rest.toSpliced(at, 0, next)
       if (project.stale().has(next)) throw new EditError('Этого места в коде больше нет. Обновите страницу редактора.')
       if (edit === dubbed?.edit) together?.born.push({ ...next, word: dubbed.word })
-      // One that says what the code says without it is none.
-      if (project.current(edit.file) === plain) project.edits = rest
+      const now = project.current(edit.file)
+      const count = (code) => alikeIn(rulesIn(edit.file, code), edit).length
+      // One that says what the code says without it is none. And what comes after one that has taken its rule away is about another rule.
+      if (now === plain) project.edits = rest
+      else if (edit.type === 'rule' && count(now) < count(plain)) project.edits = rest.toSpliced(at, 0, { ...next, isGone: true })
     }
     // A class goes with the last of the rules about it.
     for (const e of [...before, ...project.edits]) if (e.type === 'dub' && (isIdle(e) || !before.includes(e))) files.add(e.file)

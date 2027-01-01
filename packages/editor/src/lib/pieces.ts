@@ -9,7 +9,7 @@ import type { Look } from "@/lib/preview"
 import { chainTo, endIn, endsOf, given, isOfLetters, letterStep, PROPERTIES, splitKey, stepBy, stepFor, stepsOf } from "@/lib/properties"
 import { codesOf } from "@/lib/sides"
 import { lookOf, seenBy, speaks, typeOf, type Tree, type TreeNode } from "@/lib/tree"
-import { canGo, type Reach, type Want, type Written } from "@/lib/written"
+import { canGo, isLike, type Reach, type Want, type Written } from "@/lib/written"
 
 export { hasFrame }
 
@@ -159,8 +159,8 @@ const wordFor = (words: string[]) => {
   for (let n = words.length; n; n--) if (NAMES[words.slice(0, n).join("-")] && (n === words.length || !ENDS[words.at(-1)!])) return NAMES[words.slice(0, n).join("-")]
   return ENDS[words.at(-1) ?? ""] ?? null
 }
-/** What it is when nothing tells more of it. */
-export const PART = "Часть"
+/** What nothing tells the kind of. */
+export const NAMELESS = "Часть"
 /** The same for a tag that a library has thought of: `mat-card-title`. Null for one that nobody knows here. */
 export const wordForTag = (tag: string) => (tag.includes("-") ? wordFor(parted(tag, null)) : null)
 /** What a person calls it: "Вкладка", and with its state "Вкладка, выбранная". */
@@ -174,7 +174,7 @@ export function nameOf(piece: Piece, written: Pick<Written, "prefix" | "nameOf" 
   }
   // What only holds a window in its place is not what is seen of it.
   const seen = piece.length > 1 ? piece.filter((dom) => hasFrame(lookOf(dom))) : []
-  const name = [...seen, ...piece].map(by).find((one) => one !== null) ?? (piece.some(speaks) ? "Текст" : piece.at(-1)?.querySelector("svg") ? "Значок" : PART)
+  const name = [...seen, ...piece].map(by).find((one) => one !== null) ?? (piece.some(speaks) ? "Текст" : piece.at(-1)?.querySelector("svg") ? "Значок" : NAMELESS)
   const classes = piece.flatMap((dom) => [...dom.classList].flatMap((cls) => parted(cls, written.prefix).at(-1) ?? []))
   const said = Object.keys(STATES).find((state) => classes.includes(state) || piece.some((dom) => dom.getAttribute(`aria-${state}`) === "true" || dom.dataset.state === state))
   const state = !said ? "" : / /.test(STATES[said]) ? STATES[said] : STATES[said] + ENDINGS.find(([end]) => end.test(name))![1]
@@ -197,7 +197,7 @@ export function kindsIn(ground: Ground, written: Written, most = 14): Piece[] {
     }
     const piece = pieceOf(dom, ground)
     const called = nameOf(piece, written)
-    if (!found.has(fullName(called)) && called.name !== PART) found.set(fullName(called), piece)
+    if (!found.has(fullName(called)) && called.name !== NAMELESS) found.set(fullName(called), piece)
     for (const child of (piece.at(-1) ?? dom).children) visit(child)
   }
   ground.tops.forEach(visit)
@@ -504,7 +504,9 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
       const css = util && color === undefined ? cssOf(property, util, theme) : null
       const dom = whose(property)
       const ways: Way[] = written.waysTo({ ...reach, dom, names, state, want: util === null ? { gone: true } : wantOf(property, css), but, ...(narrow && !isNarrow && { isWide: true }) })
-      const line: Record<string, string> = property.startsWith("border") && util && /^border(Width|[TRBL])$/.test(property) && css !== "0px" && styleOf(box).borderTopStyle === "none" ? { "border-style": "solid" } : {}
+      // A line around of no kind is not there, however wide it is. Only the sides that this is about get one.
+      const bare = util && /^border(Width|[TRBL])$/.test(property) && css !== "0px" ? names.map((name) => name.replace("width", "style")).filter((name) => styleOf(box).getPropertyValue(name) === "none") : []
+      const line = bare.length === 4 ? { "border-style": "solid" } : Object.fromEntries(bare.map((name) => [name, "solid"]))
       const inWords = (name: string) => (css === null ? "" : (shareOf(css) ?? inUnits(dom, name, state, css)))
       /** A line that the code has no words for by itself is said to be as if nobody spoke of it. */
       const without = (name: string) => {
@@ -531,7 +533,7 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
     const isOwn = line?.dom === dom
     const by = line?.rule && isOwn ? [line.by.text, ...written.cascade.trail(line).flatMap(({ said }) => (said?.dom === dom && said.rule ? said.by.text : []))] : []
     const words = written.wordsFor(dom, by)
-    const all = words ? [...dom.ownerDocument.querySelectorAll<HTMLElement>(words)] : [dom]
+    const all = words ? [...dom.ownerDocument.querySelectorAll<HTMLElement>(words)] : reach.only !== undefined ? [...dom.ownerDocument.querySelectorAll<HTMLElement>(dom.localName)].filter((one) => isLike(one, dom)) : [dom]
     // A tab that is selected is one of the tabs, but another line gives it its colour. Those that stand alike have theirs from the same one.
     const kinds = new Map<string, boolean>()
     const isAlike = (one: HTMLElement) => {

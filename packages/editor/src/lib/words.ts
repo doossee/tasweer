@@ -282,6 +282,14 @@ function describe(model: Model, e: Edit): string {
       return `${{ move: "Перенос", copy: "Копия", remove: "Удаление" }[e.act]}: ${e.name}`
     case "share":
       return `Общее для всех файлов: ${e.name}`
+    case "twin":
+      return `Свой ${e.name} для одного места: ${e.as}`
+    case "swap":
+      return `${e.component} вместо ${e.name}`
+    case "wear":
+      return `Свой вид ${e.component} в одном месте`
+    case "lend":
+      return `${e.name} берёт вид от своего места`
     case "wrap":
       return `${e.name}: в ${{ row: "ряд", column: "колонку", box: "блок" }[e.direction]}`
     case "insert":

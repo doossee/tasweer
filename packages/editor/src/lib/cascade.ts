@@ -50,7 +50,7 @@ export function split(text: string, at = ","): string[] {
 }
 
 /** Where the bracket that opens at a place is closed. */
-function endOf(text: string, from: number): number {
+export function endOf(text: string, from: number): number {
   const open: string[] = []
   let quote = ""
   for (let i = from; i < text.length; i++) {

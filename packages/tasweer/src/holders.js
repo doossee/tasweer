@@ -80,7 +80,9 @@ function bringersOf(project, homes, find, codeOf) {
     return { bringers: all, takes }
   }
   const files = project.filesLike(CODE)
-  const next = new Map(files.map((file) => [file, takenBy(path.join(project.root, file)).flatMap((source) => find(source, file))]))
+  // Code that asks for `./Card` means code, and a stylesheet is always called with its ending.
+  const isMeant = (source) => (one) => !STYLES.test(one) || STYLES.test(source.replace(/[?#].*$/s, ''))
+  const next = new Map(files.map((file) => [file, takenBy(path.join(project.root, file)).flatMap((source) => find(source, file).filter(isMeant(source)))]))
   const always = new Set(files.filter((file) => BEGINS.test(posix.relative(project.rel(project.src), file))))
   for (const file of always) for (const one of next.get(file) ?? []) if (CODE.test(one)) always.add(one)
   for (const [file, its] of next) {

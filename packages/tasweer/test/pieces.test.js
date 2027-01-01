@@ -111,10 +111,10 @@ test('the editor is told who has which stylesheet', async () => {
     'src/pages/shop.tsx': "import '@/pages/shop.scss'\nexport default function Shop() { return <div className=\"shop\" /> }\n",
     'src/pages/shop.scss': "@use '../ui/base';\n@use 'rows' with ($gap: 'x.css');\n// @use 'old';\n" + gap('shop'), 'src/pages/_rows.scss': gap('rows'), 'src/pages/_old.scss': gap('old'),
     'src/pages/cart.tsx': "import '@/pages/rows'\nimport './shop.scss'\nexport default function Cart() { return <div className=\"shop\" /> }\n",
-    'src/kit.ts': "import './kit.css'\n", 'src/kit.css': gap('kit'),
+    'src/kit.ts': "import './kit.css'\n", 'src/kit.css': gap('kit'), 'src/pages/shop.css': gap('none'),
   })
   const [all, two] = [[''], ['src/pages/cart.tsx', 'src/pages/shop.tsx']]
-  // What only a file of the code asks for may be anywhere, and what nobody asks for too.
+  // What only a file of the code asks for may be anywhere, and what nobody asks for too. And `@/ui/shell` is the code of that name, whoever has the styles beside it.
   assert.deepEqual(sheetsOf(project).held, { 'src/styles.css': all, 'src/ui/shell.css': all, 'src/ui/_base.scss': all, 'src/pages/shop.scss': two, 'src/pages/_rows.scss': two })
   assert.deepEqual(sheetsOf(project).parts, { 'src/ui/shell.css': ['src/ui/_base.scss'], 'src/pages/shop.scss': ['src/ui/_base.scss', 'src/pages/_rows.scss'] })
 })
@@ -139,6 +139,94 @@ test('another look goes into the rule that has it now, and further changes join 
   assert.deepEqual(project.edits[0].changes['/color'], { css: { color: 'rgb(var(--primary))' }, util: null })
   await stage({ '/fontSize': { css: { 'font-size': null }, ways: [rule] }, '/color': { css: { color: '' }, color: 'muted', ways: [rule] } })
   assert.equal(project.edits.length, 0)
+})
+
+test('a later change wins over an earlier one, also when something like it has been changed before', async () => {
+  const { project, stage, lines } = await projectWith({ 'src/styles.css': '.card {\n  padding: 8px;\n}\n' })
+  const card = { ...rule, selector: '.card' }
+  const sides = (px, ...some) => ({ css: Object.fromEntries(some.map((side) => [`padding-${side}`, `${px}px`])), ways: [card] })
+  await stage({ '/px': sides(4, 'left', 'right') })
+  await stage({ '/p': sides(20, 'top', 'right', 'bottom', 'left') })
+  await stage({ '/px': sides(6, 'left', 'right') })
+  assert.deepEqual([project.edits.length, lines('src/styles.css')], [1, ['padding: 20px 6px;']])
+  // What has been said of some sides since then stays when the rest gets something else.
+  await stage({ '/p': sides(10, 'top', 'bottom') })
+  assert.deepEqual(lines('src/styles.css'), ['padding: 10px 6px;'])
+})
+
+test('of rules in the same words each change goes to the one that it is meant for', async () => {
+  const css = '.title {\n  margin: 0;\n}\n\n.title,\n.note {\n  color: navy;\n}\n'
+  const made = (selector, after) => ({ to: 'new', selector, ...(after && { after }) })
+  const { project, stage } = await projectWith({ 'src/styles.css': css })
+  await stage({ '/color': { css: { color: 'red' }, ways: [made('.title', '.title, .note')] } })
+  const red = `${css}\n.title {\n  color: red;\n}\n`
+  assert.equal(project.current('src/styles.css'), red)
+  // The page may not have it yet when the next one comes.
+  await stage({ '/weight': { css: { 'font-weight': '600' }, ways: [made('.title', '.title, .note')] } })
+  assert.deepEqual([project.current('src/styles.css'), project.edits.length], [red.replace('red;', 'red;\n  font-weight: 600;'), 1])
+  // For what nothing else says the first of them is as good.
+  const plain = await projectWith({ 'src/styles.css': css })
+  await plain.stage({ '/gap': { css: { gap: '4px' }, ways: [made('.title', '.title, .note')] } })
+  assert.equal(plain.project.current('src/styles.css'), css.replace('margin: 0;', 'margin: 0;\n  gap: 4px;'))
+
+  // One that stands behind a rule stays there when something else is to stand behind another one.
+  const two = `.title {\n  top: 0;\n}\n\n${css.slice(css.indexOf('.title,'))}\n.wide {\n  color: gray;\n}\n`
+  const apart = await projectWith({ 'src/styles.css': two })
+  await apart.stage({ '/color': { css: { color: 'red' }, ways: [made('.note', '.wide')] } })
+  await apart.stage({ '/gap': { css: { gap: '4px' }, ways: [made('.note', '.title')] } })
+  assert.equal(apart.project.current('src/styles.css'), `${two}\n.note {\n  color: red;\n  gap: 4px;\n}\n`)
+})
+
+test('what has to stand above the rules in the same words gets one there, and they keep theirs', async () => {
+  const phone = '@media (max-width: 600px) {\n  .card {\n    padding: 4px;\n  }\n}\n'
+  const css = `${phone}\n.card {\n  margin: 0;\n}\n`
+  const wide = { '/p': { css: { padding: '8px' }, ways: [{ to: 'new', selector: '.card', before: '.card' }] } }
+  const plain = { '/gap': { css: { gap: '4px' }, ways: [{ to: 'new', selector: '.card' }] } }
+  const both = `.card {\n  padding: 8px;\n}\n\n${css.replace('margin: 0;', 'margin: 0;\n  gap: 4px;')}`
+  // In one go or one after the other, in whatever order.
+  for (const steps of [[{ ...wide, ...plain }], [{ ...plain, ...wide }], [wide, plain], [plain, wide]]) {
+    const { project, stage } = await projectWith({ 'src/styles.css': css })
+    for (const changes of steps) await stage(changes)
+    assert.equal(project.current('src/styles.css'), both)
+    // And each of them goes on by itself.
+    await stage({ '/p': { css: { padding: '9px' }, ways: wide['/p'].ways } })
+    await stage({ '/gap': { css: { gap: '5px' }, ways: plain['/gap'].ways } })
+    assert.equal(project.current('src/styles.css'), both.replace('padding: 8px', 'padding: 9px').replace('gap: 4px', 'gap: 5px'))
+  }
+  // Without one further down it takes the next changes as well.
+  const { project, stage } = await projectWith({ 'src/styles.css': phone })
+  for (const changes of [wide, plain]) await stage(changes)
+  assert.equal(project.current('src/styles.css'), `.card {\n  padding: 8px;\n  gap: 4px;\n}\n\n${phone}`)
+})
+
+test('a change goes to the rule that is left once another one in the same words is gone', async () => {
+  const css = '.card {\n  padding: 8px;\n}\n\n.card {\n  color: navy;\n}\n'
+  const card = { ...rule, selector: '.card' }
+  const { project, stage, lines } = await projectWith({ 'src/styles.css': css })
+  await stage({ '/p': { css: { padding: null }, ways: [card] } })
+  assert.equal(project.current('src/styles.css'), '.card {\n  color: navy;\n}\n')
+  await stage({ '/color': { css: { color: 'red' }, ways: [card] } })
+  assert.equal(project.current('src/styles.css'), '.card {\n  color: red;\n}\n')
+  // Somebody puts one more of them before it, and the draft still knows its own.
+  const other = await projectWith({ 'src/styles.css': css })
+  await other.stage({ '/color': { css: { color: 'red' }, ways: [{ ...card, nth: 1 }] } })
+  fs.writeFileSync(path.join(other.project.root, 'src/styles.css'), `.card {\n  gap: 0;\n}\n\n${css}`)
+  assert.deepEqual([other.lines('src/styles.css'), lines('src/styles.css')], [['color: red;'], ['color: red;']])
+  assert.match(other.project.current('src/styles.css'), /padding: 8px;\n\}\n\n\.card \{\n  color: red;/)
+})
+
+test('a rule that others take their look from stays when it says nothing any more', async () => {
+  const gone = async (file, css, more = {}) => {
+    const { project, stage } = await projectWith({ 'src/styles.css': null, [file]: css, ...more })
+    await stage({ '/color': { css: { color: null }, ways: [{ to: 'rule', file, selector: '.card' }] } })
+    return project.current(file)
+  }
+  const css = '.card {\n  color: red;\n}\n'
+  const note = '.note {\n  @extend .card;\n}\n'
+  assert.equal(await gone('src/a.scss', css + note), `.card {\n}\n${note}`)
+  assert.equal(await gone('src/_a.scss', css, { 'src/b.scss': `@use 'a';\n${note}` }), '.card {\n}\n')
+  assert.equal(await gone('src/a.scss', css, { 'src/Note.vue': `<template><p /></template>\n<style lang="scss">\n@use './a';\n${note}</style>\n` }), '.card {\n}\n')
+  assert.equal(await gone('src/a.scss', css, { 'src/b.scss': note.replace('.card', '.cards') }), '')
 })
 
 test('the theme of the library gets a value in the words that it goes by', async () => {
