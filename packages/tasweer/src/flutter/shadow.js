@@ -254,6 +254,10 @@ ${parts.length ? `  beginWith(<void Function()>[${parts.map(({ made }, i) => `pa
     return isNew
   }
 
+  has(file) {
+    return fs.existsSync(path.join(this.dir, file))
+  }
+
   /** The same for a file that no draft is in: one that is no text, or code that a program writes. @returns {boolean} whether it is another one now */
   copy(file) {
     const [from, to] = [this.root, this.dir].map((dir) => path.join(dir, file))
