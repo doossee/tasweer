@@ -385,7 +385,7 @@ export type EditInput =
 /** A place that says how a part of a component looks, or could say it. `px` and `text` are for a name of a theme, which may count in another way than the page does. */
 export type Way =
   | { to: 'rule'; file: string; selector: string; at?: string[]; nth?: number; /** The line has to win over an important one. */ isImportant?: true }
-  | { to: 'new'; selector: string; /** The conditions that it stands in, where it is not for all screens. */ at?: string[]; /** The rule that it goes behind: the last one with these words, or the one that `behind` tells. */ after?: string; behind?: { at: string[]; nth: number }; /** In the same layer as that one. */ isInside?: true; /** Or the one that it goes right before, which is to win over it. */ before?: string; file?: string; /** Which sheet of that file, where it has several. */ sheet?: number; isImportant?: true }
+  | { to: 'new'; selector: string; /** The conditions that it stands in, where it is not for all screens. */ at?: string[]; /** The rule that it goes behind: the last one with these words, or the one that `behind` tells. */ after?: string; behind?: { at: string[]; nth: number }; /** In the same layer as that one. */ isInside?: true; /** Or the one that it goes right before, which is to win over it. */ before?: string; file?: string; /** Which sheet of that file, where it has several. */ sheet?: number; isImportant?: true; /** What a rule in the same words says of it is kept for the time when this one is gone. */ isBeside?: boolean }
   | { to: 'library'; component: string; token: string; px?: number; text?: string | number }
   /** A rule for a block of the code alone. It gets a class for that, and the sign `&` in the selector stands for this class. */
   | { to: 'own'; selector: string; at?: string[]; after?: string; behind?: { at: string[]; nth: number }; isInside?: true; file: string; sheet?: number; /** Words that it cannot go by, as other styles of the page have rules about them. True where some of those cannot be read. */ busy?: string[] | true; isImportant?: true }
@@ -425,8 +425,8 @@ type ServerEdit =
   | { type: 'phrase'; id: string; was: string; value: string }
   /** `value` is the address of the picture on the site. */
   | { type: 'head'; name: 'icon' | 'image'; value: string; site?: string }
-  /** What has become of another look for a part of a component: lines of a rule, or a name of the theme. With `made` the rule is a new one. */
-  | { type: 'rule'; name: string; piece: string; id?: string; file: string; selector: string; at: string[]; nth: number; made?: true; after?: string; behind?: { at: string[]; nth: number }; isInside?: true; changes: Record<string, Pick<Wish, 'css' | 'util' | 'isTurned'>> }
+  /** What has become of another look for a part of a component: lines of a rule, or a name of the theme. With `made` the rule is a new one, and `had` is all that the code says in it. */
+  | { type: 'rule'; name: string; piece: string; id?: string; file: string; selector: string; at: string[]; nth: number; made?: true; had?: string | null; after?: string; behind?: { at: string[]; nth: number }; isInside?: true; changes: Record<string, Pick<Wish, 'css' | 'util' | 'isTurned'>> }
   | { type: 'library'; name: string; piece: string; id?: string; key: string; file: string; component: string; token: string; value: string | null; css: Record<string, string | null>; util: string | null }
   /** The same for a block whose own tag says it. */
   | { type: 'inline'; id: string; name: string; piece: string; changes: Record<string, Pick<Wish, 'css' | 'util' | 'isTurned'>> }
