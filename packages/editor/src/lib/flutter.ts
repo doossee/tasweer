@@ -170,6 +170,8 @@ export const isButton = ({ tag }: Pick<ElementInfo, 'tag'>) => WIDGETS[tag] === 
 export const isTile = ({ tag }: Pick<ElementInfo, 'tag'>) => /Tile$/.test(tag.split('.')[0])
 /** A text may be made of several pieces, and each of those is chosen at once, as a link in a paragraph is. */
 export const isText = ({ tag }: Pick<ElementInfo, 'tag'>) => WIDGETS[tag.split('.')[0]] === 'Текст'
+/** Such a piece is no widget, and stands only among others of its kind. @param what a widget of the page, or blocks that were copied: see `Clip` */
+export const isPiece = (what: object) => ('kinds' in what ? String(what.kinds) === 'TextSpan' : 'tag' in what && what.tag === 'TextSpan' && !('component' in what && what.component))
 /** What the places in `ElementInfo.spots` are for goes by the class of a widget, whatever way it is made, and an icon of any set by `icon`. @param what a widget of the page, or a new one */
 export function smallName(what: object): string | null {
   if ('icon' in what && !('tag' in what)) return 'icon'

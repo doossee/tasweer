@@ -3,6 +3,7 @@ import { tokens } from "tasweer/classes"
 
 import { addressOf, type Around, type EditInput, type ElementInfo, type Model, type Place } from "@/lib/api"
 import { isInChart } from "@/lib/charts"
+import { isPiece } from "@/lib/flutter"
 import { bearerOf, isBefore, neighbours, reachable, type Tree } from "@/lib/tree"
 import { isComponent, labelAll, labelOf } from "@/lib/words"
 
@@ -32,7 +33,7 @@ export const nthOf = (model: Model, copy: string, n: number) => {
 
 /** Whether they stand in one box, so that they can be wrapped together. */
 export const inOneBox = (blocks: ElementInfo[]) => blocks.every((el) => el.list && el.list === blocks[0].list)
-export const canWrap = (model: Model, blocks: ElementInfo[]) => inOneBox(blocks) && !blocks.some((el) => isInChart(model, el))
+export const canWrap = (model: Model, blocks: ElementInfo[]) => inOneBox(blocks) && !blocks.some((el) => isInChart(model, el) || isPiece(el))
 /** Nothing else stands between them. */
 const inOneRow = (blocks: ElementInfo[]) => inOneBox(blocks) && blocks.every((el, i) => !i || isBefore(blocks[i - 1], el))
 

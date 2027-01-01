@@ -3,7 +3,7 @@ import { isClear } from "@/lib/colors"
 import { openingAt, seenPart } from "@/lib/cuts"
 import { mirrorOf } from "@/lib/flutter"
 import { liken, outerOf, paperUnder, quietTag } from "@/lib/samples"
-import { lookOf } from "@/lib/tree"
+import { linesIn, lookOf } from "@/lib/tree"
 
 export type Ghost = { go(x: number, y: number): void; /** Whether the block itself stays, and only a copy of it goes. */ stay(on: boolean): void; leave(): void }
 
@@ -43,21 +43,27 @@ function copyOf(dom: Element): HTMLElement | null {
 /** An app paints its blocks on one canvas, so there is only a picture of them to take along. */
 function photoOf(dom: Element): HTMLElement {
   const photo = mirrorOf(dom.ownerDocument)!.photo(dom)
-  const { backgroundColor, borderRadius } = lookOf(dom)
-  Object.assign(photo.style, { borderRadius: isClear(backgroundColor) && borderRadius === "0px" ? "6px" : borderRadius, boxShadow: LIFTED })
+  const { backgroundColor, borderRadius, clipPath } = lookOf(dom)
+  Object.assign(photo.style, { borderRadius: isClear(backgroundColor) && borderRadius === "0px" ? "6px" : borderRadius, boxShadow: LIFTED, clipPath })
   return photo
 }
 /** No block of such a picture can be made pale. What is around it lies over it instead, thin enough to see the block. */
 function veil(dom: Element) {
-  const over = dom.ownerDocument.createElement("tasweer-veil")
-  Object.assign(over.style, { position: "fixed", display: "block", pointerEvents: "none", zIndex: "2147483646", opacity: `${1 - PALE}`, background: paperUnder(dom, dom.ownerDocument) })
+  const all = linesIn(dom).map(() => {
+    const over = dom.ownerDocument.createElement("tasweer-veil")
+    Object.assign(over.style, { position: "fixed", display: "block", pointerEvents: "none", zIndex: "2147483646", opacity: `${1 - PALE}`, background: paperUnder(dom, dom.ownerDocument) })
+    return over
+  })
   const lay = () => {
-    const r = dom.isConnected ? seenPart(dom.getBoundingClientRect(), openingAt(dom)) : null
-    Object.assign(over.style, r ? { visibility: "visible", left: `${r.left}px`, top: `${r.top}px`, width: `${r.right - r.left}px`, height: `${r.bottom - r.top}px` } : { visibility: "hidden" })
+    const lines = dom.isConnected ? linesIn(dom) : []
+    for (const [i, over] of all.entries()) {
+      const r = lines[i] && seenPart(lines[i], openingAt(dom))
+      Object.assign(over.style, r ? { visibility: "visible", left: `${r.left}px`, top: `${r.top}px`, width: `${r.right - r.left}px`, height: `${r.bottom - r.top}px` } : { visibility: "hidden" })
+    }
   }
   lay()
-  dom.ownerDocument.body.append(over)
-  return { lay, cancel: () => over.remove() }
+  dom.ownerDocument.body.append(...all)
+  return { lay, cancel: () => all.forEach((over) => over.remove()) }
 }
 
 /** Lifts a block off its page at the point where it is held. It stays pale in its place until it is let go. */
