@@ -24,12 +24,14 @@ import { isLike, type Match } from "@/lib/match"
 import { inCode, propName, propWords, valueName } from "@/lib/names"
 import { outcomeEdit, reachOf, type Chosen } from "@/lib/outcomes"
 import type { Shown } from "@/lib/paints"
+import { fewFor } from "@/lib/pieces"
 import type { Look } from "@/lib/preview"
 import { acting, chainTo, conditionFor, conditionLabel, PROPERTIES, shownNow, themeFor } from "@/lib/properties"
 import { decides, restated, sideChanges, sidesOf } from "@/lib/sides"
 import { useStyle } from "@/lib/style"
 import { nameOfThing, type Thing, type ThingDoing } from "@/lib/things"
 import type { Rect, TreeNode } from "@/lib/tree"
+import { ALONE } from "@/lib/twins"
 import { cn } from "@/lib/utils"
 import { choicesOf } from "@/lib/variants"
 import { isElsewhere } from "@/lib/ways"
@@ -186,6 +188,8 @@ type Props = {
   match: Match | null
   /** A library has made what is in it, and its look is changed part by part. */
   made: boolean
+  /** This copy of a component gets a look of its own beside what that one gives it. */
+  free: boolean
   /** The component that it is a part of, when that is not only here. */
   part: Part | null
   /** The thing of a list that is selected: a part of the element, all of it, or what it is the name of. */
@@ -212,7 +216,7 @@ type Props = {
 }
 
 /** The few properties an element of this kind is usually opened for. The rest is one press away. */
-export function QuickBar({ model, id, dom, copies, width, match, made, part, thing, onThing, onWhole, full, actions, onFull, outside, onSelect, picture, icon, paints, outcomes, onSwap, onMove }: Props) {
+export function QuickBar({ model, id, dom, copies, width, match, made, free, part, thing, onThing, onWhole, full, actions, onFull, outside, onSelect, picture, icon, paints, outcomes, onSwap, onMove }: Props) {
   const el = model.elements[id]
   const instance = isComponent(model, el) ? model.components[el.component!] : null
   const style = useStyle(dom, model)
@@ -221,7 +225,7 @@ export function QuickBar({ model, id, dom, copies, width, match, made, part, thi
   const target = custom && model.components[custom.component]
 
   const own = slotOf(model, el, dom)
-  const isOwn = hasOwnLook(model, el)
+  const isOwn = free || hasOwnLook(model, el)
   /** Of a component this copy has only what it says itself. */
   const said = instance && !isOwn ? quickOwn(own?.classes ?? "", width, model.theme) : null
   const wearer = wearerOf(model, el, dom)
@@ -296,6 +300,11 @@ export function QuickBar({ model, id, dom, copies, width, match, made, part, thi
             </PopoverContent>
           </Popover>
 
+          {free && (
+            <span className="shrink-0 px-1.5 text-xs text-component" title={ALONE}>
+              только здесь
+            </span>
+          )}
           {part && !thing?.outer && (
             <Tooltip label={`Часть ${part.name}: вид изменится ${part.reach}. Нажмите, чтобы выбрать ${part.name} целиком`}>
               <Button variant="ghost" size="sm" className="px-1.5 text-xs text-component" onClick={() => onSelect(part.place)}>
@@ -349,7 +358,7 @@ export function QuickBar({ model, id, dom, copies, width, match, made, part, thi
 
           {slot && (
             <QuickFields
-              properties={(said ?? quickOf(wearer, dom)).filter((property) => !isElsewhere(slot, property) && !isKept(slot.own, property) && !(thing?.outer && property === "align"))}
+              properties={(said ?? (free && dom ? fewFor(dom) : quickOf(wearer, dom))).filter((property) => !isElsewhere(slot, property) && !isKept(slot.own, property) && !(thing?.outer && property === "align"))}
               slot={slot}
               style={style}
               width={width}

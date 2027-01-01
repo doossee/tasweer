@@ -18,7 +18,7 @@ import { CALLED } from "@/lib/called"
 import { isClear } from "@/lib/colors"
 import { COMPLAINING, complaintIn, FAULT, faultIn, isPosed } from "@/lib/complaints"
 import { openingAt, partOf, seenPart, type Seen } from "@/lib/cuts"
-import { isMade, lineOf, ownAt, type Design } from "@/lib/design"
+import { groundIn, isMade, lineOf, ownAt, wears, type Design } from "@/lib/design"
 import { distances } from "@/lib/distances"
 import { type Condition, isApp, mirrorOf } from "@/lib/flutter"
 import { canReplace, isDrawing } from "@/lib/drawings"
@@ -32,7 +32,7 @@ import { isStaged } from "@/lib/kinds"
 import { propName } from "@/lib/names"
 import { holderOf, isImage, pictureAt, seenOf, sourceOf, spotOf, type Question, type Spot } from "@/lib/photos"
 import { hear } from "@/lib/pictures"
-import { cornersOf, groundOf, hasFrame, pathTo, pieceAt, pieceBy, type Piece } from "@/lib/pieces"
+import { cornersOf, hasFrame, pathTo, pieceAt, pieceBy, type Piece } from "@/lib/pieces"
 import { usePointed } from "@/lib/pointed"
 import { hasMenu, isPressable, leaveOpen, pressAt } from "@/lib/press"
 import { GUARD, ONE } from "@/lib/samples"
@@ -623,7 +623,7 @@ export function DeviceFrame(props: Props) {
   }
 
   const isTaken = (node: TreeNode | null | undefined) => Boolean(tree && node && design.holds(tree, node))
-  const inside = props.way && isTaken(chosen[0]) ? (pieceBy(props.way, groundOf(tree!, chosen[0])) ?? null) : null
+  const inside = props.way && isTaken(chosen[0]) ? (pieceBy(props.way, groundIn(model, tree!, chosen[0], design.open)) ?? null) : null
   /** The part of the selected element that is meant. A block that has just been put there is selected before the page has it. */
   /** The thing whose name has been pressed: then all of it is meant. */
   const named = props.thing?.outer ? props.thing : null
@@ -641,7 +641,8 @@ export function DeviceFrame(props: Props) {
   }
   const aimedAt = (hit: TreeNode | null) => {
     const own = design.isOpen ? ownAt(model, hit, design.open) : null
-    return lineOf(model, own ?? meant(model, tree!, wholeDrawing(hit), entered, chosen[0]), hit, own !== null)
+    // Another copy of the component lies beside the one place that is open.
+    return lineOf(model, own ?? meant(model, tree!, wholeDrawing(hit), design.mark ? null : entered, chosen[0]), hit, own !== null)
   }
   /** What a press there would select. */
   const under = (e: Pointer & Pick<MouseEvent, "metaKey" | "ctrlKey">) => {
@@ -653,13 +654,13 @@ export function DeviceFrame(props: Props) {
   }
 
   /** The part of a block that something of it on the page is. With `deep` it is the smallest one. */
-  const pieceOn = (node: TreeNode | null, dom: Element | null | undefined, deep = false) => (node && dom && isTaken(node) ? pieceAt(dom, groundOf(tree!, node), deep) : [])
+  const pieceOn = (node: TreeNode | null, dom: Element | null | undefined, deep = false) => (node && dom && isTaken(node) ? pieceAt(dom, groundIn(model, tree!, node, design.open), deep) : [])
   /** The same as the way to it. Undefined where a press is about the block of the code itself. */
   const wayTo = (node: TreeNode | null, dom: Element | null | undefined, deep = false) => {
     if (!node || !design.isOpen) return undefined
-    if (!isTaken(node)) return model.elements[node.id]?.component === entered && entered !== null ? null : undefined
+    if (!isTaken(node)) return !design.mark && model.elements[node.id]?.component === entered && entered !== null ? null : undefined
     const piece = pieceOn(node, dom, deep)
-    return (piece.length > 0 && pathTo(piece, groundOf(tree!, node))) || [0]
+    return (piece.length > 0 && pathTo(piece, groundIn(model, tree!, node, design.open))) || [0]
   }
 
   /** Where the pointer is over the site, and where in the window it was pressed last. */
@@ -1156,7 +1157,7 @@ export function DeviceFrame(props: Props) {
     return r && <Outline key={`${kind}${key}`} kind={kind} tone="component" style={{ ...place(r), borderRadius: roundOf(dom) }} label={label} inside={onCanvas(r).top < 20} />
   }
   /** The copies of what is open. All that is beside them steps back. */
-  const scopes = design.isOpen && tree ? tree.all.filter((n) => !n.of && n.doms.length > 0 && (design.open.block !== null ? n.id === design.open.block : model.elements[n.id]?.component === entered)) : []
+  const scopes = design.isOpen && tree ? tree.all.filter((n) => !n.of && n.doms.length > 0 && (design.open.block !== null ? n.id === design.open.block : model.elements[n.id]?.component === entered) && wears(n, design.mark)) : []
 
   useLayoutEffect(() => {
     outlined.current = !interactive && Boolean(marks || entered || design.isOpen || hover || loose || pointed || selected || pins.length)

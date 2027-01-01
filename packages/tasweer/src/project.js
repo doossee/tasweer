@@ -50,6 +50,7 @@ import { stillness } from './still.js'
 import { template } from './templates.js'
 import { readAs } from './sveltefile.js'
 import { stockOf, themeOf, withUsual } from './theme.js'
+import { detach } from './twins.js'
 
 export const hash = (text) => createHash('sha1').update(text).digest('hex').slice(0, 12)
 export const newId = () => randomBytes(4).toString('hex')
@@ -164,6 +165,9 @@ const isReadable = (file, code, read = parseModule) => {
     return false
   }
 }
+/** An edit that only has something be there for the others that it is made with: a name that other files can import, a class that a component takes. Nothing is left to do where the code has it. */
+const isNeed = ({ type }) => type === 'share' || type === 'lend'
+
 /** Questions about a file, by names that no other file has for its own. */
 const askIn = (name, pick, run) => {
   const done = run((key) => pick(keyIn(name, key)))
@@ -763,8 +767,10 @@ export class Project {
       const revs = new Set(this.edits.filter((e) => e.file === mod.file && e.rev !== mod.rev && this.sources[e.rev]).map((e) => e.rev))
       for (const rev of revs) {
         const { next, moot } = this.carried(mod, rev)
+        // What others go by has to be there for them, whoever has written it into the code or taken it out again.
+        const needs = this.edits.filter((e) => e.file === mod.file && e.rev === rev && isNeed(e) && !fold(mod, [e]).failed.size)
         // What the code has already stays the way it was made: in another branch it may be needed again.
-        const moved = new Map([...next].filter(([e, to]) => to && !moot.has(e)))
+        const moved = new Map([...[...next].filter(([e, to]) => to && !moot.has(e)), ...needs.map((e) => [e, { ...e, rev: mod.rev }])])
         if (!moved.size) continue
         this.edits = instead(this.edits, moved, this.editsFor(mod).length > 0)
         this.sources[mod.rev] = mod.code
@@ -1213,8 +1219,8 @@ export class Project {
       // A moment ago it was made for all states of the block, and now it is for one.
       const rest = Object.entries(mine[at].changes).filter(([key]) => !(key in edit.changes))
       next = mine.toSpliced(at, 1, ...(rest.length ? [{ ...mine[at], changes: Object.fromEntries(rest) }] : []), { ...edit, was: edit.alone })
-      // A name that is known to all already may be so only for the time that another copy is there.
-    } else if (played.code === live.code && edit.type !== 'share') next = mine
+      // A name that is known to all already may be so only for the time that another copy is there, and a class may be taken only for the sake of another place.
+    } else if (played.code === live.code && !isNeed(edit)) next = mine
     else if (at >= 0) {
       const old = mine[at]
       const joined = { ...old, ...edit, uid: old.uid, v: (old.v ?? 0) + 1 }
@@ -1462,6 +1468,12 @@ export class Project {
       if (born.select && !place.into) goal = { after: born.select }
     }
     return { files: [...new Set(files)], select, left, isStill }
+  }
+
+  /** Gives some places of a component a look of their own. */
+  async detach(asked) {
+    const { files, ...alone } = await detach(this, asked)
+    return { files, alone }
   }
 
   /** Whether a component can stand in the markup of a file. Astro puts those of any framework on its pages, and each framework knows only its own. */
@@ -1943,7 +1955,7 @@ export class Project {
   }
 
   isCopied({ live, element }) {
-    const copies = this.edits.filter((e) => e.type === 'duplicate' || (e.type === 'insert' && e.from && (e.of || !e.pair)))
+    const copies = this.edits.filter((e) => ['duplicate', 'twin'].includes(e.type) || (e.type === 'insert' && e.from && (e.of || !e.pair)))
     const covers = (e, el) => {
       if (el.id === e.id || el.id === e.of || el.id.startsWith(bornId(e.file, e.uid, ''))) return true
       const [first, last] = [e.id, e.last].map((id) => standing(live.elements.get(id)))
@@ -2652,7 +2664,11 @@ export class Project {
     while (next.length) {
       const before = this.edits
       files.push(...this.unstageOne(next.pop()))
-      next.push(...this.pairedWith(before.filter((e) => !this.edits.includes(e))).map((e) => e.uid))
+      const gone = before.filter((e) => !this.edits.includes(e))
+      // The rules for a class that no place has any more are about nothing.
+      const names = gone.filter((e) => e.type === 'wear' && !this.edits.some((one) => one.type === 'wear' && one.name === e.name)).map((e) => `.${e.name}`)
+      const ruled = this.edits.filter((e) => e.type === 'rule' && names.some((name) => e.selector.split(/(?=[\s.:>+~[])/).includes(name)))
+      next.push(...[...this.pairedWith(gone), ...ruled].map((e) => e.uid))
     }
     return files
   }
