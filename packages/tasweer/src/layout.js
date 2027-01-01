@@ -54,6 +54,19 @@ export function indented(text, indent, lang) {
   return text.split('\n').map((line, i) => (i && line.trim() && !fixed.has(i + 1) ? indent + line : line)).join('\n')
 }
 
+/** A block from elsewhere with its levels as deep as those of this file. @param {import('./dialect.js').Lang} lang how the markup is written */
+export function stepped(text, code, lang) {
+  const [from, to] = [step(text), step(code)]
+  if (from === to || !/\n[ \t]/.test(text)) return text
+  const fixed = text.includes('`') ? fixedLines(readMarkup(text, lang).program) : new Set()
+  return text.split('\n').map((line, i) => {
+    if (!i || fixed.has(i + 1)) return line
+    let depth = 0
+    while (line.startsWith(from, depth * from.length)) depth++
+    return to.repeat(depth) + line.slice(depth * from.length)
+  }).join('\n')
+}
+
 /** Where a block starts when the comment above it counts as part of it. */
 export function startOf(mod, list, node) {
   if (!list) return node.start

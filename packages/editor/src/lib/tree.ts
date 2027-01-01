@@ -173,7 +173,7 @@ export function readTree(doc: Document, model?: Model): Tree {
   // An app may be the whole page.
   for (const at of [doc, ...doc.querySelectorAll('body, body > :not(astro-island)')]) walk(reactIn(at), null, [])
   for (const root of vueRoots(doc)) walk(root, null, [])
-  walk(markedRoot(doc, model?.elements), null, [])
+  walk(markedRoot(doc, model), null, [])
 
   const plant = (holder: Element, parent: TreeNode | null) => {
     for (const dom of holder.children) {
@@ -373,6 +373,46 @@ export function isFrame(model: Model, tree: Tree, node: TreeNode): boolean {
 export function isInFrame(model: Model, tree: Tree, node: TreeNode): boolean {
   const last = homesOf(model, node, null).at(-1)
   return Boolean(last) && isFrame(model, tree, last!.place)
+}
+
+/** A router shows it, or what it stands in. */
+const isRouted = (model: Model, id: string | null): boolean => id !== null && (Boolean(model.elements[id].page) || isRouted(model, model.elements[id].parent))
+/** Whether a page is open in the place for pages: a site may have a place for them, and all that it shows beside that place. */
+const hasPage = (model: Model, tree: Tree) =>
+  tree.all.some(({ id }) => {
+    const el = model.elements[id]
+    const home = model.components[el?.owner ?? '']
+    return Boolean(el?.page || (home && !home.usages.length && !home.frame))
+  })
+const depthOf = (file: string) => file.split('/').length
+/** On which other pages a block is seen that stands beside the place for pages: on all of them, or on some. Null for what the page brings itself. */
+export function spreadOf(model: Model, tree: Tree, node: TreeNode): 'all' | 'some' | null {
+  if (isInFrame(model, tree, node)) return 'all'
+  if (tree.samples || !hasPage(model, tree)) return null
+  const chain = chainOf(node)
+  // One that is there by the page that is open does not tell which others have it.
+  const around = chain.findIndex(({ id }) => model.elements[id]?.pages)
+  const byPage = chain.findIndex(({ id }) => model.elements[id]?.byPage)
+  if (byPage >= 0 && (around < 0 || byPage < around)) return null
+  // The way up goes through the tags that have put its component on the page.
+  for (let at = 0; at >= 0 && model.elements[chain[at].id] && !isRouted(model, chain[at].id); ) {
+    const { owner, pages } = model.elements[chain[at].id]
+    const home = model.components[owner ?? '']
+    if (!home) return null
+    const tag = chain.findIndex((n, i) => i > at && model.elements[n.id]?.component === owner)
+    if (home.frame) {
+      // The tag of a router has the look of the page in it.
+      if (!at && pages && isSeeThrough(model, node)) return null
+      const isShown = tag >= 0 && isRouted(model, chain[tag].id)
+      // A page that puts a layout around itself does not tell which others do.
+      if (tag >= 0 && home.takesChildren && !isShown) return null
+      // The root of a site lies above its layouts. It may put something else around some of the pages.
+      const isRoot = !isShown && byPage < 0 && !home.page && Object.values(model.components).every((other) => !other.frame || other === home || depthOf(other.file) > depthOf(home.file))
+      return isRoot ? 'all' : 'some'
+    }
+    at = tag
+  }
+  return null
 }
 
 /**

@@ -71,3 +71,18 @@ test('${configDir} в общих настройках это папка прое
   assert.equal(find('@/card', path.join(web, 'src/page.tsx')), path.join(web, 'src/card.tsx'))
   assert.equal(find('lib/a', path.join(web, 'src/page.tsx')), path.join(web, 'lib/a.ts'))
 })
+
+test('каждый сайт одного проекта может называть папки по-своему', () => {
+  const root = folder({
+    'tsconfig.json': '{ "compilerOptions": { "paths": { "@shared/*": ["./shop/shared/*"] } } }',
+    'admin/tsconfig.app.json': '{ "extends": "../tsconfig.json", "compilerOptions": { "paths": { "@shared/*": ["./shared/*"] } } }',
+    'shop/shared/card.ts': '', 'admin/shared/card.ts': '',
+  })
+  let site = 'admin'
+  const find = resolver(root, { configs: () => [`${site}/tsconfig.app.json`, 'tsconfig.json'] })
+  const at = () => path.relative(root, find('@shared/card', path.join(root, site, 'main.ts')))
+  assert.equal(at(), 'admin/shared/card.ts')
+  site = 'shop'
+  find.renew()
+  assert.equal(at(), 'shop/shared/card.ts', 'своих настроек у него нет')
+})

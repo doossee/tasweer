@@ -2,33 +2,31 @@
 import { reach as reachOfDart } from './dart/reach.js'
 import { langOf } from './dialect.js'
 import { EditError } from './errors.js'
+import { askedOfThis, homeOf, isSame, wayFrom } from './homes.js'
 import { indentAt } from './layout.js'
-import { freeNames, madeBy, namesOf, references, topNames } from './names.js'
+import { freeNames, madeBy, namesOf, parts, references, topNames } from './names.js'
 import { children } from './parse.js'
 
-/** What a node stands in, from the whole file down to itself. */
-function wayTo(ast, node) {
-  const way = [ast.program]
-  while (way.at(-1) !== node) {
-    const next = [...children(way.at(-1))].find((child) => child.start <= node.start && child.end >= node.end)
-    if (!next) break
-    way.push(next)
-  }
-  return way
-}
 /** What a name belongs to where this piece of the code stands. Null when the whole file knows it. */
-export const homeIn = (mod, piece, name) => homeOf(wayTo(mod.ast, piece), name)
+export const homeIn = (mod, piece, name) => homeOf(wayFrom(mod.ast.program, piece), name)
 const elementAt = (mod, place) => mod.elements.get(place.into ?? place.before ?? place.after)
+const goalOf = (element, place) => (place.into ? element.node : (element.unitNode ?? element.node))
 const wayToPlace = (mod, place) => {
   const element = elementAt(mod, place)
-  return element ? wayTo(mod.ast, place.into ? element.node : (element.unitNode ?? element.node)) : []
+  return element ? wayFrom(mod.ast.program, goalOf(element, place)) : []
+}
+/** What all stands around a place. Beside a block nobody knows the names that it makes for what is in it. */
+const around = (way, place) => (place.into ? way : way.slice(0, -1))
+export const wayAt = (mod, place) => around(wayToPlace(mod, place), place)
+/** Where exactly in the code something will stand. */
+export const spotOf = (mod, place) => {
+  const element = elementAt(mod, place)
+  return element ? goalOf(element, place)[place.before ? 'start' : 'end'] : 0
 }
 
-/** The function, block or loop that a name belongs to at the end of the way. Null when the whole file knows it, or the whole browser. */
-const homeOf = (way, name) => way.findLast((n) => madeBy(n).has(name)) ?? null
 /** Tells which function or block around the place a name belongs to. */
 export const homesAt = (mod, place) => {
-  const way = place ? wayToPlace(mod, place) : []
+  const way = place ? wayAt(mod, place) : []
   return (name) => homeOf(way, name)
 }
 /** Tells names that a function or a block around the place has taken for its own. */
@@ -37,8 +35,17 @@ export const hiddenAt = (mod, place) => {
   return (name) => home(name) !== null
 }
 
-/** Whether the code there runs only after the line that makes the name. */
-function isReady(way, home, name) {
+/** Whether something in a template of Angular is asked for only when all of the template is there: by what a person does, or in a part of it that is made by itself. */
+const isLater = (node, use) => wayFrom(node, use).some((n) => n.called || (n.type === 'JSXAttribute' && /^on/.test(n.name.name)))
+
+/**
+ * Whether the code there runs only after the line that makes the name.
+ * @param {number} spot where exactly it will stand
+ * @param {() => boolean} isLate whether it asks for the name only later
+ */
+function isReady(way, home, name, spot, isLate) {
+  const own = home.called?.find((one) => one.name === name)
+  if (own) return !own.isLet || own.end <= spot || way.slice(way.indexOf(home) + 1).some((n) => n.called) || isLate()
   // The whole script of such a file runs before its markup, wherever it stands.
   if (home.sfc) return true
   const line = home.type === 'BlockStatement' && home.body.find((l) => /^(Variable|Class)Declaration$/.test(l.type) && madeBy({ type: 'BlockStatement', body: [l] }).has(name))
@@ -141,28 +148,37 @@ function guardsOf(mod, way) {
   return found
 }
 
+/** Names that every template of Angular knows. */
+const ANGULAR_KNOWS = /^(\$event|\$any|undefined)$/
+/** Whether all that is in a tag goes to translators of Angular as one text: `<p i18n>`. */
+const isOneText = (node) => node.type === 'JSXElement' && node.openingElement.attributes.some((a) => a.name?.name === 'i18n')
+const hasOneText = (node) => isOneText(node) || [...children(node)].some(hasOneText)
+
 /**
  * @param {object} from the module the block is in, or was in when it was copied
  * @param {object} node the block
  * @param {object} to the module of the other place
  * @param {{ into?: string, before?: string, after?: string }} place
- * @param {Set<string>} [lost] takes the names that are not to be had there. Without it they are a reason to refuse
+ * @param {{ along?: Set<string>, lost?: Set<string> }} [about] `along` are names that come there together with it, on another block. `lost` takes those that are not to be had there: without it they are a reason to refuse
  * @returns {{ uses: Map<string, boolean>, hooks: { name: string, line: string }[] }} what the block takes from its file, with true where only a type is meant, and the hooks that it needs in another component
  */
-export function reach(from, node, to, place, lost) {
+export function reach(from, node, to, place, { along = new Set(), lost } = {}) {
   const lack = (names, why) => {
     if (!lost) throw new EditError(why)
     for (const name of names) lost.add(name)
   }
   if (from.dart) return reachOfDart(from, node, to, place)
   const top = topNames(from.ast)
-  const here = wayTo(from.ast, node)
-  const there = wayToPlace(to, place)
-  // The same file a little earlier: the other place is known there under the same id.
-  const before = from.file === to.file ? wayToPlace(from, place) : []
+  const here = wayFrom(from.ast.program, node)
+  const way = wayToPlace(to, place)
+  const there = around(way, place)
   const { owner } = elementAt(to, place) ?? {}
   const fn = to.components.get(owner)?.fn
-  const used = references(node)
+  const spot = spotOf(to, place)
+  // What a class has from another one, its own file does not tell. In the same class it is there everywhere.
+  const isAway = langOf(from) === 'angular' && !(from.file === to.file && here.includes(from.components.get(owner)?.fn))
+  // A tag of Angular is no name of the code: which component it stands for is known by its selector.
+  const used = references(node).filter(({ name }) => !from.sfc?.uses?.has(name))
   const uses = new Map()
   const take = (found) => found.forEach(({ name, type }) => top.has(name) && uses.set(name, type && (uses.get(name) ?? true)))
   const hooks = []
@@ -170,7 +186,15 @@ export function reach(from, node, to, place, lost) {
   for (const name of new Set(used.map((x) => x.name))) {
     const home = homeOf(here, name)
     const theirs = homeOf(there, name)
+    if (along.has(name)) continue
+    // `#field` on a tag inside of the block goes with it.
+    const own = home?.called?.find((one) => one.name === name)
+    if (own && own.start >= node.start && own.end <= node.end) continue
     if (!home) {
+      if (isAway) {
+        if (!ANGULAR_KNOWS.test(name)) missing.push(name)
+        continue
+      }
       // An import finds a name of its own in another file.
       const hidden = top.has(name) ? theirs && from.file === to.file : theirs || (topNames(to.ast).has(name) && !isLent(to, name))
       if (hidden) {
@@ -181,26 +205,29 @@ export function reach(from, node, to, place, lost) {
       take(used.filter((x) => x.name === name))
       continue
     }
-    if (homeOf(before, name) === home) {
-      if (!isReady(before, home, name)) missing.push(name)
+    if (from.file === to.file && isSame(from, here, to, there, name)) {
+      if (!isReady(way, theirs, name, spot, () => used.every((use) => use.name !== name || isLater(node, use)))) missing.push(name)
       continue
     }
-    const own = hooked(from, name, home)
-    const same = own?.uses.every((x) => !homeOf(here, x.name))
-    const known = same && theirs && hooked(to, name, theirs)?.line === own.line && isReady(there, theirs, name) && own.uses.every((x) => originOf(from, x.name) === originOf(to, x.name))
-    const fits = same && own.simple && !theirs && fn?.body.type === 'BlockStatement' && !freeNames(fn).includes(name)
+    const hook = hooked(from, name, home)
+    const same = hook?.uses.every((x) => !homeOf(here, x.name))
+    const known = same && theirs && hooked(to, name, theirs)?.line === hook.line && isReady(way, theirs, name, spot) && hook.uses.every((x) => originOf(from, x.name) === originOf(to, x.name))
+    const fits = same && hook.simple && !theirs && fn?.body.type === 'BlockStatement' && !freeNames(fn).includes(name)
     if (!known && !fits) missing.push(name)
     else {
-      hooks.push({ name, line: own.line })
-      take(own.uses)
+      hooks.push({ name, line: hook.line })
+      take(hook.uses)
     }
   }
+  const own = askedOfThis(from, node)
+  if (own.length && (langOf(from) === 'angular' ? isAway : from.file !== to.file || !isSame(from, here, to, there, 'this'))) missing.push(...own)
+  if (langOf(from) === 'angular' && there.some(isOneText) && hasOneText(node)) throw new EditError('Здесь всё переводится на другие языки одним текстом (i18n), и блок со своим переводом внутрь него не положить.')
   const code = from.code.slice(node.start, node.end)
   // What a component of Astro is given, and the place for what is put into it, are there without a name of their own.
   if (langOf(from) === 'astro' && from.file !== to.file) missing.push(...(code.match(/\bAstro\.(props|slots|params)\b|<slot\b/g) ?? []).map((said) => said.replace('<slot', '<slot />')))
   if (missing.length) lack(missing, 'Этот блок показывает данные, которых здесь нет.')
 
-  const held = guardsOf(to, there)
+  const held = guardsOf(to, way)
   for (const [guard, names] of guardsOf(from, here)) {
     // Outside of the condition there may be no user to read from.
     const name = !held.has(guard) && names.find((x) => !held.has(`true ${x}`) && new RegExp(`(^|[^.\\w$])${x.replace(/\$/g, '\\$')}!?\\s*[.[]`).test(code))
@@ -215,7 +242,7 @@ export function reach(from, node, to, place, lost) {
  */
 export function checkGuards(from, { slot, unitNode }, to, place) {
   if (!slot?.seat) return
-  const [here, there] = [wayTo(from.ast, unitNode), wayToPlace(to, place)]
+  const [here, there] = [wayFrom(from.ast.program, unitNode), wayToPlace(to, place)]
   const held = guardsOf(to, there)
   if (here.some((n) => n.type === 'SwitchCase' && !there.includes(n)) || [...guardsOf(from, here).keys()].some((guard) => !held.has(guard)))
     throw new EditError('Этот блок виден не всегда: условие стоит в коде отдельно от него и на новое место с ним не перейдёт.')
@@ -223,7 +250,7 @@ export function checkGuards(from, { slot, unitNode }, to, place) {
 
 /** Gives a component the hooks that a block has come with and that it does not have yet, before all that it does itself. */
 export function addHooks(s, mod, place, hooks = []) {
-  const there = wayToPlace(mod, place)
+  const there = wayAt(mod, place)
   const lines = hooks.filter(({ name, line }) => hooked(mod, name, homeOf(there, name))?.line !== line).map(({ line }) => line)
   const body = mod.components.get(elementAt(mod, place)?.owner)?.fn.body
   if (!lines.length || body?.type !== 'BlockStatement') return
@@ -238,4 +265,61 @@ export function addHooks(s, mod, place, hooks = []) {
   const indent = first ? indentAt(mod.code, first.start) : `${indentAt(mod.code, body.start)}  `
   const end = /;\s*$/m.test(mod.code) ? ';' : ''
   s.appendLeft(body.start + 1, lines.map((line) => `\n${indent}${line}${end}`).join(''))
+}
+
+/** The names that several blocks of a template of Angular know each other by: a button with `(click)="field.focus()"` goes together with the `<input #field>`. */
+export function alongWith(mod, ids) {
+  const nodes = ids.flatMap((id) => mod.elements.get(id)?.whole ?? [])
+  return new Set(nodes.flatMap((node) => {
+    const asked = new Set(freeNames(node))
+    const others = nodes.filter((one) => one !== node)
+    return wayFrom(mod.ast.program, node).flatMap((n) => n.called ?? []).filter(({ name, start, end }) => asked.has(name) && others.some((one) => one.start <= start && one.end >= end)).map(({ name }) => name)
+  }))
+}
+
+/**
+ * What the blocks of a template of Angular and its class name that the template itself has: `#field` on a tag, `@let total`. Each as the id of the block with the name.
+ * @returns {{ there: Map<string, string>, gone: Map<string, string> }} `there` with what stands for the name, and `gone` with the names that nothing in the template goes by, or not yet
+ */
+function namedIn(mod) {
+  if (mod.named) return mod.named
+  const [there, gone] = [new Map(), new Map()]
+  const blocks = new Map()
+  for (const { id, whole, node } of mod.elements.values()) blocks.set(blocks.has(whole) ? node : whole, id).set(node, id)
+  const tags = new Set()
+  const visit = (node, known, at, depth, isLate) => {
+    const id = blocks.get(node) ?? at
+    if (node.type === 'Identifier') {
+      const { own, deep } = known.get(node.name) ?? {}
+      // The line itself that gives the name.
+      if (own?.at === node.start) return
+      const isThere = own && (!own.isLet || own.end <= node.start || deep < depth || isLate)
+      if (isThere) there.set(`${id} ${node.name}`, own.said)
+      else gone.set(`${id} ${node.name}`, node.name)
+      return
+    }
+    const deeper = node.called ? depth + 1 : depth
+    for (const one of node.called ?? []) if (!one.isLet) tags.add(one.name)
+    const made = madeBy(node)
+    const names = made.size ? new Map(known) : known
+    for (const name of made) names.set(name, { own: node.called?.find((one) => one.name === name), deep: deeper })
+    for (const child of parts(node)) visit(child, names, id, deeper, node.called ? false : isLate || (node.type === 'JSXAttribute' && /^on/.test(node.name.name)))
+  }
+  for (const { name, fn } of mod.components.values()) {
+    tags.clear()
+    for (const child of children(fn.body)) if (child.type === 'ReturnStatement') visit(child, new Map(), '', 0, false)
+    // The class may ask for a tag by its name as well.
+    for (const need of fn.needs ?? []) tags.has(need) ? there.set(`${name} ${need}`, '') : gone.set(`${name} ${need}`, need)
+  }
+  return (mod.named = { there, gone })
+}
+/** Names that blocks of a template have lost, with what they are for no longer in their reach: `(click)="field.focus()"` without the `<input #field>`. */
+export const lostNames = (before, after) => {
+  const { there } = namedIn(before)
+  if (!there.size) return []
+  const now = namedIn(after)
+  const gone = [...now.gone].flatMap(([key, name]) => (there.has(key) ? name : []))
+  // Another one may go by the same name, further out in the template.
+  const others = [...now.there].flatMap(([key, said]) => (there.has(key) && there.get(key) !== said ? key.split(' ').at(-1) : []))
+  return [...new Set([...gone, ...others])]
 }

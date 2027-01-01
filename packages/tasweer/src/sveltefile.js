@@ -4,6 +4,7 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import { parse, parseExpression } from '@babel/parser'
 import { topNames } from './names.js'
+import { Places } from './places.js'
 import { alone, attrName, hidden, pascal } from './sfc.js'
 
 export const isSvelte = (file) => /\.svelte$/i.test(file ?? '')
@@ -24,6 +25,17 @@ export function readAs(root) {
 export function isSince(minor) {
   const [major, own] = compiler.VERSION.split('.').map(Number)
   return major > 5 || own >= minor
+}
+/** The code with nothing in its styles. They may be in Sass or Less, and only a preprocessor of the project reads that. All else stays where it is. */
+const bareOfStyles = (code) => code.replace(/(<style\b[^>]*>)([^]*?)(?=<\/style\s*>)/g, (_, tag, styles) => tag + styles.replace(/[^\r\n]/g, ' '))
+/** The two tags that Svelte has something against, because a browser would take the first one out of the second. Null when all of them stand right. */
+export function misplacedIn(code) {
+  try {
+    compiler.compile(bareOfStyles(code), { generate: false })
+  } catch ({ code: why, message }) {
+    if (why === 'node_invalid_placement') return message.match(/`<([^>]+)>`[^`]*`<([^>]+)>`/)?.slice(1) ?? null
+  }
+  return null
 }
 /** A component of ours, as a module for the browser. */
 export const forBrowser = (code, name) => compiler.compile(code, { generate: 'client', filename: `${name}.svelte`, runes: true }).js.code
@@ -68,33 +80,16 @@ function named(node) {
   return node
 }
 
-class Markup {
+class Markup extends Places {
   constructor(code, flat) {
-    Object.assign(this, { code, flat })
-    this.lines = [0]
-    for (let at = code.indexOf('\n'); at >= 0; at = code.indexOf('\n', at + 1)) this.lines.push(at + 1)
+    super(code)
+    this.flat = flat
     /** Inside of `<svelte:head>` nothing is on the page. */
     this.isAside = false
     /** Right inside of a component. */
     this.isIn = false
   }
 
-  place(index) {
-    let [low, high] = [0, this.lines.length - 1]
-    while (low < high) {
-      const middle = (low + high + 1) >> 1
-      if (this.lines[middle] <= index) low = middle
-      else high = middle - 1
-    }
-    return { line: low + 1, column: index - this.lines[low], index }
-  }
-  at = (start, end) => ({ start, end, loc: { start: this.place(start), end: this.place(end) } })
-
-  /** Where code of the markup begins, for Babel. `lead` letters more come before it. */
-  how(start, lead = 0) {
-    const { line, column } = this.place(start)
-    return { sourceType: 'module', plugins: ['typescript'], startIndex: start - lead, startLine: line, startColumn: column - lead }
-  }
   expression({ start, end }, [before, after] = ['', '']) {
     return named(parseExpression(before + this.code.slice(start, end) + after, this.how(start, before.length)))
   }
@@ -420,6 +415,15 @@ function propsOf(lines) {
 /** `$: total = price * count` makes the name `total`. */
 const madeByLabel = (lines) => lines.flatMap(({ type, label, body }) => (type === 'LabeledStatement' && label.name === '$' && body.expression?.type === 'AssignmentExpression' && body.expression.left.type === 'Identifier' ? [body.expression.left.name] : []))
 
+function readBy(read, code) {
+  try {
+    return read(code)
+  } catch (error) {
+    if (!/^css_/.test(error.code) || !/<style\b[^>]*\slang=/.test(code)) throw error
+    return read(bareOfStyles(code))
+  }
+}
+
 /**
  * @param {boolean} [flat] only what stands in the file, one after another, for a comparison of two versions
  * @returns {object} the file as a tree of Babel. `sfc` tells where its parts are
@@ -428,7 +432,7 @@ export function parseSvelte(code, file, flat = false) {
   if (!compiler) throw new Error('Компилятор Svelte ещё не загружен.')
   let found
   try {
-    found = compiler.parse(code, { modern: true })
+    found = readBy((text) => compiler.parse(text, { modern: true }), code)
   } catch (error) {
     throw errorOf(error)
   }
@@ -449,7 +453,9 @@ export function parseSvelte(code, file, flat = false) {
     const shown = markup.children(nodes.filter((n) => !isBlank(n)), false)
     // Words between blocks are no lines of code, so they stand in something that may hold them.
     const lines = shown.map((node) => (node.type === 'JSXElement' ? node : { type: 'ExpressionStatement', expression: node, start: node.start, end: node.end, loc: node.loc }))
-    return fileOf([...shared, ...script, ...lines].sort((a, b) => a.start - b.start))
+    const words = css?.content.end > css?.content.start ? [{ type: 'Text', data: css.content.styles, start: css.content.start, end: css.content.end }] : []
+    const others = markup.children([...(css ? [{ ...css, type: 'RegularElement', name: 'style', fragment: { nodes: words } }] : []), ...(options ? [{ ...options, type: 'SvelteOptions', name: 'svelte:options', fragment: { nodes: [] } }] : [])], false)
+    return fileOf([...shared, ...script, ...lines, ...others].sort((a, b) => a.start - b.start))
   }
 
   const lines = script.filter((n) => n.type !== 'ImportDeclaration' && !isType(n))

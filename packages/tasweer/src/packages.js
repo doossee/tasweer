@@ -92,11 +92,37 @@ export function asked(root) {
 export function scriptsIn(root) {
   try {
     const { scripts } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
-    const { dev, start, ...others } = scripts ?? {}
-    return [dev, start, ...Object.values(others)].filter((line) => typeof line === 'string')
+    const all = new Map(Object.entries(scripts ?? {}).filter(([, line]) => typeof line === 'string'))
+    const first = ['dev', 'start'].filter((name) => all.has(name))
+    // Those that they run come next: `run-p api serve:admin`.
+    const isNamed = (name) => first.some((one) => new RegExp(`(^|[\\s"':])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[\\s"'])`).test(all.get(one)))
+    const others = [...all.keys()].filter((name) => !first.includes(name))
+    return [...first, ...others.filter(isNamed), ...others.filter((name) => !isNamed(name))].map((name) => spelled(all.get(name), all))
   } catch {
     return []
   }
+}
+const RUNS = /(^|[\s;&|("'])(?:npm|pnpm|yarn|bun)(?:\s+--?[\w-]+)*(?:\s+run(?:-script)?)?(?:\s+--?[\w-]+)*\s+([\w:.-]+)(?=$|[\s;&|)"'])(?:\s+--(?=\s|$))?/g
+/** A script with another one that it runs written out in its place, and what it gives to that after it: `npm run serve -- admin` is `ng serve admin`. */
+const spelled = (line, all, depth = 0) => line.replace(RUNS, (whole, before, name) => (depth > 4 || !all.has(name) || (/["']/.test(before) && all.get(name).includes(before)) ? whole : before + spelled(all.get(name), all, depth + 1)))
+
+/**
+ * The commands of a line, each by its words the way that a shell reads them. One that stands in quotes, for somebody who runs several at once, is a command
+ * too: `concurrently "npm run api" "ng serve --open"`.
+ * @returns {string[][]}
+ */
+export function commandsIn(line) {
+  const [all, inner] = [[[]], []]
+  for (const [, sign, word] of line.matchAll(/(\d?[<>]+&?\s*[^\s;|&()]*|[;|&()\n]+)|((?:\\.|"(?:\\.|[^"\\])*"|'[^']*'|[^\s;|&()<>"'\\])+)/g)) {
+    if (sign) {
+      if (!/[<>]/.test(sign)) all.push([])
+      continue
+    }
+    const text = word.replace(/\\(.)|"((?:\\.|[^"\\])*)"|'([^']*)'/g, (_, one, double, single) => one ?? double?.replace(/\\(["\\$`])/g, '$1') ?? single)
+    all.at(-1).push(text)
+    if (/^(["'])[^]*\s[^]*\1$/.test(word)) inner.push(...commandsIn(text))
+  }
+  return [...all.filter((words) => words.length), ...inner]
 }
 
 /** Whether a command starts one of these programs: `next dev`, `PORT=4000 next`, `node_modules/.bin/next build`, but neither `next-sitemap` nor `--from next.js`. */
