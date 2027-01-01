@@ -358,6 +358,54 @@ test('all that go by a rule get another look on a phone together, and the next o
   assert.deepEqual(placesOf(look(`${both} b.act, a.go { font-size: 10px }`), 'max-narrow:text-[30px]'), ['new b.act, a.go after b.act, a.go at (max-width: 767px)', 'new .go.go, .act.act after .go, .act at (max-width: 767px)'])
 })
 
+test('another look of all that look the same is seen at no others, and it is told at how many', () => {
+  const at = (css, selectors, property) => {
+    const doms = Object.fromEntries(selectors.map((one, i) => [i ? `b${i}` : 'one', dom(one)]))
+    const own = siteOf(dom('body', Object.values(doms)), { 'src/app.css': css }, Object.entries(doms).map(([id, { localName, className }]) => block(id, localName, { cls: className })))(['one', doms.one])
+    const look = own.read(true)
+    const seen = look.alikeBy(property, null).map((one) => Object.keys(doms).find((id) => doms[id] === one))
+    return { look, places: own.places, times: own.timesFor(look, [property], (id) => [doms[id]]), seen }
+  }
+  const css = '.note { opacity: 0.5; font-size: 14px; background-color: rgb(1, 1, 1) } .muted { color: rgb(8, 8, 8); letter-spacing: 1px }'
+  const notes = ['p.note.muted', 'p.note.muted', 'li.muted', 'small.muted', 'p.note']
+  const muted = at(css, notes, 'color')
+  // Small print is not what was pressed, and it stays as it is.
+  assert.deepEqual(placesOf(muted.look, 'text-[#ff0000]'), ['new .note.note after .note'])
+  assert.deepEqual([muted.places, muted.times, muted.seen], [3, 3, ['one', 'b1', 'b4']])
+  assert.equal(muted.look.slot.classes, 'text-sm bg-[#010101] opacity-50')
+  const size = at(css, notes, 'fontSize')
+  assert.deepEqual([placesOf(size.look, 'text-[20px]')[0], size.times, size.seen], ['rule .note', 3, ['one', 'b1', 'b4']])
+
+  // What only some of them have by a rule of their own is another look of those, and the others keep what they have.
+  const buttons = '.btn { opacity: 0.5; color: rgb(1, 1, 1); font-size: 14px } .main { color: rgb(2, 2, 2); letter-spacing: 1px } .big { font-size: 20px }'
+  const main = at(buttons, ['a.btn.main', 'a.btn.main', 'a.btn', 'a.btn.big'], 'color')
+  assert.deepEqual([placesOf(main.look, 'text-[#ff0000]')[0], main.places, main.times, main.seen], ['rule .main', 4, 2, ['one', 'b1']])
+  const plain = ['a.btn', 'a.btn.main', 'a.btn.main', 'a.btn.big']
+  for (const [property, times, seen] of [['color', 2, ['one', 'b3']], ['fontSize', 3, ['one', 'b1', 'b2']], ['opacity', 4, ['one', 'b1', 'b2', 'b3']], ['radius', 4, ['one', 'b1', 'b2', 'b3']]]) {
+    const its = at(buttons, plain, property)
+    assert.deepEqual([property, its.times, its.seen], [property, times, seen])
+  }
+})
+
+test('a tag without a class says its look itself where a first class would switch other styles', () => {
+  const at = (css, what = 'p', said = 'bg-[#ff0000]', width = 1200) => {
+    const [one, link] = [dom(what), dom('a')]
+    const root = dom('body', [dom('main', [one, link])])
+    const look = siteOf(root, { 'src/app.css': css }, [block('one', one.localName, { cls: one.className })], { width })(['one', one]).read(false)
+    return placesOf(look, said)
+  }
+  const fresh = ['own & at (max-width: 767px)']
+  assert.deepEqual(at('p { color: rgb(1, 1, 1) }'), ['own &'])
+  for (const css of ['p:not([class]) { margin-top: 8px }', 'p[class] { margin-top: 8px }', ':where(p, li):not([class]) { margin-top: 8px }', 'p:not([class]):hover { opacity: 0.5 }', '@media (max-width: 600px) { main > p[class] { margin-top: 8px } }', 'p:not([class]) ~ a { margin-top: 8px }'])
+    assert.deepEqual([css, at(css)], [css, ['style']])
+  // What goes by the class of something else, or is about a tag that has one, is no matter.
+  for (const css of ['a:not([class]) { margin-top: 8px }', 'main[class] p { margin-top: 8px }', 'main:not([class]) > p { margin-top: 8px }', 'ul[class] { margin-top: 8px }']) assert.deepEqual([css, at(css)], [css, ['own &']])
+  assert.deepEqual(at('p:not([class]) { margin-top: 8px } p[class] { opacity: 0.5 }', 'p.lead'), at('p { opacity: 0.5 }', 'p.lead'))
+  // A tag has no words for a state or for some windows.
+  const css = 'p:not([class]) { margin-top: 8px }'
+  assert.deepEqual([at(css, 'p', 'hover:bg-[#ff0000]'), at(css, 'p', 'max-narrow:bg-[#ff0000]', 390), at('p { margin-top: 8px }', 'p', 'max-narrow:bg-[#ff0000]', 390)], [null, null, fresh])
+})
+
 test('a look that is given to a block on a phone goes to phones only', () => {
   const [from, to] = [dom('a.go'), dom('h1.title')]
   const own = siteOf(dom('body', [from, to]), { 'src/app.css': '.go { font-size: 20px; opacity: 0.5 } .title { font-size: 32px; color: rgb(1, 1, 1) } @media (max-width: 600px) { .title { color: rgb(2, 2, 2) } }' }, [block('from', 'a', { cls: 'go' }), block('one', 'h1', { cls: 'title' })], { width: 390 })

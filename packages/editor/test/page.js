@@ -1,13 +1,14 @@
 // A page as far as a stylesheet needs one: elements with tags, classes and places, and sheets with the rules that a browser would make of them.
 
 const NAME = String.raw`(?:\\.|[\w-])+`
-const PART = new RegExp(String.raw`\.(?<cls>${NAME})|\[(?<mark>[\w-]+)\]|:where\((?<where>[^)]*)\)|:not\((?<not>[^)]*)\)|:(?<state>[\w-]+)|(?<tag>\*|${NAME})`, 'g')
+const WITHIN = String.raw`(?:[^()]|\([^()]*\))*`
+const PART = new RegExp(String.raw`\.(?<cls>${NAME})|\[(?<mark>[\w-]+)\]|:where\((?<where>${WITHIN})\)|:not\((?<not>${WITHIN})\)|:(?<state>[\w-]+)|(?<tag>\*|${NAME})`, 'g')
 
 /** Whether one element fits a selector without spaces in it. */
 const isOne = (dom, selector) =>
   [...selector.matchAll(PART)].every(({ groups: { cls, mark, where, not, state, tag } }) => {
     if (cls) return dom.classList.contains(cls.replace(/\\(.)/g, '$1'))
-    if (mark) return dom.marks.includes(mark)
+    if (mark) return dom.hasAttribute(mark)
     if (where !== undefined) return where.split(',').some((one) => dom.matches(one.trim()))
     if (not !== undefined) return !dom.matches(not)
     if (state) return state === 'first-child' ? dom.parentElement?.children[0] === dom : state === 'last-child' ? dom.parentElement?.children.at(-1) === dom : state === 'root' && !dom.parentElement
@@ -103,6 +104,7 @@ export function dom(what, children = [], style = '') {
     style: styleOf(style),
     attributes: marks.map((name) => ({ name, value: '' })),
     getAttribute: (name) => (name === 'class' ? one.className : null),
+    hasAttribute: (name) => (name === 'class' ? classes.length > 0 : marks.includes(name)),
     matches: (selector) => selector.split(/,(?![^(]*\))/).some((part) => fits(one, part)),
     closest: (selector) => { for (let at = one; at; at = at.parentElement) if (at.matches(selector)) return at; return null },
     querySelectorAll: (selector) => children.flatMap((child) => [...(child.matches(selector) ? [child] : []), ...child.querySelectorAll(selector)]),

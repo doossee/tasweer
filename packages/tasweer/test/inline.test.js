@@ -74,6 +74,23 @@ test('each line of a style that is told line by line stays on a line of its own'
   assert.equal(after('vue', 'style="\n    gap: 8px;\n    color: red;\n  "', { opacity: '0.5' }), 'style="\n    gap: 8px;\n    color: red;\n    opacity: 0.5;\n  "')
 })
 
+test('a tag that says nothing of its look gets a style of its own', () => {
+  const tag = (lang, css, code) => {
+    const [file, around] = FILES[lang]
+    const mod = parseModule(file, code ?? around('').replace('<p ', '<p').replace('style=', ''))
+    const [element] = mod.elements.values()
+    return apply(mod, { type: 'inline', uid: 'x', id: element.id, changes: { '/x': { css } } }).match(/<p[^]*?>(?=Hi)/)[0]
+  }
+  const css = { 'font-size': '20px', border: '1px solid red', 'font-family': '"Inter", serif' }
+  const text = `<p style="font-size: 20px; border: 1px solid red; font-family: 'Inter', serif">`
+  assert.equal(tag('jsx', css), `<p style={{ fontSize: 20, border: "1px solid red", fontFamily: "\\"Inter\\", serif" }}>`)
+  for (const lang of ['vue', 'svelte', 'astro', 'angular']) assert.deepEqual([lang, tag(lang, css)], [lang, text])
+  assert.equal(tag('jsx', { color: 'red' }, `import a from 'a'\nexport const A = () => <p title="x">Hi</p>`), `<p style={{ color: 'red' }} title="x">`)
+  // There is nothing to take off, and nobody knows what else comes to it.
+  assert.equal(tag('jsx', { color: null }), '<p>')
+  assert.throws(() => tag('jsx', { color: 'red' }, 'export const A = (props) => <p {...props}>Hi</p>'), /собирается в коде/)
+})
+
 test('remarks and free room between the lines stay where they are', () => {
   const big = { 'font-size': '13px' }
   assert.equal(after('jsx', '{{ gap: 8 /* x */, opacity: 1 }}', { opacity: '0.5' }), '{{ gap: 8 /* x */, opacity: 0.5 }}')

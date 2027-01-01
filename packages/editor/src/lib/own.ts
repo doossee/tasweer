@@ -241,6 +241,11 @@ export function ownOn(written: Written, model: Model, block: Block, together: Bl
   const apart: But = [...mine.map(([rule]) => rule), ...(el.inline === undefined ? [] : [null])]
   const shared = ranked([...kinds.values()].filter(({ isMine, source }) => !isMine && !/:(hover|active|focus|disabled)/.test(source.selector)))
   const main = shared[0] ?? null
+  /** What another look goes to: rules about the block alone, or about some of all that look the same. One that is about more than those, `.muted` on a note, is for neither. */
+  const isIts = (rule: PageRule | null | undefined, isAll: boolean) => {
+    const kind = rule && kinds.get(rule)
+    return Boolean(kind) && kind!.isMine === !isAll && (!isAll || [...kind!.whom].every((id) => main!.whom.has(id) || ids.has(id)))
+  }
 
   /** Classes that it has at all times and nobody else has, those first that something is said about already. */
   const names = (() => {
@@ -297,6 +302,25 @@ export function ownOn(written: Written, model: Model, block: Block, together: Bl
   /** All on the page that go by a rule. */
   const goingBy = (rule: PageRule, state = "") => [...written.doc.querySelectorAll<HTMLElement>(rule.each.map(({ text }) => posed(text, state)).join())]
 
+  const isAt = (selector: string) => {
+    try {
+      return dom.matches(selector)
+    } catch {
+      return false
+    }
+  }
+  /** Whether a first class on the block would switch other styles: `p:not([class])` is about tags without any, and `ul[class]` about all that have one. */
+  const isBare = !dom.hasAttribute("class") && cascade.all.some(({ each }) => each.some(({ text }) => {
+    if (!text.includes("[class]")) return false
+    const posing = STATES.reduce(posed, text)
+    let end = 0
+    return split(posing, " >+~").some((step) => {
+      const before = posing.slice(0, posing.indexOf(step, end))
+      end = before.length + step.length
+      return step.includes("[class]") && isAt(before + step) !== isAt(before + step.replaceAll("[class]", ":where(*)"))
+    })
+  }))
+
   /** Lines that are to be another, for a state and for all who go by the same rules or for the block alone. */
   type About = { names: string[]; state: string; but: But; /** On a narrow screen: where such ones end. */ limit: Turn | null }
   /** Whether a line that is as strong as `one` changes nothing in a window of another width, or only what it changes here too. */
@@ -348,17 +372,16 @@ export function ownOn(written: Written, model: Model, block: Block, together: Bl
   const waysTo = (isAll: boolean, { names: lines, state, want, isWide = false, isInStates, over = [] }: Pick<Parameters<Written["waysTo"]>[0], "names" | "state" | "want" | "isWide"> & { isInStates?: boolean; over?: (Said | null)[] }): Way[] => {
     const but = isAll ? apart : []
     const about: About = { names: lines, state, but, limit: isWide || state ? null : limit }
-    const isIts = (rule: PageRule | null | undefined) => Boolean(rule && kinds.get(rule)?.isMine === !isAll)
     const rival = strongest([...lines.map((name) => cascade.saidOn(dom, name, state, but)), ...over])
     // What stands in the tag itself wins over everything, but it says nothing of states.
     if (rival && !rival.rule) return !state && !about.limit && lines.every((name) => !saidIn(dom.style, name) || saysItself(name)) ? [{ to: "style" }] : []
-    const now = rival && isIts(rival.rule) && isForState(rival, state) && isApt(rival, about) ? sourceOf(rival.rule) : null
+    const now = rival && isIts(rival.rule, isAll) && isForState(rival, state) && isApt(rival, about) ? sourceOf(rival.rule) : null
     if (want && "gone" in want) return now ? [place(now)] : []
     if (rival?.important && !now) return []
     const like = cascade.about(dom, state).flatMap(([rule, by]) => {
       const kind = kinds.get(rule)
       const line = { dom, rule, by, name: lines[0], value: "", important: false }
-      if (!kind || kind.source === now || !isIts(rule) || !rule.at.every(windowsIn) || !isForState(line, state) || (rival && !isStronger(line, rival)) || !isApt(line, about) || !isFair(line, about)) return []
+      if (!kind || kind.source === now || !isIts(rule, isAll) || !rule.at.every(windowsIn) || !isForState(line, state) || (rival && !isStronger(line, rival)) || !isApt(line, about) || !isFair(line, about)) return []
       // It is there in all windows that the look is to be for.
       const { from, to } = windowsFor({ ...line, rule: { ...rule, widths: [] } }, about)
       return cascade.isOnAt(rule, from ?? 0) && cascade.isOnAt(rule, to ?? 1e5) ? [kind] : []
@@ -399,10 +422,12 @@ export function ownOn(written: Written, model: Model, block: Block, together: Bl
       })
     const inFull = (source: SheetRule) => made(split(source.selector).filter((one, i, all) => all.length === 1 || !/::|:(before|after)\b/.test(one)), [behind(source)])
     // What a rule says for all windows is said once more in the same words for some of them.
-    const again = !now && !state && isIts(rival?.rule) ? sourceOf(rival!.rule) : null
+    const again = !now && !state && isIts(rival?.rule, isAll) ? sourceOf(rival!.rule) : null
     const known = [...(now ? [place(now)] : []), ...ranked(like).slice(0, 1).map(({ source }) => place(source)), ...(again ? inFull(again) : [])]
     const others = (some: Way[]) => some.filter((one) => !known.some((other) => JSON.stringify(other) === JSON.stringify(one)))
     if (isAll) return [...known, ...others(main ? inFull(main.source) : [])]
+    const inTagAlone: Way[] = !state && !isInStates && isApt(written.coming(dom, { order: Infinity }, Infinity), about) ? [{ to: "style" }] : []
+    if (isBare) return [...known, ...inTagAlone]
     const rooms = homes()
     const called = names.flatMap(({ name, file, last }) => {
       const base = [`.${CSS.escape(name)}`]
@@ -416,32 +441,37 @@ export function ownOn(written: Written, model: Model, block: Block, together: Bl
       return [way]
     })
     // Where the code dresses it in its tag alone, the rest goes there too. What it says wins over all that is said for a state.
-    const tag: Way[] = inTag && !state && !isInStates && !mine.length && !names.some(({ last }) => last) && isApt(written.coming(dom, { order: Infinity }, Infinity), about) ? [{ to: "style" }] : []
+    const tag = inTag && !mine.length && !names.some(({ last }) => last) ? inTagAlone : []
     return [...tag, ...known, ...others(called).slice(0, 2), ...own.slice(0, 3)]
   }
 
   const mains = [...kinds].flatMap(([rule, kind]) => (kind === main ? [rule] : []))
+  /** By which rules others get another look of a line together with the block. */
+  const rulesBy = (name: string): PageRule[] => {
+    const now = cascade.saidOn(dom, name, "", apart)?.rule
+    return isIts(now, true) ? [now!] : mains
+  }
   /** The look of the block alone, or of all that go by the same rule. */
   const read = (isAll: boolean) => {
     const but = isAll ? apart : []
-    const isIts = (rule: PageRule | null) => rule !== null && kinds.get(rule)?.isMine === !isAll
     const saidBy: Written["saidBy"] = (_, name, _tops, state = "", without) => {
       const line = cascade.saidOn(dom, name, state, without)
       if (line && SENDS.test(line.value)) return null
       if (line && !line.rule) return !isAll && !state && saysItself(name) ? { line, source: null, theme: null } : null
-      const source = line && isIts(line.rule) && isForState(line, state) ? sourceOf(line.rule) : null
+      const source = line && isIts(line.rule, isAll) && isForState(line, state) ? sourceOf(line.rule) : null
       return source && { line: line!, source, theme: null }
     }
-    /** All on the page that another look of a line is seen at. */
+    /** All on the page that another look of a line is seen at: others may have one of their own that wins. */
     const alikeBy = (name: string): HTMLElement[] => {
-      if (!isAll) return doms as HTMLElement[]
-      const now = cascade.saidOn(dom, name, "", but)?.rule ?? null
-      const isGiven = (one: HTMLElement, rule: PageRule) => {
-        const line = cascade.saidOn(one, name)
-        const by = cascade.about(one).find(([its]) => its === rule)?.[1]
-        return line?.rule === rule || (rule !== now && by !== undefined && (!line || isStronger({ dom: one, rule, by, name, value: "", important: false }, line)))
+      const [way] = isAll ? waysTo(true, { names: [name], state: "", want: null }) : []
+      const line = way && lineAt(way, name)
+      if (!line) return doms as HTMLElement[]
+      const isGiven = (one: HTMLElement) => {
+        const there = cascade.saidOn(one, name)
+        const by = cascade.about(one).find(([its]) => its === line.rule)?.[1] ?? line.by
+        return !there || there.rule === line.rule || isStronger({ ...line, dom: one, by }, there)
       }
-      return [...new Set([...(doms as HTMLElement[]), ...(isIts(now) ? [now!] : mains).flatMap((rule) => goingBy(rule).filter((one) => isGiven(one, rule)))])]
+      return [...new Set([...(doms as HTMLElement[]), ...rulesBy(name).flatMap((rule) => goingBy(rule).filter(isGiven))])]
     }
     const its: Written = { ...written, saidBy, waysTo: (goal) => waysTo(isAll, goal), isCommon: () => isAll }
     const isOnly = (names: string[]) => { const line = strongest(names.map((name) => cascade.saidOn(dom, name, "", but))); return line !== null && isApt(line, { names, state: "", but, limit }) }
@@ -497,17 +527,24 @@ export function ownOn(written: Written, model: Model, block: Block, together: Bl
     }
     return { changes, missed }
   }
+  const timesOf = (whom: Iterable<string>) => [...new Set([...whom, el.id])].reduce((sum, id) => sum + timesSeen(model, model.elements[id].owner), 0)
   return {
     doms, read, words, takeOn, width,
     /** Up to which width a change goes. Null for one that is for all screens. */
-    limit,
+    limit, isBare,
     /** The classes of its look are for narrow screens alone where they say so. */
     theme: limit ? { ...model.theme, max: true, screens: { [NARROW]: Math.max(limit.to + 0.01, roundOf(limit)) } } : model.theme,
     lines: () => linesOn(cascade, dom),
     /** What else on the page looks the same by the same rule. */
     alike: () => [...new Set(mains.flatMap((rule) => goingBy(rule)))].filter((one) => !copies.has(one)),
     /** Others look the same by the same rules, in so many places of the site. */
-    places: main ? Math.max(2, [...new Set([...main.whom, el.id])].reduce((sum, id) => sum + timesSeen(model, model.elements[id].owner), 0)) : 0,
+    places: main ? Math.max(2, timesOf(main.whom)) : 0,
+    /** In how many of them another look of these properties is seen. Those that are on this page, `domsOf`, may have one of their own. */
+    timesFor: (look: ReturnType<typeof read>, properties: string[], domsOf: (id: string) => Element[]) =>
+      timesOf(properties.flatMap((property) => {
+        const given = new Set<Element>(look.alikeBy(property, null))
+        return rulesBy(look.nameOf(property)).flatMap((rule) => [...kinds.get(rule)!.whom]).filter((id) => { const its = domsOf(id); return !its.length || its.some((one) => given.has(one)) })
+      })),
     /** Something is said of the block alone already. */
     hasOwn: mine.length > 0 || names.some(({ last }) => last !== null) || Boolean(inTag?.length),
   }
@@ -559,7 +596,7 @@ export function useOwn({ model, tree, chosen, written, isOn }: Asked) {
   return {
     el, dom, doms: own.doms, label, slot, hold, isAll, alike, only: look.only, theme: own.theme, width: own.width,
     /** Why the code has no place for a change, where that is no common reason. */
-    refused: own.limit ? "Этот вид задан в самом блоке сразу для всех экранов. Измените его на компьютере" : undefined,
+    refused: own.isBare ? "У этого блока нет класса, и стили сайта на это смотрят. Отдельно для телефона и для наведения его вид не задать" : own.limit ? "Этот вид задан в самом блоке сразу для всех экранов. Измените его на компьютере" : undefined,
     /** In how many places of the site others look the same. None where nothing else does. */
     places: own.places,
     /** What is said of this block alone, while others look the same by a rule with it. */
@@ -567,6 +604,8 @@ export function useOwn({ model, tree, chosen, written, isOn }: Asked) {
     /** Where it is seen what is changed in this block alone. */
     here: home ? `Только в ${home}` : "Только здесь",
     setAll: (isAll: boolean) => setPicked({ id: el.id, isAll }),
+    /** In how many places of the site a change will be seen. */
+    timesFor: (changes: Changes) => (isAll ? without(() => own.timesFor(look, Object.keys(changes).map((key) => splitKey(key).property), (id) => tree?.byId.get(id)?.flatMap(({ doms }) => doms) ?? [])) : 1),
     usual: usualOf(dressed, dom, false),
     quick: quickOf(dressed, dom).filter((property) => look.only.includes(property) && !slot.own?.[property]),
     tryOn: (shown: Look) => look.tryOn(shown, null),

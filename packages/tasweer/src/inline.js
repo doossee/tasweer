@@ -1,4 +1,5 @@
 // The look that the code gives to a block in its own tag: `style={{ gap: 8 }}` or `style="gap: 8px"`. What it says there is read line by line, and another look is written into the same place.
+import { setAttr } from './attrs.js'
 import { langOf } from './dialect.js'
 import { EditError } from './errors.js'
 import { quoteOf } from './imports.js'
@@ -159,7 +160,15 @@ function noted(rest) {
  */
 export function putInTag(s, mod, element, css) {
   const styles = stylesOf(mod, element)
-  if (!styles?.length) throw new EditError('Вид этого элемента собирается в коде, здесь его не изменить.')
+  // What the code puts on a tag all at once may bring a style of its own.
+  const isHere = element.node.openingElement?.attributes.every((one) => one.type === 'JSXAttribute')
+  if (!styles || (!styles.length && !isHere)) throw new EditError('Вид этого элемента собирается в коде, здесь его не изменить.')
+  if (!styles.length) {
+    const isReact = langOf(mod) === 'jsx'
+    const lines = Object.entries(css).filter(([, value]) => value !== null)
+    const text = lines.length ? changed({ lines: [], rest: '', isReact, isInTag: !isReact, sign: isReact ? ',' : ';', quote: isReact ? quoteOf(mod) : "'" }, { puts: new Map(), gone: new Set(), more: lines }) : null
+    return text === null ? undefined : setAttr(s, mod, element, 'style', isReact ? { code: `{${text}}` } : text)
+  }
   const about = (style, name) => style.lines.filter((one) => one.name && speaks(one.name, name))
   const wanted = new Map()
   for (const [name, value] of Object.entries(css)) {

@@ -1772,10 +1772,10 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     preview: (look, within) => own && (look && within ? preview(own.doms.flatMap(within), look) : tryOn(own, look)),
     async give(changes) {
       if (!own) return
-      const { isAll, places: times, el, setAll, editHere, label } = own
-      const alone = isAll ? editHere(changes) : null
+      const { isAll, el, setAll, editHere, label } = own
+      const [alone, times] = [isAll ? editHere(changes) : null, own.timesFor(changes)]
       const next = await dress(own, changes)
-      if (!next || !isAll || toldAll.current === el.id) return
+      if (!next || times < 2 || toldAll.current === el.id) return
       toldAll.current = el.id
       say(`Изменено в ${places(times)}`, false, alone ? { label: "Только здесь", run: async () => {
         if (JSON.stringify(latestModel.current.edits) !== JSON.stringify(next.edits)) return say("После этого были другие правки. Отмените их, чтобы изменить только здесь")

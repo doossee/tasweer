@@ -562,7 +562,7 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
     return { doms: [...new Set([...piece, ...lines.flatMap(({ doms }) => [...doms])])], look: shown, keeps: (dom: Element, name: string) => !lines.some((line) => line.name === name && line.doms.has(dom as HTMLElement)) || (piece.includes(dom as HTMLElement) && isAbout(Object.keys(own), name)) }
   }
 
-  return { piece, box, slot, style, usual, only, quick, common, editOf, tryOn, whose, alikeBy, isEmpty: !tokens(slot.classes).length }
+  return { piece, box, slot, style, usual, only, quick, common, editOf, tryOn, whose, alikeBy, /** The line of CSS that a property goes by. */ nameOf: (property: string) => lines(property)[0][1], isEmpty: !tokens(slot.classes).length }
 }
 
 /** Things that are changed together, and what such a one is called among others. */

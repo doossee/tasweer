@@ -524,6 +524,10 @@ export default function tasweer(given = {}, chosen = false, site = null) {
         if (isThere && !said.has(rel)) site?.redraw ? (isOther = true) : (whole ||= !mods.length && !isInside)
         // Vite remembers a picture that nobody imports any more, such as one that was taken back. The page has no use for it.
         const isIdle = (mod) => isPicture(rel) && !mod.importers.size
+        // The styles of a component that it has no more go together with its new version, and whoever asks Vue for them gets an error.
+        const component = /\.vue$/.test(rel) ? project.readOrNull(rel) : null
+        const styles = component ? stylesOf(desk.page.shown(component).code).length : Infinity
+        const isLeft = (mod) => Number(mod.id.match(/[?&]vue&type=style&index=(\d+)/)?.[1] ?? -1) >= styles
         for (const mod of mods) {
           // Those who ask more of a picture are told themselves.
           if (asksMore(mod.id)) continue
@@ -541,7 +545,7 @@ export default function tasweer(given = {}, chosen = false, site = null) {
           env.moduleGraph.invalidateModule(mod)
           // A file that was only in the drafts and has left them: whoever imported it is reloaded without it.
           const gone = !project.exists(rel) && !project.created().includes(rel)
-          if (!gone && !isIdle(mod)) await env.reloadModule(mod)
+          if (!gone && !isIdle(mod) && !isLeft(mod)) await env.reloadModule(mod)
         }
         // An imported one has got its new address above.
         if (isPicture(rel)) whole ||= desk.isOld(rel) && mods.every(isIdle)
