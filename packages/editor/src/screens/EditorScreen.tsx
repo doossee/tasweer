@@ -1271,10 +1271,12 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     const shared = tag && model.components[model.elements[tag.id].component!]
     const parted = shared && sharing(model, shared).length > 1 ? labelOf(model, tag.id) : parting.current
     // An icon in a variable, say, has no line of its own that could go, and is only taken out of sight.
-    const slot = why && !tag && node && !el.loop && !el.page && isHeld(model, node) ? slotOf(model, el, node.doms[0]) : null
-    if (slot) {
+    const held = why && !tag && node && !el.loop && !el.page && isHeld(model, node) ? node.doms[0] : undefined
+    const slot = held && slotOf(model, el, held)
+    const hiding: EditInput | null = slot ? { type: "class", target: slot.target, changes: { [DISPLAY]: "hidden" } } : held && held === own?.dom ? own.editHere({ [DISPLAY]: "hidden" }) : null
+    if (hiding) {
       const where = el.owner ? (uses > 1 ? ` в ${places(uses)}` : "") : " везде"
-      return void ((await actions.stage({ type: "class", target: slot.target, changes: { [DISPLAY]: "hidden" } })) && say(`Скрыто${where}: ${midway(labelOf(model, el.id))}${times.length > 1 ? `, здесь их было ${times.length}` : ""}`, false, undo("Показать")))
+      return void ((await actions.stage(hiding)) && say(`Скрыто${where}: ${midway(labelOf(model, el.id))}${times.length > 1 ? `, здесь их было ${times.length}` : ""}`, false, undo("Показать")))
     }
     const one = thing && target && !thing.own ? { edit: listEdit(thing, target.id, "remove", thing.index), name: gist(calledOf(thing.list.things[thing.index])) } : null
     if (!(await (tag ? actions.stage(removeAll(model, outermost(model, [tag.id], asWhole))) : take(() => removeAll(model, blocks), ASK.remove)))) return

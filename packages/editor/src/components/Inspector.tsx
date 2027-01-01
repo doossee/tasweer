@@ -40,7 +40,7 @@ import type { OwnLook } from "@/lib/own"
 import { paintsIn, type Shown } from "@/lib/paints"
 import type { Within } from "@/lib/grips"
 import type { Look } from "@/lib/preview"
-import { acting, splitKey, worksOn } from "@/lib/properties"
+import { acting, laidAgain, splitKey, worksOn } from "@/lib/properties"
 import { useStyle } from "@/lib/style"
 import { ALONE, canDetach, sharing } from "@/lib/twins"
 import { neighbours, type Tree, type TreeNode } from "@/lib/tree"
@@ -237,7 +237,13 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
   const style = useStyle(dom, model)
   const deaf = isDeaf(model, el)
   const { mute } = model.theme
-  const shownBy = slot && acting(slot.classes, ["display"], width, model.theme)
+  const worn = own ?? (slot && { slot, width, theme: model.theme })
+  const shownBy = worn && acting(worn.slot.classes, ["display"], worn.width, worn.theme)
+  const show = () => {
+    const { condition } = shownBy!
+    const changes = { [`${condition}/display`]: laidAgain(model.edits, own ? { id: own.el.id } : { target: slot!.target }, condition, style) }
+    return own ? onOwn.give(changes) : void stage({ type: "class", target: slot!.target, changes })
+  }
   /** The words of a button or a row in an app are blocks of their own, and are changed here too. */
   const texts = [el, ...Object.values(model.elements).filter((one) => one.grip === id)].flatMap((one) => one.texts.map((t) => ({ ...t, id: one.id })))
   const isOwn = !instance || free || hasOwnLook(model, el)
@@ -374,10 +380,10 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
         <PhraseFields model={model} el={el} keys={keysOf(model, el)} shown={shown} files={files} page={page} send={send} onStage={stage} />
       )}
 
-      {slot && shownBy?.util === "hidden" && (
+      {shownBy?.util === "hidden" && (
         <PanelSection>
           <PanelNote>{shownBy.condition ? "На экране такой ширины этот блок скрыт." : "Этот блок скрыт, на странице его не видно."}</PanelNote>
-          <Button variant="secondary" size="sm" className="self-start" onClick={() => stage({ type: "class", target: slot.target, changes: { [`${shownBy.condition}/display`]: null } })}>
+          <Button variant="secondary" size="sm" className="self-start" onClick={show}>
             <Eye />
             Показать
           </Button>

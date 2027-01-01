@@ -425,8 +425,8 @@ type ServerEdit =
   | { type: 'phrase'; id: string; was: string; value: string }
   /** `value` is the address of the picture on the site. */
   | { type: 'head'; name: 'icon' | 'image'; value: string; site?: string }
-  /** What has become of another look for a part of a component: lines of a rule, or a name of the theme. With `made` the rule is a new one. */
-  | { type: 'rule'; name: string; piece: string; id?: string; file: string; selector: string; at: string[]; nth: number; made?: true; after?: string; behind?: { at: string[]; nth: number }; isInside?: true; changes: Record<string, Pick<Wish, 'css' | 'util' | 'isTurned'>> }
+  /** What has become of another look for a part of a component: lines of a rule, or a name of the theme. With `made` the rule is a new one, and `had` is all that the code says in it. */
+  | { type: 'rule'; name: string; piece: string; id?: string; file: string; selector: string; at: string[]; nth: number; made?: true; had?: string | null; after?: string; behind?: { at: string[]; nth: number }; isInside?: true; changes: Record<string, Pick<Wish, 'css' | 'util' | 'isTurned'>> }
   | { type: 'library'; name: string; piece: string; id?: string; key: string; file: string; component: string; token: string; value: string | null; css: Record<string, string | null>; util: string | null }
   /** The same for a block whose own tag says it. */
   | { type: 'inline'; id: string; name: string; piece: string; changes: Record<string, Pick<Wish, 'css' | 'util' | 'isTurned'>> }

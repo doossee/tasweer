@@ -335,7 +335,8 @@ function describe(model: Model, e: Edit): string {
     case "rule":
     case "inline":
       return changesOf(Object.fromEntries(Object.entries(e.changes).map(([key, { util, css }]) => [key, util ?? linesLabel(css)])))
-        .map(([key, value]) => (key === DISPLAY ? (value === "hidden" ? "Скрыто" : "Снова видно") : e.changes[key].util || !value ? describeChange(key, value, model.theme) : `${propertyLabel(key, model.theme)}: ${value}`))
+        // A part is only hidden and shown again, and a block may be laid out in another way.
+        .map(([key, value]) => (key === DISPLAY && value === "hidden" ? "Скрыто" : key === DISPLAY && e.piece ? "Снова видно" : e.changes[key].util || !value ? describeChange(key, value, model.theme) : `${propertyLabel(key, model.theme)}: ${value}`))
         .join(", ") + (e.type === "rule" ? windowsLabel(e.at) : "")
     case "library":
       return describeChange(e.key, e.util, model.theme)

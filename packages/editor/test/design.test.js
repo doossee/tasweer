@@ -319,7 +319,9 @@ test('an edit of a part is told in words, and leads back to its component', () =
   assert.deepEqual([home('a', 'Tabs'), home('b', 'Tabs'), home('c', 'Table'), home(undefined, 'Card'), home('gone', 'Tabs')], ['ui/tabs', 'ui/tabs', null, 'ui/card', 'ui/tabs'])
   const said = (edit) => linesOf(model, edit).map(({ text }) => text)
   assert.deepEqual(said({ type: 'library', name: 'Button', piece: 'Кнопка', key: '/radius', util: 'rounded-full' }), ['Скругление: полное'])
-  const shown = (util) => said({ type: 'rule', name: 'Select', piece: 'Стрелка списка', changes: { '/display': { util } } })
-  assert.deepEqual(['hidden', 'flex', null].map(shown), [['Скрыто'], ['Снова видно'], ['Снова видно']])
+  const shown = (piece) => ['hidden', 'flex', null].map((util) => said({ type: 'rule', name: 'Select', piece, changes: { '/display': { util } } })[0])
+  assert.deepEqual(shown('Стрелка списка'), ['Скрыто', 'Снова видно', 'Снова видно'])
+  // A block of the site itself may be laid out in another way.
+  assert.deepEqual(shown('').slice(0, 2), ['Скрыто', 'Показ: Ряд или колонка'])
   assert.deepEqual(said({ type: 'rule', name: 'Tabs', piece: 'Вкладка', changes: { '/bg': { util: 'bg-transparent' }, 'hover/radius': { util: null } } }).length, 1)
 })

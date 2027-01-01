@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import './alias.js'
 
-const { acting, alignIn, given, letterStep, nearestTo, nextTo, paintNow, spotAt, stepBy, stepFor, stepsOf, stronger, variesNow } = await import('../src/lib/properties.ts')
+const { acting, alignIn, given, laidAgain, letterStep, nearestTo, nextTo, paintNow, spotAt, stepBy, stepFor, stepsOf, stronger, variesNow } = await import('../src/lib/properties.ts')
 const { propertyOf } = await import('tasweer/classes')
 
 test('a size of its own is told the closest step, and only when it is close', () => {
@@ -100,6 +100,21 @@ test('a class with the sign wins over all that have none', () => {
   const changes = { '/mt': 'mt-2', 'md/mt': 'md:mt-4', '/mb': null, '/ml': '!ml-1' }
   assert.deepEqual(stronger(changes, { signLast: false }), { '/mt': '!mt-2', 'md/mt': 'md:!mt-4', '/mb': null, '/ml': '!ml-1' })
   assert.deepEqual(stronger(changes, { signLast: true }), { '/mt': 'mt-2!', 'md/mt': 'md:mt-4!', '/mb': null, '/ml': '!ml-1' })
+})
+
+test('a block that was hidden is laid out as it was once it is seen again', () => {
+  const edits = [
+    { type: 'class', target: 'here', was: 'inline-block md:flex p-4', changes: { '/display': 'hidden', 'md/display': 'md:hidden' } },
+    { type: 'class', target: 'there', was: 'p-4', changes: { '/display': 'hidden' } },
+    { type: 'rule', id: 'card', had: 'padding: 12px; display: inline-flex', changes: { '/display': { css: { display: 'none' }, util: 'hidden' } } },
+    { type: 'rule', id: 'note', had: null, changes: { '/display': { css: { display: 'none' }, util: 'hidden' } } },
+  ]
+  const row = { flexDirection: 'row', flexWrap: 'nowrap', alignItems: 'center', justifyContent: 'normal', columnGap: 'normal', rowGap: 'normal', gridTemplateColumns: 'none' }
+  const again = (of, condition = '') => laidAgain(edits, of, condition, row)
+  assert.deepEqual([again({ target: 'here' }), again({ target: 'here' }, 'md'), again({ target: 'there' }), again({ id: 'card' }), again({ id: 'note' })], ['inline-block', 'flex', null, 'inline-flex', null])
+  // The code has it hidden, and the rest of its look tells of a row, of a grid or of neither.
+  const plain = { ...row, alignItems: 'normal' }
+  assert.deepEqual([row, { ...plain, gridTemplateColumns: '1fr 1fr' }, { ...plain, columnGap: '8px' }, plain, null].map((style) => laidAgain(edits, { id: 'other' }, '', style)), ['flex', 'grid', 'flex', null, null])
 })
 
 test('a text that goes from the right to the left begins on the right', () => {
