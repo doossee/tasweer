@@ -149,15 +149,15 @@ const fail = (error) => {
   if (process.send) process.send({ failed: String(error?.message ?? error) }, () => process.exit(1))
   else process.exit(1)
 }
+const serverPart = (name) => need(path.join(path.dirname(expo.resolve('@expo/cli/package.json')), 'build/src/start/server', name))
 /** The folder with the pages: each file in it is one. Which one it is has changed between the versions, so Expo says it itself. */
 const routesIn = (exp) => {
   if (!tryTo(() => need.resolve('expo-router/package.json'))) return null
-  const { getRouterDirectoryModuleIdWithManifest: find } = need(path.join(path.dirname(expo.resolve('@expo/cli/package.json')), 'build/src/start/server/metro/router.js'))
-  return posix(path.relative(root, path.resolve(root, find(root, exp))))
+  return posix(path.relative(root, path.resolve(root, serverPart('metro/router.js').getRouterDirectoryModuleIdWithManifest(root, exp))))
 }
 try {
   const { exp } = expo('@expo/config').getConfig(root, { skipSDKVersionRequirement: true })
-  say({ config: { bundler: exp.web?.bundler ?? null, routes: routesIn(exp) } })
+  say({ config: { bundler: serverPart('platformBundlers.js').getPlatformBundlers(root, exp).web, routes: routesIn(exp) } })
   process.argv = [process.argv[0], 'expo', 'start', '--port', String(port)]
   expo('@expo/cli')
 } catch (error) {

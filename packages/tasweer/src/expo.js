@@ -10,6 +10,7 @@ import { readConfig } from './config.js'
 import { addedAt, Copies } from './copies.js'
 import { openDesk } from './desk.js'
 import { preview } from './draft.js'
+import { StartError } from './errors.js'
 import { named } from './expo/news.js'
 import { pageScript, waitScript } from './expo/page.js'
 import { pagesIn } from './expo/pages.js'
@@ -211,11 +212,22 @@ export async function openExpo(root, { port: given = FIRST, isOnly = false, env 
         if (running === mine && what === 'wants') said(about)
       },
     }))
-    mine.gone.then((isLost) => running === mine && isLost && leave())
+    let since = Infinity
+    mine.gone.then((isLost) => {
+      if (running !== mine || !isLost) return
+      leave()
+      // The pages that are open hear of nothing any more. One that ends again and again is left alone.
+      if (Date.now() - since > REST) reload()
+    })
     config = await mine.config
+    if (config.bundler === 'webpack') {
+      leave()
+      throw new StartError('это приложение собирает для браузера webpack, а Tasweer работает с Metro. Поставьте в app.json "web": { "bundler": "metro" } и запустите снова.')
+    }
     if (!desk) await openHere(new Promise((done) => (arrived = done)))
     mine.say({ added: addedNow() })
     const at = await mine.ready
+    since = Date.now()
     arrived(url)
     proxy = proxyTo(at, (error) => `Expo не отвечает. ${error.message}`, named)
     front.opened({ desk, head, turn: () => changes })

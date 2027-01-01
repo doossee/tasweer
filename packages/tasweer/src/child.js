@@ -1,7 +1,21 @@
 // A framework in a process of its own. It is started anew whenever its settings change, and the editor stays where it is meanwhile.
 import { fork } from 'node:child_process'
 import { createInterface } from 'node:readline'
+import { stripVTControlCharacters } from 'node:util'
 import { StartError } from './errors.js'
+
+/** So many lines of what it writes tell why it has ended. */
+const MANY = 200
+const MOMENT = 300
+const WRONG = /^\w*Error: /
+/** What the last mistake is, without the places in the code. Nothing where none was told. */
+export function mistakeIn(lines) {
+  const all = lines.map(stripVTControlCharacters)
+  const from = all.findLastIndex((one) => WRONG.test(one))
+  const words = from < 0 ? [] : all.slice(from)
+  const to = words.findIndex((one) => /^\s+at /.test(one))
+  return words.slice(0, to < 0 ? undefined : to).join('\n').replace(WRONG, '').trim()
+}
 
 /**
  * @param {string} file what the process runs. It finds its settings in `process.env.TASWEER_SITE`
@@ -18,7 +32,13 @@ import { StartError } from './errors.js'
 export function launch(file, { title, settings, env, before = [], line, heard }) {
   const out = line ? 'pipe' : 'inherit'
   const child = fork(file, [], { cwd: settings.root, execArgv: before, env: { ...env, TASWEER_SITE: JSON.stringify(settings) }, stdio: ['ignore', out, out, 'ipc'] })
-  if (line) for (const [from, to] of [[child.stdout, process.stdout], [child.stderr, process.stderr]]) createInterface({ input: from }).on('line', (text) => { const own = line(text); if (own !== null) to.write(`${own}\n`) })
+  const last = []
+  const pass = (to) => (text) => {
+    if (last.push(text) > MANY) last.shift()
+    const own = line(text)
+    if (own !== null) to.write(`${own}\n`)
+  }
+  if (line) for (const [from, to] of [[child.stdout, process.stdout], [child.stderr, process.stderr]]) createInterface({ input: from }).on('line', pass(to))
   const told = {}
   const hear = (name) => {
     const promise = new Promise((done, fail) => (told[name] = { done, fail }))
@@ -40,8 +60,10 @@ export function launch(file, { title, settings, env, before = [], line, heard })
   })
   let isStopped = false
   const gone = new Promise((done) => {
-    child.on('exit', () => {
-      fail(`${title} не запустился.`)
+    child.on('exit', async () => {
+      // What it has written may still be on its way, and others that it has started may keep the line open.
+      await Promise.race([new Promise((done) => child.on('close', done)), new Promise((done) => setTimeout(done, MOMENT))])
+      fail(`${title} не запустился. ${mistakeIn(last)}`.trim())
       done(!isStopped)
     })
   })
