@@ -61,6 +61,8 @@ async function openShop(t, { files, during, packages = [] } = {}) {
     /** Keeps the tool from making the app once more until it `goes`. */
     holds: () => fs.rmSync(go),
     goes: () => fs.writeFileSync(go, ''),
+    /** Lets the tool hang up on the next one who asks for a file. */
+    hangs: () => fs.writeFileSync(path.join(copy, '.dart_tool', 'hangs.txt'), ''),
     /** Lets the tool end by itself when it is asked the next time. */
     dies: () => fs.writeFileSync(path.join(copy, '.dart_tool', 'dies.txt'), ''),
     /** Changes a file of the project, as somebody does it in another program. */
@@ -376,6 +378,15 @@ test('шрифт и данные приложение получает, когд
   await next('reload', () => lab.put('pubspec.yaml', `${settings}  assets:\n    - assets/pictures/\n    - assets/data/\n    - assets/later.txt\n${letters}`))
   await next('restart', () => lab.put('assets/later.txt', 'вода'))
   close()
+})
+
+test('Flutter, который бросил трубку, спрашивают ещё раз', async (t) => {
+  const lab = await openShop(t)
+  lab.hangs()
+  const res = await fetch(`${lab.origin}/assets/FontManifest.json`)
+  assert.deepEqual([res.status, (await res.json()).map(({ family }) => family)], [200, ['MaterialIcons']])
+  lab.hangs()
+  assert.equal((await fetch(`${lab.origin}/assets/none.json`)).status, 404)
 })
 
 test('правки в пакете рядом с проектом видны так же, как в нём самом', async (t) => {

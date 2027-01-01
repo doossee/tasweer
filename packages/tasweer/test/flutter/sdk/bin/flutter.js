@@ -33,6 +33,11 @@ if (first) {
 const letters = JSON.stringify([{ family: 'MaterialIcons', fonts: [{ asset: 'fonts/MaterialIcons-Regular.otf' }] }])
 const answer = (req, res) => {
   if (!req.url.startsWith('/assets/')) return res.end('app')
+  // As when it is writing a file anew that somebody asks for.
+  if (fs.existsSync(path.join('.dart_tool', 'hangs.txt'))) {
+    fs.rmSync(path.join('.dart_tool', 'hangs.txt'))
+    return void req.socket.destroy()
+  }
   if (req.url !== '/assets/FontManifest.json') return res.writeHead(404).end()
   res.writeHead(req.headers['if-none-match'] === 'one' ? 304 : 200, { etag: 'one' }).end(req.headers['if-none-match'] === 'one' ? '' : letters)
 }

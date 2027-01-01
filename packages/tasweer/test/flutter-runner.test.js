@@ -12,7 +12,7 @@ const skip = process.platform === 'win32' && 'здесь инструмент �
  * @param {import('node:test').TestContext} t
  * @param {{ start?: string, answers?: string[][] }} [about] `start` is why the app does not start. `answers` are what the tool says to
  *   each new code, one after another: lines, and at the end why it has not worked. `[]` is when all is well. A line that begins with
- *   `late: ` comes after the answer, and where errors do.
+ *   `late: ` comes after the answer, and where errors do. One with `error: ` is what it says when it stumbles itself.
  */
 function tool(t, { start = '', answers = [] } = {}) {
   const sdk = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tasweer-tool-')))
@@ -30,7 +30,8 @@ if (!start) require('node:readline').createInterface({ input: process.stdin }).o
   const said = answers.shift() ?? []
   const isLate = (one) => one.startsWith('late: ')
   for (const one of said.slice(0, -1)) if (!isLate(one)) console.log(one)
-  console.log(JSON.stringify([{ id, result: { code: said.length ? 1 : 0, message: said.at(-1) ?? '' } }]))
+  const [, error] = /^error: (.+)$/.exec(said.at(-1)) ?? []
+  console.log(JSON.stringify([error ? { id, error } : { id, result: { code: said.length ? 1 : 0, message: said.at(-1) ?? '' } }]))
   setTimeout(() => said.filter(isLate).forEach((one) => console.error(one.slice(6))), 10)
 })
 `, { mode: 0o755 })
@@ -58,6 +59,17 @@ test('что не так с кодом, говорит Flutter, а код, ко�
   assert.equal(heard(), 'reload', 'код с ошибкой не соберётся и для нового запуска')
   assert.equal(await runner.reload(), null)
   assert.equal(heard(), 'reload reload restart')
+})
+
+test('о файл, которого больше нет, Flutter спотыкается один раз, и код здесь ни при чём', { skip }, async (t) => {
+  const lost = ['error: Flutter failed to copy /app/fonts/A.ttf to /app/build/fonts/A.ttf due to source location error. The file or directory could not be found.']
+  const { runner, heard } = tool(t, { answers: [lost, [], lost, [], lost, lost] })
+  await runner.open()
+  assert.equal(await runner.reload(), null)
+  assert.equal(await runner.reload({ isFull: true }), null)
+  assert.equal(heard(), 'reload reload restart restart')
+  // It is said when it does not end.
+  assert.match(await runner.reload({ isFull: true }), /^Flutter failed to copy/)
 })
 
 test('что не так, Flutter может договорить и после ответа', { skip }, async (t) => {

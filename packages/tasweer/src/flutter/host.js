@@ -572,7 +572,7 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     return address.split('?')[0] === LIST ? (said) => JSON.stringify(letters.among(taken.among(JSON.parse(said)))) : null
   }
   /** Gives what the tool of Flutter has at an address, or what `otherwise` does when it has nothing there. */
-  const pass = (req, res, address = req.url, otherwise = null) => {
+  const pass = (req, res, address = req.url, otherwise = null, tries = 3) => {
     const reworded = otherWords(address)
     const headers = { ...req.headers, host: `127.0.0.1:${runner.port}`, ...(reworded && { 'accept-encoding': 'identity' }) }
     // What the page has kept of these may be old, though the file of the tool is the same.
@@ -584,10 +584,17 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
         const said = reworded(Buffer.concat(parts).toString())
         const { 'transfer-encoding': _, etag, ...own } = answer.headers
         res.writeHead(200, { ...own, 'cache-control': 'no-store', 'content-length': Buffer.byteLength(said) }).end(said)
-      }, () => res.destroy())
+      }, failed)
     })
-    upstream.on('error', () => (res.headersSent ? res.destroy() : res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' }).end('Приложение сейчас не отвечает.')))
-    req.pipe(upstream)
+    const isPlain = req.method === 'GET'
+    const failed = ({ code }) => {
+      if (res.headersSent) return void res.destroy()
+      // The tool hangs up on whoever asks for a file that it is just writing anew.
+      if (isPlain && code === 'ECONNRESET' && tries) return void setTimeout(pass, 50, req, res, address, otherwise, tries - 1)
+      res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' }).end('Приложение сейчас не отвечает.')
+    }
+    upstream.on('error', failed)
+    isPlain ? upstream.end() : req.pipe(upstream)
   }
   const by = `Dart/${dartIn(sdk)} (dart:io)`
   // An address with a long question in it is no trouble for a phone.
