@@ -43,6 +43,7 @@ import { packagesOf } from './packages.js'
 import { sampleOf } from './samples.js'
 import { entryOf, usedOn } from './shadow.js'
 import { constantsOf, rareIn, rolesOf, rolesUsed, stockIn, themeOf } from './tokens.js'
+import { detach } from './twins.js'
 import { codeOf, isLeftOut, isWords, madeOfWords } from './words.js'
 
 /** What tools write by themselves. */
@@ -167,9 +168,9 @@ export class FlutterProject extends Project {
     this.introduce()
   }
 
-  /** A file that the drafts have rewritten as a whole, by Claude for one, or that has a picture or a colour with a name for all of the app. Any other edit changes nothing that the rest of the project knows of. */
+  /** A file that the drafts have rewritten as a whole, by Claude for one, that has a picture or a colour with a name for all of the app, or a widget more. Any other edit changes nothing that the rest of the project knows of. */
   drafts(file) {
-    if (!this.edits.some((e) => e.file === file && (e.type === 'patch' || e.type === 'token' || (e.type === 'picture' && !e.id)))) return null
+    if (!this.edits.some((e) => e.file === file && (['patch', 'token', 'twin'].includes(e.type) || (e.type === 'picture' && !e.id)))) return null
     const mod = this.isModule(file) ? this.readOrNull(file) : null
     return mod ? unmarked(this.live(mod).code) : null
   }
@@ -607,6 +608,11 @@ export class FlutterProject extends Project {
   }
   async paste(...about) {
     return this.made(await super.paste(...about))
+  }
+  /** @override */
+  async detach(asked) {
+    const { files, ...alone } = await detach(this, asked)
+    return this.made({ files, alone })
   }
   async made(done) {
     if (!this.isAsked) await this.compile?.(done.files)

@@ -19,10 +19,10 @@ export function reachIn(model: Model, key: string | null, uses = timesSeen(model
 /** The same as a sentence of its own. */
 export const sayReach = (reach: string) => capital(reach === HERE ? `изменится ${HERE}` : reach)
 
-/** Whether there is anything to tell apart: it stands in other places too. A copy is made beside it in its file, and only a file of React can hold both. */
+/** Whether there is anything to tell apart: it stands in other places too. A copy is made beside it in its file, and only a file of React or of an app can hold both. */
 export function canDetach(model: Model, key: string | null | undefined): boolean {
   const component = model.components[key ?? ""]
-  return Boolean(component) && component.usages.length > 1 && /\.(jsx?|tsx)$/.test(component.file) && !isFlutter(model)
+  return Boolean(component) && component.usages.length > 1 && (isFlutter(model) || /\.(jsx?|tsx)$/.test(component.file))
 }
 
 /** The same for a block of a library that stands on the page by itself: its tag can be given a class. */

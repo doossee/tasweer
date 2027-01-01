@@ -38,6 +38,7 @@ import { standing } from './standing.js'
 import { copyOf, inSteps, pieceOf } from './steps.js'
 import { unsure } from './sure.js'
 import { tint } from './tint.js'
+import { addTwin, swapTo } from './twin.js'
 import { counted, countsOf, habitOf, sizedAs } from './units.js'
 import { argOf, bare, canBeConst, constAt, constsIn, fixedBy, fixPoints, hasUnsaid, isCounted, isUsual, madeIn, placesOf, saysConst, unfix, unready, unseen, valueOf } from './values.js'
 import { topOf, ways } from './ways.js'
@@ -870,6 +871,10 @@ const change = {
       put(s, mod, edit, block)
     })
   },
+  /** A widget of the project gets a copy, for one of its places. */
+  twin: (mod, edit) => inSteps(mod, (s) => addTwin(s, mod, edit)),
+  /** The same place shows another widget, and tells it the same. */
+  swap: (mod, edit) => inSteps(mod, (s) => swapTo(s, mod, need(mod, edit.id), edit)),
   replace() {
     throw new EditError('Для Flutter этого пока нет. Попросите Claude.')
   },

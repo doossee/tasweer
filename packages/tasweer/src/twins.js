@@ -91,7 +91,7 @@ export function addTwin(s, mod, { name, as, out }) {
 }
 
 /** What a place is called in the name of a copy: "Dashboard" of DashboardPage. */
-const placeIn = (owner, name) => {
+export const placeIn = (owner, name) => {
   const called = (owner ?? '').replace(/(Page|Screen|View|Route)$/, '')
   return (called.endsWith(name) ? called.slice(0, -name.length) : called) || 'Own'
 }
