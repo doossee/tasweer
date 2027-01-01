@@ -1338,6 +1338,22 @@ test('одинаковые слова различает место, котор�
   assert.deepEqual([await find('0'), await find('7'), await find('3', ['src/Table.tsx'])], [[], [], []])
 })
 
+test('слова, которые код сам пишет заглавными, находятся такими, какие они в коде', async () => {
+  const { p } = project({
+    ...files,
+    'src/locales/ru.json': JSON.stringify({ save: 'Сохранить', left: 'Осталось {{count}} мест' }),
+    'src/Title.tsx': 'export const Title = ({ words }) => <h1>{words.toUpperCase()}</h1>\n',
+    'src/Page.tsx': `import { Title } from './Title'\nexport const Page = ({ t }) => <main><Title words="Заказы" /><Title words={t('save')} /></main>\n`,
+  })
+  const find = async (text, keys = [], files = ['src/Title.tsx', 'src/Page.tsx']) => {
+    const { phrases, literals } = await p.findWords({ text, keys, files })
+    return [...phrases.map((f) => f.values.ru), ...literals.map((l) => [l.file, l.index, l.was])]
+  }
+  assert.deepEqual(await find('ЗАКАЗЫ'), [['src/Page.tsx', 0, 'Заказы']])
+  assert.deepEqual([await find('СОХРАНИТЬ', ['save']), await find('ОСТАЛОСЬ 5 МЕСТ')], [['Сохранить'], ['Осталось {{count}} мест']])
+  assert.deepEqual([await find('ЗаКаЗы'), await find('ЗАКАЗЫ', [], ['src/Page.tsx'])], [[], []])
+})
+
 test('компонент с именем встроенного объекта не подменяет его', () => {
   const mod = parseModule('a.tsx', `import x from './x'\n\nexport const A = () => {\n  if (!x) throw new Error('no')\n  return <div>{x}</div>\n}\n`)
   const s = new MagicString(mod.code)

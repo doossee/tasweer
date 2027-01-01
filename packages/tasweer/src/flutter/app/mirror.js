@@ -688,7 +688,19 @@
     const { one, box, least, most, color } = typed
     one.rule.style.cssText = `${box.css};left:${n(box.x)};top:${n(box.y)};min-width:${n(least)};max-width:${most === null ? 'none' : n(most)};caret-color:${color}`
   }
-  const tell = () => app?.say(typed.one.key, (typed.words = typed.one.dom.textContent))
+  /** What is being written, in the letters that the code is going to put it into. */
+  const writtenIn = (dom) => {
+    const words = dom.textContent
+    const large = (letter) => letter.toUpperCase()
+    switch (dom.querySelector('[data-letters]')?.dataset.letters) {
+      case 'uppercase': return words.toUpperCase()
+      case 'lowercase': return words.toLowerCase()
+      case 'capitalize': return words.replace(/(?<=^|[\s-])\p{L}/gu, large)
+      case 'first': return words.replace(/^\p{L}/u, large)
+      default: return words
+    }
+  }
+  const tell = () => app?.say(typed.one.key, (typed.words = writtenIn(typed.one.dom)))
   /** @returns {(isSaved: boolean) => void} what ends it. Words that are saved stay until they come from the code */
   const lift = (dom) => {
     const one = oneOf(dom)

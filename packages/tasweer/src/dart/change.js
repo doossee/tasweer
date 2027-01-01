@@ -892,7 +892,7 @@ function withImports(before, now) {
 const withSureNames = (before, now) => inSteps(now, (s) => { for (const at of unsure(before, now, placeIn)) s.appendLeft(at, '!') })
 
 /** Widgets that say no to what they are told, with the words that they say it by. */
-const brokenIn = (mod) => [...mod.elements.values()].flatMap(({ tag, node, thing, how, way }) => brokenBy(node, thing.ways?.get(how), placeIn(mod, way)).map((text) => ({ tag, text })))
+const brokenIn = (mod) => [...mod.elements.values(), ...mod.objects].flatMap(({ tag, node, thing, how, way }) => brokenBy(node, thing.ways?.get(how), placeIn(mod, way)).map((text) => ({ tag, text })))
 /** An app stops at a widget that says no: a tab without words and without an icon is none. */
 function checkAsserts(before, now) {
   const broken = brokenIn(now)

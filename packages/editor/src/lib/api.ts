@@ -699,8 +699,8 @@ export const getSheets = () => call<Sheets>('sheets', {})
 export const getProjects = () => call<{ projects: OtherProject[] }>('projects')
 /** `keys` are what the code around the words asks for, `files` is where that code is, and `page` holds words from all over the page: they tell which language it speaks. */
 export const findPhrases = (query: { keys: string[]; texts: string[]; files: string[]; page: string[]; ids: string[] }) => call<{ locale: string | null; phrases: Phrase[] }>('phrases', query)
-/** A string of the code: `name` is the property or attribute it belongs to. */
-export type Literal = { file: string; line: number; name: string | null; index: number }
+/** A string of the code: `name` is the property or attribute it belongs to, and `was` what it says where the page shows that in other letters, `title.toUpperCase()`. */
+export type Literal = { file: string; line: number; name: string | null; index: number; was?: string }
 /** Where the code keeps words that a page shows. */
 /** `prose`: the words are a piece of a long text, and only by chance the same as others in the code. */
 export const findWords = (query: { text: string; keys: string[]; files: string[]; page: string[]; prose?: boolean; before?: string[]; after?: string[] }) => call<{ locale: string | null; phrases: Phrase[]; literals: Literal[]; joined?: boolean }>('words', query)

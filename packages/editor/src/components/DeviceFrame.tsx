@@ -1049,7 +1049,10 @@ export function DeviceFrame(props: Props) {
     const stage = (edit: EditInput) => latest.current.onStage(edit)
     const found: Source[] = []
     for (const p of phrases) {
-      const own = Object.keys(p.values).filter((l) => partsOf(p.values[l], value))
+      const saying = (isTurned: boolean) => Object.keys(p.values).filter((l) => partsOf(p.values[l], value, isTurned))
+      // The code may put the words into large letters on their way to the page.
+      const isTurned = !saying(false).length
+      const own = saying(isTurned)
       if (!own.length) continue
       // A phrase that this language does not have yet was borrowed from another one.
       const to = locale && p.at[locale] && (own.includes(locale) || !p.values[locale]) ? locale : own[0]
@@ -1057,7 +1060,7 @@ export function DeviceFrame(props: Props) {
         title: 'Фраза из переводов',
         note: p.key,
         file: p.at[to].file,
-        write: () => type(said, partsOf(p.values[own.includes(to) ? to : own[0]], value)!, (next) => stage({ type: 'locale', ...p.at[to], locale: to, value: next, ids: near.map((el) => el.id) })),
+        write: () => type(said, partsOf(p.values[own.includes(to) ? to : own[0]], value, isTurned)!, (next) => stage({ type: 'locale', ...p.at[to], locale: to, value: next, ids: near.map((el) => el.id) })),
       })
     }
     for (const at of literals)
@@ -1065,7 +1068,7 @@ export function DeviceFrame(props: Props) {
         title: at.name ? propName(at.name) : /\.(md|mdx|markdown)$/i.test(at.file) ? 'Текст страницы' : 'Текст в коде',
         note: `${at.file.split('/').at(-1)}, строка ${at.line}`,
         file: at.file,
-        write: () => type(said, [value], (next) => stage({ type: 'literal', file: at.file, index: at.index, was: value, value: next, id: near.at(-1)?.id })),
+        write: () => type(said, [at.was ?? value], (next) => stage({ type: 'literal', file: at.file, index: at.index, was: at.was ?? value, value: next, id: near.at(-1)?.id })),
       })
     if (found.length === 1) return found[0].write()
     if (found.length) return setChoice({ found, rect: rangeOf(said).getBoundingClientRect() })

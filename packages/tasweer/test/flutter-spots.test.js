@@ -1,7 +1,7 @@
 // Places by name for small things: the ends of a row of a list, the inside of a field, the buttons of a bar over a page.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { edited, move, PAGE, shop, shownBy } from './flutter.js'
+import { copy, edited, move, PAGE, pageWith, remove, shop, shownBy, wrap } from './flutter.js'
 
 const SEARCH = { icon: { name: 'home', source: 'package:flutter/material.dart#Icons', props: {} } }
 const into = (tag, what = SEARCH, more = {}) => (at) => ({ type: 'insert', place: { into: at(tag), ...more }, ...what })
@@ -45,6 +45,36 @@ test('в поле иконка встаёт внутрь, слева, а кно�
   assert.equal(await shownBy(field(`decoration: InputDecoration(prefixIcon: Icon(Icons.star))`), into('TextField')), field(`decoration: InputDecoration(prefixIcon: Icon(Icons.star), suffixIcon: ${SHOWN})`))
   await assert.rejects(shownBy(field(`decoration: InputDecoration(prefixIcon: Icon(Icons.star), suffixIcon: Icon(Icons.star))`), into('TextField')), { message: 'Внутрь этого элемента ничего не положить.' })
   await assert.rejects(shownBy(field(''), into('TextField', { block: 'text' })), { message: 'Внутрь этого элемента ничего не положить.' })
+})
+
+test('иконку внутри поля можно убрать, скопировать, вынести и обернуть, как любой другой блок', async () => {
+  const field = (told) => `Column(children: [TextField(decoration: ${told}), Text('б')])`
+  const search = `InputDecoration(hintText: 'Поиск', prefixIcon: Icon(Icons.home))`
+  const lab = await edited(pageWith(field(search)), [])
+  assert.equal((await lab.project.model()).elements[lab.at(PAGE, 'Icon')].moves, true)
+  for (const words of [search, `const ${search}`]) assert.equal(await shownBy(field(words), remove('Icon')), field(words.replace(', prefixIcon: Icon(Icons.home)', '')))
+  const two = `Row(mainAxisSize: MainAxisSize.min, spacing: 8, children: [Icon(Icons.home), Icon(Icons.home)])`
+  assert.equal(await shownBy(field(search), copy('Icon')), field(search.replace('Icon(Icons.home)', two)))
+  assert.equal(await shownBy(field(search), move('Icon', 0, (at) => ({ after: at('Text') }))), `Column(children: [TextField(decoration: InputDecoration(hintText: 'Поиск')), Text('б'), Icon(Icons.home)])`)
+  assert.equal(await shownBy(field(search), wrap('Icon', 0, 'box')), field(search.replace('Icon(Icons.home)', 'Container(padding: const EdgeInsets.all(AppSpacing.md), child: Icon(Icons.home))')))
+  // A field is as high as one line, so what comes beside something stands to the side of it.
+  assert.equal(await shownBy(field(`InputDecoration(label: Text('а'))`), move('Text', 1, (at) => ({ after: at('Text') }))), `Column(children: [TextField(decoration: InputDecoration(label: Row(mainAxisSize: MainAxisSize.min, spacing: 8, children: [Text('а'), Text('б')])))])`)
+  // The button around an icon goes along with it, and of two that take turns the other one stays.
+  const eye = (icon) => field(`InputDecoration(labelText: 'Пароль', suffixIcon: ${icon})`)
+  assert.equal(await shownBy(eye('IconButton(onPressed: () {}, icon: Icon(Icons.home))'), remove('Icon')), field(`InputDecoration(labelText: 'Пароль')`))
+  assert.equal(await shownBy(eye('open ? Icon(Icons.home) : null'), remove('Icon')), field(`InputDecoration(labelText: 'Пароль')`))
+  assert.equal(await shownBy(eye('open ? Icon(Icons.home) : Icon(Icons.star)'), remove('Icon')), eye('open ? const SizedBox.shrink() : Icon(Icons.star)'))
+})
+
+test('в ячейке таблицы и на нижней панели место остаётся пустым, когда блок из него ушёл', async () => {
+  const table = (head, cell) => `Column(children: [DataTable(columns: [DataColumn(label: ${head})], rows: [DataRow(cells: [DataCell(${cell})])]), Text('в')])`
+  const page = table(`Text('а')`, `Text('б')`)
+  assert.equal(await shownBy(page, remove('Text', 1)), table(`Text('а')`, 'const SizedBox.shrink()'))
+  assert.equal(await shownBy(page, remove('Text', 0)), table('const SizedBox.shrink()', `Text('б')`))
+  assert.equal(await shownBy(page, move('Text', 2, (at) => ({ after: at('Text', 1) }))), `Column(children: [DataTable(columns: [DataColumn(label: Text('а'))], rows: [DataRow(cells: [DataCell(Column(mainAxisSize: MainAxisSize.min, children: [Text('б'), Text('в')]))])])])`)
+  const bar = (icon) => `BottomNavigationBar(items: const [BottomNavigationBarItem(icon: ${icon}, activeIcon: Icon(Icons.star), label: 'а'), BottomNavigationBarItem(icon: Icon(Icons.add), label: 'б')])`
+  assert.equal(await shownBy(bar('Icon(Icons.home)'), remove('Icon', 0)), bar('SizedBox.shrink()'))
+  assert.equal(await shownBy(bar('Icon(Icons.home)'), remove('Icon', 1)), bar('Icon(Icons.home)').replace(', activeIcon: Icon(Icons.star)', ''))
 })
 
 test('в шапке страницы иконка сразу становится кнопкой, и там есть место ещё для одной', async () => {

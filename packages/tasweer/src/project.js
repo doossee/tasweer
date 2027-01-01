@@ -23,7 +23,7 @@ import { Images, isAdding, placesFor } from './images.js'
 import { isTyped } from './imports.js'
 import { saidInTag } from './inline.js'
 import { cut, startOf } from './layout.js'
-import { findLiterals, literalsBy, plainText, rarest, stringsIn, writeLiteral } from './literals.js'
+import { findLiterals, literalsBy, plainText, rarest, stringsIn, turnsLetters, writeLiteral } from './literals.js'
 import { findSaid, isProse, mayTell, proseAt, writeProse } from './prose.js'
 import { everyClass } from './looks.js'
 import { changeText, fillGaps, isChoice, kinOf, listsIn, NAMES, pairUp, placeIn, thingAt, thingOf } from './lists.js'
@@ -1937,6 +1937,7 @@ export class Project {
 
   /**
    * Where the words on a page come from: phrases of the translation files, or strings of the code. `joined` is set for a text that is put together from phrases.
+   * Words that the code puts into other letters, `title.toUpperCase()`, are found as the code has them: then a string of it says what it `was`.
    * @param {{ text: string, keys?: string[], files?: string[], page?: string[], prose?: boolean, before?: string[], after?: string[], loaded?: string[] }} asked `prose`: the words are a piece of a long text that has come as one string.
    *   `before` and `after`: what is read right before and after them, the nearest first. `loaded`: files with long texts and data that the page is made of
    */
@@ -1956,15 +1957,24 @@ export class Project {
     // A number or a single letter is mostly made from data, and only what the code around it writes out may be the same one.
     const spoken = /\p{L}{2}/u.test(wanted)
     const around = spoken ? null : new Set((await this.waysOut(files)).flat())
-    const literals = codes.flatMap(([file, code]) => {
+    const written = (isTurned) => codes.flatMap(([file, code]) => {
       if (!spoken && !around.has(file)) return []
-      return findLiterals(file, code, wanted).flatMap(({ line, name, own, start }, index) => {
+      return findLiterals(file, code, wanted, isTurned).flatMap(({ line, name, own, start }, index) => {
         // `t('title', { defaultValue: 'Title' })` says it only as long as there is no phrase.
         const isRead = (spoken || own) && !(name === 'defaultValue' && phrases.length) && !all.isPhrase(file, start)
-        return isRead ? { file, line, name, index } : []
+        return isRead ? { file, line, name, index, ...(isTurned && literalsBy(file, code).get(start)) } : []
       })
     })
-    if (!phrases.length && !literals.length && !isJoined(all, keys, wanted)) return inProse()
+    const literals = written(false)
+    if (!phrases.length && !literals.length && !isJoined(all, keys, wanted)) {
+      const told = inProse()
+      const said = new Map(codes)
+      // Only where the code around does such a thing: words that come from data may be called like something else in it.
+      if (told.literals.length || !spoken || !files.some((file) => turnsLetters(said.get(file) ?? ''))) return told
+      const turned = findPhrases(all, keys, [wanted], locale, true).filter((p) => p.shown)
+      const near = turned.some((p) => p.named) ? { phrases: turned, literals: [] } : await this.nearest(turned, written(true), files, all)
+      return { locale, phrases: near.phrases.slice(0, FOUND), literals: near.literals.slice(0, FOUND), joined: false }
+    }
     const found = await this.nearest(phrases, literals, files, all)
     if (!found.phrases.length && found.literals.length) {
       // The code may say the same in some other place, while the page has it from an article or from data. The one that says more of what is read around is meant.
