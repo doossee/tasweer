@@ -9,6 +9,7 @@
     "./classes": "./src/classes.js",
     "./glyphs": "./src/glyphs.js",
     "./hues": "./src/hues.js",
+    "./iconnames": "./src/iconnames.js",
     "./apps": "./src/apps.js",
     "./legacy": "./src/legacy.js",
     "./native": "./src/native/styles.js",

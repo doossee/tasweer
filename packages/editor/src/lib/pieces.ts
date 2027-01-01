@@ -391,14 +391,19 @@ type Site = {
   isText?: boolean
   /** It shows nothing but a picture, which leaves no room around it and has nothing to lay out. */
   isPicture?: boolean
+  /** It is an icon, and has little else than a size, which is that of a letter or both sides of a drawing. `ink` is the colour of one that the browser does not tell. */
+  icon?: { size: string; ink: string | null; /** It takes nothing else. */ only?: string[] }
   /** On a narrow screen: the condition for such ones, and whether what is said of some lines there is for them alone. */
   narrow?: { name: string; isOnly(names: string[]): boolean } | null
 }
+/** What the browser says of a drawing, but for its colour. */
+const inked = (style: CSSStyleDeclaration, ink: string) =>
+  new Proxy(style, { get: (whole, name: string) => (name === "color" ? ink : name === "getPropertyValue" ? (prop: string) => (prop === "color" ? ink : whole.getPropertyValue(prop)) : whole[name as "width"]) })
 /** The look of a part, in the same words as that of any block, and how to write another one. */
 export function readPiece(piece: Piece, written: Written, site: Site) {
-  const { theme, colorValues, reach, copy = null, but: apart = [], isBlock = false, isShared = false, isText, isPicture, room, narrow = null } = site
-  const can = (isBlock ? [...CAN, ...MORE] : CAN).filter((property) => (PROPERTIES[property].isIn?.(theme) ?? true) && (isText === undefined || !(isText ? INSIDE : TEXT).includes(property)) && !(isPicture && (INSIDE.includes(property) || codesOf("p").includes(property))))
-  const looks = new Map(piece.map((dom) => [dom, lookOf(dom)]))
+  const { theme, colorValues, reach, copy = null, but: apart = [], isBlock = false, isShared = false, isText, isPicture, icon, room, narrow = null } = site
+  const can = icon ? (icon.only ?? [icon.size, "color", "opacity", ...codesOf("m")]) : (isBlock ? [...CAN, ...MORE] : CAN).filter((property) => (PROPERTIES[property].isIn?.(theme) ?? true) && (isText === undefined || !(isText ? INSIDE : TEXT).includes(property)) && !(isPicture && (INSIDE.includes(property) || codesOf("p").includes(property))))
+  const looks = new Map(piece.map((dom) => [dom, icon?.ink ? inked(lookOf(dom), icon.ink) : lookOf(dom)]))
   const styleOf = (dom: HTMLElement) => looks.get(dom)!
   const [outer, inner] = [piece[0], piece.at(-1)!]
   const box = piece.find((dom) => hasFrame(styleOf(dom))) ?? piece.find((dom) => Number.parseFloat(styleOf(dom).borderTopLeftRadius) > 0) ?? outer
@@ -488,12 +493,12 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
   const classes: string[] = []
   const put = (util: string | null, state: string) => util && classes.push(state ? `${state}:${util}` : util)
   for (const state of ["", ...(narrow ? [narrow.name] : []), ...WHENS]) {
-    for (const property of [...TEXT, "bg", "radius", "borderColor", "borderStyle", "shadow", ...(row || isBlock ? ["direction", "items", "justify", "wrap"] : []), "opacity", "w", "h", "minW", "maxW", ...(isBlock ? ["minH", "maxH", ...MORE] : [])]) {
+    for (const property of icon ? [icon.size, "color", "opacity"] : [...TEXT, "bg", "radius", "borderColor", "borderStyle", "shadow", ...(row || isBlock ? ["direction", "items", "justify", "wrap"] : []), "opacity", "w", "h", "minW", "maxW", ...(isBlock ? ["minH", "maxH", ...MORE] : [])]) {
       // One line says all three of them: how it grows, how it gives way, and from what size. And how high a block is at least is told by that name.
       if ((!/^(grow|shrink)$/.test(property) || !utilAt("stretch", state)) && !(property === "h" && isBlock && isAtLeast)) put(utilAt(property, state), state)
     }
     // Sides that are the same are said together, as anyone would say it.
-    for (const whole of ["p", "m", "borderWidth", ...(row ? ["gap"] : [])]) {
+    for (const whole of icon ? ["m"] : ["p", "m", "borderWidth", ...(row ? ["gap"] : [])]) {
       const parts = whole === "borderWidth" ? ["borderT", "borderR", "borderB", "borderL"] : whole === "gap" ? ["gapY", "gapX"] : ["t", "r", "b", "l"].map((side) => whole + side)
       const utils = parts.map((part) => utilAt(part, state))
       const values = utils.map((util) => util && behind(util))
@@ -516,10 +521,10 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
   })
   const hasWords = piece.some(speaks) || inner.matches("input, textarea") || carries(inner)
   const isDrawing = !hasWords && Boolean(inner.closest("svg") ?? inner.querySelector("svg"))
-  const usual = [...(hasWords ? ["fontSize", "weight", "color"] : isDrawing ? ["color"] : []), "bg", "radius", ...(hasLine(styleOf(box)) ? ["borderWidth", "borderColor"] : []), ...(row && row.children.length > 1 ? ["gap"] : [])]
+  const usual = icon ? [icon.size, "color"].filter((property) => can.includes(property)) : [...(hasWords ? ["fontSize", "weight", "color"] : isDrawing ? ["color"] : []), "bg", "radius", ...(hasLine(styleOf(box)) ? ["borderWidth", "borderColor"] : []), ...(row && row.children.length > 1 ? ["gap"] : [])]
   const cell = /^(td|th|tr)$/.test(outer.localName)
   const only = can.filter((property) => (row || isBlock || !INSIDE.includes(property)) && !(cell && (/^m/.test(property) || property === "radius")))
-  const quick = fewOf({ hasWords, isDrawing, isCell: cell, isFramed: hasFrame(styleOf(box)), hasRoom: roomIn(styleOf(roomy)) > 0 }).filter((property) => !isKept(own, property))
+  const quick = icon ? usual : fewOf({ hasWords, isDrawing, isCell: cell, isFramed: hasFrame(styleOf(box)), hasRoom: roomIn(styleOf(roomy)) > 0 }).filter((property) => !isKept(own, property))
 
   /** What each line is to be after a change, by the property that decides it then. */
   const wanted = (changes: Changes) => {
@@ -626,7 +631,7 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
     return ways.length ? { edit: { type: "piece", ...about, changes: { [DISPLAY]: { css: { display }, util: display === "none" ? "hidden" : display, ways } } }, doms: written.meantBy(ways[0]), isCommon: written.isCommon({ ...reach, ...OFF }) } : null
   }
 
-  return { piece, box, slot, style, usual, only, quick, common, editOf, turn, tryOn, whose, alikeBy, /** The line of CSS that a property goes by. */ nameOf: (property: string) => lines(property)[0][1], isEmpty: !tokens(slot.classes).length }
+  return { piece, box, slot, style, usual, only, quick, common, isIcon: Boolean(icon), editOf, turn, tryOn, whose, alikeBy, /** The line of CSS that a property goes by. */ nameOf: (property: string) => lines(property)[0][1], isEmpty: !tokens(slot.classes).length }
 }
 
 /** Things that are changed together, and what such a one is called among others. */

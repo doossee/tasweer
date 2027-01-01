@@ -19,6 +19,7 @@ import { pagesIn } from './expo/pages.js'
 import { frontOf, launcher, scriptsOf } from './front.js'
 import { IconBook } from './iconbook.js'
 import { ENDS } from './native/files.js'
+import { NativeIcons } from './native/letters.js'
 import { unscaled } from './native/pictures.js'
 import { signLooks } from './native/places.js'
 import { srcOf } from './platforms/expo.js'
@@ -170,7 +171,8 @@ export async function openExpo(root, { port: given = FIRST, isOnly = false, env 
     const file = place.startsWith(addedAt('')) ? place.slice(addedAt('').length) : place
     return desk.page.holds(unscaled(file)) ? unscaled(file) : file
   }
-  const icons = new IconBook((source) => path.join(root, desk.page.iconsIn(source) ?? 'package.json'))
+  const beside = (source) => path.join(root, desk.page.iconsIn(source) ?? 'package.json')
+  const icons = new NativeIcons(new IconBook(beside, 'native'), (source) => path.dirname(beside(source)))
 
   const openHere = async (listening) => {
     desk = await openDesk({

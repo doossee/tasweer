@@ -4,7 +4,7 @@ import { placed } from './carry.js'
 import { picturesIn } from './dart/icons.js'
 import { isDart } from './dart/module.js'
 import { wordsOf } from './dart/outline.js'
-import { iconOf } from './icons.js'
+import { iconIn, iconOf } from './icons.js'
 import { indentAt } from './layout.js'
 import { wordsIn } from './lists.js'
 import { holdersOf, outline, unitsOf } from './outline.js'
@@ -53,14 +53,15 @@ function pictureIn(d, side) {
   return icon && all.every(({ rest }) => rest !== null && rest === all[0].rest) ? { source: icon.source, name: icon.was } : null
 }
 /** The icon of a set that a version has in this place: its tag, or a value like `{ icon: Cart }`. */
-function iconIn(d, side) {
+function iconAt(d, side) {
   if (isDart(d.file)) return ['value', 'code'].includes(d.kind) && listOf(d[side]).length ? pictureIn(d, side) : null
   const [unit] = listOf(d[side])
   if (!unit || !['tag', 'value'].includes(d.kind) || !CODE.test(d.file)) return null
   const value = unit.node.value?.expression ?? unit.node.value
   const name = unit.tag ?? (value?.type === 'MemberExpression' ? `${value.object.name}.${value.property.name}` : value?.type === 'Identifier' ? value.name : null)
-  const icon = name && iconOf(moduleOf(d.file, d.texts[side]), name)
-  return icon && { source: icon.source, name: icon.name }
+  const mod = name && moduleOf(d.file, d.texts[side])
+  const icon = mod && (unit.tag ? iconIn(mod, unit) : iconOf(mod, name))
+  return icon?.name ? { source: icon.source, name: icon.name } : null
 }
 
 /** What a piece of a version says, and by which names only the code knows it. */
@@ -112,7 +113,7 @@ function version(d, side, say) {
   const [unit] = units
   const said = unit.kind === 'text' ? unit.own : ['attribute', 'property'].includes(unit.kind) ? (isDart(d.file) ? unit.said : plainValue(unit.node.value)) : undefined
   const blocks = units.map((one) => blockOf(d, side, one, say)).filter(Boolean)
-  const icon = iconIn(d, side)
+  const icon = iconAt(d, side)
   return { ...(said !== undefined && { said }), ...(['gone', 'added', 'tag', 'code'].includes(d.kind) && blocks.length && { blocks }), ...(icon && { icon }), code: codeOf(text, d.kind === 'class' && isDart(d.file) ? lookIn(d, side) : d[side]) }
 }
 

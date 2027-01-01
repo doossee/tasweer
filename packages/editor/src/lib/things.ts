@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react"
 
 import { findLists, type EditInput, type Model, type Prop, type ThingList, type Setting } from "@/lib/api"
+import { isLetter } from "@/lib/letters"
 import { seenOf } from "@/lib/photos"
 import { chainOf, line, wordsOn, type Rect, type Tree, type TreeNode } from "@/lib/tree"
 import { isComponent } from "@/lib/words"
@@ -83,7 +84,7 @@ export function wordsIn(el: Element, most = WORDS): string[] {
   const walker = el.ownerDocument.createTreeWalker(el, NodeFilter.SHOW_TEXT)
   let last: Node | null = null
   for (let node = walker.nextNode(); node && words.length <= most; node = walker.nextNode()) {
-    if (/^(script|style|noscript)$/i.test(node.parentElement!.localName)) continue
+    if (/^(script|style|noscript)$/i.test(node.parentElement!.localName) || isLetter(node.parentElement)) continue
     if (last && node.previousSibling === last) words[words.length - 1] += node.nodeValue
     else words.push(node.nodeValue!)
     last = node

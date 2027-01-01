@@ -782,7 +782,7 @@ const membersOf = (type, types, depth = 0) => {
   return names ? all.filter((m) => namesOf(names).includes(m.key?.name) === (name === 'Pick')) : all
 }
 const typeName = ({ typeName: name }) => name.name ?? name.right?.name
-const patternOf = (component) => {
+export const patternOf = (component) => {
   const first = component.fn.params?.[0]
   return first?.type === 'AssignmentPattern' ? first.left : first
 }
@@ -842,6 +842,20 @@ function kindOf(type, types, name, depth = 0) {
 const onlyOne = ({ optional, typeAnnotation }) => {
   const value = typeAnnotation?.typeAnnotation.literal?.value
   return optional && ['string', 'number'].includes(typeof value) ? { kind: 'choice', values: [value] } : null
+}
+
+/** The names of all that a component can be told, where its type says each of them in words. Null where there may be more: `ComponentProps<typeof Icon>`. */
+export function settingsIn({ ast }, component) {
+  const types = ast.types ?? typeTable(ast)
+  const isSaid = (type, depth = 0) => {
+    const deeper = (one) => depth < 12 && isSaid(one, depth + 1)
+    if (type?.type === 'TSParenthesizedType') return deeper(type.typeAnnotation)
+    if (type?.type === 'TSTypeLiteral') return type.members.every((m) => m.type !== 'TSIndexSignature') && (type.above ?? []).every((x) => deeper(typeAbove(x)))
+    if (type?.type === 'TSIntersectionType') return type.types.every(deeper)
+    return type?.type === 'TSTypeReference' && deeper(SAME_PROPS.test(typeName(type)) ? (type.typeParameters ?? type.typeArguments)?.params[0] : types.get(typeName(type)))
+  }
+  const type = propsType(component, types)
+  return isSaid(type) ? new Set(membersOf(type, types).map((m) => m.key?.name ?? m.key?.value)) : null
 }
 
 /** What can be told by the members of a type: switches, words, numbers and choices. `isOwn` where they are what a component takes, and not a thing of a list. */

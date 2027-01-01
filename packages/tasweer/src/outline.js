@@ -4,7 +4,7 @@ import { parseExpression } from '@babel/parser'
 import { classKey } from './classes.js'
 import { isDart, librariesNow } from './dart/module.js'
 import { outlineDart } from './dart/outline.js'
-import { isSet } from './icons.js'
+import { hasIcons } from './icons.js'
 import { isComment, parseSource, renderedText, tagName } from './parse.js'
 import { recent } from './recent.js'
 import { noted, seated, summed, unitAt } from './tree.js'
@@ -59,7 +59,7 @@ class Reader {
   constructor(code, { body = [] } = {}) {
     this.code = code
     /** What the file calls the icons that it uses. */
-    this.icons = new Set(body.flatMap((line) => (line.type === 'ImportDeclaration' && isSet(line.source.value) ? line.specifiers.map(({ local }) => local.name) : [])))
+    this.icons = new Set(body.flatMap((line) => (line.type === 'ImportDeclaration' && hasIcons(line.source.value) ? line.specifiers.map(({ local }) => local.name) : [])))
   }
 
   nameOf(node, key = node.key) {

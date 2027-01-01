@@ -12,6 +12,17 @@ export const folderOf = (source) => source.match(FILE).slice(1, 3).map((part) =>
 /** What an icon is called by its file. */
 export const nameOfFile = (file) => file.replace(/(?:^|[^a-z\d]+)([a-z\d])/gi, (_, letter) => letter.toUpperCase()).replace(/\W/g, '').replace(/^(?![A-Z])/, 'Icon')
 
+/** Families of icons in apps on React Native: letters of a font that go by words, `<Ionicons name="home" />`. A package has all of them, or there is one for each. */
+const LETTERS = /^(@expo\/vector-icons|react-native-vector-icons|@react-native-vector-icons)\/(?!common$|get-image$)([\w-]+)$/
+export const isLetters = (source) => LETTERS.test(source ?? '')
+/** Those that a package calls by small letters only. */
+const CAPITALS = ['FontAwesome', 'FontAwesome5', 'FontAwesome5Pro', 'FontAwesome6', 'FontAwesome6Pro']
+/** The package of a family, and what its tag is called: "FontAwesome6" for `@react-native-vector-icons/fontawesome6`. */
+export function familyOf(source) {
+  const [, home, name] = source.match(LETTERS)
+  return { home, name, tag: CAPITALS.find((one) => plainName(one) === plainName(name)) ?? nameOfFile(name) }
+}
+
 /** Some drawings say themselves what they are: `class="lucide lucide-house"`. */
 const TOLD = /^(?:lucide|tabler-icon)-(.+)$/
 

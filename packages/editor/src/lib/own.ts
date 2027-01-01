@@ -2,17 +2,19 @@
 import { useMemo, useState } from "react"
 import { classKey, propertyOf, splitClass, tokens } from "tasweer/classes"
 
-import type { Changes, EditInput, ElementInfo, Model, SheetRule, Way, Wish } from "@/lib/api"
+import { addressOf, type Changes, type EditInput, type ElementInfo, type IconLook, type Model, type NewIcon, type Place as At, type SheetRule, type Way, type Wish } from "@/lib/api"
 import { isStronger, isTurned, posed, roundOf, saidIn, split, STATES, stepsOf, weigh, windowsIn, type But, type PageRule, type Said, type Step, type Turn, type Windows } from "@/lib/cascade"
 import { inWords, useHeld, useHeldAll, wordsIn } from "@/lib/design"
+import { sideBeside } from "@/lib/icons"
 import { PLACING, quickOf, usualOf, wearerOf } from "@/lib/kinds"
+import { isLetter } from "@/lib/letters"
 import { gathered, isMeantHere, LAID, linesOn, linesTo, type Lines } from "@/lib/lines"
 import { nativeOn, nativeWearer } from "@/lib/native"
-import { readPiece } from "@/lib/pieces"
+import { hexIn, readPiece } from "@/lib/pieces"
 import { without, type Look } from "@/lib/preview"
 import { chainTo, COMPUTER, given, splitKey } from "@/lib/properties"
 import { restated, sidesOf } from "@/lib/sides"
-import { lookOf, type Tree, type TreeNode } from "@/lib/tree"
+import { blockOf, lookOf, type Tree, type TreeNode } from "@/lib/tree"
 import { nameOf, timesSeen } from "@/lib/words"
 import { asInCode, canGo, classesIn, hasRoom, isByName, isForState, marked, markIn, nameFrom, place, SENDS, strongest, type Place, type Written } from "@/lib/written"
 
@@ -638,6 +640,27 @@ export function blockAt(model: Model, tree: Tree | undefined, written: Written |
   return el && dom?.isConnected && "style" in dom ? { el, dom: dom as HTMLElement, doms: tree?.byId.get(el.id)?.flatMap((n) => n.doms) ?? [dom] } : null
 }
 
+/**
+ * A new icon of an app, with the colour of the words in its box: none takes that from around it there. In a row or a button it is also as large as goes with them.
+ * Where no words stand, it stays like the other icons of the app.
+ */
+export function iconBeside(model: Model, tree: Tree, written: Written | null, at: At, icon: NewIcon): NewIcon {
+  const dom = tree.byId.get(addressOf(at))?.[0]?.doms.find((one) => one.isConnected)
+  const box = "into" in at ? dom : dom?.parentElement
+  const isWords = (one: Element) => /\bcss-text/.test(one.getAttribute("class") ?? "") && !isLetter(one) && Boolean(one.textContent?.trim())
+  const words = dom && !("into" in at) && isWords(dom) ? dom : [...(box?.children ?? [])].find(isWords)
+  const color = words && hexIn(lookOf(words).color)
+  if (!box || !words || !color) return icon
+  const its = blockOf(tree, words)
+  const block = its && written && blockAt(model, tree, written, its.id, words)
+  const paint = block && without(() => lookAt(written, model, block, domsIn(tree)).lines().rest.color?.paint)
+  const isRow = lookOf(box).flexDirection.startsWith("row") || lookOf(box).cursor === "pointer"
+  const side = sideBeside(words)
+  // One set has no word for both sides.
+  const size: IconLook = !isRow ? {} : /^iconoir/.test(icon.source) ? { width: side, height: side } : { size: side }
+  return { ...icon, props: { ...icon.props, ...size, color }, ...(paint && { paint }) }
+}
+
 type Asked = {
   model: Model
   tree: Tree | undefined
@@ -677,9 +700,10 @@ export function useOwn({ model, tree, chosen, written, isOn, isFree = false }: A
   /** A copy of a component has its place to itself, and what it says already. The rest of its look is that of the component. */
   const isCopy = el.component !== null
   const its = new Set([...PLACING, ...PLACING.flatMap((property) => (property === "m" ? ["mx", "my", "mt", "mr", "mb", "ml"] : [])), ...keysOf(slot.classes).flatMap((key) => chainTo(splitKey(key).property))])
-  const only = isCopy && !isFree ? look.only.filter((property) => its.has(property)) : look.only
+  // An icon is told all of its look where it stands, and a component that is one hands that on.
+  const only = isCopy && !isFree && !look.isIcon ? look.only.filter((property) => its.has(property)) : look.only
   return {
-    el, dom, doms: own.doms, label, slot, hold, isAll, alike, only, theme: own.theme, colors, width: own.width, isCopy,
+    el, dom, doms: own.doms, isIcon: look.isIcon, label, slot, hold, isAll, alike, only, theme: own.theme, colors, width: own.width, isCopy,
     /** Why the code has no place for a change, where that is no common reason. */
     whyNot: (changes: Changes): string | undefined =>
       without(() => Object.keys(changes).some((key) => { const { property, condition } = splitKey(key); return own.isBound(look.nameOf(property), condition === NARROW ? "" : condition) }))
@@ -694,7 +718,7 @@ export function useOwn({ model, tree, chosen, written, isOn, isFree = false }: A
     setAll: (isAll: boolean) => setPicked({ id: el.id, isAll }),
     /** In how many places of the site a change will be seen. */
     timesFor: (changes: Changes) => (isAll ? without(() => own.timesFor(look, Object.keys(changes).map((key) => splitKey(key).property), domsIn(tree))) : 1),
-    usual: isCopy && !isFree ? [] : usualOf(dressed, dom, false),
+    usual: look.isIcon ? look.usual : isCopy && !isFree ? [] : usualOf(dressed, dom, false),
     quick: quickOf(dressed, dom).filter((property) => only.includes(property) && !slot.own?.[property]),
     tryOn: (shown: Look) => look.tryOn(shown, null),
     /** The change as an edit, or null where the code has no place for it. */
@@ -732,8 +756,12 @@ export function useOwnAll({ model, tree, picks, written, isOn }: Omit<Asked, "ch
     slots, hold, only, theme: first.theme, colors, width: first.width,
     ids: owns.map(({ el }) => el.id),
     doms: owns.map(({ dom }) => dom as Element),
-    usual: usualOf(asDressed(first.el, first.dom, slots[0].classes), first.dom, false).filter((property) => only.includes(property)),
-    tryOn: (shown: Look) => ({ doms: owns.flatMap(({ doms }) => doms as HTMLElement[]), look: Object.assign({}, ...looks.map((look) => look.tryOn(shown, null).look)) as Look, keeps: () => false }),
+    usual: (looks[0].isIcon ? looks[0].usual : usualOf(asDressed(first.el, first.dom, slots[0].classes), first.dom, false)).filter((property) => only.includes(property)),
+    tryOn: (shown: Look) => {
+      const all = looks.map((look, i) => ({ ...look.tryOn(shown, null), isIcon: look.isIcon, own: owns[i].doms as HTMLElement[] }))
+      // The lines of a drawing have its colour each for itself, and some of them another one.
+      return { doms: all.flatMap(({ doms, own, isIcon }) => (isIcon ? doms : own)), look: Object.assign({}, ...all.map(({ look }) => look)) as Look, keeps: (dom: Element, name: string) => all.some(({ doms, isIcon, keeps }) => isIcon && doms.includes(dom as HTMLElement) && keeps(dom, name)) }
+    },
     /** The change of each of them as one edit, and in how many the code has no place for it. */
     editOf: (given: Changes[]): { edit: EditInput | null; left: number } =>
       without(() => {

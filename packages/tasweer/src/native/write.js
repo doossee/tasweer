@@ -29,11 +29,18 @@ function isPlain(node, isFixed) {
   return e.type === 'BinaryExpression' && isSum(e)
 }
 
+/** Tells of a value whether the file has a name for it once and for all. */
+function fixedIn({ imports, ast }) {
+  const fixed = new Set([...imports.map(({ local }) => local), ...ast.program.body.flatMap((line) => (line.declaration ?? line).declarations?.map(({ id }) => id.name) ?? [])])
+  return (node) => { let root = bare(node); while (root.type === 'MemberExpression') root = bare(root.object); return root.type === 'Identifier' && fixed.has(root.name) }
+}
+/** Whether the code only writes a value down, and does not work it out. */
+export const isSaid = (mod, value) => isPlain(value, fixedIn(mod))
+
 /** What a style says, name by name. `text` is null where the code works the value out. */
 function saidIn(mod, object) {
-  const { code, imports, ast } = mod
-  const fixed = new Set([...imports.map(({ local }) => local), ...ast.program.body.flatMap((line) => (line.declaration ?? line).declarations?.map(({ id }) => id.name) ?? [])])
-  const isFixed = (node) => { let root = bare(node); while (root.type === 'MemberExpression') root = bare(root.object); return root.type === 'Identifier' && fixed.has(root.name) }
+  const { code } = mod
+  const isFixed = fixedIn(mod)
   const [number = ''] = numberIn(code, object)
   return ofLines(code, { ...object, start: object.start + number.length }, (key, said) => ({ name: key, key, text: isPlain(said, isFixed) ? code.slice(said.start, said.end) : null, isNumber: said.type === 'NumericLiteral' }))
 }
@@ -236,8 +243,8 @@ function cut(s, { code }, { node: { start, end, properties } }, entry) {
 /**
  * @typedef {{ css: Record<string, string | null>, names?: [string, number | string][], exact?: string[], hidden?: string[], needs?: object[], hooks?: { name: string, line: string, into: string }[] }} Change lines of CSS: `names` are what the project calls its sizes
  *   and colours, `exact` the lines that have to be said by a name of their own, and `hidden` those beside them that must not be, as another style goes before this one there. `needs` and `hooks` bring what the names of colours are made of
- * @typedef {{ of?: string, id?: string, prop?: string, nth?: number, born?: { table?: string, entry?: string }, changes: Record<string, Change> }} LookEdit
- *   `of` is a style of the file by its name, `styles.card`, and `nth` one of those in a tag. One that is `born` comes into the tag `id`, as an entry of a table or right there
+ * @typedef {{ of?: string, id?: string, prop?: string, nth?: number, born?: { table?: string, entry?: string }, told?: Record<string, string>, changes: Record<string, Change> }} LookEdit
+ *   `of` is a style of the file by its name, `styles.card`, and `nth` one of those in a tag. One that is `born` comes into the tag `id`, as an entry of a table or right there. An icon is `told` its look by these settings of its tag
  */
 /** Brings the names that the colours of an app go by: from other files, and into the component. Another thing may have such a name here already. */
 function bring(s, mod, changes) {
@@ -249,11 +256,28 @@ function bring(s, mod, changes) {
   return Object.fromEntries(Object.entries(changes).map(([key, change]) => [key, change.names ? { ...change, names: change.names.map(told) } : change]))
 }
 
+/** An icon is told its look by settings: both sides of it by one, as a rule. */
+function tell(s, mod, element, told, wanted) {
+  for (const setting of new Set(Object.values(told))) {
+    const key = Object.keys(told).find((key) => told[key] === setting && wanted[aboutOf(key).lines[0]])
+    if (!key) continue
+    const { value: css, names = [] } = wanted[aboutOf(key).lines[0]]
+    const value = css === null ? null : valueFor(key, css)
+    if (value === undefined) throw strange(css)
+    const name = names.find(([, one]) => one === value || one === css)?.[0]
+    setAttr(s, mod, element, setting, name === undefined ? value : { code: name })
+  }
+}
+
 /** @param {import('../render.js').Draft} s */
-export function putLook(s, mod, { of, id, prop = 'style', nth, born, changes }) {
+export function putLook(s, mod, { of, id, prop = 'style', nth, born, told, changes }) {
   const { places, tables, dresses } = placesIn(mod)
   const wanted = wantedIn(bring(s, mod, changes))
   const element = id === undefined ? null : mod.elements.get(id)
+  if (told) {
+    if (!element) throw new EditError('Этого блока в коде больше нет.')
+    return tell(s, mod, element, told, wanted)
+  }
   if (born) {
     if (!element) throw new EditError('Этого блока в коде больше нет.')
     const lines = freshOf(mod, wanted)

@@ -81,7 +81,7 @@ import { ASK, aroundAll, bearerOf, blockOf, buttonAround, chainOf, firstWords, H
 import { fileName, holderOf, pictureIn, sourceOf, spotOf, unbentIn, usePhotos, type Goal, type Spot } from "@/lib/photos"
 import { askClipboard, canAsk, isOpen as isClipboardOpen, SVG } from "@/lib/pasted"
 import { keep, usePictures } from "@/lib/pictures"
-import { useOwn, useOwnAll } from "@/lib/own"
+import { iconBeside, useOwn, useOwnAll } from "@/lib/own"
 import { DISPLAY, fullName, pathTo, pieceAt, pieceBy, WHENS } from "@/lib/pieces"
 import { isShown, openersFor, press, startsOf } from "@/lib/openers"
 import { useOutcomes } from "@/lib/outcomes"
@@ -916,7 +916,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   /** Without a `key` it is a copy of blocks as they are now, and what the clipboard has stays there. */
   const putInto = async (place: Place, piece: Piece | Clip | (Pick<Clip, "ids" | "nth" | "name"> & { key: null })) => {
     if (!("key" in piece)) {
-      const next = await actions.stage({ type: "insert", place, ...piece } as EditInput)
+      const next = await actions.stage({ type: "insert", place, ...("icon" in piece && model.theme.native && frame ? { icon: iconBeside(model, frame.tree, design.written, place, piece.icon) } : piece) } as EditInput)
       if (next && "told" in piece && Object.keys(piece.told ?? {}).length)
         say("Данные здесь придуманы. Впишите свои двойным нажатием", false, { label: "Связать с данными", run: () => askClaude("Свяжи этот блок с настоящими данными. Сейчас они придуманы и записаны прямо в коде.") })
       return next
@@ -2135,7 +2135,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const drawn = icon && frame?.tree ? spotOf(icon.svg, frame.tree) : null
   const iconDoing: IconDoing | null = icon && {
     icon,
-    own: drawn && !isFlutter(model) ? { choose: () => void photos.swap(drawn), put: (file) => void putPictures([file], { over: drawn }, frame!.tree) } : null,
+    own: drawn && !isFlutter(model) && !model.theme.native ? { choose: () => void photos.swap(drawn), put: (file) => void putPictures([file], { over: drawn }, frame!.tree) } : null,
     at: picking?.id === current ? picking.at : null,
     onOpen: (at) => setPicking(at && { id: current, at }),
     async put(choice, places) {
@@ -2318,7 +2318,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
               ) : picks.length > 1 ? (
                 <SelectionInspector model={model} picks={picks} blocks={blocks} count={picks.length} dom={chosen?.doms[0]} width={devices.find((d) => d.id === barOn)!.width} own={several} isReading={isReading} onOwn={onSeveral} actions={actions} doing={doing} onSelect={setSelected} />
               ) : current ? (
-                <ElementInspector key={current} model={model} id={current} block={blocks[0]} made={made} own={own} isReading={!design.written} onOwn={onOwn} free={loose === current} match={matches[current] ?? null} dom={chosen?.doms[0]} copies={times.length} width={devices.find((d) => d.id === barOn)!.width} shown={shown} files={files} page={words} parts={design.isOpen && <PartList design={design} picked={current} doing={onDesign} />} part={entered ? null : part} spread={entered ? null : spread} onCopy={standsIn && (() => revealNode(standsIn))} picture={picture} tree={frame?.tree} icon={iconDoing} paints={paints} outcomes={outcomes} things={things} onThing={onThings} actions={actions} doing={doing} send={send} onSelect={pick} onSwap={swapPicture} onMove={movePicture} onUnbend={() => unbend([picture!])} onLighten={(src, file) => void photos.lighten([{ src, file }])} onTake={() => photos.take([picture!])} />
+                <ElementInspector key={current} model={model} id={current} block={blocks[0]} made={made} own={own} isReading={!design.written} onOwn={onOwn} free={loose === current} match={matches[current] ?? null} dom={chosen?.doms[0]} copies={times.length} width={devices.find((d) => d.id === barOn)!.width} shown={shown} files={files} page={words} parts={design.isOpen && <PartList design={design} picked={current} doing={onDesign} />} part={entered ? null : part} spread={entered ? null : spread} onCopy={standsIn && (() => revealNode(standsIn))} picture={picture} tree={frame?.tree} icon={iconDoing} paints={own?.isIcon ? [] : paints} outcomes={outcomes} things={things} onThing={onThings} actions={actions} doing={doing} send={send} onSelect={pick} onSwap={swapPicture} onMove={movePicture} onUnbend={() => unbend([picture!])} onLighten={(src, file) => void photos.lighten([{ src, file }])} onTake={() => photos.take([picture!])} />
               ) : (
                 <div className="flex flex-col gap-2 p-2">
                   <PanelNote className="p-2">{tool === "view" ? `Включите правку${hint("edit")} и нажмите на элемент ${CALLED.of}.` : `Нажмите на элемент ${CALLED.of}, и здесь будут его свойства.`}</PanelNote>
@@ -2647,7 +2647,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                         <SelectionBar model={model} blocks={blocks} count={picks.length} doing={doing} full={seen("props")} onFull={() => toggleTab("props")} />
                       ) : (
                         <SkinContext value={openSkin}>
-                          <QuickBar key={current} model={model} id={current} dom={chosen?.doms[0]} copies={times.length} width={device.width} match={matches[current] ?? null} made={made} own={own} onOwn={onOwn} free={loose === current} full={seen("props")} part={entered ? null : part} spread={entered ? null : spread} thing={thing?.own ? thing : null} onThing={onThing} onWhole={onThing.leave} actions={actions} outside={outside} onSelect={pick} picture={picture} icon={iconDoing} paints={paints} outcomes={outcomes} onSwap={swapPicture} onMove={movePicture} onFull={() => toggleTab("props")} />
+                          <QuickBar key={current} model={model} id={current} dom={chosen?.doms[0]} copies={times.length} width={device.width} match={matches[current] ?? null} made={made} own={own} onOwn={onOwn} free={loose === current} full={seen("props")} part={entered ? null : part} spread={entered ? null : spread} thing={thing?.own ? thing : null} onThing={onThing} onWhole={onThing.leave} actions={actions} outside={outside} onSelect={pick} picture={picture} icon={iconDoing} paints={own?.isIcon ? [] : paints} outcomes={outcomes} onSwap={swapPicture} onMove={movePicture} onFull={() => toggleTab("props")} />
                         </SkinContext>
                       ))
                     }

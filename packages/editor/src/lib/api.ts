@@ -309,6 +309,8 @@ export type Shown = { src: string; ids: string[]; sheet?: true; nth?: [at: numbe
 export type Standing = { size: [width: number, height: number]; on: { fill?: string; stroke?: string; strokeWidth?: string }; loose: boolean }
 /** What an icon is told about its look: `{ size: 18, variant: "Linear" }`. */
 export type IconLook = Record<string, string | number | boolean>
+/** With `paint`, the name that an app has for the colour in it. */
+export type NewIcon = { name: string; source: string; props: IconLook; paint?: string }
 /**
  * Where the code says which icon it is: in a tag, or in a value with these names and `words` around it. `by` is the element that is given the value. `was` is nothing for a drawing that is no icon of a set.
  * `sources` are the sets that the place can have one of, where the server knows that.
@@ -354,7 +356,7 @@ export type EditInput =
   /** One that cannot do without data comes with all that it is `told`, and with the words that go `inside` of it. */
   | { type: 'insert'; place: Place; componentKey: string; told?: Seen['told']; inside?: string; block?: undefined; from?: undefined }
   | { type: 'insert'; place: Place; block: Block; componentKey?: undefined; from?: undefined }
-  | { type: 'insert'; place: Place; icon: { name: string; source: string; props: IconLook }; block?: undefined; componentKey?: undefined; from?: undefined }
+  | { type: 'insert'; place: Place; icon: NewIcon; block?: undefined; componentKey?: undefined; from?: undefined }
   /** Another icon of the set `source`. The old one is known by its name, `was`, and by its own set, `from`, where that is another one. `props` are for the place of a drawing that is no icon of a set. */
   | ({ type: 'icon'; was: string | null; name: string; source: string; from?: string; props?: IconLook } & ({ id: string; way?: string } | { file: string; way: string }))
   /** `look` is what the page does to a picture there: it may `stretch` it, and is `fluid` when it keeps pictures from getting wider than their place. */
@@ -403,8 +405,8 @@ export type Wish = { css: Record<string, string | null>; util?: string | null; c
  * and `isMade` stands for one of a sheet. `paints` has what the app calls the colours in it, `plain` those that have no name although the app has some, and `themes` those names for colours, `theme`, that change with its theme and can be said there. `tags` tell what an attribute of a block names: `own` styles, `maybe` those of them that are there only for a while, and tables that it takes any one from. `takes` are the components that put a style on their outermost tag.
  */
 export type NativeLooks = {
-  places: Record<string, { file?: string; of?: string; id?: string; prop?: string; nth?: number; says: Record<string, 0 | 1>; by: string[]; isMade?: true; paints?: Record<string, string>; plain?: Record<string, string>; themes?: string[] }>
-  tags: Record<string, Partial<Record<string, { own: string[]; maybe?: string[]; of?: string[]; isGiven?: true; isCode?: true; /** It adds the edges of the screen to the room that its style says. */ isSafe?: true; /** It stands in the place of the tag around it, and lays its look over that of the other. */ isOver?: true; /** Nothing comes of what it says itself there. */ isLost?: true } & Outside>>>
+  places: Record<string, { file?: string; of?: string; id?: string; prop?: string; nth?: number; says: Record<string, 0 | 1>; by: string[]; isMade?: true; /** The tag of an icon says this by settings, here by the names of a style for the same: `{ fontSize: "size" }`. */ told?: Record<string, string>; paints?: Record<string, string>; plain?: Record<string, string>; themes?: string[] }>
+  tags: Record<string, Partial<Record<string, { own: string[]; maybe?: string[]; of?: string[]; isGiven?: true; isCode?: true; /** It takes no other style. */ isFull?: true; /** It adds the edges of the screen to the room that its style says. */ isSafe?: true; /** It stands in the place of the tag around it, and lays its look over that of the other. */ isOver?: true; /** Nothing comes of what it says itself there. */ isLost?: true } & Outside>>>
   takes: Record<string, Outside>
   /** Files with a table that new styles go to. */
   homes: string[]

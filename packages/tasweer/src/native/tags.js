@@ -1,5 +1,6 @@
 // Which tags of an app on React Native a style can be given to, and by which attributes.
 import { attrNode } from '../attrs.js'
+import { isSet } from '../icons.js'
 import { bare } from '../nodes.js'
 
 /** Tags of a library that take a style, by the package that they come from. Of whatever is not named here nobody knows whether it does. */
@@ -13,7 +14,7 @@ const TAKERS = [
   [/^@shopify\/flash-list$/, /^FlashList$/],
   [/^expo-router$/, /^Link$/],
   [/^expo-(image|blur|linear-gradient|glass-effect|symbols|video|camera|checkbox)$/, /^(default|Image(Background)?|BlurView|LinearGradient|GlassView|GlassContainer|SymbolView|VideoView|CameraView|Checkbox)$/],
-  [/^@expo\/vector-icons(\/|$)|^react-native-vector-icons\//, /./],
+  [/^@expo\/vector-icons$/, /./],
 ]
 /** Such ones hold what is in them in a box of its own, and that has a style too. */
 const SCROLLS = /(ScrollView|List)$/
@@ -41,6 +42,6 @@ export const isSafe = (mod, tag) => { const { from, name } = calledThere(mod, ta
  */
 export function dressesOf(mod, tag) {
   const { from, name } = calledThere(mod, tag)
-  if (!from || !TAKERS.some(([source, names]) => source.test(from.source) && names.test(name))) return []
+  if (!from || !(isSet(from.source) || TAKERS.some(([source, names]) => source.test(from.source) && names.test(name)))) return []
   return SCROLLS.test(name) ? ['style', 'contentContainerStyle'] : ['style']
 }

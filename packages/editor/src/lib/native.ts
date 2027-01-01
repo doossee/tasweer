@@ -4,6 +4,7 @@ import { aboutOf, cssOf, FAMILIES, isOnPhones } from "tasweer/native"
 import type { EditInput, ElementInfo, Model, NativeLooks, Way, Wish } from "@/lib/api"
 import { INHERITED, isTurned, type But, type PageRule, type Said } from "@/lib/cascade"
 import { isClear } from "@/lib/colors"
+import { isLetter } from "@/lib/letters"
 import { gathered, linesOn, linesTo, type Given, type Lines } from "@/lib/lines"
 import type { Block, DomsOf, Own } from "@/lib/own"
 import { hexIn, linesOf, readPiece, type PieceLook } from "@/lib/pieces"
@@ -50,6 +51,14 @@ function makerIn(makers: Fiber[], model: Model, { id, owner }: ElementInfo): num
   if (hands !== id && !passes?.includes(id)) return -1
   return makers.findLastIndex((maker) => { const by = maker._debugOwner ? idOf(maker._debugOwner as Fiber) : undefined; return by !== undefined && by === idOf(maker) && model.elements[by]?.component === owner })
 }
+/** The place in the tag of an icon that says how it looks: `size={24} color="black"`. */
+const tagOf = (id: string) => `${id}/tag/0`
+/** What it says there, as a style would. */
+const toldBy = ({ told = {} }: Place, props: Record<string, unknown> | null | undefined) =>
+  Object.fromEntries(Object.entries(told).flatMap(([line, setting]) => { const value = props?.[setting]; return value === undefined || value === null ? [] : [[line, typeof value === "string" && /^[\d.]+$/.test(value) ? Number(value) : value]] }))
+/** What makes a letter of an icon puts its size and its colour before all styles. */
+const isStart = (style: Record<string, unknown> | undefined) => Object.keys(style ?? {}).sort().join() === "color,fontSize"
+
 /** All objects of a style, which may be a list with lists in it. */
 export const objectsIn = (style: unknown): Record<string, unknown>[] => (Array.isArray(style) ? style.flatMap(objectsIn) : style && typeof style === "object" ? [style as Record<string, unknown>] : [])
 /** Whether one of them says the same as another. What makes things move may keep to itself how they do that. */
@@ -83,7 +92,8 @@ function startOf(model: Model, { component }: ElementInfo, dom: Element | undefi
  * `<Link asChild>` gives its place to what is in it, and has a look of its own only as far as the other one leaves it that.
  */
 export function nativeWearer(model: Model, looks: NativeLooks, el: ElementInfo, dom: Element | undefined, seen = new Set<string>()): ElementInfo | null {
-  const { tags, takes } = looks
+  const { tags, takes, places } = looks
+  if (places[tagOf(el.id)]) return el
   const styleOf = ({ id }: ElementInfo) => tags[id]?.style
   if (styleOf(el)?.isLost) { const around = model.elements[el.parent!]; return styleOf(around) ? around : null }
   const heir = el.props.asChild && !seen.has(el.id) ? Object.values(model.elements).find(({ parent }) => parent === el.id) : undefined
@@ -138,7 +148,7 @@ export function nativeOn(written: Written, model: Model, block: Block, domsOf: D
   const seats = new Map<Element, { id: string; host: Element; prop: string }>(piece.map((one) => [one, { id: el.id, host: dom, prop: one === dom ? "style" : ROOM }]))
   const propOf = (one: Element) => seats.get(one)?.prop ?? "style"
   const ownIn = (prop: string, id = el.id): NonNullable<NativeLooks["tags"][string][string]> => tags[id]?.[prop] ?? { own: [] }
-  const isNamed = (key: string | undefined, prop: string, id = el.id) => { const { own, of } = ownIn(prop, id); return key !== undefined && (own.includes(key) || Boolean(of?.some((table) => key.startsWith(`${table}.`)))) }
+  const isNamed = (key: string | undefined, prop: string, id = el.id) => { const { own, of } = ownIn(prop, id); return key !== undefined && (own.includes(key) || (prop === "style" && key === tagOf(id)) || Boolean(of?.some((table) => key.startsWith(`${table}.`)))) }
   const isMine = ({ by }: Place) => by.every((id) => ids.has(id))
   /** This copy has a style, and with that nothing of what the component says itself: `<View style={styles.card} {...rest}>`. */
   const isApart = Boolean(el.component && takes[model.components[el.component]?.key]?.isSwapped && ownIn("style").own.length)
@@ -167,8 +177,12 @@ export function nativeOn(written: Written, model: Model, block: Block, domsOf: D
     /** What the component does with a style that it is given here. */
     const within = (component && takes[model.components[component]?.key]) || {}
     const said = outers[mine]?.memoizedProps?.[prop]
+    const settings = seat && prop === "style" ? places[tagOf(id)] : undefined
+    const sign: Layer | null = settings ? { style: toldBy(settings, outers[mine]?.memoizedProps), key: tagOf(id), place: settings, isInline: isLetter(one), rule: {} as PageRule } : null
+    const isSign = sign !== null && isLetter(one) && isStart(shown[0])
+    if (isSign) shown[0] = Object.fromEntries(Object.entries(shown[0]).filter(([line]) => !(line in sign.style)))
     // With the first style that this copy is given the component's own are gone.
-    if (within.isSwapped && !keys.length && one === host) return { layers: [], given: [], told: [], over: [], isFlat: false, isSwapped: false }
+    if (within.isSwapped && !keys.length && one === host) return { layers: sign ? [sign] : [], given: [], told: sign ? [sign.rule] : [], over: [], isFlat: false, isSwapped: false }
     const isSwapped = one === host && Boolean(its.isSwapped) && outers.slice(mine + 1).some(({ memoizedProps }) => memoizedProps && "style" in memoizedProps && memoizedProps.style === said)
     const told = seat ? objectsIn(said) : []
     const own = told.filter(keyOf)
@@ -216,10 +230,11 @@ export function nativeOn(written: Written, model: Model, block: Block, domsOf: D
     const hidden = lost.length ? under.map((style) => Object.fromEntries(Object.entries(style).filter(([key]) => key in sum))) : []
     const styles = at < 0 ? all : [...all.slice(0, at), ...hidden, ...(isOver || within.isLast ? [rest, ...lost] : [...lost, rest]), ...all.slice(at + 1)]
     const layers = styles.map((style) => ({ ...layerOf(style), ...((lost.includes(style) || copied.includes(style)) && { isInline: true }) }))
+    if (sign) layers.splice(isSign ? 1 : 0, 0, sign)
     const outer = new Set(given.filter((style) => !under.includes(style)))
     const isGiven = ({ style, key }: Layer) => outer.has(style) && (isSwapped || !isNamed(key, "style", id))
     const rules = (some: Layer[]) => some.map(({ rule }) => rule)
-    return { layers, isSwapped, isFlat: at >= 0 || copied.length > 0, over: rules(layers.filter(({ key }) => within.over?.includes(key ?? ""))), given: rules(layers.filter(isGiven)), told: rules(layers.filter((layer) => (told.includes(layer.style) || lost.includes(layer.style)) && !isGiven(layer))) }
+    return { layers, isSwapped, isFlat: at >= 0 || copied.length > 0, over: rules(layers.filter(({ key }) => within.over?.includes(key ?? ""))), given: rules(layers.filter(isGiven)), told: rules(layers.filter((layer) => (layer === sign || told.includes(layer.style) || lost.includes(layer.style)) && !isGiven(layer))) }
   }
   const stateOf = (one: Element) => { if (!known.has(one)) known.set(one, readOn(one)); return known.get(one)! }
   const layerBy = (one: Element, rule: PageRule | null) => stateOf(one).layers.find((layer) => layer.rule === rule) ?? null
@@ -254,7 +269,7 @@ export function nativeOn(written: Written, model: Model, block: Block, domsOf: D
     const { own, maybe = [] } = ownIn(prop)
     const { layers } = stateOf(one)
     // One that is put on twice counts where it comes last.
-    const there = layers.flatMap(({ key, place }, at) => (place && isNamed(key, prop) && layers.findLastIndex((one) => one.key === key) === at ? [{ key: key!, place, at, isMaybe: !own.includes(key!) || maybe.includes(key!) }] : []))
+    const there = layers.flatMap(({ key, place }, at) => (place && isNamed(key, prop) && layers.findLastIndex((one) => one.key === key) === at ? [{ key: key!, place, at, isMaybe: !place.told && (!own.includes(key!) || maybe.includes(key!)) }] : []))
     return [...there, ...own.flatMap((key) => (places[key] && !maybe.includes(key) && !there.some((spot) => spot.key === key) ? [{ key, place: places[key], at: layers.length, isMaybe: false }] : []))]
   }
   const spots = piece.flatMap(spotsOn)
@@ -264,6 +279,8 @@ export function nativeOn(written: Written, model: Model, block: Block, domsOf: D
   const main = shared[0]?.place ?? null
   /** What another look goes to: styles of this block alone, or some that all who share the main one have. */
   const isIts = (place: Place | undefined, isAll: boolean): place is Place => Boolean(place) && isMine(place!) === !isAll && (!isAll || place!.by.every((id) => main!.by.includes(id) || ids.has(id)))
+  /** What the settings of an icon say, in lines of CSS. */
+  const linesIn = ({ told = {} }: Place): string[] => Object.keys(told).flatMap((key) => aboutOf(key).lines)
   /** Whether the code says it in words there, and does not work it out. */
   const isPlain = ({ says }: Place, names: string[]) => Object.keys(says).every((key) => says[key] === 1 || !aboutOf(key).lines.some((line: string) => names.includes(line)))
 
@@ -322,6 +339,8 @@ export function nativeOn(written: Written, model: Model, block: Block, domsOf: D
     const hiddenIn = (place: Place, key: string) => { const hidden = hiddenBy(one, { place, key }, names); return hidden.length ? { hidden } : {} }
     if (want && "gone" in want) return isNow ? [{ to: "look", ...addressOf(now.place!), ...hiddenIn(now.place!, now.key!) }] : []
     const way = (spot: Spot): Look[] => {
+      // The settings of an icon are about nothing else.
+      if (spot.place.told && !names.every((name) => linesIn(spot.place).includes(name))) return []
       const { layers } = stateOf(one)
       const exact = exactly(one, names, spot.at, isInlineAt(one, spot), layers[spot.at] ?? null, butAt)
       return exact && isPlain(spot.place, names) ? [{ to: "look", ...addressOf(spot.place), ...(exact.length && { exact }), ...hiddenIn(spot.place, spot.key) }] : []
@@ -331,7 +350,8 @@ export function nativeOn(written: Written, model: Model, block: Block, domsOf: D
     // What is there all the time goes before what the code puts on for a while, and a style with a name before one in the tag.
     const others = all.filter((spot) => !isHere(spot) && !spot.isMaybe).toSorted((a, b) => Number(Boolean(b.place.isMade)) - Number(Boolean(a.place.isMade)) || b.at - a.at)
     const ways = [...all.filter(isHere), ...others].flatMap(way)
-    if (isAll) return ways
+    // A drawing has its colour from nowhere else.
+    if (isAll || ownIn(propOf(one)).isFull || (icon?.size === "size" && names.includes("color"))) return ways
     const fresh = [false, true].flatMap((isLast) => [false, true].flatMap((isInTag): Look[] => {
       const exact = exactly(one, names, behind(one, isLast), isInTag || isBare || stateOf(one).isFlat, null, butAt)
       return exact ? [{ to: "look", id: el.id, prop: propOf(one), ...(isLast && { isLast }), ...(isInTag && { isInTag }), ...(exact.length && { exact }) }] : []
@@ -364,10 +384,16 @@ export function nativeOn(written: Written, model: Model, block: Block, domsOf: D
 
   const isOnly = (one: Element, line: Said | null, isAll: boolean) => { const layer = line && line.dom === one ? layerBy(one, line.rule) : null; return Boolean(layer && isNamed(layer.key, propOf(one)) && isIts(layer.place, isAll) && isPlain(layer.place, [line!.name])) }
   const butFor = (isAll: boolean): But => piece.flatMap((one) => { const { layers, given } = stateOf(one); return [...given, ...(isAll ? layers.flatMap(({ place, rule }) => (place && isMine(place) ? [rule] : [])) : [])] })
-  /** Words have letters there, and nothing else has: what stands around them does not pass any on. */
+  /** Words have letters there, and nothing else has: what stands around them does not pass any on. An icon may be a letter as well, and has its size from there. */
   const isText = /\bcss-text/.test(dom.getAttribute("class") ?? "")
+  const settings = places[tagOf(el.id)]
+  const icon = isLetter(dom) ? { size: "fontSize" } : dom.localName === "svg" && settings ? { size: "size" } : null
+  /** What can be said of one that takes no style, but only its settings. */
+  const only = icon && settings && ownIn("style").isFull ? [icon.size, "color"].filter((property) => linesOf(property).every(([, name]) => linesIn(settings).includes(name))) : null
+  /** The colour of a drawing, which its lines have each for itself. */
+  const inkOn = (one: Element) => { const color = stateOf(one).layers.find(({ place }) => place?.told)?.style.color; return typeof color === "string" ? color : null }
   // The code says whether a colour goes by a name. One that only looks the same does not.
-  const site = { isText, isPicture: el.picture, theme: model.theme, colorValues: {}, reach: { tops: doms, isOwn: () => true }, isBlock: true, ...(content && { room: content }) }
+  const site = { isText, isPicture: el.picture, theme: model.theme, colorValues: {}, reach: { tops: doms, isOwn: () => true }, isBlock: true, ...(content && { room: content }), ...(icon && { icon: { ...icon, ink: icon.size === "size" ? inkOn(dom) : null, ...(only && { only }) } }) }
   const without: Written["without"] = (one, names, but) => names.map((name) => saidOn(one, name, "", but)?.value ?? USUAL.find(([test]) => test.test(name))?.[1] ?? "")
   /** What the app calls the colour that is said there. */
   const paintOf = (line: Said) => { const entry = entryBy(line); const color = entry?.layer!.place?.paints?.[entry.key]; return color ? { component: "", token: color, text: color, color } : null }
@@ -388,7 +414,14 @@ export function nativeOn(written: Written, model: Model, block: Block, domsOf: D
       const ways = high ? waysTo(isAll, { dom: words, names: ["line-height"], state: "", want: null }) : []
       return edit?.type === "piece" && ways.length ? { ...edit, changes: { ...edit.changes, "/leading": { css: { "line-height": high }, util: `leading-[${high}]`, ways } } } : edit
     }
-    const tryOn: PieceLook["tryOn"] = (given, copies) => { const high = given.lineHeight ? null : highFor(given.fontSize); return look.tryOn(high ? { ...given, lineHeight: high } : given, copies) }
+    const tryOn: PieceLook["tryOn"] = (given, copies) => {
+      const high = given.lineHeight || icon ? null : highFor(given.fontSize)
+      const tried = look.tryOn(high ? { ...given, lineHeight: high } : given, copies)
+      const { color } = tried.look
+      if (icon?.size !== "size" || !color) return tried
+      const inks = new Map(tried.doms.flatMap((svg) => [svg, ...svg.querySelectorAll<HTMLElement>("*")].map((line) => [line, (inkOn(svg) ?? "currentColor").toLowerCase()] as const)))
+      return { doms: [...inks.keys()], look: { ...tried.look, stroke: color, fill: color }, keeps: (one, name) => (/^(stroke|fill)$/.test(name) ? one.getAttribute(name)?.toLowerCase() !== inks.get(one as HTMLElement) : !tried.doms.includes(one as HTMLElement) || tried.keeps(one, name)) }
+    }
     const alikeBy: PieceLook["alikeBy"] = (property, copies) => [...new Set([property, ...(property === "fontSize" && isHigh ? ["leading"] : [])].flatMap((one) => look.alikeBy(one, copies)))]
     return { ...look, editOf, tryOn, alikeBy }
   }
@@ -431,12 +464,14 @@ export function nativeOn(written: Written, model: Model, block: Block, domsOf: D
     const [lines, within] = [linesOn(cascade, dom), content && linesOn(cascade, content)]
     const paintAt = (name: string) => { const line = /color$/.test(name) ? said(wearer(name), name) : null; return line && paintOf(line)?.color }
     const rest = Object.fromEntries(Object.entries(lines.rest).map(([name, line]) => { const paint = paintAt(name); return [name, { ...(within && wearer(name) === content ? within.rest[name] : line), ...(paint && { paint }) }] }))
-    return { ...lines, rest, ...(!isText && { letters: "none" as const }) }
+    const ink = icon?.size === "size" ? inkOn(dom) : null
+    if (ink) rest.color = { ...rest.color, value: ink, seen: ink }
+    return { ...lines, rest, ...(icon ? { letters: "colour" as const } : !isText && { letters: "none" as const }) }
   }
   /** Those of the theme change with it, and only a component knows which one there is now. */
   const themed = new Set(model.skin.colors.flatMap(({ name, isConst }) => (isConst ? [] : [name])))
   const colorsFor = (isAll: boolean): string[] => {
-    const ways = piece.flatMap((one) => waysTo(isAll, { dom: one, names: ["background-color"], state: "", want: null }))
+    const ways = piece.flatMap((one) => waysTo(isAll, { dom: one, names: [icon ? "color" : "background-color"], state: "", want: null }))
     const themes = ways.flatMap(({ file, of, id }) => (of === undefined ? themesBy[model.elements[id!]?.owner ?? el.file] : places[`${file}#${of}`]?.themes) ?? [])
     return model.colors.filter((name) => !themed.has(name) || themes.some((theme) => name.startsWith(`${theme}.`)))
   }

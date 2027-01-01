@@ -8,7 +8,7 @@ const IDLE = 5 * 60_000
 export class IconBook {
   /**
    * @param {(source: string) => string} from a file that takes icons of this set: an import leads from there to the package
-   * @param {'jsx' | 'svelte' | 'astro' | 'angular'} [lang] what the sets are written for. On a site of Astro each of them tells by its name
+   * @param {'jsx' | 'svelte' | 'astro' | 'angular' | 'native'} [lang] what the sets are written for. On a site of Astro each of them tells by its name
    */
   constructor(from, lang = 'jsx') {
     this.from = from

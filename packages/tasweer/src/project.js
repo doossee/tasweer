@@ -17,7 +17,8 @@ import { bornId, fold, foldText, output, play } from './draft.js'
 import { kindOf } from './drawings.js'
 import { entryOf, findGate } from './gate.js'
 import { HEAD } from './head.js'
-import { apartIn, changeIconIn, findIcon, fromSet, hasFiles, iconOf, isSet, knowPackages, needOf, setsOf, tagOf } from './icons.js'
+import { isLetters } from './iconnames.js'
+import { apartIn, changeIconIn, findIcon, fromSet, hasFiles, iconIn, iconOf, isSet, knowPackages, needOf, setsOf, tagOf } from './icons.js'
 import { Images, isAdding, placesFor } from './images.js'
 import { isTyped } from './imports.js'
 import { saidInTag } from './inline.js'
@@ -40,6 +41,7 @@ import { freeNames, madeBy, topNames } from './names.js'
 import { boxFor, plainBlock, wordsInTexts } from './native/blocks.js'
 import { colorsOf } from './native/colors.js'
 import { isOnPhones, plainly } from './native/files.js'
+import { familyIn } from './native/letters.js'
 import { settingsFor } from './native/settings.js'
 import { isPhoto } from './native/tags.js'
 import { openersOf } from './openers.js'
@@ -1224,7 +1226,7 @@ export class Project {
       skin: this.skin(),
       about: aboutOf(this),
       theme,
-      icons: setsOf(mods.values()),
+      icons: setsOf(mods.values()).filter((source) => !isLetters(source) || familyIn(path.join(this.root, path.dirname(this.iconsIn(source))), source)),
       showOriginal: this.showOriginal,
       canUndo: this.past.length > 0,
       canRedo: this.future.length > 0,
@@ -1636,6 +1638,8 @@ export class Project {
   }
   /** The file that an icon is to come from, where the code takes them from its set one by one. Null for the set as a whole. */
   iconApart(mod, { source, name, id }) {
+    // A family of letters comes in the same way as the code beside has it.
+    if (isLetters(source)) return [mod, ...this.scan().mods.values()].flatMap(({ imports }) => imports.map(fromSet)).find((icon) => icon?.source === source)?.apart ?? null
     if (!hasFiles(source)) return null
     const all = ({ imports }) => imports.map(fromSet).filter((icon) => icon?.source === source)
     const here = id ? iconOf(mod, mod.elements.get(id)?.tag ?? '') : null
@@ -1646,7 +1650,7 @@ export class Project {
   /** The icon that a tag of the code is. Null for any other tag. */
   iconAt(id) {
     const { live, element } = this.find(id)
-    return element ? iconOf(live, element.tag) : null
+    return element ? iconIn(live, element) : null
   }
 
   /** Where the code says which icon this is. */
@@ -2873,12 +2877,18 @@ export class Project {
       /** Which component a name is. */
       const called = new Map()
       if (edit.icon) {
-        const { name, source, props } = edit.icon
+        const { name, source, props, paint } = edit.icon
         Object.assign(edit, this.taking(live, { name, source }))
-        edit.needs.push(needOf({ name, source, apart: this.iconApart(live, { name, source }) }, langOf(live)))
-        edit.code = tagOf(name, props)
-        called.set(name, `${source}#${name}`)
-        if (isOfReact(source)) theirs.add(name)
+        const need = needOf({ name, source, apart: this.iconApart(live, { name, source }) }, langOf(live))
+        // The name that the app has for its colour, where that can be said there.
+        const said = paint && this.paints ? await this.paints.say(live, live.elements.get(edit.place.into ?? edit.place.before ?? edit.place.after).node, paint) : null
+        edit.needs.push(need, ...(said?.needs ?? []))
+        if (said?.hooks) edit.hooks = said.hooks
+        const told = { ...(isLetters(source) && { name }), ...props }
+        if (said) delete told.color
+        edit.code = tagOf(need.component, told, said ? [`color={${said.text}}`] : [])
+        called.set(need.component, `${source}#${name}`)
+        if (isOfReact(source)) theirs.add(need.component)
       } else if (edit.block && this.theme().native) Object.assign(edit, await plainBlock(this, edit.block, live, mods, edit.place))
       else if (edit.block) edit.code = Object.hasOwn(BLOCKS, edit.block) ? BLOCKS[edit.block](this.theme().mute) : null
       else {

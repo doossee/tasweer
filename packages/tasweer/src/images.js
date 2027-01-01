@@ -979,6 +979,8 @@ export class Images {
    * @returns {Promise<{ mod: object, element: object } | null>}
    */
   async drawing({ ids = [], lines = '' }) {
+    // A phone knows none of the tags that would take its place.
+    if (this.isNative) return null
     for (const id of ids) {
       const { live, element } = this.project.find(id)
       const found = element ? await this.drawnBy(live, element) : []

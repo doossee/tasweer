@@ -7,7 +7,8 @@ import { librariesNow } from './dart/module.js'
 import { placesIn } from './dart/pictures.js'
 import { fold, foldText, output, play } from './draft.js'
 import { EditError } from './errors.js'
-import { iconOf, saidIn, setsOf } from './icons.js'
+import { isLetters } from './iconnames.js'
+import { calledIn, iconIn, saidIn, setsOf } from './icons.js'
 import { listsIn, thingAt, thingOf } from './lists.js'
 import { isAlike, outline, unitsOf } from './outline.js'
 import { pairs } from './pairs.js'
@@ -80,10 +81,17 @@ function* painted(edit, file, _, now) {
 
 /** The same edit where another icon stands by now, maybe one of another set. */
 const overIcon = ({ from, ...edit }, icon) => ({ ...edit, was: icon?.name ?? null, ...(icon && icon.source !== edit.source && { from: icon.source }) })
+/** The way to one of several that go by the same names is counted: `Tab/icon#1`. */
+const bareWay = (way) => way.replace(/#\d+$/, '')
 /** What an edit puts another one in the place of, by its kind: where a version has such things, which of them the edit is about, and the same edit over another one. */
 const PICTURED = {
   icon: {
-    in: (mod) => (mod.dart ? picturesIn(mod) : setsOf([mod]).flatMap((source) => saidIn(mod, source).map((place) => ({ ...place, source })))),
+    in: (mod, { source, way, was } = {}) => {
+      if (mod.dart) return picturesIn(mod)
+      // Any word may stand there by now, and only its place tells that it is for an icon.
+      if (isLetters(source)) return calledIn(mod).filter((place) => bareWay(place.way) === bareWay(way)).sort((a, b) => (b.was === was) - (a.was === was)).map((place) => ({ ...place, source }))
+      return setsOf([mod]).flatMap((source) => (isLetters(source) ? [] : saidIn(mod, source).map((place) => ({ ...place, source }))))
+    },
     isIt: (edit, { source, was }) => source === (edit.from ?? edit.source) && was === edit.was,
     over: (edit, { source, was, way }) => ({ ...overIcon(edit, { source, name: was }), way }),
   },
@@ -103,7 +111,7 @@ const overOneOf = (edit, mod) =>
 /** An edit of an icon or a picture in the data, `{ '/orders': Cart }`. The thing that it belongs to may stand elsewhere, and have another one. */
 function* pictured(edit, file, old, now) {
   const kind = PICTURED[edit.type]
-  const [before, after] = [old, now].map((code) => kind.in(parseModule(file, code)).filter(({ holder }) => !holder))
+  const [before, after] = [old, now].map((code) => kind.in(parseModule(file, code), edit).filter(({ holder }) => !holder))
   const all = before.filter((place) => kind.isIt(edit, place))
   const { start, end } = all.find(({ way }) => way === edit.way) ?? all[0] ?? {}
   const { to } = pairs(outline(file, old), outline(file, now))
@@ -166,7 +174,7 @@ function* placesOf(edit, old, now, disputes) {
   } else if (edit.type === 'phrase') for (const { value } of ownKeys(element)) yield { ...next, was: value }
   else if (now.dart && PICTURED[edit.type]) yield* overOneOf(next, now)
   else if (edit.type === 'paint') yield { ...next, was: paintAt(now.file, now.code, now.ast, next, now.elements) ?? edit.was }
-  else if (edit.type === 'icon') yield overIcon(next, iconOf(now, element.tag))
+  else if (edit.type === 'icon') yield overIcon(next, iconIn(now, element, edit.way))
   else if (edit.type === 'remove' && edit.was !== undefined) yield { ...next, was: element.whole ? sourceOf(now, element.whole) : edit.was }
   else if (edit.place) for (const place of placesFor(edit.place, old, ids)) yield { ...next, place }
   else yield next

@@ -223,7 +223,7 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
   const look = Object.fromEntries(groups.map(([g]) => [g, String(el.props[g] ?? instance!.cva!.defaults[g])]))
   const wearer = wearerOf(model, el, dom)
   const slot = slotOf(model, el, dom)
-  const settled = settledIn(icon?.icon, el, Boolean(slot))
+  const settled = settledIn(icon?.icon, el, Boolean(slot), Boolean(model.theme.native && own))
   const painted = paintsIn(model, el)
   const told = toldFor(model, el)
   const props = propsOf(told, instance?.props ?? el.settings).filter((p) => !(p.name in look) && !told.dynamic.includes(p.name) && !settled.includes(p.name) && !painted.includes(p.name))

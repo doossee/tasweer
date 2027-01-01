@@ -4,6 +4,7 @@ import { propertyOf, splitClass, tokens } from "tasweer/classes"
 import type { ComponentInfo, ElementInfo, Model, Slot, Theme } from "@/lib/api"
 import { ownOf } from "@/lib/copies"
 import { isFlutter } from "@/lib/flutter"
+import { isLetter } from "@/lib/letters"
 import { acting } from "@/lib/properties"
 import { lookOf, speaks } from "@/lib/tree"
 import { wornBy } from "@/lib/ways"
@@ -103,8 +104,10 @@ export function kindOf(el: ElementInfo, dom: Element | undefined) {
 }
 
 /** An icon has nothing but its size and its colour, and a line of its drawing not even that. */
-const isDrawing = (el: ElementInfo, dom: Element | undefined) => Boolean(el.icon) || el.tag === "svg" || (!el.component && dom?.localName === "svg")
+const isDrawing = (el: ElementInfo, dom: Element | undefined) => Boolean(el.icon) || el.tag === "svg" || isLetter(dom) || (!el.component && dom?.localName === "svg")
 const isLine = (dom: Element | undefined) => Boolean(dom?.parentElement?.closest("svg"))
+/** One that is a letter is as large as it is written. */
+const sizeOf = (dom: Element | undefined) => (isLetter(dom) ? "fontSize" : "size")
 
 /** A box and words in one. */
 const BUTTON = ["bg", "color", "fontSize", "radius"]
@@ -130,7 +133,7 @@ export function quickOf(el: ElementInfo, dom: Element | undefined): string[] {
     return [...first, ...(first.length < 3 ? there(SIZES) : [])].flatMap((property) => (property === "p" && byPairs ? ["px", "py"] : property)).slice(0, FEW)
   }
   if (isLine(dom)) return []
-  if (isDrawing(el, dom)) return ["size", "color"]
+  if (isDrawing(el, dom)) return [sizeOf(dom), "color"]
   const { grid, flex, text, picture, box, has } = kindOf(el, dom)
   if (isField(el, dom)) return BUTTON
   if (text) return ["fontSize", "weight", "color", "align", ...(box ? ["radius"] : [])]

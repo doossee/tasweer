@@ -6,6 +6,7 @@ import { addressOf, findPicture, fitDrawing, keptUrl, listPictures, pictureFiles
 import { drawnFrom, isDrawing, linesOf, saidBy, standingOf, waysTo } from "@/lib/drawings"
 import { fileUrl, isApp, isMirrored } from "@/lib/flutter"
 import { drawingAround, sideBeside, tryIcon } from "@/lib/icons"
+import { isLetter } from "@/lib/letters"
 import { lighter, recast } from "@/lib/lighter"
 import { fileFrom, keep, ownFile } from "@/lib/pictures"
 import { preview, without, type Look } from "@/lib/preview"
@@ -27,7 +28,7 @@ const isDrawnBy = (dom: Element) => dom.nextElementSibling?.localName === "img" 
 /** Whether a picture is what its block shows, and not only what lies behind something else there. */
 export const isShown = (model: Model, { dom, ids }: Spot) => isImage(dom) || Boolean(model.elements[ids[0]]?.picture)
 /** Whoever points at words, or at a field, does not mean the picture behind them. */
-const speaks = (dom: Element) => dom.matches("input, textarea, select") || [...dom.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.nodeValue!.trim())
+const speaks = (dom: Element) => dom.matches("input, textarea, select") || (!isLetter(dom) && [...dom.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.nodeValue!.trim()))
 /** Words that are seen. A drawing may have its name in it for those who cannot see it. */
 const hasWords = (dom: Element) => {
   const long = (one: Element) => one.textContent!.replace(/\s+/g, "").length

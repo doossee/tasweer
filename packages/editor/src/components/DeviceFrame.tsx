@@ -950,7 +950,8 @@ export function DeviceFrame(props: Props) {
   }
   /** The icon at a point, when the project has a set to take another one from. */
   const iconAt = ({ x, y }: { x: number; y: number }) => {
-    const svg = model.icons.length ? seenAt(doc()!, x, y)?.closest("svg") : null
+    const seen = model.icons.length ? seenAt(doc()!, x, y) : null
+    const svg = seen && drawingAround(seen)
     return svg ? iconIn([svg]) : null
   }
   /** What a double click is for: to write the words at a point, to take another picture or icon, or to open the component there. */

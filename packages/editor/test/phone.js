@@ -20,6 +20,8 @@ const USUAL = {
   'align-self': 'auto', width: 'auto', height: 'auto', 'min-width': '0px', 'min-height': '0px', 'max-width': 'none', 'max-height': 'none', 'background-color': 'rgba(0, 0, 0, 0)', 'background-image': 'none', 'box-shadow': 'none', opacity: '1', overflow: 'visible', 'z-index': '0',
   ...Object.fromEntries(['top-left', 'top-right', 'bottom-left', 'bottom-right'].map((corner) => [`border-${corner}-radius`, '0px'])),
 }
+/** Families of icons that are letters, each by the font that it is in. */
+const FAMILIES = { Ionicons: 'ionicons', MaterialIcons: 'material', FontAwesome: 'FontAwesome' }
 const LETTERS = { color: 'rgb(0, 0, 0)', 'font-size': '14px', 'font-weight': '400', 'font-style': 'normal', 'font-family': 'System', 'line-height': 'normal', 'letter-spacing': 'normal', 'text-align': 'start', 'text-transform': 'none', 'text-decoration-line': 'none' }
 
 /** All objects in a style, which may be a list with lists in it. */
@@ -48,6 +50,9 @@ function drawer(scheme) {
     Platform: { OS: 'web', select: (all) => all.web ?? all.default },
     useColorScheme: () => scheme,
   }
+  /** An icon that is a letter of a font, and one that is a drawing. Both are told their looks by settings, and take a style as well. */
+  const letterOf = (fontFamily) => ({ size = 12, color = 'black', style }) => h(Text, { style: [{ fontSize: size, color }, style, { fontFamily, fontWeight: 'normal', fontStyle: 'normal' }] }, '\ue000')
+  const drawing = ({ size = 24, color = 'currentColor', style }) => h('svg', { cls: 'lucide', style: flat(style), width: size, height: size, stroke: color }, h('path', { cls: 'line', style: [], stroke: color }))
   const modules = {
     react: { ...React, default: React },
     'react-native': native,
@@ -55,6 +60,9 @@ function drawer(scheme) {
     'expo-router': { Link: ({ style, asChild, children }) => (asChild ? { ...children, props: { ...children.props, style: { ...flatten(style), ...children.props.style } } } : h(Text, { style: flatten(style) }, children)) },
     // What moves gets a copy of each.
     'react-native-reanimated': { default: { View: ({ style, children }) => h(View, { style: flat(style).map((one) => ({ ...one })) }, children) } },
+    ...Object.fromEntries(Object.entries(FAMILIES).map(([name, font]) => [`@expo/vector-icons/${name}`, { default: letterOf(font) }])),
+    '@expo/vector-icons': Object.fromEntries(Object.entries(FAMILIES).map(([name, font]) => [name, letterOf(font)])),
+    'lucide-react-native': { Home: drawing, Heart: drawing },
   }
 
   /** The fibers of what a tag has made, with the elements of the page in those that are some. */
@@ -76,7 +84,8 @@ function drawer(scheme) {
       const hosts = (all) => all.flatMap((one) => (one.tag === 5 ? [one.stateNode] : one.tag === 6 ? [] : hosts(childrenOf(one))))
       const one = dom(`${type}.${props.cls}`, hosts(inside))
       const nodes = (all) => all.flatMap((one) => (one.tag === 5 || one.tag === 6 ? [one.stateNode] : nodes(childrenOf(one))))
-      Object.assign(one, { __reactFiber$1: fiber, childNodes: nodes(inside), childElementCount: one.children.length, firstElementChild: one.children[0] ?? null, textContent: inside.map(wordsIn).join('') })
+      one.style.fontFamily = flatten(props.style).fontFamily ?? ''
+      Object.assign(one, { getAttribute: (name) => (name === 'class' ? one.className : props[name] === undefined ? null : String(props[name])), __reactFiber$1: fiber, childNodes: nodes(inside), childElementCount: one.children.length, firstElementChild: one.children[0] ?? null, textContent: inside.map(wordsIn).join('') })
       styles.set(one, props.style)
       fiber.stateNode = one
     }
@@ -95,6 +104,9 @@ function drawer(scheme) {
   const onPhone = (all) => linesOf(flatten(all))
   return { h, Fragment, modules, grow, saidOf: (one) => { const all = styles.get(one) ?? []; return { web: inBrowser(all), phone: onPhone(all) } } }
 }
+
+/** A browser tells `#3b5bdb` by its numbers. */
+const inNumbers = (value) => (/^#[\da-f]{6}$/i.test(value) ? `rgb(${[1, 3, 5].map((at) => Number.parseInt(value.slice(at, at + 2), 16)).join(', ')})` : value)
 
 /** The code of an app as it runs, by what stands in its files. */
 const built = new Map()
@@ -146,6 +158,7 @@ export function phoneWith(files, { width = 390, page = 'App.tsx' } = {}) {
     const valueOf = (one, name) => {
       const said = saidOf(one).web.get(name)
       if (said !== undefined) return said
+      if (one.localName === 'svg' && /^(width|height)$/.test(name)) return `${one.getAttribute(name)}px`
       if (isText(one) && name === 'display') return isText(one.parentElement) ? 'inline' : 'block'
       return isText(one) && isText(one.parentElement) && name in LETTERS ? valueOf(one.parentElement, name) : (LETTERS[name] ?? USUAL[name] ?? '')
     }
@@ -153,7 +166,7 @@ export function phoneWith(files, { width = 390, page = 'App.tsx' } = {}) {
     Object.assign(doc.defaultView, {
       __tasweerLook: sign,
       matchMedia: (query) => (query.includes('prefers-color-scheme') ? { matches: query.includes(scheme) } : matchMedia(query)),
-      getComputedStyle: (one) => new Proxy({ getPropertyValue: (name) => valueOf(one, name), direction: 'ltr' }, { get: (its, key) => its[key] ?? valueOf(one, String(key).replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)) }),
+      getComputedStyle: (one) => new Proxy({ getPropertyValue: (name) => inNumbers(valueOf(one, name)), direction: 'ltr' }, { get: (its, key) => its[key] ?? inNumbers(valueOf(one, String(key).replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`))) }),
     })
     return { doc, all, saidOf, valueOf }
   }
