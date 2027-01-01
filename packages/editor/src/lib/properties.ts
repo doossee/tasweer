@@ -1,7 +1,7 @@
 import { ALargeSmall, AlignCenter, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalJustifyCenter, AlignHorizontalJustifyEnd, AlignHorizontalJustifyStart, AlignHorizontalSpaceBetween, AlignLeft, AlignRight, AlignStartHorizontal, ArrowDown, ArrowRight, BetweenHorizontalStart, Columns3, FoldHorizontal, MoveHorizontal, Scaling, SquareDashed, SquareRoundCorner, StretchHorizontal, UnfoldHorizontal, UnfoldVertical, type LucideIcon } from "lucide-react"
 import { changeClasses, colorName, countOf, inUnit, isShare, listed, propertyOf, sizeKind, sizesOf, splitClass, strongly, tokens, unitFor } from "tasweer/classes"
 
-import type { Changes, Slot, Theme } from "@/lib/api"
+import type { Changes, Edit, Slot, Theme } from "@/lib/api"
 import { gradientIn } from "@/lib/colors"
 import { codeName, colorWords, typeWords } from "@/lib/names"
 
@@ -135,7 +135,7 @@ export const PROPERTIES: Record<string, Property> = {
   letters: { label: "Буквы", group: "text", css: ["textTransform"], steps: words({ uppercase: "ЗАГЛАВНЫЕ", lowercase: "строчные", capitalize: "С Заглавной", "normal-case": "Как написано" }, { uppercase: "uppercase", lowercase: "lowercase", capitalize: "capitalize", "normal-case": "none" }) },
   long: { label: "Длинный текст", group: "text", steps: words({ truncate: "Обрезать с точками", "line-clamp-2": "Не больше 2 строк", "line-clamp-3": "Не больше 3 строк", "whitespace-nowrap": "В одну строку", "whitespace-normal": "Переносить", "text-balance": "Ровные строки", "text-pretty": "Без слова в конце" }) },
 
-  display: { label: "Показ", group: "inside", css: ["display"], steps: words({ block: "Блок", flex: "Ряд или колонка", grid: "Сетка", "inline-block": "Блок в строке", inline: "Как текст", "inline-flex": "Ряд в строке", hidden: "Скрыт" }, { block: "block", flex: "flex", grid: "grid", "inline-block": "inline-block", inline: "inline", "inline-flex": "inline-flex" }) },
+  display: { label: "Показ", group: "inside", css: ["display"], steps: words({ block: "Блок", flex: "Ряд или колонка", grid: "Сетка", "inline-block": "Блок в строке", inline: "Как текст", "inline-flex": "Ряд в строке", hidden: "Скрыт" }, { block: "block", flex: "flex", grid: "grid", "inline-block": "inline-block", inline: "inline", "inline-flex": "inline-flex", hidden: "none" }) },
   direction: { label: "Направление", group: "inside", css: ["flexDirection"], icons: { "flex-row": [ArrowRight, "В ряд", "row"], "flex-col": [ArrowDown, "В колонку", "column"] } },
   cols: { label: "Колонок", group: "inside", icon: Columns3, steps: () => ["1", "2", "3", "4", "5", "6", "8", "10", "12"].map((n) => ({ util: `grid-cols-${n}`, name: n, css: `repeat(${n}, minmax(0, 1fr))` })), css: ["gridTemplateColumns"] },
   gap: { label: "Промежуток", group: "inside", icon: BetweenHorizontalStart, css: ["rowGap", "columnGap"], steps: spacing("gap", PADDING), sized: true },
@@ -597,6 +597,24 @@ export function given(classes: string, properties: string[], condition: string):
     if (mod === condition && at >= 0 && (!found || rank >= found.rank)) found = { condition, property: property!, util, rank }
   }
   return found && { condition, property: found.property, util: found.util }
+}
+
+/** What only counts in a row or a column, and what it is for a block that nobody has told anything. */
+const IN_ROW = { flexDirection: "row", flexWrap: "nowrap", alignItems: "normal", justifyContent: "normal", columnGap: "normal", rowGap: "normal" }
+/**
+ * How a hidden block lays out what is in it once it is seen again, where that stood in the place that says now that it is hidden.
+ * The drafts tell it if only they have hidden the block, and later on what else is said of it still tells of a row or a grid.
+ */
+export function laidAgain(edits: Edit[], of: { target: string } | { id: string }, condition: string, style: Partial<CSSStyleDeclaration> | null): string | null {
+  for (const e of edits) {
+    if (e.type !== "class" && e.type !== "rule") continue
+    const isIts = e.type === "class" ? "target" in of && e.target === of.target : "id" in of && e.id === of.id
+    if (!isIts || !e.changes[`${condition}/display`]) continue
+    return (e.type === "class" ? given(e.was ?? "", ["display"], condition)?.util : e.had?.match(/(?:^|; )display: ([\w-]+)/)?.[1]) ?? null
+  }
+  if (condition || !style) return null
+  const isSaid = (name: keyof typeof IN_ROW) => (style[name] || IN_ROW[name]) !== IN_ROW[name]
+  return (style.gridTemplateColumns || "none") !== "none" ? "grid" : (Object.keys(IN_ROW) as (keyof typeof IN_ROW)[]).some(isSaid) ? "flex" : null
 }
 
 /** The same classes, so that they win over whatever else dresses the element. */

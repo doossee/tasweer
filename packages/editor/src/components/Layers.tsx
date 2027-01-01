@@ -7,7 +7,7 @@ import type { Model, Place } from "@/lib/api"
 import { carry, judge, pullOf } from "@/lib/drag"
 import { dropAt, insidesOf, layerRows, openTo, type LayerDrop, type LayerRow } from "@/lib/layers"
 import { point } from "@/lib/pointed"
-import { ASK, firstWords, homeOf, rectOf, whyFixed, wholeOf, type Tree, type TreeNode } from "@/lib/tree"
+import { ASK, firstWords, homeOf, isThere, rectOf, whyFixed, wholeOf, type Tree, type TreeNode } from "@/lib/tree"
 import { cn } from "@/lib/utils"
 import { isComponent, nameOf, REPEATS, timesOf } from "@/lib/words"
 
@@ -135,8 +135,8 @@ export const Layers = memo(function Layers({ model, tree, isStuck, entered, sele
     // Of several copies the one in sight, so that the site does not jump.
     const pick = (add?: boolean) => onSelect(node.id, tree!.byId.get(node.id)!.indexOf(node === selected ? node : (nodes.find(inSight) ?? node)), add)
     const at = drop?.key === key ? drop.at : null
-    // A window that is closed now, say: it can be changed all the same.
-    const unseen = nodes.every(({ doms }) => !doms.length)
+    // A window that is closed now, say, or what has been hidden: it can be changed all the same.
+    const unseen = !nodes.some(({ doms }) => doms.some(isThere))
     return (
       <li key={key} data-layer={node.id} data-drop={at ?? undefined} className="relative flex items-center [contain-intrinsic-height:--spacing(7)] [content-visibility:auto]" style={{ paddingLeft: depth * 10 }}>
         {parent ? (

@@ -4,7 +4,7 @@ import { chartName, settingsOfPart } from "@/lib/charts"
 import { isFlutter, mean, readyName, widgetName } from "@/lib/flutter"
 import { isLarge } from "@/lib/icons"
 import { colorWords, cornerName, paintName, propName, rawName, shapeWords, typeWords, valueName, valueOf } from "@/lib/names"
-import { wordForTag } from "@/lib/pieces"
+import { DISPLAY, wordForTag } from "@/lib/pieces"
 import { changedBy, describeChange, propertyLabel, stepBy } from "@/lib/properties"
 import { TONGUES } from "@/lib/tongues"
 import { blockOf as blockAt, chainOf, firstWords, homesOf, isInFrame, spreadOf, type Tree, type TreeNode } from "@/lib/tree"
@@ -165,6 +165,8 @@ const toldOf = (value: string | number | boolean | null, of?: string) => {
   return valueOf(value, of) === value ? quote(value) : lowered(valueOf(value, of))
 }
 export const lowered = (s: string) => s && s[0].toLowerCase() + s.slice(1)
+/** A name in the middle of a sentence. One in Latin letters comes from the code, and stays as it is there. */
+export const midway = (name: string) => (/^[А-ЯЁ]/.test(name) ? lowered(name) : name)
 export const quote = (s: string) => `«${s.length > 48 ? `${s.slice(0, 48)}…` : s}»`
 
 /** A side that gives way to other sides of the same edit needs no words of its own: "Отступ внутри по бокам: 12" says it all. */
@@ -333,7 +335,8 @@ function describe(model: Model, e: Edit): string {
     case "rule":
     case "inline":
       return changesOf(Object.fromEntries(Object.entries(e.changes).map(([key, { util, css }]) => [key, util ?? linesLabel(css)])))
-        .map(([key, value]) => (e.changes[key].util || !value ? describeChange(key, value, model.theme) : `${propertyLabel(key, model.theme)}: ${value}`))
+        // A part is only hidden and shown again, and a block may be laid out in another way.
+        .map(([key, value]) => (key === DISPLAY && value === "hidden" ? "Скрыто" : key === DISPLAY && e.piece ? "Снова видно" : e.changes[key].util || !value ? describeChange(key, value, model.theme) : `${propertyLabel(key, model.theme)}: ${value}`))
         .join(", ") + (e.type === "rule" ? windowsLabel(e.at) : "")
     case "library":
       return describeChange(e.key, e.util, model.theme)

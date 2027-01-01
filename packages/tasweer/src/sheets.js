@@ -630,6 +630,10 @@ export function marksOf(changes) {
   return { turned: marked('isTurned'), strong: marked('isImportant') }
 }
 
+const isKin = (key) => (cls) => kinOf(classKey(cls)) === kinOf(key)
+/** Whether a rule says a property of the editor already, by these names in CSS or by a class. */
+export const tells = ({ says, applies }, key, names) => says.some((one) => names.some((name) => speaks(one.name, name))) || applies.some(({ classes }) => tokens(classes).some(isKin(key)))
+
 const FOCUS = /:focus(-visible|-within)?(?![\w-])/
 /** How a selector says the states of an element. */
 const STATES = { hover: /:hover(?![\w-])/, active: /:active(?![\w-])/, focus: FOCUS, 'focus-visible': FOCUS, disabled: /:disabled(?![\w-])/ }
@@ -647,7 +651,6 @@ const behind = (open, place, text) => (open === null || open === place ? [{ star
 /** @returns {Put[]} */
 function changesIn(code, rule, { changes, isTaken }) {
   const [asClasses, asLines] = [{}, new Map()]
-  const isKin = (key) => (cls) => kinOf(classKey(cls)) === kinOf(key)
   for (const [asked, { css, util: cls = null }] of Object.entries(changes)) {
     const [key, util] = plainIn(rule, asked, cls)
     const names = Object.keys(css)
@@ -738,7 +741,7 @@ function weightOf(selector) {
  * Which of the rules in the same words says the things that a new one is to say: one that stands behind its place, or else the last one above it if nothing in between may win over it.
  * Above the rule `before` it can only be one that stands there already. And where a rule further down would win over what stands between, `.btn` over `.btn-main`, there is to be another one
  * that `isNear`: in a block of its own, and not in the one that the sheet has for the same windows.
- * @param {{ selector: string, at?: string[], after?: string, behind?: { at: string[], nth: number }, isInside?: boolean, before?: string, sheet?: number }} edit
+ * @param {{ selector: string, at?: string[], after?: string, behind?: { at: string[], nth: number }, isInside?: boolean, before?: string, sheet?: number, beside?: string }} edit what a rule says of the property `beside` stays as it is, and is not for the new one to say
  * @param {string[]} names of CSS
  * @param {{ isFar?: (rule: Rule) => boolean, isOther?: (rule: Rule) => boolean }} [known] whether a rule is about something else than the block that the change is for, and than all that the selector is about
  * @returns {{ nth: number, rule: Rule | null, isNear?: boolean }} without a rule it is the number that the new one has among them
@@ -759,7 +762,7 @@ export function ruleFor(file, code, edit, names, { isFar = () => false, isOther 
   const behind = next ? undefined : alike.slice(above.length).find(isApt)
   if (behind && (!like || isSaid(behind) || isFree(behind.selectors, like.end, behind.start, isOther))) return { nth: alike.indexOf(behind), rule: behind }
   const last = above.findLast(isApt)
-  if (last && isFree(last.selectors, last.close, place, isFar)) return { nth: alike.indexOf(last), rule: last }
+  if (last && !(edit.beside && tells(last, edit.beside, names)) && isFree(last.selectors, last.close, place, isFar)) return { nth: alike.indexOf(last), rule: last }
   const block = like && !layers && !next && edit.at?.length === 1 ? blockFor(code, rules, edit.at, sheet, like.end) : null
   return { nth: above.length, rule: null, isNear: Boolean(block) && !isFree(selectorsOf(edit.selector), like.end, block.end, isOther) }
 }
