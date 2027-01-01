@@ -12,7 +12,7 @@ import { OutcomeFields } from "@/components/OutcomeFields"
 import { PaintFields } from "@/components/PaintFields"
 import { PropFields, propsOf } from "@/components/PropFields"
 import type { Doing } from "@/components/Selection"
-import { ReachNote } from "@/components/ReachNote"
+import { ReachNote, type Reaching } from "@/components/ReachNote"
 import { ThingFields } from "@/components/ThingFields"
 import { ThingRows } from "@/components/ThingRows"
 import { StyleFields } from "@/components/StyleFields"
@@ -40,15 +40,15 @@ import type { Within } from "@/lib/grips"
 import type { Look } from "@/lib/preview"
 import { splitKey, worksOn } from "@/lib/properties"
 import { useStyle } from "@/lib/style"
-import { ALONE, canDetach } from "@/lib/twins"
+import { ALONE, canDetach, sharing } from "@/lib/twins"
 import { nextTo, type Tree, type TreeNode } from "@/lib/tree"
 import type { ThingDoing, Things } from "@/lib/things"
 import { cn } from "@/lib/utils"
 import { variantEdit } from "@/lib/variants"
 import { isComponent, nameOf, places, plural, REPEATS, timesOf, wordsOf, type Part } from "@/lib/words"
 
-/** `look`: which of its variants is meant, and `part` and `dom`, what inside of it. */
-export type Opening = { look?: Record<string, string>; part?: TreeNode | null; dom?: Element | null; /** In all its variants, apart from the page. */ stage?: boolean; /** The page to go back to, when it was found on another one. */ from?: string; /** Only the places with this class. */ mark?: string }
+/** `look`: which of its variants is meant, and `part` and `dom`, what inside of it. With `shared` it is what all places show, and one with a look of its own is taken only where there is no other. */
+export type Opening = { look?: Record<string, string>; part?: TreeNode | null; dom?: Element | null; /** In all its variants, apart from the page. */ stage?: boolean; /** The page to go back to, when it was found on another one. */ from?: string; /** Only the places with this class. */ mark?: string; shared?: boolean }
 export type Actions = {
   /** Returns what came of it, or nothing when it was refused. */
   stage(edit: EditInput | EditInput[]): Promise<Model | null>
@@ -437,7 +437,7 @@ function Usages({ model, usages, onShow }: { model: Model; usages: ElementInfo[]
   const [all, setAll] = useState(false)
   const lines = new Map<string, ElementInfo[]>()
   for (const u of usages) {
-    const said = [model.components[u.owner ?? ""]?.name ?? u.file.split("/").at(-1), wordsOf(model, u.id)].filter(Boolean).join(": ")
+    const said = [[model.components[u.owner ?? ""]?.name ?? u.file.split("/").at(-1), wordsOf(model, u.id)].filter(Boolean).join(": "), u.mark && "свой вид"].filter(Boolean).join(" · ")
     lines.set(said, [...(lines.get(said) ?? []), u])
   }
   const shown = [...lines].slice(0, all ? undefined : FIRST)
@@ -473,18 +473,18 @@ type ComponentProps = {
   onSite: Pick<Design, "dress" | "decider" | "width" | "mark"> | null
   /** Where a change of it will be seen there. */
   reach?: string
-  onAlone?(): void
   /** Shows a line of one of its places on the page while it is being chosen. */
   onPreview?(slot: Slot, key: string, look: Look | null): void
   /** The list of what it is made of. */
   parts?: ReactNode
-}
+} & Reaching
 
-export function ComponentInspector({ model, component, look, actions, onSite, reach, onAlone, onPreview, parts }: ComponentProps) {
+export function ComponentInspector({ model, component, look, actions, onSite, reach, onAlone, onShared, onPreview, parts }: ComponentProps) {
   const { cva } = component
   const own = onSite?.dress?.own ?? {}
   const usages = component.usages.map((id) => model.elements[id])
-  const files = new Set(usages.map((u) => u.file)).size
+  const shared = sharing(model, component).map((id) => model.elements[id])
+  const files = new Set(shared.map((u) => u.file)).size
   const using = (group: string, value: string) => usages.filter((u) => String(u.props[group] ?? cva!.defaults[group]) === value).length
   const base = cva?.base ?? component.slot
   const fixed = fixedLook(model, component)
@@ -520,7 +520,7 @@ export function ComponentInspector({ model, component, look, actions, onSite, re
     return (
       <>
         {header}
-        <ReachNote>{reach!}</ReachNote>
+        <ReachNote onAlone={onAlone} onShared={onShared}>{reach!}</ReachNote>
         {toPress}
         {parts}
       </>
@@ -533,7 +533,7 @@ export function ComponentInspector({ model, component, look, actions, onSite, re
           <FixedLook {...fixed} actions={actions} onChange={usages.length ? () => actions.find(component.key) : undefined} />
         </PanelSection>
       ) : (
-        <ReachNote onAlone={onAlone}>{usages.length ? `Изменится в ${places(usages.length)}, в ${plural(files, "файле", "файлах", "файлах")}` : "Пока нигде не используется"}</ReachNote>
+        <ReachNote onAlone={onAlone}>{shared.length ? `Изменится в ${places(shared.length)}, в ${plural(files, "файле", "файлах", "файлах")}` : "Пока нигде не используется"}</ReachNote>
       )}
       {fixed && onSite && toPress}
       {Object.keys(own).length > 0 && (
