@@ -60,10 +60,12 @@ async function textKey(project, tag, mod, mods, above = []) {
   const { from, name } = calledThere(mod, tag)
   return from && !/^[.@~#]\//.test(from.source) && (above.length || !tag.includes('.')) && TEXTS.test(name) ? `${from.source}#${name}` : null
 }
-/** All such tags of a file, with how many there are of each. */
+/** All such tags of a file, with how many there are of each. What a text of the app is made of itself does not count. */
 async function textsIn(project, mod, mods) {
   const uses = new Map()
-  for (const { tag } of mod.elements?.values() ?? []) uses.set(tag, (uses.get(tag) ?? 0) + 1)
+  const texts = new Set()
+  for (const { name, root, takesChildren } of mod.components?.values() ?? []) if (takesChildren && mod.elements.has(root) && (await textKey(project, mod.elements.get(root).tag, mod, mods))) texts.add(name)
+  for (const { tag, owner } of mod.elements?.values() ?? []) if (!texts.has(owner)) uses.set(tag, (uses.get(tag) ?? 0) + 1)
   const found = []
   for (const [tag, count] of uses) {
     const key = await textKey(project, tag, mod, mods)

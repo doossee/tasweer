@@ -210,6 +210,7 @@ export async function openExpo(root, { port: given = FIRST, isOnly = false, env 
 
   /** Tells the desk that the app answers. It may take more than one start until then. */
   let arrived = () => {}
+  let isOpened = false
   /** Ends the Expo that runs. */
   const leave = () => {
     const last = running
@@ -250,6 +251,7 @@ export async function openExpo(root, { port: given = FIRST, isOnly = false, env 
     arrived(url)
     proxy = proxyTo(at, (error) => `Expo не отвечает. ${error.message}`, named)
     front.opened({ desk, head, turn: () => changes })
+    isOpened = true
     return url
   })
   /** The same while somebody may be waiting for a page. */
@@ -280,7 +282,8 @@ export async function openExpo(root, { port: given = FIRST, isOnly = false, env 
   const close = () => {
     clearTimeout(timer)
     process.off('exit', stop)
-    front.closed()
+    // Where Expo has never answered nobody else has heard of the desk.
+    isOpened ? front.closed() : desk?.close()
     watcher?.close()
     leave()
     lines.close()
