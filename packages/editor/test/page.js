@@ -135,6 +135,7 @@ export function pageOf(root, sheets, width = 1200) {
   const doc = { defaultView, styleSheets, adoptedStyleSheets: [], querySelectorAll: (selector) => root.querySelectorAll(selector), createElement: (name) => dom(name) }
   const visit = (one) => { one.ownerDocument = doc; one.children.forEach(visit) }
   visit(root)
+  doc.documentElement = Object.assign(dom('html'), { ownerDocument: doc })
   return doc
 }
 

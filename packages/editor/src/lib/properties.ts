@@ -326,8 +326,10 @@ function shareFor(property: string, typed: string, theme: Theme): Step | null {
 export function stepFor(property: string, typed: string, theme: Theme): Step | null {
   const steps = stepsOf(property, theme)
   const text = typed.trim().toLowerCase()
-  const size = Number(text.replace(",", ".").replace(/\s*(px|пикс\S*)$/, ""))
-  if (!text || !Number.isFinite(size)) return steps.find((s) => [s.name.toLowerCase(), s.code, s.util].includes(text)) ?? shareFor(property, text, theme)
+  const size = /\d/.test(text) ? Number(text.replace(",", ".").replace(/\s*(px|пикс\S*|rem)$/, "")) * (text.endsWith("rem") ? (theme.rem ?? 16) : 1) : Number.NaN
+  if (!Number.isFinite(size)) return steps.find((s) => text && [s.name.toLowerCase(), s.code, s.util, s.css].includes(text)) ?? shareFor(property, text, theme)
+  // Letters of no size are not to be seen, and nobody could press them any more.
+  if (property === "fontSize" && size <= 0) return null
   const sign = size < 0 && /^(m[xytrbl]?|top|right|bottom|left)$/.test(property) ? "-" : ""
   const px = sign ? -size : Math.max(0, size)
   const step = steps.find((s) => s.px === px)

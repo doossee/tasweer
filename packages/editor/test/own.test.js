@@ -195,6 +195,12 @@ test('a look comes to another block line by line, and what has no place is told'
   assert.deepEqual(alone['hover/bg'], ['background-color: transparent', null, 'own &:hover'])
 })
 
+test('what is typed in the unit of the page is counted by it', () => {
+  const one = dom('p.note')
+  const rem = (css) => siteOf(dom('body', [one]), { 'src/app.css': css }, [block('one', 'p', { cls: 'note' })])(['one', one]).theme.rem
+  assert.deepEqual([rem('html { font-size: 10px; color: black } .note { color: red }'), rem('.note { color: red }')], [10, 16])
+})
+
 test('what comes for a state wins over what comes with it for the rest of the time', () => {
   const [button, title] = [dom('a.go'), dom('h1.title')]
   const own = siteOf(dom('body', [button, dom('div.wide', [dom('div.box', [title])])]), {

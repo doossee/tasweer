@@ -53,6 +53,15 @@ test('a size may be typed as a share of the room, of the window or of the letter
   assert.equal(stepFor('w', '42%', { ...theme, plain: true }), null, 'an app of Flutter has no such words')
 })
 
+test('a size may be typed the way the code says it', () => {
+  const theme = { any: true, spacing: { 1: 4, 4: 16 }, text: { sm: 14 }, radius: { md: 6 }, leading: {}, weight: {} }
+  const typed = (property, text, its = theme) => stepFor(property, text, its)?.util ?? null
+  assert.deepEqual([typed('px', '1rem'), typed('px', '1,25 rem'), typed('px', '1.5rem', { ...theme, rem: 10 }), typed('mx', '-1rem'), typed('fontSize', '0.875rem')], ['px-4', 'px-5', 'px-3.75', '-mx-4', 'text-sm'])
+  assert.deepEqual([typed('w', 'auto'), typed('mx', 'Auto'), typed('mx', 'авто'), typed('px', 'auto')], ['w-auto', 'mx-auto', 'mx-auto', null], 'nothing stands inside a block by itself')
+  assert.deepEqual([typed('px', 'rem'), typed('px', 'px'), typed('px', ''), typed('px', '2em')], [null, null, null, null])
+  assert.deepEqual([typed('fontSize', '0'), typed('fontSize', '-4'), typed('px', '-4')], [null, null, 'px-0'])
+})
+
 test('the height of a line is a share of its letters or so many pixels, and so is the room between them', () => {
   const theme = { any: true, spacing: { 5: 20 }, leading: { tight: 1.25 }, tracking: { wide: '0.025em', normal: '0em' } }
   const typed = (property, ...all) => all.map((text) => { const step = letterStep(property, text, theme); return step && [step.util, step.name] })

@@ -596,7 +596,7 @@ export function ownOn(written: Written, model: Model, block: Block, domsOf: Doms
     /** Up to which width a change goes. Null for one that is for all screens. */
     limit, isBare,
     /** The classes of its look are for narrow screens alone where they say so. */
-    theme: limit ? { ...model.theme, max: true, screens: { [NARROW]: Math.max(limit.to + 0.01, roundOf(limit)) } } : model.theme,
+    theme: { ...model.theme, rem: Number.parseFloat(lookOf(dom.ownerDocument.documentElement).fontSize) || 16, ...(limit && { max: true, screens: { [NARROW]: Math.max(limit.to + 0.01, roundOf(limit)) } }) },
     lines: () => linesOn(cascade, dom),
     isBound: (name: string, state: string) => isBound(cascade.saidOn(dom, name, state), state),
     /** What else on the page looks the same by the same rule. */
