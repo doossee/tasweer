@@ -1,11 +1,15 @@
 // Why an app does not come to its first page, in words that help: for the person, and for Claude, who is asked to put it right.
 import path from 'node:path'
+import { onShelf, SHELF } from './packages.js'
 import { problemsIn } from './runner.js'
 
 const LONG = 2000
 const short = (text, most) => (text.length > most ? `${text.slice(0, most)}…` : text)
 
-/** @typedef {{ state: 'failed' | 'waits', problem?: string | null, files?: string[], said?: string[], hasPast?: boolean }} Start as the page of the app knows it, see mirror.js */
+/** What is in the copy of the project beside its own code, see `shelfOf`. */
+const BESIDE = `Код Flutter и пакетов, которые подключает приложение, лежит в папке ${SHELF}, в тех же версиях, что и в проекте: например, ${SHELF}/flutter/lib/src/material. Смотри в нём, что как называется и чего требует. Менять его нет смысла, в проект он не попадёт.`
+
+/** @typedef {{ state: 'failed' | 'waits' | 'unbuilt', problem?: string | null, isLack?: boolean, files?: string[], said?: string[], hasPast?: boolean }} Start as the page of the app knows it, see mirror.js */
 
 /**
  * What Claude hears of an app that has ended before its first page, or that waits there for something that does not come.
@@ -26,8 +30,34 @@ export function stuck({ state, problem, files = [], said = [], hasPast = false }
       said.length > 0 && `Что приложение написало в консоль до этого:\n${short(said.join('\n'), LONG)}`,
       hasPast && 'Приложение здесь уже открывали, и в браузере лежит то, что оно тогда сохранило: базы, файлы, настройки. Если дело в них, так и скажи: человек очистит их одной кнопкой, и код менять не нужно.',
       without.length > 0 && `Эти пакеты для браузера не собираются, и здесь приложение идёт без них: ${without.join(', ')}. Чаще всего их версии не подходят к остальным.`,
+      BESIDE,
       'Сделай так, чтобы в браузере приложение обходилось без того, что здесь не работает, и доходило до первого экрана, а на телефоне всё осталось как было. Обычно для этого хватает проверки kIsWeb вокруг запуска одного сервиса.',
     ].filter(Boolean).join('\n\n'),
+  }
+}
+
+/** So much of what is wrong Claude can read at once. */
+const MUCH = 12_000
+/** What the compiler stumbles over after all that is wrong in the code: its own places say nothing about that. */
+const ITS_OWN = /^(Unhandled exception:|Unsupported operation: |#\d+ {2,})/m
+
+/**
+ * What Claude hears of an app that cannot be made with the code that is there.
+ * @param {string} said all that the tool has said
+ * @param {ReturnType<import('./packages.js').packagesOf>} packages
+ * @returns {ReturnType<typeof stuck>}
+ */
+export function unbuilt(said, packages) {
+  const errors = onShelf(said.slice(0, ITS_OWN.exec(said)?.index).trim(), packages)
+  return {
+    text: 'Приложение не собирается. Найди причины и исправь.',
+    again: 'Приложение всё ещё не собирается.',
+    details: [
+      `Приложение открыто в Tasweer, он собирает его для браузера. Установлен Flutter${packages.version ? ` ${packages.version}` : ''}. Flutter пишет:\n${short(errors, MUCH)}`,
+      'Чаще всего код написан для прежних версий Flutter или пакетов: что-то там теперь называется по-другому, требует других значений или убрано. Ошибок может быть больше, чем здесь: следующие Flutter видит, когда исправлены эти. Поэтому исправь то же самое и в других местах.',
+      BESIDE,
+      'Вид и работа приложения должны остаться прежними. Меняй только код приложения: версии пакетов и pubspec.yaml не трогай, собрать приложение ты не можешь, это сделает Tasweer после твоей правки.',
+    ].join('\n\n'),
   }
 }
 
@@ -110,7 +140,7 @@ export function unmade(said, { root, packages }) {
   // What the code of the app has against it may only come of them.
   if (theirs.length) {
     const names = [...new Set(theirs.map(({ name }) => `${name} ${numberOf(name)}`))]
-    return { text: `приложение не собирается из-за ${names.length > 1 ? 'пакетов' : 'пакета'} ${listed(names)}. Чаще всего так бывает, когда пакеты старее, чем установленный ${flutter}: выполните flutter pub upgrade --major-versions в папке проекта и запустите снова. Если не поможет, ${names.length > 1 ? 'эти пакеты работают' : 'этот пакет работает'} только на телефоне. Первая ошибка: ${theirs[0].message}` }
+    return { text: `приложение не собирается из-за ${names.length > 1 ? 'пакетов' : 'пакета'} ${listed(names)}. Чаще всего так бывает, когда пакеты старее, чем установленный ${flutter}: выполните flutter pub upgrade --major-versions в папке проекта и запустите снова. Версии в pubspec.yaml поменяются, а код под них потом поможет поправить Claude. Если не поможет, ${names.length > 1 ? 'эти пакеты работают' : 'этот пакет работает'} только на телефоне. Первая ошибка: ${theirs[0].message}`, code: 'upgrade' }
   }
   const old = problems.find(({ name, message }) => !name && OF_OLD.test(message))
   const language = old && packages.languageOf(path.resolve(root, old.file))

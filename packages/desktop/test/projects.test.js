@@ -76,6 +76,8 @@ test('зависимости приложения на Flutter ставит ег
   await projects.install(root)
   const asked = () => fs.readFileSync(path.join(root, 'asked.txt'), 'utf8')
   assert.deepEqual([projects.map.get(root).needs, asked()], ['install', 'pub get\n'])
+  await projects.install(root, 'upgrade')
+  assert.deepEqual([projects.map.get(root).needs, projects.map.get(root).error, asked()], ['upgrade', 'Пакеты обновить не получилось.', 'pub upgrade --major-versions\n'])
 
   // Code that a program writes comes from there too.
   fs.copyFileSync(path.join(own, 'flutter'), path.join(own, 'dart'))

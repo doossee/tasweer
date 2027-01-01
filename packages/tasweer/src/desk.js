@@ -56,6 +56,8 @@ const answers = new Map()
 const REMEMBERED = 10_000
 /** What a set of edits is called that only has to let an app start. */
 const STARTING = 'Запуск приложения'
+/** So many times in a row Claude goes on with an app that cannot be made without a word of the person. */
+const ROUNDS = 5
 
 /**
  * What the desk asks of the server that shows a site.
@@ -85,6 +87,8 @@ const STARTING = 'Запуск приложения'
  * @property {string[]} [tools] folders with the programs that the project is checked with, where they need not be known to the whole computer
  * @property {string[]} [rules] what Claude has to know about such code
  * @property {(start: import('./flutter/troubles.js').Start) => { text: string, again: string, details: string }} [stuck] what to ask of Claude when the app does not come to its first page. A site always has one
+ * @property {() => Promise<{ text: string, again: string, details: string } | null>} [left] the same for an app that cannot be made at all, once it has been tried with the code of now. Null when there is one
+ * @property {(task: object) => Map<string, string>} [beside] files that Claude may look into for a task, by their places in its copy of the project
  */
 
 /**
@@ -201,6 +205,7 @@ export async function openDesk(host, settings = {}) {
     platform: host.platform,
     rules: host.rules,
     drafted: (task) => baseOf(task).drafted(),
+    beside: (task) => host.beside?.(task) ?? new Map(),
     waiting: (task) => baseOf(task).edits.filter((e) => e.type === 'asset'),
     given: (task) => (placing = placing.catch(() => {}).then(() => filesFor(task))),
     locate: (task) => task.element && locate(task.element, baseOf(task)),
@@ -269,6 +274,17 @@ export async function openDesk(host, settings = {}) {
     if (failure) Object.assign(task, { status: 'failed', claude: null, problem: `Claude попробовал дважды. ${error.message}` })
     else tasks.start(task)
   }
+  /**
+   * What else is wrong with an app shows only when what Flutter stumbled over first is gone. So it is made with what Claude has changed, and as long as it still cannot be, the talk goes on by itself. Not when Claude has
+   * moved nothing, and not for ever.
+   */
+  async function goOn(task) {
+    const last = task.turns.at(-1)
+    const left = await host.left?.()
+    if (!left || task.status !== 'done' || task.turns.at(-1) !== last || sessionOf(task) !== sessions.current) return
+    const rounds = task.turns.length - 1 - task.turns.findLastIndex((one) => !one.isOwn)
+    if (rounds < ROUNDS && task.turns.findLast((one) => one.details)?.details !== left.details) tasks.say(task, left.again, { details: left.details, isOwn: true })
+  }
   /** What Claude has done goes to the page at once: it is a draft, and one press takes it back. */
   async function settle(task) {
     const session = sessionOf(task)
@@ -298,6 +314,7 @@ export async function openDesk(host, settings = {}) {
       }
       task.status = 'done'
       delete task.turns[i].failure
+      if (task.about === 'start') goOn(task).catch(report)
       const waiting = deliveries.get(session.id)
       if (waiting?.fixing === task.id && session === sessions.current && waiting.print !== printOf()) await deliver(waiting.auto)
     } catch (error) {

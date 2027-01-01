@@ -66,7 +66,7 @@ import { useWindow } from "@/lib/heard"
 import { commandOf, COMMANDS, isTyping, lettersFor, nameKeys, PRESS, pressOf, useKeyName, type CommandId, type Keys } from "@/lib/keys"
 import { faceOf, iconIn, rowOf, sizesIcons, swapsFor, told as toldTo, tryIcon, unsized, useIcon } from "@/lib/icons"
 import { useKept } from "@/lib/kept"
-import { type Condition, conditionNow, forgetPast, isApp, isFlutter, isHolder, isPiece, mirrorOf, plainTrouble, smallName, spotWords, WELL } from "@/lib/flutter"
+import { type Condition, conditionNow, forgetPast, isApp, isFlutter, isHolder, isPiece, mirrorOf, plainTrouble, smallName, spotWords, type Start, WELL } from "@/lib/flutter"
 import { codeName, isOfDart } from "@/lib/glyphs"
 import { fixedLook, isStaged, onlyIn, propsIn, rootOf, slotOf } from "@/lib/kinds"
 import type { Area, List } from "@/lib/list"
@@ -313,7 +313,9 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   /** The same, on a page that was asked to show itself without its data. */
   const [helpless, setHelpless] = useState<string | null>(null)
   /** How the app itself is. One that does not come to its first page is stuck at its `start`. */
-  const [{ unbuilt, behind, start: stuckAt }, setCondition] = useState<Condition>(WELL)
+  const [{ unbuilt, behind, start: launch }, setCondition] = useState<Condition>(WELL)
+  /** Where the app does not go on by itself. */
+  const stuckAt = launch?.state === "builds" ? null : launch
   const lacks = model.git.back && model.git.dependencies && inDesktop
   /** A file that cannot be read. Its name says more than the words of what has stumbled over it. */
   const flawed = model.broken.find(({ file }) => broken?.includes(file))
@@ -1523,10 +1525,16 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   }
   /** An app without a first page has nothing on it to talk about. */
   const starter = model.tasks.find((t) => t.about === "start")
-  const fixStart = async () => {
-    const next = await send("start-fix", { start: stuckAt, where: { page: path, width: devices[0].width, within: [] }, model: chosenModel() })
+  const fixStart = async (start: Pick<Start, "state"> | null) => {
+    const next = await send("start-fix", { start, where: { page: path, width: devices[0].width, within: [] }, model: chosenModel() })
     if (next) openTask(next.tasks.find((t) => t.about === "start")!.id)
   }
+  const fixButton = (start: Pick<Start, "state"> | null) => (
+    <Button size="sm" disabled={busy || Boolean(starter && isWorking(starter))} onClick={() => fixStart(start)}>
+      {starter && isWorking(starter) ? <LoaderCircle className="animate-spin" /> : <Sparkles />}
+      {starter && isWorking(starter) ? "Claude исправляет" : "Исправить с Claude"}
+    </Button>
+  )
   const commit = async (message: string, target: CommitTarget) => {
     const next = await send("commit", { message, target, said: retell(model) })
     if (!next) return
@@ -2282,7 +2290,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
           <Menu>
             <MenuTrigger asChild>
               <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
-                <Layers model={model} tree={frame?.tree} entered={staged ? null : entered} selected={chosen ?? design.node} more={more} onSelect={pickLayer} onOpen={openLayer} onMove={moveLayer} onTry={tryLayer} onLocked={sayLocked} />
+                <Layers model={model} tree={frame?.tree} isStuck={Boolean(stuckAt)} entered={staged ? null : entered} selected={chosen ?? design.node} more={more} onSelect={pickLayer} onOpen={openLayer} onMove={moveLayer} onTry={tryLayer} onLocked={sayLocked} />
               </div>
             </MenuTrigger>
             <MenuContent>{menu}</MenuContent>
@@ -2739,11 +2747,12 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
               </CanvasNote>
             )}
             {broken && unbuilt && !stuck && !staged && !checking && (
-              <CanvasNote data-unbuilt="" className={cn("bottom-auto w-max py-2 pr-4 whitespace-normal", model.git.back ? "top-18" : "top-4")}>
+              <CanvasNote data-unbuilt="" className={cn("bottom-auto w-max gap-3 py-2 whitespace-normal", unbuilt === "error" ? "pr-2" : "pr-4", model.git.back ? "top-18" : "top-4")}>
                 <CircleAlert className="size-4 shrink-0 text-destructive" />
                 <span className="max-w-120 min-w-0" title={broken}>
                   Приложение не собирается, поэтому на экране прежний код. <span className="line-clamp-3 text-muted-foreground">{broken}</span>
                 </span>
+                {unbuilt === "error" && fixButton({ state: "unbuilt" })}
               </CanvasNote>
             )}
             {behind && !broken && !model.showOriginal && !staged && !checking && (
@@ -2758,7 +2767,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
               <CanvasNote data-unstarted="" className="top-4 bottom-auto w-max gap-3 py-2 pr-2 whitespace-normal">
                 <CircleAlert className="size-4 shrink-0 text-destructive" />
                 <span className="max-w-104 min-w-0" title={broken ?? undefined}>
-                  {stuckAt.state === "waits" ? "Первого экрана приложения всё нет. Похоже, оно ждёт ответа сервера или того, что есть только на телефоне." : "Приложение останавливается до первого экрана. "}
+                  {stuckAt.state === "unbuilt" ? "Приложение не собирается, поэтому показать его пока нельзя. " : stuckAt.state === "waits" ? "Первого экрана приложения всё нет. Похоже, оно ждёт ответа сервера или того, что есть только на телефоне." : "Приложение останавливается до первого экрана. "}
                   {broken && <span className="line-clamp-3 text-muted-foreground">{plain ?? broken}</span>}
                 </span>
                 {model.edits.length > 0 && (
@@ -2771,10 +2780,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                     Очистить данные
                   </Button>
                 )}
-                <Button size="sm" disabled={busy || Boolean(starter && isWorking(starter))} onClick={fixStart}>
-                  {starter && isWorking(starter) ? <LoaderCircle className="animate-spin" /> : <Sparkles />}
-                  {starter && isWorking(starter) ? "Claude исправляет" : "Исправить с Claude"}
-                </Button>
+                {!stuckAt.isLack && fixButton(stuckAt)}
               </CanvasNote>
             )}
             {broken && !unbuilt && !stuck && !(stuckAt && !model.git.back) && (model.edits.length > 0 || model.git.back) && !model.showOriginal && !staged && !checking && (
@@ -2839,7 +2845,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                 </Button>
               </CanvasNote>
             )}
-            {panels && hinting && !greeted && !choice && !carried && !pictures.held && pageState === "usual" && !model.showOriginal && !staged && !design.isOpen && !stuckAt && frame && (
+            {panels && hinting && !greeted && !choice && !carried && !pictures.held && pageState === "usual" && !model.showOriginal && !staged && !design.isOpen && !launch && frame && (
               <CanvasNote>
                 <span>{tool === "view" ? keys.edit ? `Это просмотр: ${CALLED.it} работает как обычно. Клавиша ${nameKeys(keys.edit)} включает правку.` : `Это просмотр: ${CALLED.it} работает как обычно. Правка включается рядом со строкой чата.` : "Нажмите на любой элемент, чтобы изменить его. Двойное нажатие правит текст."}</span>
                 <Button variant="ghost" size="icon-sm" aria-label="Понятно" onClick={() => setGreeted(true)}>

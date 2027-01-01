@@ -22,6 +22,7 @@ const MISSING = {
 /** What can be done for a project that does not start: while it is being done, and when nothing has come of it. */
 const HELP = {
   install: ['Ставятся зависимости', 'Зависимости не установились.'],
+  upgrade: ['Обновляются пакеты', 'Пакеты обновить не получилось.'],
   generate: ['Делается код, которого не хватает', 'Код сделать не получилось.'],
 }
 
@@ -110,7 +111,7 @@ export class Projects {
     }
   }
 
-  /** @param {'install' | 'generate'} [what] what the start has asked for, see StartError */
+  /** @param {'install' | 'upgrade' | 'generate'} [what] what the start has asked for, see StartError */
   async install(root, what = 'install') {
     const project = this.map.get(root)
     if (!project || project.status === 'installing') return

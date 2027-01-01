@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
 import { BuildError } from '../src/errors.js'
+import { unbuilt } from '../src/flutter/troubles.js'
 import { deskFor, shop } from './flutter.js'
 import { standIn } from './site.js'
 
@@ -11,11 +12,11 @@ const HOME = 'lib/pages/home_page.dart'
 const idle = (m) => m.tasks.length > 0 && m.tasks.every((t) => !['running', 'waiting'].includes(t.status))
 
 /** The shop with a stand-in for Claude. Like the real app, it cannot be made with code that names `Nothing`. */
-async function talking(t, script, files) {
+async function talking(t, script, files, host) {
   const { root, onDisk } = await shop(files)
   const claude = standIn(script, HOME)
   t.after(claude.end)
-  const { call, desk } = await deskFor(t, root)
+  const { call, desk } = await deskFor(t, root, host)
   const { project } = desk
   project.compile = async (files) => {
     if (files.some((file) => project.current(file).includes('Nothing('))) throw new BuildError('С этой правкой приложение не собирается, поэтому её здесь нет. Flutter пишет: No Nothing', `${HOME}:30:9: Error: No Nothing\n    Nothing()\n    ^^^^^^^`)
@@ -142,6 +143,70 @@ test('приложение без первого экрана Claude чинит 
   assert.deepEqual([model.tasks.length, model.edits.length, model.tasks[0].turns[1].text], [1, 2, 'Приложение всё ещё останавливается до первого экрана.'])
   assert.ok(told()[1].args.includes('--resume'))
   assert.match(told()[1].text, /Ошибка: Bad state: second/)
+})
+
+test('приложение, которое не собирается, Claude чинит сам, пока ошибки не кончатся или пока он не перестанет их исправлять', async (t) => {
+  const steps = (...names) => ({ [HOME]: `Future<void> main() async {\n${names.map((name) => `  await ${name}();\n`).join('')}}\n` })
+  const where = { page: '/', width: 390, within: [] }
+  /** An app that stumbles over the first step that is still there, and says nothing of the others. */
+  const mending = async (script, files) => {
+    let lab = null
+    const wrong = () => {
+      const [, name] = /await (\w+)\(\);/.exec(lab.project.current(HOME)) ?? []
+      return name ? unbuilt(`${HOME}:2:9: Error: Method not found: '${name}'.\n`, { version: '3.50.4', dirs: new Map() }) : null
+    }
+    lab = await talking(t, script, files, { stuck: wrong, left: async () => wrong() })
+    await lab.call('start-fix', { start: { state: 'unbuilt' }, where })
+    return lab
+  }
+  const script = `
+    print({ type: 'system', subtype: 'init', session_id: 'talk' })
+    const name = text.match(/Method not found: '(\\w+)'/)[1]
+    swap('await ' + name + '();', '')
+    say('Убрал ' + name + '.')`
+  const { told, until } = await mending(script, steps('first', 'second', 'third'))
+  const { tasks: [task], ...model } = await until((m) => idle(m) && m.tasks[0].turns.at(-1).answer === 'Убрал third.')
+  assert.deepEqual(task.turns.map(({ text, isOwn = false, answer }) => [text, isOwn, answer]), [
+    ['Приложение не собирается. Найди причины и исправь.', false, 'Убрал first.'],
+    ['Приложение всё ещё не собирается.', true, 'Убрал second.'],
+    ['Приложение всё ещё не собирается.', true, 'Убрал third.'],
+  ])
+  assert.deepEqual([model.tasks, model.edits.length, task.status], [undefined, 3, 'done'])
+  assert.match(told()[2].text, /Приложение всё ещё не собирается\.[^]*Method not found: 'third'/)
+  await new Promise((done) => setTimeout(done, 300))
+  assert.equal(told().length, 3, 'когда оно собралось, разговор окончен')
+
+  // What does not help it does not try once more, and it does not go on without an end either.
+  const idler = await mending(`swap('Future<void> main', '/// Запуск.\\nFuture<void> main')\n    say('Добавил слова.')`, steps('first'))
+  await idler.until((m) => idle(m) && m.edits.length)
+  await new Promise((done) => setTimeout(done, 300))
+  assert.deepEqual([idler.told().length, (await idler.call('model')).tasks[0].turns.length], [1, 1])
+  const names = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight']
+  const long = await mending(script, steps(...names))
+  await long.until((m) => idle(m) && m.tasks[0].turns.length === 6)
+  await new Promise((done) => setTimeout(done, 300))
+  assert.equal(long.told().length, 6)
+  // The person lets it go on, and it has as many rounds again.
+  await long.call('start-fix', { start: { state: 'unbuilt' }, where })
+  await long.until((m) => idle(m) && m.tasks[0].turns.at(-1).answer === 'Убрал eight.')
+  assert.equal(long.told().length, 8)
+})
+
+test('код пакетов Claude видит рядом с проектом, а то, что он там изменит, в проект не попадает', async (t) => {
+  const { root } = await shop()
+  const button = path.join(root, 'lib/widgets/app_button.dart')
+  const beside = (task) => (task.about === 'start' ? new Map([['.dart_tool/packages/ui/lib/ui.dart', button]]) : new Map())
+  const { call, until } = await talking(t, `
+    const file = '.dart_tool/packages/ui/lib/ui.dart'
+    const there = fs.existsSync(file)
+    if (there) fs.appendFileSync(file, '// Моё.')
+    say(there ? 'Вижу.' : 'Не вижу.')`, {}, { beside })
+  await call('start-fix', { start: { state: 'failed', problem: 'Bad state' }, where: { page: '/', width: 390, within: [] } })
+  const model = await until(idle)
+  assert.deepEqual([model.tasks[0].turns[0].answer, model.tasks[0].status, model.edits.length], ['Вижу.', 'answered', 0])
+  assert.doesNotMatch(fs.readFileSync(button, 'utf8'), /Моё/)
+  await call('task-new', { id: Object.values((await call('model')).elements)[0].id, text: 'Короче', label: 'Текст' })
+  assert.equal((await until((m) => idle(m) && m.tasks.length === 2)).tasks.find((one) => !one.about).turns[0].answer, 'Не вижу.')
 })
 
 test('страница редактора с самого начала знает, что в проекте приложение', { skip: !fs.existsSync(new URL('../dist/index.html', import.meta.url)) }, async (t) => {

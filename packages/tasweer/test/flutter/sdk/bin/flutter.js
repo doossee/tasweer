@@ -24,6 +24,12 @@ function broken() {
 note('run')
 // The first build takes a while, and a test says when it is over.
 while (process.env.TOOL_WAITS && !fs.existsSync(process.env.TOOL_WAITS)) await new Promise((done) => setTimeout(done, 20))
+const first = broken()
+if (first) {
+  console.log(first)
+  console.log('Failed to compile application.')
+  process.exit(1)
+}
 const letters = JSON.stringify([{ family: 'MaterialIcons', fonts: [{ asset: 'fonts/MaterialIcons-Regular.otf' }] }])
 const answer = (req, res) => {
   if (!req.url.startsWith('/assets/')) return res.end('app')
@@ -36,6 +42,11 @@ http.createServer(answer).listen(Number(args[args.indexOf('--web-port') + 1]), '
 })
 for await (const line of readline.createInterface({ input: process.stdin })) {
   const [{ id, params }] = JSON.parse(line)
+  // As when the system has taken its memory away.
+  if (fs.existsSync(path.join('.dart_tool', 'dies.txt'))) {
+    fs.rmSync(path.join('.dart_tool', 'dies.txt'))
+    process.exit(1)
+  }
   note(params.fullRestart ? 'restart' : 'reload')
   const problem = broken()
   if (problem) console.log(problem)

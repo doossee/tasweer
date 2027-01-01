@@ -882,11 +882,21 @@
 
   const NEWS = {
     places: learn,
-    problem({ text }) {
+    problem({ text, isError }) {
       bare()
+      wrong.isError = isError
       flag('code', text)
     },
     reload: () => location.reload(),
+    /** There is no app, for none could be made with the code that is there, or that `isTried` once more right now. Of a `isLack` only the person can be rid. */
+    unbuilt({ problem, isLack, isTried }) {
+      clearTimeout(still)
+      start = { state: isTried ? 'builds' : 'unbuilt', problem, isLack, files: [], said: [] }
+      wrong.code = null
+      flag('app', isTried ? null : problem)
+      // Beside the editor nobody else would say it.
+      if (parent === window && document.body.dataset.tasweer === 'unbuilt') document.body.textContent = isTried ? 'Приложение собирается, это может занять минуту.' : `Приложение не собирается. ${problem}`
+    },
     pictures({ names }) {
       for (const name of names) renewed.set(`/assets/${name}`, (renewed.get(`/assets/${name}`) ?? 0) + 1)
       app?.forget()
@@ -987,8 +997,8 @@
     get problem() {
       return wrong.code ?? wrong.app
     },
-    get isUnbuilt() {
-      return wrong.code !== null
+    get unbuilt() {
+      return wrong.code === null ? null : wrong.isError ? 'error' : 'lack'
     },
     /** An app that starts again has its last picture over it for so long. */
     get start() {

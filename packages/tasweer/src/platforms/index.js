@@ -22,6 +22,7 @@ import { vite } from './vite.js'
  * @property {(root: string, found: Found) => Promise<string>} begin writes tasweer.json when a project is opened for the first time. Returns what to tell the person about the project
  * @property {(root: string, found: Found, how: How) => Promise<string>} start returns the address of the site
  * @property {(root: string) => { name: string, args: string[], dir: string, near?: string[] }} [install] the command that brings what the project needs, and folders where it is looked for before all others. Without one it is the package manager of the project
+ * @property {(root: string) => { name: string, args: string[], dir: string, near?: string[] }} [upgrade] the command that brings newer versions of it, and writes them down in the project
  * @property {(root: string) => { name: string, args: string[], dir: string, near?: string[] }} [generate] the command that writes the code which git does not keep, because a program makes it out of the other
  * @typedef {Record<string, any>} Found
  * @typedef {object} How

@@ -6,9 +6,9 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { forBrowser } from '../src/flutter/browser.js'
 import { goOut, OUT } from '../src/flutter/outside.js'
-import { packagesOf } from '../src/flutter/packages.js'
+import { packagesOf, shelfOf } from '../src/flutter/packages.js'
 import { problemsIn } from '../src/flutter/runner.js'
-import { lacks, stuck, unmade, wrongIn } from '../src/flutter/troubles.js'
+import { lacks, stuck, unbuilt, unmade, wrongIn } from '../src/flutter/troubles.js'
 
 const HEAD = 'x-tasweer-out'
 const pack = (data) => encodeURIComponent(JSON.stringify(data))
@@ -153,13 +153,14 @@ test('почему приложение не собирается, сказан�
   assert.equal(said("lib/main.dart:7:3: Error: Expected ';' after this."), null)
 
   // Packages that are older than Flutter, whatever the app itself has against it.
-  const help = (these) => `Чаще всего так бывает, когда пакеты старее, чем установленный Flutter 3.50.4: выполните flutter pub upgrade --major-versions в папке проекта и запустите снова. Если не поможет, ${these} только на телефоне.`
+  const help = (these) => `Чаще всего так бывает, когда пакеты старее, чем установленный Flutter 3.50.4: выполните flutter pub upgrade --major-versions в папке проекта и запустите снова. Версии в pubspec.yaml поменяются, а код под них потом поможет поправить Claude. Если не поможет, ${these} только на телефоне.`
   const buffer = (file) => `${file}:12:10: Error: Method not found: 'UnmodifiableUint8ListView'.\n`
   assert.equal(said(`lib/theme.dart:3:5: Error: No named parameter with the name 'accentColor'.\n${buffer(`${cache}/archive-3.3.7/lib/src/bzip2.dart`)}`).text, `приложение не собирается из-за пакета archive 3.3.7. ${help('этот пакет работает')} Первая ошибка: Method not found: 'UnmodifiableUint8ListView'.`)
   const weight = `${cache}/google_fonts-4.0.5/lib/src/variant.dart:152:42: Error: Constant evaluation error:\nconst _parts = {\n               ^\n${cache}/google_fonts-4.0.5/lib/src/variant.dart:153:14: Context: The key 'FontWeight {value: 100.0}' does not have a primitive operator '=='.\n`
   const many = [weight, buffer('.dart_tool/tasweer/win32/lib/src/guid.dart'), buffer(`${cache}/archive-3.3.7/lib/a.dart`), buffer(`${cache}/archive-3.3.7/lib/b.dart`)]
   assert.equal(said(many.join('')).text, `приложение не собирается из-за пакетов google_fonts 4.0.5, win32 4.1.4 и archive 3.3.7. ${help('эти пакеты работают')} Первая ошибка: Constant evaluation error: The key 'FontWeight {value: 100.0}' does not have a primitive operator '=='.`)
   assert.match(said([...many, ...['get-4.6.5', 'flutter_svg-1.0.3+1'].map((name) => buffer(`${cache}/${name}/lib/a.dart`))].join('')).text, /пакетов google_fonts 4\.0\.5, win32 4\.1\.4, archive 3\.3\.7 и ещё 2\. /)
+  assert.equal(said(many.join('')).code, 'upgrade')
   // One beside the project is code of the same people.
   assert.equal(said(buffer('packages/ui/lib/ui.dart')), null)
 
@@ -185,6 +186,33 @@ test('чего не хватает приложению, которое уже �
   assert.equal(wrongIn('Error detected in pubspec.yaml:\n\nAssets entry had unexpected shape. Got int instead.\nMore.'), 'Assets entry had unexpected shape. Got int instead.')
   assert.equal(wrongIn('Error detected while parsing pubspec.yaml:\nFormatException: x'), 'FormatException: x')
   assert.equal(wrongIn("lib/main.dart:7:3: Error: Expected ';' after this."), null)
+})
+
+test('Claude знает, что мешает приложению собраться, и видит код пакетов, которые оно берёт', (t) => {
+  const errors = "lib/theme.dart:3:5: Error: No named parameter with the name 'accentColor'.\n    accentColor: Colors.red,\n    ^^^^^^^^^^^\n"
+  const crash = 'Unhandled exception:\nUnsupported operation: Unsupported invalid type InvalidType(<invalid>)\n#0      LibraryCompiler._typeCompilationError (package:dev_compiler/src/kernel/compiler.dart:4311:5)\n'
+  const sdk = new Map([['flutter', { lib: '/sdk/packages/flutter/lib' }]])
+  const { text, again, details } = unbuilt(`${errors}/sdk/packages/flutter/lib/src/a.dart:1:1: Context: Found this candidate\n${crash}Failed to compile application.`, { version: '3.50.4', dirs: sdk })
+  assert.deepEqual([text, again], ['Приложение не собирается. Найди причины и исправь.', 'Приложение всё ещё не собирается.'])
+  assert.match(details, /Установлен Flutter 3\.50\.4\. Flutter пишет:\nlib\/theme\.dart:3:5: Error: No named parameter[^]*\^{11}\n\.dart_tool\/packages\/flutter\/lib\/src\/a\.dart:1:1: Context: Found this candidate\n\n/)
+  assert.doesNotMatch(details, /InvalidType|LibraryCompiler/)
+  assert.ok(unbuilt(errors.repeat(1000), { dirs: sdk }).details.length < 15_000)
+
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tasweer-shelf-'))
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  const files = {
+    'flutter/lib/src/material/theme.dart': '', 'bloc_ui/lib/bloc_ui.dart': "export 'package:bloc/bloc.dart';\n", 'bloc_ui/lib/src/a.dart': "export 'package:inner/inner.dart';\n", 'bloc_ui/lib/icon.png': '',
+    'bloc/lib/bloc.dart': '', 'inner/lib/inner.dart': '', 'unused/lib/unused.dart': '',
+  }
+  for (const [file, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
+    fs.writeFileSync(path.join(root, file), text)
+  }
+  const dirs = new Map(['flutter', 'bloc_ui', 'bloc', 'inner', 'unused', 'away'].map((name) => [name, { lib: path.join(root, name, 'lib') }]))
+  const shelf = shelfOf({ dirs }, ["import 'package:bloc_ui/bloc_ui.dart';\nimport 'package:away/away.dart';\nimport 'dart:io';\n"])
+  assert.deepEqual([...shelf.keys()], ['flutter/lib/src/material/theme.dart', 'bloc_ui/lib/bloc_ui.dart', 'bloc_ui/lib/src/a.dart', 'bloc/lib/bloc.dart'].map((file) => `.dart_tool/packages/${file}`))
+  assert.equal(shelf.get('.dart_tool/packages/bloc/lib/bloc.dart'), path.join(root, 'bloc/lib/bloc.dart'))
+  assert.ok(shelfOf({ dirs }, [], `${path.join(root, 'unused/lib/unused.dart')}:1:1: Context: Here.`).has('.dart_tool/packages/unused/lib/unused.dart'), 'и тех, о которых говорит Flutter')
 })
 
 test('Claude знает, где остановился запуск, и не слышит того, чего нет', () => {

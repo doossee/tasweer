@@ -20,7 +20,7 @@ import { COMPLAINING, complaintIn, FAULT, faultIn, isPosed } from "@/lib/complai
 import { openingAt, partOf, seenPart, type Seen } from "@/lib/cuts"
 import { groundIn, isMade, lineOf, ownAt, standsOut, wears, type Design } from "@/lib/design"
 import { distances } from "@/lib/distances"
-import { type Condition, isApp, isPiece, mirrorOf } from "@/lib/flutter"
+import { type Condition, comingOf, isApp, isPiece, mirrorOf, type Wait } from "@/lib/flutter"
 import { canReplace, isDrawing } from "@/lib/drawings"
 import { addressIn, pageOf, useReturn } from "@/lib/frame"
 import { useCut } from "@/lib/framing"
@@ -248,7 +248,7 @@ type Tone = NonNullable<VariantProps<typeof outlineVariants>["tone"]>
 type OutlineKind = NonNullable<VariantProps<typeof outlineVariants>["kind"]>
 
 /** A large project may take seconds to give a page, and up to a minute when its packages are put together for the first time. An empty sheet would look like a broken one. */
-function Coming() {
+function Coming({ what }: { what: Wait }) {
   const [isLong, setLong] = useState(false)
   useEffect(() => {
     const timer = setTimeout(() => setLong(true), 8000)
@@ -258,8 +258,8 @@ function Coming() {
     <div role="status" className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center transition-opacity delay-500 duration-200 starting:opacity-0">
       <Panel className="mx-6 flex-row items-center gap-2 py-2 pr-3.5 pl-3 text-sm shadow-lg">
         <LoaderCircle className="size-4 shrink-0 animate-spin text-muted-foreground" />
-        {isApp ? "Приложение запускается" : "Страница загружается"}
-        {isLong && ". В первый раз это может занять минуту"}
+        {!isApp ? "Страница загружается" : what === "builds" ? "Приложение собирается, это может занять минуту" : "Приложение запускается"}
+        {isLong && what !== "builds" && ". В первый раз это может занять минуту"}
       </Panel>
     </div>
   )
@@ -361,7 +361,7 @@ export function DeviceFrame(props: Props) {
   const moving = useRef(false)
 
   /** The old page has gone and the new one has not come yet. */
-  const [coming, setComing] = useState(true)
+  const [coming, setComing] = useState<Wait | null>('comes')
 
   const doc = () => iframe.current?.contentDocument ?? null
   /** The page that has come. One that a server sends in pieces says so before the last of them is there, and the browser says it once more. */
@@ -371,11 +371,11 @@ export function DeviceFrame(props: Props) {
     moving.current = false
     const d = doc()
     // The page of an app is there long before the app has something to show on it.
-    const isComing = () => mirrorOf(d)?.start?.state === 'comes'
-    setComing(isComing())
+    const now = () => comingOf(mirrorOf(d))
+    setComing(now())
     if (!d?.defaultView || here.current === d) return
     here.current = d
-    d.defaultView.addEventListener('pagehide', () => setComing(true))
+    d.defaultView.addEventListener('pagehide', () => setComing('comes'))
     fault.current = null
     left.current = null
     const health = (tree: Tree) => {
@@ -387,8 +387,8 @@ export function DeviceFrame(props: Props) {
       const empty = !tree.roots.length && !tree.samples
       if (isPosed(d) && !complaint?.built) return latest.current.onHealth(!caught && (complaint?.message || empty) ? message : null, true)
       const mirror = mirrorOf(d)
-      setComing(isComing())
-      latest.current.onHealth(complaint?.message || mirror?.problem || (caught || empty ? message : null), false, mirror && { unbuilt: mirror.isUnbuilt, behind: mirror.behind, start: isComing() ? null : mirror.start })
+      setComing(now())
+      latest.current.onHealth(complaint?.message || mirror?.problem || (caught || empty ? message : null), false, mirror && { unbuilt: mirror.unbuilt, behind: mirror.behind, start: now() === 'comes' ? null : mirror.start })
     }
     const failed = (message: unknown, caught: boolean) => {
       fault.current = { message: String(message || 'неизвестная ошибка'), at: performance.now(), caught }
@@ -1222,7 +1222,7 @@ export function DeviceFrame(props: Props) {
             // A little more than is seen: parts of a pixel would leave a line of the background below.
             style={{ width: device.width, height: Math.ceil(height / scale) + 1, transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${shown})` }}
           />
-          {coming && <Coming />}
+          {coming && <Coming what={coming} />}
           {!caption && overflow && (
             <Badge variant="destructive" className="absolute top-2 left-2 z-10">
               Шире экрана

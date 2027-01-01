@@ -31,8 +31,8 @@ const SETTINGS = /(^|\/)\.claude\/settings[\w.]*\.json$/
 
 /**
  * A message and what came of it. Messages written while Claude is busy are answered together, in the last of them.
- * @typedef {{ text: string, details?: string, failure?: string, pictures: string[], originals?: Record<string, Original>, answer: string, patches: Patch[], assets?: { file: string, kept: string }[], applied?: boolean }} Turn
- *   `details` go to Claude and are not shown: the person has seen them elsewhere. `failure` is what was wrong with its first answer, which
+ * @typedef {{ text: string, details?: string, isOwn?: boolean, failure?: string, pictures: string[], originals?: Record<string, Original>, answer: string, patches: Patch[], assets?: { file: string, kept: string }[], applied?: boolean }} Turn
+ *   `details` go to Claude and are not shown: the person has seen them elsewhere. One that `isOwn` nobody has written: Tasweer has said it by itself. `failure` is what was wrong with its first answer, which
  *   nobody has seen. `originals` are the files behind the pictures, for those that may go on the site itself, and `assets` the ones that the answer has put there
  * @typedef {{ file: string, created?: boolean, patch: string }} Patch
  * @typedef {{ kept: string, name: string, width?: number, height?: number }} Original
@@ -41,7 +41,7 @@ const SETTINGS = /(^|\/)\.claude\/settings[\w.]*\.json$/
  *   how a page names the file, unless it is imported, and it is not `fresh` when the project has it already
  */
 
-const turn = (text, { pictures = [], originals = {}, details } = {}) => ({ text, ...(details && { details }), pictures, ...(Object.keys(originals).length && { originals }), answer: '', patches: [] })
+const turn = (text, { pictures = [], originals = {}, details, isOwn } = {}) => ({ text, ...(details && { details }), ...(isOwn && { isOwn }), pictures, ...(Object.keys(originals).length && { originals }), answer: '', patches: [] })
 /** The messages after the last answer. */
 const unanswered = ({ turns }) => turns.slice(turns.findLastIndex((t) => t.answer) + 1)
 export const answered = ({ turns }) => turns.findLastIndex((t) => t.answer)
@@ -131,6 +131,12 @@ const drop = (dir) => {
 }
 process.on('exit', () => copies.forEach(drop))
 
+/** On a Mac such a copy takes neither time nor room. */
+const lay = (from, to) => {
+  fs.mkdirSync(path.dirname(to), { recursive: true })
+  fs.copyFileSync(from, to, fs.constants.COPYFILE_FICLONE)
+}
+
 /** The copy of a talk always stands in the same place: by it Claude Code finds what was said before. */
 async function copyProject(id, root, drafted) {
   const dir = path.join(fs.realpathSync(os.tmpdir()), `tasweer-task-${id}`)
@@ -152,10 +158,7 @@ async function copyProject(id, root, drafted) {
     else if (isPicture(file)) {
       const stat = fs.lstatSync(from, { throwIfNoEntry: false })
       if (!stat?.isFile() || (room -= stat.size) < 0) continue
-      const to = path.join(dir, prefix, file)
-      fs.mkdirSync(path.dirname(to), { recursive: true })
-      // On a Mac such a copy takes neither time nor room.
-      fs.copyFileSync(from, to, fs.constants.COPYFILE_FICLONE)
+      lay(from, path.join(dir, prefix, file))
     }
   }
   for (const { file, code } of drafted) if (code !== null) before.set(file, code)
@@ -239,6 +242,7 @@ export class Tasks {
    *   platform?: string,
    *   rules?: string[],
    *   drafted: (task: object) => { file: string, code: string }[],
+   *   beside?: (task: object) => Map<string, string>,
    *   picture?: (name: string) => string,
    *   assets?: { read: (kept: string) => Buffer, put: (bytes: Buffer, kind: string) => string },
    *   waiting?: (task: object) => { file: string, kept: string }[],
@@ -249,7 +253,7 @@ export class Tasks {
    *   heard?: (task: object, words: string | null) => void,
    *   finished?: (task: object) => Promise<void>,
    *   changed: () => void,
-   * }} host `waiting` are the pictures of the drafts, and `given` those of the talk that may go on the site. `locate` finds the element in the code of today, `heard` follows Claude word by word, `finished` puts the result where it belongs
+   * }} host `beside` are files that Claude may look into, by their places in its copy, where they are no part of the project. `waiting` are the pictures of the drafts, and `given` those of the talk that may go on the site. `locate` finds the element in the code of today, `heard` follows Claude word by word, `finished` puts the result where it belongs
    */
   constructor(host) {
     this.host = host
@@ -312,6 +316,7 @@ export class Tasks {
       fs.writeFileSync(path.join(cwd, file), content)
     }
     try {
+      for (const [file, from] of this.host.beside?.(task) ?? []) lay(from, path.join(cwd, file))
       // A variant is not one of the drafts until it is chosen, so its next version starts from itself.
       const { patches: own = [], assets: brought = [] } = (task.group && task.turns[answered(task)]) || {}
       for (const { file, patch } of own) {

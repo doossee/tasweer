@@ -42,13 +42,13 @@ export async function shop(files = {}) {
 }
 
 /** The editor's server for a project of Flutter, with nothing in the place of the running app. */
-export async function deskFor(t, root) {
+export async function deskFor(t, root, more = {}) {
   let listen
   /** @type {import('../src/desk.js').Host} */
   const host = {
     platform: 'flutter', title: 'Flutter', root, base: '/', logger: { info() {}, error: console.error },
     listening: new Promise((done) => (listen = done)), resolve: async () => null, makeProject: (about) => new FlutterProject(about),
-    refresh: async () => {}, reload() {}, send() {}, modules: () => [], loaded: () => [], stuck: (start) => stuck(start, true),
+    refresh: async () => {}, reload() {}, send() {}, modules: () => [], loaded: () => [], stuck: (start) => stuck(start, true), ...more,
   }
   const desk = await openDesk(host)
   const server = http.createServer((req, res) => desk.handle(req, res, () => res.writeHead(404).end('app')))

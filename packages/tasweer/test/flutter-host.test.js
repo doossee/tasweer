@@ -56,6 +56,13 @@ async function openShop(t, { files, during, packages = [] } = {}) {
   const call = async (name, body) => (await fetch(`${origin}/__tasweer/${name}`, body && { method: 'POST', headers: { 'content-type': 'application/json', origin }, body: JSON.stringify(body) })).json()
   return {
     put, onDisk, asked, wait, call, origin,
+    /** What stands at an address of the app. */
+    seen: async (address) => (await fetch(`${origin}${address}`, { headers: { accept: 'text/html' } })).text(),
+    /** Keeps the tool from making the app once more until it `goes`. */
+    holds: () => fs.rmSync(go),
+    goes: () => fs.writeFileSync(go, ''),
+    /** Lets the tool end by itself when it is asked the next time. */
+    dies: () => fs.writeFileSync(path.join(copy, '.dart_tool', 'dies.txt'), ''),
     /** Changes a file of the project, as somebody does it in another program. */
     swap: (file, was, is) => put(file, onDisk(file).replace(was, () => is)),
     /** Writes the list of packages as pub does. */
@@ -65,14 +72,15 @@ async function openShop(t, { files, during, packages = [] } = {}) {
     /** A page of the app that is there, and what it hears. */
     async page(name) {
       const news = []
+      const told = (what) => news.filter(([name]) => name === what).map(([, said]) => said)
       const line = await this.listen(name, (...one) => news.push(one))
       await wait(() => news.length)
       const isHere = () => fetch(`${origin}/__tasweer/flutter/there?page=${name}`, { method: 'POST', headers: { origin } })
       await isHere()
       return {
-        news, isHere, close: () => line.close(),
+        news, told, isHere, close: () => line.close(),
         /** What it has been told to be wrong, one after another. */
-        problems: () => news.filter(([what]) => what === 'problem').map(([, { text }]) => text),
+        problems: () => told('problem').map(({ text }) => text),
         /** How many widgets with such a name it knows in the first page by now. */
         known: (tag) => news.findLast(([what, { files }]) => what === 'places' && files['pages/home_page.dart'])[1].files['pages/home_page.dart'].filter((place) => place.tag === tag).length,
       }
@@ -130,6 +138,81 @@ test('правка, с которой приложение не собирает
   assert.match(lab.shown(HOME), /Булочная/)
 })
 
+test('приложение, код которого не собирается, открывается без страницы и собирается само, когда код исправлен', async (t) => {
+  const lab = await openShop(t, { files: { 'lib/prices.dart': 'final prices = [BROKEN];\n' } })
+  const { told, close } = await lab.page('one')
+  const lack = "Not found: 'BROKEN'. (lib/prices.dart, строка 1)"
+  await lab.wait(() => told('unbuilt').length)
+  assert.deepEqual(told('unbuilt'), [{ problem: lack, isLack: false, isTried: false }])
+  for (const address of ['/', '/bread']) {
+    const page = await lab.seen(address)
+    assert.match(page, /<script src="\/__tasweer\/flutter\/mirror\.js" data-app="shop"><\/script>/)
+    assert.match(page, /<body data-tasweer="unbuilt"[^>]*><\/body>/)
+  }
+
+  // The rest of the editor works: an edit becomes a draft, and the app is tried with it.
+  const edit = async (value) => lab.call('edit', { edit: { type: 'text', id: await lab.at('Text'), index: 0, value }, title: 'текст', page: '/' })
+  assert.equal((await edit('Пекарня')).error, undefined)
+  assert.match(lab.shown(HOME), /const Text\('Пекарня'\)/)
+  await lab.wait(() => told('unbuilt').length > 2)
+  assert.deepEqual(told('unbuilt').slice(1).map(({ problem, isTried }) => [problem, isTried]), [[lack, true], [lack, false]])
+  assert.deepEqual(lab.asked(), ['run', 'run'])
+
+  lab.put('lib/prices.dart', 'final prices = [120, 90];\n')
+  await lab.wait(() => told('reload').length)
+  assert.equal(await lab.seen('/'), 'app')
+  assert.deepEqual([lab.asked(), told('problem'), told('unbuilt').length], [['run', 'run', 'run'], [], 4])
+
+  // From here on it is an app as any other one.
+  assert.equal((await edit('Булочная')).error, undefined)
+  assert.match((await edit('BROKEN')).error, /^С этой правкой приложение не собирается/)
+  assert.deepEqual(lab.asked(), ['run', 'run', 'run', 'reload', 'reload'])
+  close()
+})
+
+test('что изменили, пока приложение собирается заново, в него попадает, а правок по одной никто не ждёт', async (t) => {
+  const lab = await openShop(t, { files: { 'lib/prices.dart': 'final prices = [BROKEN];\n' } })
+  const { told, close } = await lab.page('one')
+  const edit = async (value) => lab.call('edit', { edit: { type: 'text', id: await lab.at('Text'), index: 0, value }, title: 'текст', page: '/' })
+  lab.holds()
+  lab.put('lib/prices.dart', 'final prices = [120, 90];\n')
+  await lab.wait(() => lab.asked().length > 1)
+  for (const value of ['Пекарня', 'Булочная', 'Кондитерская']) assert.equal((await edit(value)).error, undefined)
+  assert.match(lab.shown(HOME), /Кондитерская/)
+  assert.deepEqual([lab.asked(), told('reload').length, told('unbuilt').at(-1).isTried], [['run', 'run'], 0, true])
+  lab.goes()
+  await lab.wait(() => told('reload').length)
+  // However many of them have come, they are one more.
+  assert.deepEqual(lab.asked(), ['run', 'run', 'restart'])
+
+  // And so are those with which it cannot be made: it is tried with the last of them.
+  close()
+})
+
+test('Flutter закончил работу сам: приложение собирается заново, и правка в нём есть', async (t) => {
+  const lab = await openShop(t)
+  const { told, close } = await lab.page('one')
+  const edit = async (value) => lab.call('edit', { edit: { type: 'text', id: await lab.at('Text'), index: 0, value }, title: 'текст', page: '/' })
+  await edit('Пекарня')
+  lab.dies()
+  assert.equal((await edit('Булочная')).error, undefined)
+  await lab.wait(() => told('reload').length)
+  assert.deepEqual([lab.asked(), told('unbuilt').map(({ isTried }) => isTried)], [['run', 'reload', 'run'], [true]])
+  assert.match(lab.shown(HOME), /Булочная/)
+
+  // When it does so again before it has done anything, it is left alone until there is something new.
+  lab.dies()
+  await edit('Кондитерская')
+  await lab.wait(() => told('unbuilt').length > 1)
+  assert.equal(told('unbuilt')[1].isTried, false)
+  assert.equal(lab.asked().length, 3)
+  await edit('Пекарня')
+  await lab.wait(() => told('reload').length > 1)
+  assert.equal((await edit('Булочная')).error, undefined)
+  assert.deepEqual(lab.asked().slice(3), ['run', 'reload'])
+  close()
+})
+
 test('приложение, которое просит начать сначала, начинает один раз с одним и тем же кодом', async (t) => {
   const lab = await openShop(t)
   await lab.call('edit', { edit: { type: 'text', id: await lab.at('Text'), index: 0, value: 'Пекарня' }, title: 'текст', page: '/' })
@@ -180,10 +263,11 @@ const withOne = (code, name, uri) => `import '${uri}';\n${code.replace('const Si
 test('пакет, который появился при открытом редакторе, приложение берёт само, а пока его нет, сказано, чего не хватает', async (t) => {
   const lab = await openShop(t)
   const note = kept(t, { 'note/pubspec.yaml': 'name: note\nflutter:\n  fonts:\n    - family: Signs\n      fonts:\n        - asset: fonts/signs.ttf\n          weight: 700\n', 'note/lib/note.dart': widget('Note'), 'note/fonts/signs.ttf': 'signs' })('note')
-  const { problems, known, close, isHere } = await lab.page('one')
+  const { problems, told, known, close, isHere } = await lab.page('one')
   lab.put(HOME, withOne(lab.onDisk(HOME), 'Note', 'package:note/note.dart'))
   await lab.wait(() => problems().length)
   assert.deepEqual(problems(), ['Код берёт пакет note, а в pubspec.yaml его нет. Выполните flutter pub add note в папке проекта, и приложение соберётся само.'])
+  assert.equal(told('problem')[0].isError, false, 'в самом коде править нечего')
   assert.equal(known('Note'), 0)
 
   // Pub writes it into the settings first, and into the list when it has brought it.
@@ -321,9 +405,10 @@ test('правки в пакете рядом с проектом видны т�
 
 test('начало, которое не удалось, не задерживает следующую правку', async (t) => {
   const lab = await openShop(t, { files: { 'lib/prices.dart': 'final prices = [120, 90];\n' } })
-  const { problems, close } = await lab.page('one')
+  const { problems, told, close } = await lab.page('one')
   lab.put('lib/prices.dart', 'final prices = [BROKEN];\n')
   await lab.wait(() => problems().length)
+  assert.equal(told('problem')[0].isError, true)
   assert.match(problems()[0], /^Not found: 'BROKEN'\. \(lib\/prices\.dart, строка 1\)$/)
   const from = Date.now()
   lab.put('lib/prices.dart', 'final prices = [120, 95];\n')
