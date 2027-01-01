@@ -7,6 +7,7 @@ import https from 'node:https'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { TOLD, toldOf } from './answers.js'
+import { notePage } from './apart.js'
 import { built } from './aside.js'
 import { asked, standBefore as standBeforeFetch } from './asked.js'
 import { pageLater, pageMade } from './astro/made.js'
@@ -15,7 +16,6 @@ import { stageIn, stageOfAstro } from './astrostage.js'
 import { frontOf, hostIn, isForPage, metOf, scriptsOf, standBefore, stateOf } from './front.js'
 import { handOut } from './handed.js'
 import { withoutService } from './next/media.js'
-import { notePage } from './next/page.js'
 import { inOrder } from './next/pages.js'
 import { asked as needed } from './packages.js'
 import { HERE } from './phrases.js'
@@ -116,11 +116,11 @@ export function settingsFor(root) {
   }
   standBeforeFetch((news) => note(asked.getStore(), news))
 
+  const isDrafted = (file) => desk.page.trial.has(file) || desk.page.edits.some((e) => e.file === file)
   readThrough(root, (file) => {
     if (!desk) return null
     read.add(file)
-    const { page } = desk
-    return page.trial.has(file) || page.edits.some((e) => e.file === file) ? page.shownText(file) : null
+    return isDrafted(file) ? desk.page.shownText(file) : null
   })
 
   /** Those places where Astro has the code of the pages run: in this process, or in one like that where the site is going to live. */
@@ -132,6 +132,18 @@ export function settingsFor(root) {
    * somebody has begun to read before it, so what is under way has to end first.
    */
   const settled = () => Promise.allSettled([...coming, ...makers().flatMap(({ runner }) => [...(runner?.concurrentModuleNodePromises?.values() ?? [])])])
+
+  /** Astro cuts the styles and scripts of a component out of what it has made of the whole file last. After a change the browser may ask for them before that has been made anew. */
+  const made = async (file) => {
+    const all = makers().flatMap((env) => (env.moduleGraph.getModuleById(file) ? [{ env, mod: env.moduleGraph.getModuleById(file) }] : []))
+    if (!all.length || all.some(({ mod }) => mod.transformResult)) return
+    await settled()
+    const [{ env, mod }] = all
+    const making = env.transformRequest(mod.url).catch(() => {}) // Whoever shows the page tells what is wrong with it.
+    coming.add(making)
+    await making
+    coming.delete(making)
+  }
 
   const packages = () => server.environments.client.depsOptimizer?.metadata.browserHash
 
@@ -372,9 +384,12 @@ export function settingsFor(root) {
       if (id === `\0${PATCH}`) return `${codeOf('astro/patch.js')}\nexport const update = start(import.meta.hot, ${JSON.stringify({ news: NEWS, here: HERE, texts: baseOf() + TEXTS, told: STATE_TOLD, ping: `${baseOf()}__tasweer/ping` })})\n`
     },
     /** Vite tells the browser of a file on the disk by itself. Of what the server makes with it Astro is silent when the browser has the same file too, and it may be on the page in both ways. */
-    hotUpdate({ modules }) {
+    hotUpdate({ file, modules }) {
       if (!desk) return
-      if (this.environment.name === 'client') return modules.filter((mod) => !isSame(mod))
+      const { name, moduleGraph } = this.environment
+      if (name === 'client') return modules.filter((mod) => !isSame(mod))
+      // Where only the styles are other ones Astro has made them of what is on the disk, and the drafts are not there.
+      if (file.endsWith('.astro') && isDrafted(desk.project.rel(file))) for (const mod of moduleGraph.getModulesByFile(file) ?? []) moduleGraph.invalidateModule(mod)
       if (!modules.length) return
       site.stale()
       site.redraw()
@@ -393,6 +408,13 @@ export function settingsFor(root) {
     name: 'tasweer:astro:scripts',
     enforce: 'pre',
     apply: 'serve',
+    load: {
+      order: 'pre',
+      async handler(id) {
+        const [file, query] = id.split('?')
+        if (desk && this.environment.name === 'client' && file.endsWith('.astro') && /(^|&)astro(&|$)/.test(query ?? '')) await made(file)
+      },
+    },
     transform: {
       order: 'pre',
       handler(code, id) {

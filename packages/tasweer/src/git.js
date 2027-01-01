@@ -22,7 +22,7 @@ const isSame = (a, b) => (a === null || b === null ? a === b : a.equals(b))
 /** Words of a file, or null when it is a picture or the like. A pointer of Git LFS only stands for one. */
 const wordsOf = (bytes) => (bytes === null || bytes.includes(0) || !isUtf8(bytes) || bytes.subarray(0, 40).toString().startsWith('version https://git-lfs') ? null : bytes.toString())
 /** Files that are joined by what they say, and not only line by line. */
-const READ = /\.([cm]?[jt]sx?|vue|svelte|astro|json|dart|arb)$/i
+const READ = /\.([cm]?[jt]sx?|vue|svelte|astro|html|json|dart|arb)$/i
 
 /**
  * A thing that both sides have changed, each in its own way. `layer` tells where the person's version is: in commits, or in files that are in no commit yet.

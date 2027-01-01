@@ -124,11 +124,21 @@ test('текст пишется так, чтобы Svelte не принял ег
   assert.equal(writeLiteral(code, note, "It's {1}"), code.replace("'Old words'", "'It\\'s {1}'"))
 })
 
+test('стили на Sass и Less не мешают читать и менять разметку', () => {
+  for (const [lang, styles] of [['scss', '$tone: red;\n  // заметка\n  p { @include soft; b { color: $tone } }'], ['sass', 'p\n  color: red'], ['less', '@tone: red;\n  p { .soft(); }']]) {
+    const code = `<style lang="${lang}">\n  ${styles}\n</style>\n\n<main>\n  <p>Чай</p>\n</main>\n`
+    const mod = parseModule('src/Tea.svelte', code)
+    const p = [...mod.elements.values()].find((el) => el.tag === 'p')
+    assert.equal(apply(mod, { type: 'class', target: p.id, changes: { '/p': 'p-4' } }), code.replace('<p>', '<p class="p-4">'))
+  }
+  assert.throws(() => parseModule('src/Tea.svelte', '<p>Чай</p>\n\n<style>\n  $tone: red;\n</style>\n'), /CSS/, 'без своего языка это ошибка в самом файле')
+})
+
 test('вид меняется в class, в условии внутри него и в class:имя', () => {
   change('"text-xl"', '"text-3xl"', { type: 'class', target: 'h1', changes: { '/fontSize': 'text-3xl' } })
   change('class:font-bold={on}', 'class:font-semibold={on}', { type: 'class', target: 'h1', picked: [0, 1], changes: { '/weight': 'font-semibold' } })
   change(`'px-1' : 'px-2'`, `'px-1' : 'px-3'`, { type: 'class', target: 'li', picked: [1], changes: { '/px': 'px-3' } })
-  change('class={className}', 'class="mt-4 {className}"', { type: 'class', target: 'div', changes: { '/mt': 'mt-4' } })
+  change('class={className}', "class={['mt-4', className]}", { type: 'class', target: 'div', changes: { '/mt': 'mt-4' } })
   change('<section>', '<section class="mt-4">', { type: 'class', target: 'section', changes: { '/mt': 'mt-4' } })
 })
 
@@ -164,7 +174,7 @@ test('блок Svelte переезжает, копируется и оборач
 
 test('новый блок приносит свой импорт в скрипт Svelte', () => {
   const block = { type: 'insert', code: '<Badge>\n  <b>New</b>\n</Badge>', needs: [{ component: 'Badge', imported: 'default', importPath: './Badge.svelte' }], place: { after: 'h1' } }
-  assert.equal(edited(PAGE, block), PAGE.replace("\timport Card from './Card.svelte';", "\timport Badge from './Badge.svelte';\n\timport Card from './Card.svelte';").replace('Hi &amp; bye</h1>', 'Hi &amp; bye</h1>\n\t<Badge>\n\t  <b>New</b>\n\t</Badge>'))
+  assert.equal(edited(PAGE, block), PAGE.replace("\timport Card from './Card.svelte';", "\timport Badge from './Badge.svelte';\n\timport Card from './Card.svelte';").replace('Hi &amp; bye</h1>', 'Hi &amp; bye</h1>\n\t<Badge>\n\t\t<b>New</b>\n\t</Badge>'))
   assert.equal(edited('<h1>Hi</h1>\n<p>1</p>\n', block), "<script>\n  import Badge from './Badge.svelte'\n</script>\n\n<h1>Hi</h1>\n<Badge>\n  <b>New</b>\n</Badge>\n<p>1</p>\n")
   assert.equal(edited('<script module>\n\texport const a = "1";\n</script>\n\n<h1>Hi</h1>\n<p>1</p>\n', { ...block, code: '<Badge />' }), '<script module>\n\texport const a = "1";\n</script>\n\n<script>\n\timport Badge from "./Badge.svelte";\n</script>\n\n<h1>Hi</h1>\n<Badge />\n<p>1</p>\n')
 })

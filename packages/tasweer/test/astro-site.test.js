@@ -40,8 +40,10 @@ const words = readFileSync('ROOT/src/content/about.md', 'utf8')
 const compiled = (code) => {
   const [, front, html] = code.match(/^---\n([^]*?)---\n\s*([^]*)$/)
   const taken = front.match(/^import .*$/gm)?.join('\n') ?? ''
-  return `${taken}\nexport default async (Astro) => {\n${front.replace(/^import .*$/gm, '')}\nreturn \`${html.replace(/[`\\]/g, '\\$&').replace(/\{/g, '${')}\`\n}`
+  return `${taken}\nexport default async (Astro) => {\n${front.replace(/^import .*$/gm, '')}\nreturn \`${html.replace(STYLED, '').replace(/[`\\]/g, '\\$&').replace(/\{/g, '${')}\`\n}`
 }
+const STYLED = /<style>([^]*?)<\/style>/g
+const stylesIn = (code) => [...code.matchAll(STYLED)].map(([, css]) => css)
 
 /** A site of the project that is made for a test, the way Astro starts one. */
 async function open(t, settled = {}, files = {}) {
@@ -72,9 +74,27 @@ async function open(t, settled = {}, files = {}) {
     hooks['astro:routes:resolved']({ routes })
   }
   const site = `http://127.0.0.1:${far.address().port}/`
+  /** The styles of a file are those of its last compilation. Astro does it anew by itself, from what is on the disk, when nothing but them has changed there. */
+  const styles = new Map()
   const astro = {
     name: 'astro',
-    transform: (code, id) => (id.endsWith('.astro') ? { code: compiled(code), map: null } : undefined),
+    load(id) {
+      const [file, n] = id.split('?astro&type=style&index=')
+      return n && styles.get(file)[parseInt(n)]
+    },
+    async handleHotUpdate({ file, modules, read, server }) {
+      if (!styles.has(file)) return
+      const code = await read()
+      // Meanwhile somebody may ask for the page.
+      await server.environments.ssr.transformRequest(file)
+      styles.set(file, stylesIn(code))
+      return modules.filter((mod) => mod.id?.includes('type=style'))
+    },
+    transform(code, id) {
+      if (!id.endsWith('.astro')) return
+      if (this.environment.name !== 'client') styles.set(id, stylesIn(code))
+      return { code: compiled(code), map: null }
+    },
     configureServer: (server) => () =>
       void server.middlewares.use(async (req, res, next) => {
         const [route] = req.url.replace(config.base.replace(/\/$/, ''), '').split('?')
@@ -189,6 +209,31 @@ test('статья, которую сайт читает с диска сам, �
   assert.equal(fs.readFileSync(file).toString(), 'Мы везём кофе.\n')
   assert.equal(await fs.promises.readFile(file, 'utf8'), 'Мы везём кофе.\n')
   assert.equal(execFileSync('cat', [file]).toString(), 'Мы везём чай с 2020 года.\n')
+})
+
+test('стили компонента Astro приходят с последними правками и тогда, когда файл только что изменили в редакторе кода', async (t) => {
+  const file = 'src/pages/index.astro'
+  const page = `${PAGE}\n<style>\n  h1 {\n    color: red;\n  }\n</style>\n`
+  const { text, ask, root } = await open(t, {}, { [file]: page })
+  const sheet = async () => (await text(`/${file}?astro&type=style&index=0&lang.css`)).match(/h1 \{[^}]*\}/)[0].replaceAll('\\n', '\n')
+  await text('/', HTML)
+  assert.match(await sheet(), /color: red/)
+  const color = (value) => ask('edit', { edit: { type: 'piece', name: 'Лавка', piece: 'Заголовок', changes: { '/color': { css: { color: value }, ways: [{ to: 'rule', file, selector: 'h1' }] } } } })
+  for (const value of ['blue', 'green']) {
+    await color(value)
+    assert.match(await sheet(), new RegExp(`color: ${value}`))
+  }
+  await ask('undo', {})
+  assert.match(await sheet(), /color: blue/)
+  fs.writeFileSync(path.join(root, file), page.replace('    color: red;\n', '    color: red;\n\n    margin: 1px;\n'))
+  let said = ''
+  for (let i = 0; i < 100 && !said.includes('margin'); i++) {
+    await new Promise((done) => setTimeout(done, 40))
+    said = await sheet()
+  }
+  assert.match(said, /color: blue;\n\n    margin: 1px;/)
+  await ask('clear', {})
+  assert.match(await sheet(), /color: red;\n\n    margin: 1px;/)
 })
 
 test('редактор попадает на страницу, как бы сайт ни писал её адрес', async (t) => {

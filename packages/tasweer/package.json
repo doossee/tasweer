@@ -1,11 +1,11 @@
 {
   "name": "tasweer",
-  "version": "1.46.1",
+  "version": "1.48.0",
   "private": true,
   "type": "module",
   "exports": {
     ".": "./src/plugin.js",
-    "./apart": "./src/apart.js",
+    "./atonce": "./src/atonce.js",
     "./called": "./src/called.js",
     "./classes": "./src/classes.js",
     "./glyphs": "./src/glyphs.js",
@@ -34,6 +34,7 @@
     "tasweer": "./bin/tasweer.js"
   },
   "devDependencies": {
+    "@angular/compiler": "22.3.4",
     "fake-indexeddb": "6.2.9",
     "linkedom": "0.18.15",
     "svelte": "5.63.0"

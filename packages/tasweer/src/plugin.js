@@ -14,9 +14,12 @@ import { fileApart, fromSet } from './icons.js'
 import { iconsModule } from './iconset.js'
 import { KEEP, keepModule, keepState } from './keep.js'
 import { HERE, LOST, PAGE, pageModule } from './phrases.js'
+import { importedAs, withParts } from './parts.js'
 import { needsReload } from './reload.js'
 import { editorOf } from './registry.js'
 import { shim } from './remote.js'
+import { stylesOf } from './sfc.js'
+import { sheetsIn } from './sheets.js'
 import { STYLES } from './skin.js'
 import { decoded, isPicture } from './sources.js'
 import { samplesModule, stageModule } from './stage.js'
@@ -37,6 +40,8 @@ const MARKED = { svelte: 'window.tasweerMarks = true', astro: "window.tasweerMar
 const REDRAWN = /\bexport const _rerender_only = [^;\n]+/
 /** How close to one another changes have to be, in milliseconds, for a page to ask for all of them at once. */
 const TURN = 1000
+/** So long the watcher has for telling of a file that the editor has written. */
+const HEARD = 500
 /** The names that the script of a component hands to its template: only those that are used there. */
 const HANDED = /\b__returned__ = (\{[^]*?\});?\s*Object\.defineProperty\(__returned__/
 /** The stage that stands inside the app itself. */
@@ -111,6 +116,8 @@ export default function tasweer(given = {}, chosen = false, site = null) {
   let spare = false
   /** The word about a file comes from here, and not from the disk. */
   let isTelling = false
+  /** Files that the editor has just written, as long as the watcher has told of none of it. */
+  const untold = new Set()
   /** Servers of Vite that a framework makes its pages with, besides the one for the browser. */
   const makers = new Set()
   const isMain = (resolved) => !site?.isMain || site.isMain(resolved)
@@ -165,7 +172,11 @@ export default function tasweer(given = {}, chosen = false, site = null) {
         await shown
         if (its.turn !== turn) site?.redraw ? site.redraw(client) : client.send({ type: 'full-reload' })
       })
-      server.watcher.on('all', (event, file) => isTelling || desk.seen(event, file))
+      server.watcher.on('all', (event, file) => {
+        if (isTelling) return
+        untold.delete(path.normalize(file))
+        desk.seen(event, file)
+      })
       if (site) {
         const turned = (its) => ({ children: `window.tasweerTurn = ${its}` })
         return site.opened({ desk, server, turn: () => turn, head: (its) => scriptsOf([turned(its), ...runs()]), stage: (its) => scriptsOf([turned(its), ...runs(true), { attrs: moduleAt(STAGE + INSIDE) }]) })
@@ -221,7 +232,15 @@ export default function tasweer(given = {}, chosen = false, site = null) {
         if (asked && (asked !== 'raw' || project.isModule(rel))) return
         const from = desk.page
         if (!from.trial.has(rel) && !from.edits.some((e) => e.file === rel)) return
-        if (project.isModule(rel)) return project.exists(rel) ? undefined : ''
+        if (project.isModule(rel)) {
+          if (!project.exists(rel)) return ''
+          // Vue cuts them out of what it has read of the file last. After a change on the disk that is without the drafts.
+          const [, n] = (/\.vue$/.test(rel) && id.match(/[?&]vue&type=style&index=(\d+)/)) || []
+          const mod = n && !/[?&]src=/.test(id) ? project.readOrNull(rel) : null
+          if (!mod) return
+          from.follow(new Map([[rel, mod]]))
+          return stylesOf(from.shown(mod).code)[n] ?? undefined
+        }
         const text = from.shownText(rel)
         if (asked) return `export default ${JSON.stringify(text)}`
         // Vite looks for the pictures of a stylesheet on the disk.
@@ -238,13 +257,17 @@ export default function tasweer(given = {}, chosen = false, site = null) {
         if (spare || !desk) return
         const { project, phrases } = desk
         const [file, query] = id.split('?')
+        const whole = (STYLES.test(file) ? !/(^|&)(raw|url|worker)\b/.test(query) : /\bvue&type=style\b/.test(query)) ? partsOf(code, path.normalize(file), /(\.css$|\blang\.css\b)/.test(query?.includes('type=style') ? query : file)) : null
+        // The page has to hear of a change in one of them, though it is made of a copy.
+        for (const part of whole?.puts.length ? whole.parts : []) this.addWatchFile(part)
+        const its = whole?.puts.length ? { code: whole.code, map: null } : undefined
         // With `?inline` a sheet is asked for as text, such as for the head of a page that a server makes.
-        if (query && !/^(t|v)=/.test(query) && !(isSheet(file) && /^inline\b/.test(query))) return
+        if (query && !/^(t|v)=/.test(query) && !(isSheet(file) && /^inline\b/.test(query))) return its
         const version = isSheet(file) ? tailwindOf(code, path.normalize(file), root) : null
         if (version) sheets.add(path.normalize(file))
-        if (version === 4) return { code: withSource(code, file, { classFile, touchFile }), map: null }
-        if (version === 3) return site?.tailwind?.() ? undefined : { code: await withDrafts(code, path.normalize(file), { root, classFile, classes: () => project.draftClasses() }), map: null }
-        if (!project.isSource(path.normalize(file))) return void phrases.take(project.rel(path.normalize(file)), code)
+        if (version === 4) return { code: withSource(its?.code ?? code, file, { classFile, touchFile }), map: null }
+        if (version === 3) return site?.tailwind?.() ? its : { code: await withDrafts(its?.code ?? code, path.normalize(file), { homes: root, classFile, classes: () => project.draftClasses() }), map: null }
+        if (!project.isSource(path.normalize(file))) return phrases.take(project.rel(path.normalize(file)), code), its
         const from = desk.page
         let mod
         try {
@@ -258,6 +281,12 @@ export default function tasweer(given = {}, chosen = false, site = null) {
         const made = preview(shown, gate?.file === mod.file ? gate : null, (s) => {
           if (shown.sfc?.lang === 'svelte' && !options?.ssr) keepState(s, shown)
           site?.alter?.(s, shown, Boolean(options?.ssr))
+          // Vue asks for each of its sheets apart, and the others make them together with the component.
+          for (const { css, start, isPlain } of /\.(svelte|astro)$/.test(file) ? sheetsIn(mod.file, shown.code) : []) {
+            const { parts, puts } = partsOf(css, path.normalize(file), isPlain)
+            for (const part of parts) this.addWatchFile(part)
+            for (const put of puts) s.overwrite(start + put.start, start + put.end, put.text)
+          }
         })
         if (shown.sfc?.lang === 'vue' && !options?.ssr) {
           const { template } = shown.sfc
@@ -376,6 +405,28 @@ export default function tasweer(given = {}, chosen = false, site = null) {
   /** The server of Vite that the page is made by. */
   let maker = null
 
+  /** A sheet with the drafts of all that it takes in. */
+  const partsOf = (code, file, isPlain) => {
+    const { project, page: from } = desk
+    const has = (rel) => from.trial.has(rel) || from.edits.some((e) => e.file === rel)
+    const its = Object.values(config.css?.preprocessorOptions ?? {})
+    const made = withParts(code, file, {
+      root,
+      dir: path.join(path.dirname(classFile), 'tasweer-parts'),
+      isPlain,
+      isChanged: (full) => has(project.rel(full)),
+      textOf: (full) => from.shownText(project.rel(full)),
+      aliased: (name) => {
+        const one = config.resolve.alias.find(({ find }) => (typeof find === 'string' ? name === find || name.startsWith(`${find}/`) : find.test(name)))
+        return one ? name.replace(one.find, one.replacement) : (importedAs(root, name) ?? name)
+      },
+      paths: its.flatMap((how) => [how.loadPaths, how.includePaths, how.paths].flat()).filter((dir) => typeof dir === 'string').map((dir) => path.resolve(config.root, dir)),
+      drawing: (full) => (project.drawing(project.rel(full)) ? draftedAt(project.rel(full)) : null),
+    })
+    for (const part of made.parts.map((full) => project.rel(full))) takers.set(part, (takers.get(part) ?? new Set()).add(file))
+    return made
+  }
+
   /** The file that an import means, when it so far exists only in drafts. */
   const createdAt = (plain, importer) => {
     const { project } = desk
@@ -393,6 +444,8 @@ export default function tasweer(given = {}, chosen = false, site = null) {
   }
   /** Modules that ask more of a picture than its address, by the picture. */
   const askers = new Map()
+  /** Files whose styles take in others, by those. */
+  const takers = new Map()
 
   /** The address that Vite gives a file of the project. */
   const placeOf = (file) => {
@@ -436,7 +489,7 @@ export default function tasweer(given = {}, chosen = false, site = null) {
     }
     const change = async (files, said) => {
       const { project } = desk
-      const targets = [...files.map((f) => path.join(root, f)), ...files.flatMap((f) => [...(askers.get(f) ?? [])])]
+      const targets = [...new Set([...files.map((f) => path.join(root, f)), ...files.flatMap((f) => [...(askers.get(f) ?? []), ...(takers.get(f) ?? [])])])]
       remember(targets)
       if (writeClasses()) targets.unshift(...new Set([project.cssFile(), ...sheets].filter(Boolean)))
       if (files.some((file) => STYLES.test(file))) fs.writeFileSync(touchFile, '')
@@ -471,6 +524,10 @@ export default function tasweer(given = {}, chosen = false, site = null) {
         if (isThere && !said.has(rel)) site?.redraw ? (isOther = true) : (whole ||= !mods.length && !isInside)
         // Vite remembers a picture that nobody imports any more, such as one that was taken back. The page has no use for it.
         const isIdle = (mod) => isPicture(rel) && !mod.importers.size
+        // The styles of a component that it has no more go together with its new version, and whoever asks Vue for them gets an error.
+        const component = /\.vue$/.test(rel) ? project.readOrNull(rel) : null
+        const styles = component ? stylesOf(desk.page.shown(component).code).length : Infinity
+        const isLeft = (mod) => Number(mod.id.match(/[?&]vue&type=style&index=(\d+)/)?.[1] ?? -1) >= styles
         for (const mod of mods) {
           // Those who ask more of a picture are told themselves.
           if (asksMore(mod.id)) continue
@@ -488,7 +545,7 @@ export default function tasweer(given = {}, chosen = false, site = null) {
           env.moduleGraph.invalidateModule(mod)
           // A file that was only in the drafts and has left them: whoever imported it is reloaded without it.
           const gone = !project.exists(rel) && !project.created().includes(rel)
-          if (!gone && !isIdle(mod)) await env.reloadModule(mod)
+          if (!gone && !isIdle(mod) && !isLeft(mod)) await env.reloadModule(mod)
         }
         // An imported one has got its new address above.
         if (isPicture(rel)) whole ||= desk.isOld(rel) && mods.every(isIdle)
@@ -502,6 +559,17 @@ export default function tasweer(given = {}, chosen = false, site = null) {
       const done = change(files, said).finally(() => turn++)
       shown = done.catch(() => {})
       return done
+    }
+    /**
+     * The watcher tells the site of these. But it may know nothing of their folder: a plugin that asks for one that is not there, while the watcher still looks
+     * around, makes it pass by all that stands beside it. The page would go on with places in the code that are others by now.
+     */
+    const wrote = (files) => {
+      const all = files.map((file) => path.join(root, file))
+      all.forEach((file) => untold.add(file))
+      setTimeout(() => {
+        for (const file of all) if (untold.delete(file) && fs.existsSync(file)) server.watcher.emit('change', file)
+      }, HEARD).unref()
     }
     const stage = async (url) => {
       const { project } = desk
@@ -532,6 +600,7 @@ export default function tasweer(given = {}, chosen = false, site = null) {
       listening: site?.listening ?? listening,
       resolve,
       refresh,
+      wrote,
       reload,
       send: (event, data) => server.ws.send(event, data),
       modules: () => env.moduleGraph.idToModuleMap.values(),

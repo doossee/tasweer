@@ -12,6 +12,8 @@ export const ALONE = "Меняется только это место, а ост
 export const SHARED = "Открыть общий вид: он меняется сразу везде, где нет своего"
 
 export const SITEWIDE = "вид меняется на всём сайте"
+/** Some of the look comes from a rule or a theme that is there for all of the site, and the rest is only about what is open. */
+export const PARTLY = "часть вида меняется на всём сайте"
 
 /** The places that show a component as it is for all. Those with a look of their own are not among them, unless there are no others. */
 export function sharing(model: Model, { usages }: Pick<ComponentInfo, "usages">): string[] {
@@ -23,13 +25,19 @@ export function sharing(model: Model, { usages }: Pick<ComponentInfo, "usages">)
 export function reachIn(model: Model, key: string | null, uses = timesSeen(model, key)): string {
   return uses > 1 ? `изменится в ${places(uses)}` : HERE
 }
-/** The same as a sentence of its own. */
-export const sayReach = (reach: string) => capital(reach === HERE ? `изменится ${HERE}` : reach)
+/** The same as a sentence of its own. `wide` is what of the look changes on all of the site. */
+export function sayReach(reach: string, wide: string | null = null): string {
+  const said = capital(reach === HERE ? `изменится ${HERE}` : reach)
+  return wide && reach !== SITEWIDE ? `${said}, но ${wide} сразу у всех таких частей на сайте` : said
+}
 
-/** Whether there is anything to tell apart: it stands in other places too. A copy is made beside it in its file, and only a file of React or of an app can hold both. */
+/**
+ * Whether there is anything to tell apart: it stands in other places too. A copy is made beside it in its file, and only a file of React or of an app can hold both.
+ * Where no classes of Tailwind say how a site looks, a copy would go by the same rules as before, and the panel tells its blocks apart by themselves.
+ */
 export function canDetach(model: Model, key: string | null | undefined): boolean {
   const component = model.components[key ?? ""]
-  return Boolean(component) && component.usages.length > 1 && (isFlutter(model) || /\.(jsx?|tsx)$/.test(component.file))
+  return Boolean(component) && component.usages.length > 1 && (isFlutter(model) || (/\.(jsx?|tsx)$/.test(component.file) && !model.theme.mute))
 }
 
 /** The same for a block of a library that stands on the page by itself: its tag can be given a class. */

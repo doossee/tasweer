@@ -20,7 +20,7 @@ import { valueName } from "@/lib/names"
 import { placeName } from "@/lib/search"
 import { turnOf } from "@/lib/skin"
 import { cn } from "@/lib/utils"
-import { blockOf, isHeldUp, isPieceEdit, leftIn, linesOf, lowered, madeIn, plural, seenAt } from "@/lib/words"
+import { blockOf, calledIn, isHeldUp, isPieceEdit, leftIn, linesOf, lowered, madeIn, plural, seenAt } from "@/lib/words"
 
 type Props = {
   model: Model
@@ -57,7 +57,7 @@ function aboutOf(model: Model, edit: Edit, page?: string) {
   const { id, key, look } = seenAt(model, edit)
   const { type } = (edit.type === "patch" && edit.like) || edit
   return [
-    key ? [model.components[key].name, ...Object.values(look ?? {}).map(valueName)].join(", ") : id && blockOf(model, id, ["text", "locale", "literal"].includes(type)),
+    key ? [model.components[key].name, ...Object.values(look ?? {}).map(valueName)].join(", ") : id ? blockOf(model, id, ["text", "locale", "literal"].includes(type)) : calledIn(edit),
     edit.page && edit.page !== page && placeName(edit.page),
   ].filter(Boolean).join(" · ")
 }
