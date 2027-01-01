@@ -120,6 +120,8 @@ export type ElementInfo = {
   hasElements: boolean
   dynamicText: boolean
   component: string | null
+  /** The class by which this place has a look of its own, apart from all the others. */
+  mark?: string
   /** With `asChild` it is what stands in it, and it gives that no look: the trigger of a window. */
   bare?: true
   /** The set of icons that it comes from. */

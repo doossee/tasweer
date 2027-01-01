@@ -1,5 +1,5 @@
 // One place of a component that is to look different from all the others: what it takes to change only that one.
-import type { ElementInfo, Model } from "@/lib/api"
+import type { ComponentInfo, ElementInfo, Model } from "@/lib/api"
 import { capital } from "@/lib/called"
 import { hasFrame } from "@/lib/colors"
 import { isFlutter } from "@/lib/flutter"
@@ -9,8 +9,15 @@ import { places, timesSeen } from "@/lib/words"
 
 export const HERE = "только в этом месте"
 export const ALONE = "Меняется только это место, а остальные останутся как есть"
+export const SHARED = "Открыть общий вид: он меняется сразу везде, где нет своего"
 
 export const SITEWIDE = "вид меняется на всём сайте"
+
+/** The places that show a component as it is for all. Those with a look of their own are not among them, unless there are no others. */
+export function sharing(model: Model, { usages }: Pick<ComponentInfo, "usages">): string[] {
+  const all = usages.filter((id) => !model.elements[id]?.mark)
+  return all.length ? all : usages
+}
 
 /** Where something is seen that is changed in the code of a component: in this place alone, or wherever the component stands. */
 export function reachIn(model: Model, key: string | null, uses = timesSeen(model, key)): string {
