@@ -413,7 +413,8 @@ export function parseDart(file, code, draft = false) {
       if (/^run(App|Widget)$/.test(node.callee.name)) next.isSite = true
       if (ROUTE.test(name)) return node.args.list.forEach((arg) => visit(arg, { ...next, way: { node: node.args, up: next.way }, page: OPENED.test(arg.name) ? { base: null } : null }))
     }
-    if (node.type === 'Arg') {
+    // What a page is made with, `MaterialPage(child: …)`, holds the page itself.
+    if (node.type === 'Arg' && !ctx.page) {
       const holder = objectOf(ctx.way.up)
       const about = holder && (node.name ? holder.told.find((t) => t.name === node.name) : holder.told.filter((t) => !t.named)[holder.node.args.list.filter((a) => !a.name).indexOf(node)])
       if (about?.kind?.name === 'Widget') return visit(node.value, { ...next, ...ALONE, slot: { attr: node, holder }, unit: 0, unitNode: node.value })

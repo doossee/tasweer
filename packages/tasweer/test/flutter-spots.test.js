@@ -57,6 +57,8 @@ test('иконку внутри поля можно убрать, скопиро
   assert.equal(await shownBy(field(search), copy('Icon')), field(search.replace('Icon(Icons.home)', two)))
   assert.equal(await shownBy(field(search), move('Icon', 0, (at) => ({ after: at('Text') }))), `Column(children: [TextField(decoration: InputDecoration(hintText: 'Поиск')), Text('б'), Icon(Icons.home)])`)
   assert.equal(await shownBy(field(search), wrap('Icon', 0, 'box')), field(search.replace('Icon(Icons.home)', 'Container(padding: const EdgeInsets.all(AppSpacing.md), child: Icon(Icons.home))')))
+  // A field is as high as one line, so what comes beside something stands to the side of it.
+  assert.equal(await shownBy(field(`InputDecoration(label: Text('а'))`), move('Text', 1, (at) => ({ after: at('Text') }))), `Column(children: [TextField(decoration: InputDecoration(label: Row(mainAxisSize: MainAxisSize.min, spacing: 8, children: [Text('а'), Text('б')])))])`)
   // The button around an icon goes along with it, and of two that take turns the other one stays.
   const eye = (icon) => field(`InputDecoration(labelText: 'Пароль', suffixIcon: ${icon})`)
   assert.equal(await shownBy(eye('IconButton(onPressed: () {}, icon: Icon(Icons.home))'), remove('Icon')), field(`InputDecoration(labelText: 'Пароль')`))

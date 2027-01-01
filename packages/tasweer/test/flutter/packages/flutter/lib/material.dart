@@ -128,6 +128,13 @@ class NavigationBar extends StatelessWidget {
   final ValueChanged<int>? onDestinationSelected;
 }
 
+class MaterialPage<T> {
+  const MaterialPage({required this.child, this.fullscreenDialog = false, this.name});
+  final Widget child;
+  final bool fullscreenDialog;
+  final String? name;
+}
+
 class BottomNavigationBarItem {
   const BottomNavigationBarItem({required this.icon, this.label, Widget? activeIcon}) : activeIcon = activeIcon ?? icon;
   final Widget icon;

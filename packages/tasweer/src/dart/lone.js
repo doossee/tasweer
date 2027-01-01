@@ -85,9 +85,10 @@ function askedIn(file) {
   return asked.get(file)
 }
 
+/** Of these, by the end of their name, the places that have more room to the sides. @type {[RegExp, RegExp][]} */
+const SIDEWAYS = [[/(Tile|NavigationBar)$/, /^(leading|trailing|secondary)$/], [/^(InputDecoration|ButtonSegment)$/, /^(icon|label)$/], [/./, /^((prefix|suffix)(Icon)?|(leading|trailing)Icon)$/]]
 /** Whether there is more room beside a block than under it: at the ends of a tile or of a bar over a page, and in a field to write in. */
-export const isSideways = ({ listNode, slot }) =>
-  Boolean(slot) && !listNode && (/^(prefix|suffix)(Icon)?$/.test(slot.attr.name) || (/(Tile|NavigationBar)$/.test(slot.holder?.tag) && /^(leading|trailing|secondary)$/.test(slot.attr.name)))
+export const isSideways = ({ listNode, slot }) => Boolean(slot) && !listNode && SIDEWAYS.some(([holder, name]) => holder.test(slot.holder?.tag) && name.test(slot.attr.name))
 /** Whether a block has a place that is for it alone, as what is told as a `child` does: a page under its tab, or a cell of a table. */
 export function isLone(mod, { listNode, way }) {
   if (!listNode) return true
