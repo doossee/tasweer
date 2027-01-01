@@ -1,6 +1,6 @@
 import * as React from "react"
 import type { ReactNode } from "react"
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { flushSync } from "react-dom"
 import { cva, type VariantProps } from "class-variance-authority"
 import { LoaderCircle, MessageSquare } from "lucide-react"
@@ -38,12 +38,12 @@ import { hasMenu, isPressable, leaveOpen, pressAt } from "@/lib/press"
 import { GUARD, ONE } from "@/lib/samples"
 import { seamAt, textAround } from "@/lib/seams"
 import { seenAt } from "@/lib/seen"
-import { ASK, besides, blockOf, chainOf, findDropsFrom, FROM_DATA, homeOf, isAsleep, isInFrame, isOpen, isProse, line, linesOf, lookOf, meant, partAt, pulledBy, readTree, rectOf, sameTree, sentFrom, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
+import { ASK, besides, blockOf, chainOf, findDropsFrom, FROM_DATA, homeOf, isAsleep, isOpen, isProse, line, linesOf, lookOf, meant, partAt, pulledBy, readTree, rectOf, sameTree, sentFrom, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
 import { carry, judge, pullOf } from "@/lib/drag"
 import { areaOf, gapAmong, isAt, isAtOthers, itemOf, nameOfThing, placeAt, rectOfThing, type Among, type Thing, type ThingDoing } from "@/lib/things"
 import { isOn, partsOf, rangeOf, saidBy, typeOver, wordsAt, type Part, type Words } from "@/lib/typing"
 import { cn } from "@/lib/utils"
-import { EVERYWHERE, isComponent, labelOf, nameOf } from "@/lib/words"
+import { isComponent, labelOf, nameOf, spreadSaid } from "@/lib/words"
 import { dropFrame, keepFrame, onZoomWheel, showIn, useZoom } from "@/lib/zoom"
 
 /** The first screen is always the same frame: another width does not load the site anew. */
@@ -71,6 +71,8 @@ type Props = {
   entered: string | null
   /** The component that is open is worked with here, part by part, and the rest of the page steps back. */
   design: Design
+  /** What looks like the selected block and changes together with it. */
+  alike: HTMLElement[]
   selected: string | null
   /** The part of the selected block that is meant there. */
   way: number[] | null
@@ -108,7 +110,7 @@ type Props = {
   pulled: boolean
   onPut(place: Place | null): void
   /** What is carried would be on all pages there. */
-  onWide(isWide: boolean): void
+  onWide(spread: string | null): void
   /** Why a block, a copy of it, or what is carried cannot go to a place, or null. */
   onTry(id: string | null, place: Place, copies?: boolean): Promise<string | null>
   onCopy(id: string, place: Place): void
@@ -244,6 +246,24 @@ const labelVariants = cva("absolute left-0 rounded-sm px-1.5 text-xs whitespace-
 })
 type Tone = NonNullable<VariantProps<typeof outlineVariants>["tone"]>
 type OutlineKind = NonNullable<VariantProps<typeof outlineVariants>["kind"]>
+
+/** A large project may take seconds to give a page, and up to a minute when its packages are put together for the first time. An empty sheet would look like a broken one. */
+function Coming() {
+  const [isLong, setLong] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => setLong(true), 8000)
+    return () => clearTimeout(timer)
+  }, [])
+  return (
+    <div role="status" className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center transition-opacity delay-500 duration-200 starting:opacity-0">
+      <Panel className="mx-6 flex-row items-center gap-2 py-2 pr-3.5 pl-3 text-sm shadow-lg">
+        <LoaderCircle className="size-4 shrink-0 animate-spin text-muted-foreground" />
+        {isApp ? "Приложение запускается" : "Страница загружается"}
+        {isLong && ". В первый раз это может занять минуту"}
+      </Panel>
+    </div>
+  )
+}
 
 function Outline({ kind, tone, label, inside, style }: { kind: OutlineKind; tone: Tone; label?: string; inside: boolean; style: React.CSSProperties }) {
   return (
@@ -1129,8 +1149,8 @@ export function DeviceFrame(props: Props) {
   const onCanvas = (r: Rect): Rect => ({ left: r.left * shown + zoom.x, top: r.top * shown + zoom.y, right: r.right * shown + zoom.x, bottom: r.bottom * shown + zoom.y })
   /** Its place is in the frame of the site, and not on this page. */
   const goal = drop?.place && !entered ? tree?.byId.get(addressOf(drop.place))?.[0] : null
-  const isWide = Boolean(goal && isInFrame(model, tree!, goal))
-  useEffect(() => props.onWide(isWide && Boolean(props.carried)), [isWide, props.carried])
+  const spread = useMemo(() => (goal ? spreadSaid(model, tree!, goal) : null), [goal, tree, model])
+  useEffect(() => props.onWide(props.carried ? spread : null), [spread, props.carried])
   const place = (r: Rect) => {
     const { left, top, right, bottom } = onCanvas(r)
     return { left, top, width: right - left, height: bottom - top }
@@ -1201,15 +1221,7 @@ export function DeviceFrame(props: Props) {
             // A little more than is seen: parts of a pixel would leave a line of the background below.
             style={{ width: device.width, height: Math.ceil(height / scale) + 1, transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${shown})` }}
           />
-          {/* A large project may take seconds to give a page, and an empty sheet looks like a broken one. */}
-          {coming && (
-            <div role="status" className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center transition-opacity delay-500 duration-200 starting:opacity-0">
-              <Panel className="flex-row items-center gap-2 py-2 pr-3.5 pl-3 text-sm shadow-lg">
-                <LoaderCircle className="size-4 animate-spin text-muted-foreground" />
-                {isApp ? "Приложение запускается" : "Страница загружается"}
-              </Panel>
-            </div>
-          )}
+          {coming && <Coming />}
           {!caption && overflow && (
             <Badge variant="destructive" className="absolute top-2 left-2 z-10">
               Шире экрана
@@ -1233,7 +1245,7 @@ export function DeviceFrame(props: Props) {
                 >
                   {marks && [...model.custom, ...model.strays].filter((c) => c.id !== selected).map((c) => outline(c.id, "mark"))}
                   {design.isOpen ? !tree?.samples && <Veil holes={scopes.flatMap((n) => { const r = partOf([n], openings); return r ? { ...place(r), radius: round(n) } : [] })} paper={paper} /> : entered && !design.open.stage && model.components[entered]?.usages.map((id) => outline(id, "scope"))}
-                  {!editing && design.alike.map((dom, i) => piece(dom, "twin", i))}
+                  {!editing && [...design.alike, ...props.alike].map((dom, i) => piece(dom, "twin", i))}
                   {!editing && !drop && !aimed && known(hover?.id) && (over && isTaken(hover) ? over[0] !== inside?.[0] && piece(over[0], "hover", "over", design.nameOf(over)) : (tree?.samples ? hover !== chosen[0] : !isPicked(hover.id)) && outline(hover.id, "hover", undefined, tree?.samples ? hover : undefined))}
                   {loose?.isConnected && !editing && !drop && !aimed && <Outline kind="hover" tone="plain" style={place(loose.getBoundingClientRect())} inside={false} />}
                   {known(pointed) && !isPicked(pointed) && outline(pointed, "hover", nameOf(model, model.elements[pointed]))}
@@ -1254,9 +1266,9 @@ export function DeviceFrame(props: Props) {
                   {aimed}
                   {drop && (
                     <div className={cn("pointer-events-none absolute min-h-1 min-w-1", drop.into ? "rounded-md border-2 border-mark bg-mark/20" : "rounded-full bg-mark")} style={place(drop.line)}>
-                      {isWide && !props.carried && (
+                      {spread && !props.carried && (
                         <Badge variant="component" className={cn("absolute shadow-lg", onCanvas(drop.line).top < NOTE ? "top-full mt-1" : "bottom-full mb-1", onCanvas(drop.line).left > (device.width * scale) / 2 ? "right-0" : "left-0")}>
-                          {EVERYWHERE}
+                          {spread}
                         </Badge>
                       )}
                     </div>

@@ -13,7 +13,7 @@ import { contrastOf, hexOf, paint, rgbOf, writtenLike, type Rgb } from "@/lib/co
 import { isApp, turnDark } from "@/lib/flutter"
 import { pressOf } from "@/lib/keys"
 import { colorWords, cornerName, inCode, rawName, wordsAmong } from "@/lib/names"
-import { cssOf, groundUnder, isStyles, namedOn, onPage, shownOn, themeOn, type Trial } from "@/lib/skin"
+import { cssOf, groundUnder, isStyles, namedOn, onPage, shownOn, themeOn, toldOn, type Trial } from "@/lib/skin"
 import type { Tree } from "@/lib/tree"
 import { cn } from "@/lib/utils"
 import { plural } from "@/lib/words"
@@ -131,7 +131,7 @@ export function SkinPanel({ model, page, asked, onTry, onChange, onDrop, onLeave
   const been = useRef({ on: "", names: new Set<string>() })
   const named = useMemo(() => {
     if (!page) return new Set<string>()
-    if (!isApp) return namedOn(page.doc, skin.colors.map(({ name }) => name))
+    if (!isApp) return model.theme.mute ? toldOn(page.doc, skin.colors) : namedOn(page.doc, skin.colors.map(({ name }) => name))
     const on = `${theme?.id} ${page.doc.location.pathname}`
     const names = new Map(colors.flatMap((color) => [color.name, color.values[theme.id].of ?? color.name].map((name) => [name, css(color)] as const)))
     been.current = { on, names: new Set([...(been.current.on === on ? been.current.names : ["seed", "scaffoldBackgroundColor"]), ...shownOn(page, model, names)]) }

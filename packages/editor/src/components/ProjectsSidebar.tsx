@@ -85,7 +85,7 @@ export function ProjectsSidebar({ model, list, send, say }: { model: Model; list
                   Открыть
                 </Button>
               </div>
-              <PanelNote>Сайт на React, Vue, Svelte, Astro, Next.js или Nuxt либо приложение на Flutter, зависимости установлены. Компоненты, стили и порт найдутся сами.</PanelNote>
+              <PanelNote>Сайт на React, Vue, Svelte, Angular, Astro, Next.js или Nuxt либо приложение на Flutter, зависимости установлены. Компоненты, стили и порт найдутся сами.</PanelNote>
             </form>
           </PopoverContent>
         </Popover>

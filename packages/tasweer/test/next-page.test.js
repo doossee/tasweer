@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import vm from 'node:vm'
-import { notePage, pageScript } from '../src/next/page.js'
+import { notePage } from '../src/apart.js'
+import { pageScript } from '../src/next/page.js'
 
 const wait = (ms = 0) => new Promise((done) => setTimeout(done, ms))
 

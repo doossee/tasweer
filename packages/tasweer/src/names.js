@@ -23,9 +23,11 @@ export function madeBy(node) {
   for (const { name } of [node.typeParameters?.params ?? [], node.typeParameter ?? []].flat()) if (typeof name === 'string') names.add(name)
   if (/^(Function|Class)Expression$/.test(node.type) && node.id) names.add(node.id.name)
   for (const name of node.made ?? []) names.add(name)
+  // A part of a template of Angular knows what is called by a name anywhere in it: `#field` and `@let total`.
+  for (const { name } of node.called ?? []) names.add(name)
   // Blocks of Svelte know the names that their markup makes: `{@const}` and `{#snippet}`.
   for (const child of /^JSX(Element|Fragment)$/.test(node.type) ? node.children : []) {
-    for (const d of child.declarations ?? []) bind(d.id, names)
+    for (const d of (child.isForAll ? null : child.declarations) ?? []) bind(d.id, names)
     if (child.expression?.type === 'SnippetExpression') names.add(child.expression.name)
   }
   const lines =
@@ -77,7 +79,8 @@ const LABELS = {
 }
 /** What is inside a node, without such a name of its own. */
 export function* parts(node) {
-  const label = !node.computed && node[LABELS[node.type]]
+  // A pipe of Angular goes by a name of its own, which is none of the code.
+  const label = node.isPipe ? node.callee : !node.computed && node[LABELS[node.type]]
   for (const child of children(node)) if (child !== label) yield child
 }
 
