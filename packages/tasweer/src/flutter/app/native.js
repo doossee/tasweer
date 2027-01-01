@@ -46,6 +46,8 @@ export function shapeOf(type) {
 
 /** Names that such a library goes by, on Android and on iOS. The app itself has none, and all is in it. */
 const NAMES = /sql(ite|cipher)|^$/i
+/** The functions of libraries that are written for the page have their numbers from here on. The engine has far fewer. */
+const OWN = 2 ** 30
 
 /** What the engine does not have by these names. */
 const more = ({ exports, alloc, heap8u }) => ({
@@ -64,10 +66,31 @@ const more = ({ exports, alloc, heap8u }) => ({
 const PLACES = { sqlite3_temp_directory: 4 }
 
 /**
+ * What a library that is written for the page has to go on.
+ * @typedef {object} Floor
+ * @property {import('./shelf.js').Shelf} files those of the phone
+ * @property {() => Uint8Array} bytes the memory, which is another list each time that it has grown
+ * @property {() => DataView} view the same
+ * @property {(size: number) => number} alloc the place of so many bytes, all of them zero
+ * @property {(at: number) => void} free
+ * @property {(line: number, said: unknown) => void} tell says something over a line to a thread of the app
+ * @property {(line: number) => void} hangUp
+ */
+/**
+ * @typedef {object} Library
+ * @property {RegExp} names that it goes by
+ * @property {Record<string, (...told: any[]) => unknown>} functions they are told numbers and yes or no, and give the same. Nobody asks them of their letters
+ * @property {() => void} [end] the app begins anew, and others have the files from now on
+ */
+
+/**
  * An engine as Dart takes it for a library of a phone.
  * @param {{ wasm: any }} engine see sqlite.js
+ * @param {((floor: Floor) => Library)[]} [makers] libraries that are written for the page
+ * @param {import('./shelf.js').Shelf} [files] for these to keep something in
  */
-export function machineOf({ wasm }) {
+export function machineOf(engine, makers = [], files) {
+  const { wasm } = engine
   const { exports } = wasm
   const own = more(wasm)
   const shapes = new Map()
@@ -77,13 +100,18 @@ export function machineOf({ wasm }) {
   }
   /** What has been found by its name already. */
   const found = new Map()
+  const written = []
   /** The number of a function, or the place of something that is kept. */
   function lookFor(name) {
+    const made = libraries.find(({ functions }) => Object.hasOwn(functions, name))
+    if (made) return OWN + written.push(made.functions[name]) - 1
     if (own[name]) return wasm.installFunction(...own[name])
     if (typeof exports[name] === 'function') return wasm.installFunction(exports[name], '')
-    if (!PLACES[name]) return 0
-    const at = wasm.alloc(PLACES[name])
-    wasm.heap8u().fill(0, at, at + PLACES[name])
+    return PLACES[name] ? alloc(PLACES[name]) : 0
+  }
+  function alloc(size) {
+    const at = wasm.alloc(size || 1)
+    wasm.heap8u().fill(0, at, at + size)
     return at
   }
   /** The memory moves when it grows. */
@@ -93,6 +121,9 @@ export function machineOf({ wasm }) {
     if (view.buffer !== buffer) view = new DataView(buffer)
     return view
   }
+  const lines = new Map()
+  let last = 0
+  const libraries = makers.map((make) => make({ files, bytes: () => wasm.heap8u(), view: memory, alloc, free: (at) => wasm.dealloc(at), tell: (line, said) => lines.get(line)?.(said), hangUp: (line) => lines.delete(line) }))
   let isOver = false
   /** What comes out of the engine, for Dart. */
   const plain = (value, { name, letter }) => {
@@ -102,7 +133,7 @@ export function machineOf({ wasm }) {
   }
 
   return {
-    has: (library) => NAMES.test(library),
+    has: (library) => NAMES.test(library) || libraries.some(({ names }) => names.test(library)),
     find(name) {
       if (!found.has(name)) found.set(name, lookFor(name))
       return found.get(name)
@@ -123,6 +154,7 @@ export function machineOf({ wasm }) {
     run(at, type, told) {
       const { told: kinds, gives } = shaped(type)
       if (isOver) return plain(0, gives)
+      if (at >= OWN) return written[at - OWN](...told)
       const run = wasm.functionEntry(at)
       return plain(run(...told.map((value, i) => (kinds[i].letter === 'j' ? BigInt(value) : value))), gives)
     },
@@ -136,9 +168,17 @@ export function machineOf({ wasm }) {
       return wasm.installFunction((...values) => back(run(values.map((value, i) => plain(value, told[i])))), letters)
     },
     drop: (at) => void wasm.uninstallFunction(at),
+    alloc,
+    /** The number of a line to a thread of the app, for a library to speak over. */
+    port(hear) {
+      lines.set(++last, hear)
+      return last
+    },
     /** The app begins anew, with another engine. What is still left of the one before may not touch the files any more. */
     end() {
       isOver = true
+      lines.clear()
+      for (const { end } of libraries) end?.()
     },
   }
 }

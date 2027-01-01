@@ -21,6 +21,12 @@ extension type _Machine._(JSObject _) implements JSObject {
   external JSArray<JSString> kindsOf(String type);
   external int put(String type, JSFunction run);
   external void drop(int at);
+
+  /// So many bytes, all of them zero.
+  external int alloc(int size);
+
+  /// The number of a line that the library may speak over. What it says comes to [hear].
+  external int port(JSFunction hear);
 }
 
 _Machine get _machine => _own ?? (throw UnsupportedError('dart:ffi'));
@@ -34,6 +40,110 @@ DynamicLibrary _opened(String path) {
   if (_own?.has(path) ?? false) return DynamicLibrary._(path);
   throw ArgumentError("Failed to load dynamic library '$path': dlopen failed: library \"$path\" not found");
 }
+
+/// How a structure lies in the memory. The code of the packages has one of these for each of them, see ffi.js, and structs.dart has all.
+final class TasweerShape {
+  TasweerShape(this._make, this._parts, {this.isUnion = false, this.most});
+  final _Compound Function() _make;
+
+  /// The name of a kind of numbers, the class of another structure, or many of one of these.
+  final List<Object> _parts;
+  final bool isUnion;
+
+  /// A place may have to be a multiple of something, and here of no more than this.
+  final int? most;
+
+  late final (List<int>, int, int) _laid = _lay();
+  List<int> get places => _laid.$1;
+  int get size => _laid.$2;
+  int get step => _laid.$3;
+
+  (List<int>, int, int) _lay() {
+    final List<int> places = <int>[];
+    int at = 0, end = 0, widest = 1;
+    for (final Object part in _parts) {
+      final (int size, int own) = _about(part);
+      final int step = min(own, most ?? own);
+      places.add(at = isUnion ? 0 : _up(at, step));
+      at += size;
+      end = max(end, at);
+      widest = max(widest, step);
+    }
+    return (places, _up(end, widest), widest);
+  }
+
+  static int _up(int at, int step) => (at + step - 1) ~/ step * step;
+}
+
+/// So many of one kind, in rows when there are several numbers.
+final class TasweerMany {
+  TasweerMany(this.of, this.sizes);
+  final Object of;
+  final List<int> sizes;
+
+  /// What is in the first row.
+  Object get inner => sizes.length > 1 ? TasweerMany(of, sizes.sublist(1)) : of;
+}
+
+/// How much room something takes, and what its place has to be a multiple of.
+(int size, int step) _about(Object part) {
+  if (part is TasweerMany) {
+    final (int size, int step) = _about(part.inner);
+    return (size * part.sizes.first, step);
+  }
+  final TasweerShape? shape = own.shapes[part];
+  if (shape != null) return (shape.size, shape.step);
+  final int size = _machine.sizeOf('$part');
+  return (size, size);
+}
+
+int _sizeOf(Type type) => _about(type).$1;
+
+/// A structure is made without a word of its place, by a constructor that its class has got for that.
+int _nextAt = 0;
+TasweerShape? _nextShape;
+
+Object? _valueAt(int at, Object part) {
+  _nextAt = at;
+  if (part is TasweerMany) return Array<Never>._at(part);
+  if (own.shapes[part] case final TasweerShape shape) {
+    _nextShape = shape;
+    return shape._make();
+  }
+  final String kind = '$part'.split('<').first;
+  return _in(_machine.read(kind, at), kind);
+}
+
+void _putAt(int at, Object part, Object? value) => value is _Compound ? _copy(value, at) : _write('$part', at, value);
+
+T _structAt<T extends _Compound>(int at) => _valueAt(at, T)! as T;
+void _copy(_Compound value, int to) {
+  final Uint8List all = _machine.buffer.toDart.asUint8List();
+  all.setRange(to, to + _about(value is Array ? value._many! : value.runtimeType).$1, all, value._offsetInBytes);
+}
+
+/// Memory of its own for a structure that the app makes by itself, with what is in [from].
+int _room(int size, TypedData? from, int offset) {
+  final int at = _machine.alloc(size);
+  if (from != null) _machine.buffer.toDart.asUint8List().setRange(at, at + size, Uint8List.sublistView(from, offset));
+  return at;
+}
+
+T tasweerGet<T>(_Compound it, int index) => _valueAt(it._offsetInBytes + it._shape!.places[index], it._shape!._parts[index]) as T;
+void tasweerSet(_Compound it, int index, Object? value) => _putAt(it._offsetInBytes + it._shape!.places[index], it._shape!._parts[index], value);
+
+T _item<T>(Array<NativeType> it, int index) => _valueAt(_itemAt(it, index), it._many!.inner) as T;
+void _setItem(Array<NativeType> it, int index, Object? value) => _putAt(_itemAt(it, index), it._many!.inner, value);
+int _itemAt(Array<NativeType> it, int index) {
+  final TasweerMany many = it._many!;
+  // Of the last one in a structure nobody may say how long it is.
+  if (many.sizes.first > 0) RangeError.checkValidIndex(index, it, null, many.sizes.first);
+  return it._offsetInBytes + index * _about(many.inner).$1;
+}
+
+/// The library knows the end of a line between threads by a number, and speaks to it by that.
+final Expando<int> _ports = Expando<int>();
+int _portOf(SendPort port) => _ports[port] ??= _machine.port(((JSAny? said) => port.send(said.dartify())).toJS);
 
 /// What a value of Dart is for the engine, and the other way round.
 JSAny? _out(Object? value) => switch (value) {

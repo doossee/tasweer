@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { shortened } from './browser.js'
-import { FFI, ffiOf, isNative, withNative } from './ffi.js'
+import { FFI, ffiOf, isNative, shapesIn, structsOf, withNative } from './ffi.js'
 import { Plugins } from './plugins.js'
 import { quieted, tried } from './quiet.js'
 
@@ -131,9 +131,9 @@ const ON_MACHINE = new Set(['sqlite3', 'drift', 'drift_flutter', 'sqlite_async',
 const ERRORS = /^(?=\S.*?\.dart:\d+:\d+: Error:)/m
 const OWN_CODE = /^(?:org-dartlang-app:\/*)?lib[\\/](?!tasweer_bridge[\\/])/
 
-/** What stands behind that library in the page, and code that has use for it. */
+/** What stands behind that library in the page, and by what code shows that it has use for it: the engines are those of app/native.js. */
 const PART = new URL('./app/native.dart', import.meta.url)
-const CALLS_AN_ENGINE = /\bsqlite3_open_v2\b/
+const ENGINES = { sqlite: /\bsqlite3_open_v2\b/ }
 
 const written = (text) => JSON.stringify(text).replaceAll('$', '\\$')
 /** What a phone says of the place that it is in, for a plugin that asks in a language of its own. */
@@ -401,6 +401,14 @@ export class Stands {
     return new Map([...files].filter(([file]) => used.has(file)))
   }
 
+  /** What others call a file of a package by. A part has no address of its own, and goes by that of its library. */
+  #addressOf(file, used) {
+    const { name } = used.get(file)
+    let home = file
+    while (/^part\s+of\b/m.test(used.get(home).code)) home = [...used].find(([, { next }]) => next.includes(home))[0]
+    return `package:${name}/${path.relative(this.packages.dirs.get(name).lib, home).split(path.sep).join('/')}`
+  }
+
   /**
    * Puts all of them in place.
    * @returns {Map<string, string>} the folders of the packages that are other now, by their names
@@ -412,16 +420,17 @@ export class Stands {
       if (!other.has(name)) other.set(name, new Map())
       other.get(name).set(path.relative(dirs.get(name).root, file).split(path.sep).join('/'), code)
     }
-    let [needsNative, needsMachine] = [false, false]
     const used = this.#used()
+    const natives = new Map(plain.has(FFI) ? [] : [...used].filter(([, { code }]) => isNative(code)))
+    this.engines = Object.keys(ENGINES).filter((one) => [...natives.values()].some(({ code }) => ENGINES[one].test(code)))
+    const shapes = []
     for (const [file, { name, text, code }] of used) {
-      const native = isNative(code) && !plain.has(FFI)
-      needsNative ||= native
-      needsMachine ||= native && CALLS_AN_ENGINE.test(code)
       if (name === own) continue
       if (code !== text) this.changed.add(name)
-      const next = shortened(plain.has(name) ? code : this.#other(name, code, native))
+      const next = shortened(plain.has(name) ? code : this.#other(name, code, natives.has(file)))
       if (next !== text) change(name, file, next)
+      const list = plain.has(name) || !natives.has(file) ? null : shapesIn(next)
+      if (list) shapes.push({ uri: this.#addressOf(file, used), name: list })
     }
     for (const name of mute) {
       const { made } = this.plugins.web.get(name)
@@ -431,15 +440,16 @@ export class Stands {
       if (!at) change(name, this.whole.parts[0].get(name), silentPart(made))
       else if (!/\bregisterWith\b/.test(code)) change(name, at, code.replace(itself, (head) => `${head}\n  ${BEGINS}`))
     }
-    this.needsMachine = needsMachine
     fs.mkdirSync(dir, { recursive: true })
-    if (needsNative) {
+    if (natives.size) {
       const from = path.join(dartIn(sdk), 'ffi')
       const files = new Map(fs.readdirSync(from).filter((name) => name.endsWith('.dart')).map((name) => [name, fs.readFileSync(path.join(from, name), 'utf8')]))
       for (const [name, code] of ffiOf(files, fs.readFileSync(PART, 'utf8'))) put(path.join(dir, FFI, 'lib', name), code)
+      // Without an engine there is no memory that they could lie in.
+      put(path.join(dir, FFI, 'lib', 'structs.dart'), structsOf(this.engines.length ? shapes : []))
     }
     for (const [name, { file, made }] of this.left) put(path.join(dir, name, 'lib', file), silentPart(made))
-    const known = new Set([...other.keys(), ...(needsNative ? [FFI] : []), ...this.left.map(([name]) => name)])
+    const known = new Set([...other.keys(), ...(natives.size ? [FFI] : []), ...this.left.map(([name]) => name)])
     for (const name of fs.readdirSync(dir)) if (!known.has(name)) fs.rmSync(path.join(dir, name), { recursive: true, force: true })
     for (const [name, files] of other) mirror(dirs.get(name).root, path.join(dir, name), files)
     return new Map([...known].map((name) => [name, path.join(dir, name)]))

@@ -17,6 +17,7 @@ import 'package:flutter/services.dart';
 import 'answers.dart';
 import 'known.dart';
 import 'line.dart';
+import 'longs.dart';
 import 'threads.dart';
 import 'views.dart';
 
@@ -33,6 +34,8 @@ extension type _Page._(JSObject _) implements JSObject {
   /// not let through to a page. See phone.js for [how].
   external void stand(String library, String owner, String name, ExternalDartReference<List<Object>> run, String how);
   external void allow();
+  external void openLongs();
+  external void passFor(ExternalDartReference<Object> list, String kind);
 
   /// Gets a picture with the requests of the app itself.
   external set bring(JSFunction run);
@@ -65,7 +68,8 @@ Future<void> unpack() async {
 }
 
 /// Comes before all else. [phone] is what the app is used on and [town] is where, and [pass] is there when some of its plugins have something for browsers.
-void standIn({required TargetPlatform phone, required Town town, bool isOnlyThere = false, Pass? pass}) {
+/// One that is made [forBrowsers] too is to stop where it would stop there.
+void standIn({required TargetPlatform phone, required Town town, bool isOnlyThere = false, bool forBrowsers = false, Pass? pass}) {
   // An app that is only for phones is on one, whatever it is shown on here.
   String system() => (isOnlyThere ? phone : defaultTargetPlatform).name.toLowerCase();
   void put(String library, String owner, Map<String, Object> all, {String how = ''}) {
@@ -102,6 +106,10 @@ void standIn({required TargetPlatform phone, required Town town, bool isOnlyTher
   put('dart:core', 'int', <String, Object>{'fromEnvironment': (String name, {int defaultValue = 0}) => defaultValue});
   put('dart:core', 'String', <String, Object>{'fromEnvironment': (String name, {String defaultValue = ''}) => has(name) ? 'true' : defaultValue});
   openLines((String owner, Map<String, Object> all, {bool isRead = false}) => put('dart:io', owner, all, how: isRead ? 'read' : ''));
+  if (!forBrowsers) {
+    _page.openLongs();
+    openLongs(put, (Object list, String kind) => _page.passFor(list.toExternalReference, kind));
+  }
   openThreads(put);
   openViews(put);
   _page.allow();

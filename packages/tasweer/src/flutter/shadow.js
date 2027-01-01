@@ -26,7 +26,7 @@ const ASIDE = new Set(['lib', 'web', 'build', 'pubspec.yaml', 'pubspec.lock', 'a
 /** The folder in `lib` with what Tasweer adds. */
 export const OWN = 'tasweer_bridge'
 const PARTS = fileURLToPath(new URL('./app/', import.meta.url))
-const FILES = ['bridge', 'phone', 'answers', 'known', 'bases', 'views', 'threads', 'line', 'trust'].map((name) => `${name}.dart`)
+const FILES = ['bridge', 'phone', 'answers', 'known', 'bases', 'views', 'threads', 'line', 'longs', 'trust'].map((name) => `${name}.dart`)
 /** The package that parts of plugins for browsers tell of themselves. */
 const REGISTRAR = 'flutter_web_plugins'
 /** A project may have begun years ago and be written in the Dart of that time, but what is added here is not. */
@@ -148,13 +148,13 @@ export class Shadow {
     return write(this.start, `${OF_NOW}import 'package:flutter/foundation.dart';
 ${hasPlugins ? `import 'package:flutter_web_plugins/flutter_web_plugins.dart' as plugins;\n` : ''}${units.length ? `import '${counted}' as sizes;\n` : ''}${drawings.length ? `import '${drawn}' as drawings;\n` : ''}${fields ? `import '${fields}' as fields;\n` : ''}${parts.map(({ file }, i) => `import '${file}' as part${i};\n`).join('')}import 'package:${name}/${path.posix.relative('lib', this.entry)}' as app;
 
-${this.stands.needsMachine ? "import 'bases.dart';\n" : ''}import 'bridge.dart';
+${this.stands.engines.length ? "import 'bases.dart';\n" : ''}import 'bridge.dart';
 import 'phone.dart';
 import 'version.dart';
 
 Future<void> main(${takesArgs ? 'List<String> args' : ''}) async {
   await unpack();
-${this.stands.needsMachine ? '  await haveMachine();\n' : ''}  standIn(${[used, here, ...(hasPlugins ? ['pass: plugins.webPluginRegistrar.handleFrameworkMessage'] : [])].join(', ')});
+${this.stands.engines.length ? `  await haveMachine(<String>[${this.stands.engines.filter((name) => name !== 'sqlite').map((name) => `'${name}'`).join(', ')}]);\n` : ''}  standIn(${[used, here, `forBrowsers: ${!this.stands.phone}`, ...(hasPlugins ? ['pass: plugins.webPluginRegistrar.handleFrameworkMessage'] : [])].join(', ')});
 ${parts.length ? `  beginWith(<void Function()>[${parts.map(({ made, isForBrowsers }, i) => (isForBrowsers ? `() => part${i}.${made}.registerWith(plugins.webPluginRegistrar)` : `part${i}.${made}.registerWith`)).join(', ')}]);\n` : ''}  begin(version, ${JSON.stringify(pathToFileURL(path.join(dir, 'lib')).href).replaceAll('$', '\\$')}, ${used}, ${['added: added', 'given: given', ...more].join(', ')});
   run(${takesArgs ? '() => (app.main as dynamic Function(List<String>))(args)' : 'app.main'});
 }

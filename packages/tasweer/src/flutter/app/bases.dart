@@ -8,7 +8,7 @@ import 'package:flutter/services.dart';
 @JS('tasweerPhone.askBase')
 external JSPromise<_Answer> _ask(String channel, String name, JSAny? told);
 @JS('tasweerPhone.haveMachine')
-external JSPromise<JSAny?> _have();
+external JSPromise<JSAny?> _have(JSArray<JSString> names);
 
 extension type _Answer._(JSObject _) implements JSObject {
   external JSAny? get said;
@@ -21,10 +21,10 @@ extension type _Failure._(JSObject _) implements JSObject {
   external JSAny? get details;
 }
 
-/// The app may call the library of a database by itself, and does not wait for it: so it is there before the app begins.
-Future<void> haveMachine() async {
+/// The app may call the library of a database by itself, and does not wait for it: so it is there before the app begins. SQLite always is, and the other ones by their [names].
+Future<void> haveMachine(List<String> names) async {
   try {
-    await _have().toDart;
+    await _have(<JSString>[for (final String name in names) name.toJS].toJS).toDart;
   } catch (error) {
     print(error);
   }

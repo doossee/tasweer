@@ -214,10 +214,27 @@
     hasPast = bases.length > 0 || Object.keys(localStorage).some(isApps)
     await files.open()
   }
-  const ready = openFiles().catch((error) => console.warn(`Tasweer cannot keep the files of the app: ${error.message}`))
+  /** How numbers of eight bytes are read and written. */
+  let longs = null
+  const ready = Promise.all([
+    openFiles().catch((error) => console.warn(`Tasweer cannot keep the files of the app: ${error.message}`)),
+    import('/__tasweer/flutter/longs.js').then((all) => (longs = all)),
+  ])
   for (const what of ['pointerdown', 'keydown']) addEventListener(what, ({ isTrusted }) => isTrusted && files?.use(), true)
 
+  /** What is done as soon as all that goes on now is done. Timers would do as well, but a browser makes those wait that are set by others, and threads that have much to tell each other took long for it then. */
+  const turns = []
+  const { port1: bell, port2: cord } = new MessageChannel()
+  bell.onmessage = () => turns.shift()()
+
   const libraryOf = (name) => window.dartDevEmbedder?.importLibrary(name)
+  /** Gives Dart another member of something that the browser has itself. Each start of the app has marks of its own for these, and those of the last one are still there. */
+  const lend = (owner, name, run) => {
+    const all = window[owner].prototype
+    for (const key of Object.getOwnPropertySymbols(all)) {
+      if (key.description === `dartx.${name}`) Object.defineProperty(all, key, { configurable: true, writable: true, value(...told) { return run(this, ...told) } })
+    }
+  }
 
   /** The database engine that every phone has. It is brought when an app first asks for it. See sqlite.js. */
   let engine
@@ -250,6 +267,10 @@
       return hasPast
     },
     sayBriefly,
+    soon(run) {
+      turns.push(run)
+      cord.postMessage(null)
+    },
     get isOnline() {
       return navigator.onLine
     },
@@ -258,10 +279,12 @@
     },
     /**
      * `how` is `read` for a name that is read and not called. `each` is for what all objects of a class have, and `readOfEach` is both: the object comes first then. And `before` is
-     * done before an object does what it has always done.
+     * done before an object does what it has always done. `native` is like `each`, for what the browser has itself. What is in no class has no owner.
      */
     stand(library, owner, name, [run], how) {
-      const home = libraryOf(library)?.[owner]
+      if (how === 'native') return lend(owner, name, run)
+      const its = libraryOf(library)
+      const home = owner ? its?.[owner] : its
       if (!home) return
       const all = home.prototype
       const key = name.startsWith('_') && how !== '' ? Object.getOwnPropertySymbols(all).find((one) => one.description === name) ?? name : name
@@ -284,12 +307,20 @@
         return { failed: { code: String(code), message, details } }
       }
     },
-    /** Brings what stands for a library that the app calls by itself, see native.js. An app that begins anew gets a new one, as with a program of a phone. */
-    async haveMachine() {
-      const [{ machineOf }, { begin }] = await Promise.all([import('/__tasweer/flutter/native.js'), import('/__tasweer/flutter/sqlite.js')])
+    /**
+     * Brings what stands for the libraries that the app calls by itself, see native.js. An app that begins anew gets a new one, as with a program of a phone.
+     * @param {string[]} names those that are written for the page
+     */
+    async haveMachine(names) {
+      const [{ machineOf }, { begin }, ...more] = await Promise.all(['native', 'sqlite', ...names].map((name) => import(`/__tasweer/flutter/${name}.js`)))
       window.tasweerPhone.machine?.end()
-      window.tasweerPhone.machine = machineOf(await begin(files))
+      window.tasweerPhone.machine = machineOf(await begin(files), more.map(({ libraryOn }) => libraryOn), files)
     },
+    /** Lets Dart read and write numbers of eight bytes. See longs.js. */
+    openLongs() {
+      for (const [name, run] of Object.entries(longs.membersFor((order) => order === libraryOf('dart:typed_data')?.Endian.little))) lend('DataView', name, run)
+    },
+    passFor: (list, kind) => longs.passFor(list, kind, libraryOf('dart:_runtime')),
     /** Some packages stop an app only because it is in a browser. */
     allow() {
       const dart = libraryOf('dart:_runtime')

@@ -182,18 +182,20 @@ final class Row extends ffi.Struct {
 `
   assert.equal(isNative(code), true)
   assert.equal(withNative(code), `import 'package:tasweer_ffi/ffi.dart' as ffi;
-import "package:tasweer_ffi/ffi.dart" show Pointer;
+import "package:tasweer_ffi/ffi.dart" show TasweerFunction, TasweerMany, TasweerShape, tasweerAt, tasweerFound, tasweerGet, tasweerSet, Pointer;
 
 int open(ffi.Pointer<ffi.Char> name) => throw UnsupportedError('dart:ffi');
 
 final class Row extends ffi.Struct {
   @ffi.Int64()
-  int get id => throw UnsupportedError('dart:ffi'); set id(int _) => throw UnsupportedError('dart:ffi');
+  int get id => ffi.tasweerGet<int>(this, 0); set id(int value) { ffi.tasweerSet(this, 0, value); }
   factory Row.from(int at) => throw UnsupportedError('dart:ffi');
   Row();
   static int get size => throw UnsupportedError('dart:ffi');
   int get twice => id * 2;
-}
+ Row.tasweer();}
+
+final Map<Type, ffi.TasweerShape> tasweerShapesOfRow = <Type, ffi.TasweerShape>{Row: ffi.TasweerShape(() => Row.tasweer(), <Object>['Int64'])};
 `)
   // What talks to the page is not for a phone.
   assert.equal(isNative("import 'dart:js_interop';\n@JS()\nexternal void alert(String words);\n"), false)
@@ -208,7 +210,7 @@ final class Row extends ffi.Struct {
   assert.equal(withNative("import 'dart:ffi';\nexternal void open({int at, String? name, int by = 1});\n"), "import 'package:tasweer_ffi/ffi.dart';\nvoid open({int? at, String? name, int by = 1}) => throw UnsupportedError('dart:ffi');\n")
   const more = ffiOf(new Map([['ffi.dart', 'final class _ArraySize<T extends NativeType> implements Array<T> {\n  final int size;\n}\nabstract final class _Compound {\n  final Object _typedDataBase;\n  final int _offsetInBytes;\n  external _Compound._();\n}\n']])).get('ffi.dart')
   assert.match(more, /_ArraySize<T extends NativeType> implements Array<T> \{\n {2}@override\n {2}dynamic noSuchMethod\(Invocation invocation\) => throw/)
-  assert.match(more, /_Compound\._\(\) : _typedDataBase = 0, _offsetInBytes = 0;/)
+  assert.match(more, /_Compound\._\(\) : _typedDataBase = 0, _offsetInBytes = _nextAt;/)
 })
 
 const GOOGLE = (id, key) => ({ client_info: { mobilesdk_app_id: id, android_client_info: { package_name: `com.shop.${key}` } }, api_key: [{ current_key: `key-${key}` }] })
@@ -523,9 +525,9 @@ test('библиотека телефона становится пакетом 
   assert.deepEqual([...all.put().keys()].sort(), ['bridge', 'tasweer_ffi'])
   assert.match(read('copy/.dart_tool/tasweer/bridge/lib/bridge.dart'), /^import 'package:tasweer_ffi\/ffi\.dart';\nPointer<Void> open\(\) => throw/)
   assert.match(read('copy/.dart_tool/tasweer/tasweer_ffi/lib/ffi.dart'), /int get address => _at;/)
-  assert.deepEqual(fs.readdirSync(path.join(to, 'tasweer_ffi/lib')).sort(), ['ffi.dart', 'native.dart'])
+  assert.deepEqual(fs.readdirSync(path.join(to, 'tasweer_ffi/lib')).sort(), ['ffi.dart', 'native.dart', 'structs.dart'])
   // It calls nothing that there is an engine for.
-  assert.equal(all.needsMachine, false)
+  assert.deepEqual(all.engines, [])
   all.learn('.dart_tool/tasweer/tasweer_ffi/lib/ffi.dart:2:1: Error: x\n.dart_tool/tasweer/bridge/lib/bridge.dart:2:1: Error: x')
   assert.equal(all.put().size, 0)
 })
@@ -546,11 +548,11 @@ test('база drift берёт в приложении только для те
   assert.deepEqual([...all.put().keys()].sort(), ['drift_flutter', 'sqlite3', 'store', 'tasweer_ffi'])
   assert.match(read('copy/.dart_tool/tasweer/drift_flutter/lib/src/connect.dart'), /^import 'native\.dart';\n/)
   assert.match(read('copy/.dart_tool/tasweer/sqlite3/lib/sqlite3.dart'), /^const hasNativeInts = !\(1 > 2\);\nfinal _sqlite3_open_v2\$ = tasweerFound<Int Function\(\)>\('sqlite3_open_v2'\); @Native/m)
-  assert.equal(all.needsMachine, true)
+  assert.deepEqual(all.engines, ['sqlite'])
   // One that is made for browsers too has a database there already.
   const web = stands(t, base, { others }).all
   assert.equal(web.put().size, 0)
-  assert.equal(web.needsMachine, false)
+  assert.deepEqual(web.engines, [])
 })
 
 test('Firebase получает настройки проекта, а уведомления в редакторе молчат', (t) => {
@@ -610,5 +612,5 @@ test('копия для запуска берёт эти пакеты, и её �
   put('.dart_tool/package_config.json', JSON.stringify({ ...config, flutterRoot: configOf(other).flutterRoot, packages: [...config.packages.filter((one) => one.name !== 'store'), store] }))
   put('lib/main.dart', "import 'dart:ffi';\nfinal open = library.lookupFunction<Int Function(), int Function()>('sqlite3_open_v2');\nvoid main() => open();\n")
   new Shadow({ root, dir, sdk: path.join(root, 'sdk'), name: 'shop', entry: 'lib/main.dart', scripts: [] }).make({ takesArgs: false })
-  assert.match(start(), /^import 'bases\.dart';\nimport 'bridge\.dart';\n[^]*^Future<void> main\(\) async \{\n {2}await unpack\(\);\n {2}await haveMachine\(\);\n {2}standIn/m)
+  assert.match(start(), /^import 'bases\.dart';\nimport 'bridge\.dart';\n[^]*^Future<void> main\(\) async \{\n {2}await unpack\(\);\n {2}await haveMachine\(<String>\[\]\);\n {2}standIn/m)
 })
