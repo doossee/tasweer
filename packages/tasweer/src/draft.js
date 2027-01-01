@@ -7,7 +7,7 @@ import { dropImports as dropDartImports, partsOf } from './dart/imports.js'
 import { openGate } from './gate.js'
 import { setHead } from './head.js'
 import { changeIconIn } from './icons.js'
-import { bornId } from './ids.js'
+import { bornId, bornIn } from './ids.js'
 import { dropImports } from './imports.js'
 import { sameEnds } from './layout.js'
 import { libraryPuts } from './library.js'
@@ -27,11 +27,11 @@ export { bornId }
 /** Give every element its id. `uid` names the edit that made the elements without one. */
 function marked(mod, uid) {
   const s = new MagicString(mod.code)
-  let n = 0
+  const next = bornIn(mod, uid)
   let changed = false
   for (const el of mod.elements.values()) {
     if (el.mark) continue
-    mark(s, el, uid ? bornId(mod.file, uid, n++) : el.id)
+    mark(s, el, uid ? next() : el.id)
     changed = true
   }
   return changed ? parseModule(mod.file, s.toString()) : mod

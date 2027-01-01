@@ -8,7 +8,7 @@ import { lex, STRING } from './lex.js'
 /** @returns {Row} */
 export const rowOf = (node) => ({ open: node.type === 'Args' ? node.start : node.open, end: node.end, items: node.list })
 
-const lineEnd = (code, at) => {
+export const lineEnd = (code, at) => {
   const end = code.indexOf('\n', at)
   return end < 0 ? code.length : end
 }
@@ -22,7 +22,7 @@ function commaAfter(code, { end }, close) {
   return at === undefined ? null : end + at + 1
 }
 /** A note at the end of the line that an item ends on. */
-const noteAfter = (code, at) => code.slice(at).match(/^[ \t]*(\/\/[^\n]*|\/\*(?:(?!\*\/)[^\n])*\*\/)(?=[ \t]*\r?(?:\n|$))/)?.[0] ?? ''
+export const noteAfter = (code, at) => code.slice(at).match(/^[ \t]*(\/\/[^\n]*|\/\*(?:(?!\*\/)[^\n])*\*\/)(?=[ \t]*\r?(?:\n|$))/)?.[0] ?? ''
 
 /** Where an item starts when the notes above it count as part of it. */
 export function startOf(mod, item) {

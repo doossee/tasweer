@@ -5,6 +5,7 @@ import { bornId, missing, placeOf, sourceOf, unmarked } from '../ids.js'
 import { indentAt } from '../layout.js'
 import { setPhrase } from '../locales.js'
 import { children } from '../nodes.js'
+import { copiesOf, withoutUnasked } from './along.js'
 import { brokenBy } from './asserts.js'
 import { givenBy } from './built.js'
 import { contextFor } from './context.js'
@@ -724,22 +725,28 @@ const change = {
     const last = edit.last ? movable(mod, edit.last) : first
     const items = run(first, last)
     const { listNode } = last
-    return inSteps(mod, (s) => {
-      if (isLone(mod, last)) {
-        return items.forEach((item, n) => {
-          const element = item === last.whole ? last : [...mod.elements.values()].map(standing).find((el) => el.whole === item)
-          // Where there may be nothing, there is nothing still when the condition says so.
-          const shown = shownIn(placedIn(element))
+    if (isLone(mod, last)) {
+      const all = items.map((item) => (item === last.whole ? last : [...mod.elements.values()].map(standing).find((el) => el.whole === item)))
+      // Where there may be nothing, there is nothing still when the condition says so.
+      const shown = all.map((element) => shownIn(placedIn(element)))
+      const copies = copiesOf(mod, shown, edit)
+      return inSteps(mod, (s) => {
+        copies.write(s)
+        all.forEach((element, n) => {
           const code = (isFixed, form) => {
-            const copy = copyOf(mod, shown)
-            if (form) inForm(copy, shown, form, { ...placeIn(mod, above(element.way, shown)), isFixed })
-            return unmarked(pieceOf(copy, mod, shown.start, shown.end))
+            const copy = copies.of(shown[n])
+            if (form) inForm(copy, shown[n], form, { ...placeIn(mod, above(element.way, shown[n])), isFixed })
+            return copies.words(shown[n], { s: copy, start: shown[n].start })
           }
-          beside(s, mod, edit, { ...element, unitNode: shown }, 'after', { isConst: true, isSliver: isSliver(element), code }, n)
+          beside(s, mod, edit, { ...element, unitNode: shown[n] }, 'after', { isConst: true, isSliver: isSliver(element), code }, n)
         })
-      }
+      })
+    }
+    return inSteps(mod, (s) => {
       const row = rowOf(listNode)
-      const texts = items.map((item) => unmarked(pieceOf(copyOf(mod, item), mod, startOf(mod, item), item.end)))
+      const copies = copiesOf(mod, items, edit)
+      copies.write(s)
+      const texts = items.map((item) => copies.words(item))
       const hasLines = isTall(mod, row) || texts.some((text) => text.includes('\n'))
       const [listed, gap] = [listedAt(last), items.length > 1 ? null : gapAt(mod, items[0], last.way)]
       const spaced = spacedFor(mod, listed, gap)
@@ -880,7 +887,7 @@ const isMoving = ({ type, changes = {} }) => ['insert', 'move', 'duplicate', 'wr
 export function applyDart(mod, edit) {
   if (!Object.hasOwn(change, edit.type)) throw new EditError('Во Flutter такую правку сделать нельзя. Попросите Claude.')
   const told = (now) => inSteps(now, (s, one) => handContext(s, one, mod))
-  const changed = told(withOwn(mod, withPairs(mod, told(change[edit.type](mod, edit)), edit)))
+  const changed = withoutUnasked(mod, told(withOwn(mod, withPairs(mod, told(change[edit.type](mod, edit)), edit))))
   const named = inSteps(isMoving(edit) ? withRoom(mod, changed, edit) : changed, nameConstants)
   const { code } = checkAsserts(mod, withSureNames(mod, withImports(mod, named)))
   if (hasUnsaid(code) && !hasUnsaid(mod.code)) throw unseen()

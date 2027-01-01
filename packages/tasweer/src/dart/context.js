@@ -69,9 +69,9 @@ function isItsOwn(use, name, home, others) {
 }
 const asked = new WeakMap()
 /** The ways to all places of a file that have the name of one of its functions. They are looked for once for all of these. */
-function asksFor(name, file) {
+export function asksFor(name, file) {
   if (!asked.has(file)) {
-    const own = file.list.flatMap((line) => (line.type === 'Class' ? line.list : line)).filter(({ type }) => type === 'Method' || type === 'NamedFunction')
+    const own = file.list.flatMap((line) => (line.type === 'Class' ? line.list : line)).filter(({ type }) => /^(Method|NamedFunction|Getter)$/.test(type))
     const found = new Map(own.map((one) => [one.name, []]))
     const way = []
     const visit = (node) => {
@@ -86,10 +86,10 @@ function asksFor(name, file) {
   return asked.get(file).get(name) ?? []
 }
 /**
- * All calls of the function at the end of a way, where nothing else asks for it: it can be told something more then.
- * @returns {object[][] | null} the ways to what is called there
+ * All places that ask for the function at the end of a way.
+ * @returns {object[][] | null} the ways to its name there, or null where nobody can tell all of them
  */
-export function callsOf(way, at) {
+export function usesOf(way, at) {
   const [home, { name, words, notes }] = way.slice(-2)
   const [file] = way
   const isClass = (line) => line.type === 'Class'
@@ -99,14 +99,19 @@ export function callsOf(way, at) {
   const isMadeOfOurs = ({ parent, mixed, keeps }) => [parent, ...mixed, ...keeps].some((type) => type && file.list.some((line) => isClass(line) && line.name === type.name))
   if (isClass(home) && !words.has('static') && (others.some(isMadeOfOurs) || isFromBefore(home, name, at))) return null
   if (isKnownElsewhere(name, at)) return null
-  const calls = []
+  const uses = []
   for (const use of asksFor(name, file)) {
     const isOurs = isItsOwn(use, name, home, others)
     if (isOurs === false) continue
-    if (!isOurs || use.at(-2).type !== 'Call' || use.at(-2).callee !== use.at(-1)) return null
-    calls.push(use)
+    if (!isOurs) return null
+    uses.push(use)
   }
-  return calls
+  return uses
+}
+/** The same for one that is only ever called, and handed to nobody: that one can be told something more. */
+export function callsOf(way, at) {
+  const uses = usesOf(way, at)
+  return uses?.every((use) => use.at(-2).type === 'Call' && use.at(-2).callee === use.at(-1)) ? uses : null
 }
 
 /**

@@ -24,8 +24,12 @@ export const pieceOf = (s, mod, start, end) => outdented(s.snip(start, end).toSt
 /** Whether a widget does not work without a key: one that says so itself, and any in a list whose things can be carried to another place. */
 export const isKeyed = ({ told, listNode, holds }) => Boolean(told.find(({ name }) => name === 'key')?.required) || Boolean(listNode && holds?.tag === 'ReorderableListView')
 
-/** The code of a widget that is going to stand beside itself: a name that tells it apart from others is not for two. */
-export function copyOf(mod, item) {
+/**
+ * The code of a widget that is going to stand beside itself: a name that tells it apart from others is not for two.
+ * @param {object} item a piece of the file that is copied
+ * @param {object[]} [beside] the blocks that the copy stands beside, where those are somewhere else: what is copied is the function that gives them
+ */
+export function copyOf(mod, item, beside = [item]) {
   const s = new MagicString(mod.code)
   for (const el of mod.elements.values()) {
     if (el.node.start < item.start || el.node.end > item.end) continue
@@ -34,7 +38,7 @@ export function copyOf(mod, item) {
     // One made on the spot only has to differ from its neighbours, `key: ValueKey(id)`, and one with a name is there once in the whole app.
     const isNamed = bare(key.value).type !== 'Call'
     if (!isKeyed(standing(el))) {
-      if (isNamed || [el.whole, el.top].includes(item)) remove(s, mod, rowOf(el.node.args), key)
+      if (isNamed || [el, standing(el)].some(({ whole, top }) => beside.includes(whole) || beside.includes(top))) remove(s, mod, rowOf(el.node.args), key)
     } else if (isNamed && !fixedBy(el.way)) s.overwrite(key.value.start, key.value.end, 'UniqueKey()')
   }
   return s

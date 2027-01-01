@@ -1,7 +1,7 @@
 // How a block stands where an edit has put it. A field takes all the room that its row has, and a list all of the page, and neither can do without an end of that. So what has none
 // in its new place is told how much there is for it: a share of the row, or a size. Where neither helps, the edit is not done.
 import { EditError } from '../errors.js'
-import { bornId } from '../ids.js'
+import { bornId, bornIn } from '../ids.js'
 import { markOf } from './lex.js'
 import { redress } from './look.js'
 import { librariesNow } from './module.js'
@@ -69,7 +69,8 @@ export function asShares(mod, element, changes) {
 function named(mod, uid) {
   const fresh = [...mod.elements.values()].filter((element) => !element.mark)
   if (!fresh.length) return mod
-  return inSteps(mod, (s) => fresh.forEach(({ node, id }, n) => s.appendLeft((node.types ?? node.args).start, markOf(uid ? bornId(mod.file, uid, n) : id))))
+  const next = bornIn(mod, uid)
+  return inSteps(mod, (s) => fresh.forEach(({ node, id }) => s.appendLeft((node.types ?? node.args).start, markOf(uid ? next() : id))))
 }
 
 /** Puts a widget around another one. `told` is what it is told beside that. */
