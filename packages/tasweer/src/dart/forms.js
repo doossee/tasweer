@@ -18,8 +18,6 @@ const isListed = (node) => ['IfElement', 'ForElement', 'Spread', 'Maybe'].includ
 /** Whether only a list can hold it, however it is written: there may be several of them, or a condition gives them a name. */
 export const isMany = (node) => ['ForElement', 'Spread'].includes(node.type) || (node.type === 'IfElement' && (Boolean(node.shape) || [node.yes, node.no].some(isListed)))
 
-/** What a thing of a class has by such a name. Of Flutter's own only what they are told is known here. */
-const fieldOf = (thing, name, libraries) => thing?.fields?.get(name)?.kind ?? [...(thing?.ways?.keys() ?? [])].flatMap((way) => libraries.toldBy(thing, way)).find((one) => one.name === name)?.kind ?? null
 /**
  * The type of a value, where the code says it: of a name, of what a list has, `cards[index]`, and of what a thing has, `widget.child`.
  * @returns {{ kind: import('./libraries.js').Kind, scope: object } | null} the type, and the file that names it
@@ -43,7 +41,7 @@ function typeOfValue(node, at) {
     return kind ? { ...of, kind: of.kind.name === 'Map' ? { ...kind, maybe: true } : kind } : null
   }
   const thing = libraries.find(of.scope, of.kind.name, of.kind.prefix)
-  const kind = fieldOf(thing, e.name, libraries)
+  const kind = libraries.fieldOf(thing, e.name)
   return kind && { kind, scope: thing.unit }
 }
 /** What a function of the code around gives. */

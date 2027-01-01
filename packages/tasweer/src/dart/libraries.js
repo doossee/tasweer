@@ -477,6 +477,10 @@ export class Libraries {
     for (let at = thing, n = 0; at && n < 20; at = this.parentOf(at), n++) if (at.fields?.has(name)) return true
     return false
   }
+  /** The type of what a thing of a class has by such a name. Of Flutter's own only what they are told is known here. */
+  fieldOf(thing, name) {
+    return thing?.fields?.get(name)?.kind ?? [...(thing?.ways?.keys() ?? [])].flatMap((way) => this.toldBy(thing, way)).find((one) => one.name === name)?.kind ?? null
+  }
   /** The class that a class is made of. */
   parentOf(thing) {
     return thing.parent ? this.find(thing.unit, thing.parent.name, thing.parent.prefix) : null
