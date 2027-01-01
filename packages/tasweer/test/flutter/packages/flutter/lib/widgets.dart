@@ -53,6 +53,8 @@ class Color {
 enum Axis { horizontal, vertical }
 enum StackFit { loose, expand, passthrough }
 enum MainAxisAlignment { start, end, center, spaceBetween, spaceAround, spaceEvenly }
+enum TextBaseline { alphabetic, ideographic }
+
 enum CrossAxisAlignment { start, end, center, stretch, baseline }
 enum MainAxisSize { min, max }
 enum WrapAlignment { start, end, center, spaceBetween, spaceAround, spaceEvenly }
@@ -356,11 +358,13 @@ class SizedBox extends Widget {
 }
 
 class Flex extends Widget {
-  const Flex({super.key, this.mainAxisAlignment = MainAxisAlignment.start, this.mainAxisSize = MainAxisSize.max, this.crossAxisAlignment = CrossAxisAlignment.center, this.spacing = 0.0, this.children = const <Widget>[]});
+  const Flex({super.key, this.mainAxisAlignment = MainAxisAlignment.start, this.mainAxisSize = MainAxisSize.max, this.crossAxisAlignment = CrossAxisAlignment.center, this.spacing = 0.0, this.textBaseline, this.children = const <Widget>[]})
+      : assert((crossAxisAlignment != CrossAxisAlignment.baseline) || textBaseline != null);
   final MainAxisAlignment mainAxisAlignment;
   final MainAxisSize mainAxisSize;
   final CrossAxisAlignment crossAxisAlignment;
   final double spacing;
+  final TextBaseline? textBaseline;
   final List<Widget> children;
 }
 

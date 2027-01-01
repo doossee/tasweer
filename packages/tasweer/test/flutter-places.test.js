@@ -328,6 +328,29 @@ test('что считают до запуска, то не может быть �
   assert.equal(await shownBy(`Column(children: [const Center(child: Row(children: [Text('а')])), Section(header: const Text('б'))])`, move('Section', 0, (at) => ({ after: at('Text') }))), `Column(children: [const Center(child: Row(children: [Text('а'), Section(header: Text('б'))]))])`)
 })
 
+test('в коде до Dart 3 ряд собирается только на экране, и вокруг него ничего постоянного нет', async () => {
+  const page = `const Center(child: Padding(padding: EdgeInsets.all(8), child: Text('а')))`
+  const row = (inside) => `Row(mainAxisSize: MainAxisSize.min, spacing: AppSpacing.md, children: ${inside})`
+  const now = (lab) => lab.code(PAGE).match(/return (.*);\n/s)[1].replace(/\s*\n\s*/g, ' ').replace(/([([]) /g, '$1').replace(/,? ([)\]])/g, '$1')
+  const config = (await shop()).onDisk('.dart_tool/package_config.json')
+  const files = { '.dart_tool/package_config.json': config.replace(/("name":"shop".*"languageVersion":")3\.8/, '$12.19') }
+  assert.equal(now(await edited(page, wrap('Text'))), page.replace(`Text('а')`, row(`[Text('а')]`)))
+  const free = `Center(child: Padding(padding: const EdgeInsets.all(8), child: ${row(`const [Text('а')]`)}))`
+  assert.equal(now(await edited(page, wrap('Text'), { files })), free)
+  // A file may say that of itself, and the other way round as well.
+  assert.equal(now(await edited(`// @dart=2.19\n${pageWith(page)}`, wrap('Text'))), free)
+  assert.equal(now(await edited(`// @dart=3.0\n${pageWith(page)}`, wrap('Text'), { files })), page.replace(`Text('а')`, row(`[Text('а')]`)))
+  // A row may have another name, and more than one of them may come.
+  const line = `class Line extends Flex {\n  const Line({super.key, super.children}) : super(crossAxisAlignment: CrossAxisAlignment.start);\n}\n`
+  const inside = (at) => ({ type: 'insert', place: { after: at('Text') }, componentKey: 'lib/line.dart#Line' })
+  const lined = { files: { ...files, 'lib/line.dart': `import 'package:flutter/material.dart';\n\n${line}` } }
+  assert.match(now(await edited(page, [wrap('Text'), inside], lined)), /^Center\(child: Padding\(padding: const EdgeInsets\.all\(8\), child: Row\([^()]*children: \[const Text\('а'\), Line\(children: const \[Text\('Текст'\)\]\)\]\)\)\)$/)
+  // What has to be known before the app runs cannot have one.
+  const loader = (empty) => `import 'package:flutter/material.dart';\n\nclass Loader extends StatelessWidget {\n  const Loader({super.key, this.empty = ${empty}});\n  final Widget empty;\n  static const none = Center(child: Icon(Icons.home));\n\n  @override\n  Widget build(BuildContext context) => Center(child: empty);\n}\n`
+  await assert.rejects(edited(loader(`const Text('а')`), wrap('Text'), { files }), { message: /^В этом месте кода может стоять только то, что известно ещё до запуска приложения/ })
+  await assert.rejects(edited(loader(`const Text('а')`), wrap('Icon'), { files }), { message: /^Этот блок в коде один на всё приложение/ })
+})
+
 test('значение по умолчанию остаётся известным до запуска и с обёрткой', async () => {
   const loader = (empty, badges = "const [Text('в')]") => `import 'package:flutter/material.dart';\n\nclass Loader extends StatelessWidget {\n  const Loader({super.key, this.empty = ${empty}, this.badges = ${badges}});\n  final Widget empty;\n  final List<Widget> badges;\n\n  @override\n  Widget build(BuildContext context) => Column(children: [empty, ...badges]);\n}\n`
   const put = async (code, makes) => (await edited(code, makes)).code(PAGE)

@@ -115,6 +115,7 @@ export class FlutterProject extends Project {
       isFixed: (file) => !this.isInside(file) && !this.lib.near?.some((dir) => file.startsWith(dir)),
       libOf: (file) => (this.isInside(file) ? this.src : (this.lib.packages?.libOf(file) ?? null)),
       headOf: (file) => (this.isInside(file) ? headOf(this.rel(file)) : null),
+      languageOf: (file) => this.lib.packages?.languageOf(file) ?? null,
     })
     this.learn()
     this.foundUi = about.options?.ui ?? findUi(this.filesLike(/\.dart$/))

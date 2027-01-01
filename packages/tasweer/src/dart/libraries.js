@@ -18,7 +18,7 @@ import { read } from './syntax.js'
  *   and `styles` those that give a style of text, `GoogleFonts.inter(fontSize: 16)`, by what they are told. A function of a file that gives one has that in `told`
  * @typedef {{ kind: Kind | null, value: string }} Said
  * @typedef {{ uri: string, as: string | null, isLater?: boolean, only: string[] | null, but: string[] }} Brought a line that brings names from another file. One that `isLater` gives them only when the app asks for them
- * @typedef {{ path: string, code: string, imports: Brought[], exports: Brought[], parts: string[], of: string | null, things: Map<string, Thing> }} Unit one file
+ * @typedef {{ path: string, code: string, imports: Brought[], exports: Brought[], parts: string[], of: string | null, things: Map<string, Thing>, language?: string }} Unit one file, with the version of Dart if it names one itself
  */
 
 /**
@@ -133,6 +133,8 @@ const broughtBy = (line) => ({ uri: line.address.value, as: line.as?.name ?? lin
 export function unitOf(file, code, tree = read(code).file) {
   /** @type {Unit} */
   const unit = { path: file, code, imports: [], exports: [], parts: [], of: null, things: new Map() }
+  const [, language] = /^\/\/ *@dart *= *(\d+\.\d+)/m.exec(code.slice(0, tree.list[0]?.start ?? 0)) ?? []
+  if (language) unit.language = language
   // An extension without a name works only in its own file.
   const add = (thing) => unit.things.set(thing.name ?? `_${unit.things.size}`, { ...thing, unit })
   for (const line of tree.list) {
@@ -166,9 +168,10 @@ export class Libraries {
    * @param {(file: string) => boolean} [host.isFixed] a file of a package, which nobody changes
    * @param {(file: string) => string | null} [host.libOf] the folder `lib` of the package that a file is in
    * @param {(file: string) => string | null} [host.headOf] what a look puts before a constant that is in no class, `lib_ui_sizes.kGap`: its file. Null for one that no look can name
+   * @param {(file: string) => string | null} [host.languageOf] the version of Dart that the package of a file is written for, `3.4`
    */
-  constructor({ resolve, read: readFile, isFixed = () => false, libOf = () => null, headOf = () => null }) {
-    this.host = { resolve, read: readFile, isFixed, libOf, headOf }
+  constructor({ resolve, read: readFile, isFixed = () => false, libOf = () => null, headOf = () => null, languageOf = () => null }) {
+    this.host = { resolve, read: readFile, isFixed, libOf, headOf, languageOf }
     this.units = new Map()
     this.given = new Map()
     this.sorts = new Map()
@@ -480,6 +483,10 @@ export class Libraries {
   /** The type of what a thing of a class has by such a name. Of Flutter's own only what they are told is known here. */
   fieldOf(thing, name) {
     return thing?.fields?.get(name)?.kind ?? [...(thing?.ways?.keys() ?? [])].flatMap((way) => this.toldBy(thing, way)).find((one) => one.name === name)?.kind ?? null
+  }
+  /** Whether the code of a file is from before Dart 3. Such an app may be made with any Flutter. */
+  isOld(unit) {
+    return Number.parseInt(unit.language ?? this.host.languageOf(unit.path) ?? '3', 10) < 3
   }
   /** The class that a class is made of. */
   parentOf(thing) {

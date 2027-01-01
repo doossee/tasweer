@@ -6,7 +6,7 @@ import { indentAt } from '../layout.js'
 import { setPhrase } from '../locales.js'
 import { children } from '../nodes.js'
 import { addressed, bring, broughtBy, copiesOf, follow, readLines, sourceWith, withoutThese, withoutUnasked } from './along.js'
-import { brokenBy } from './asserts.js'
+import { brokenBy, isComparing } from './asserts.js'
 import { givenBy } from './built.js'
 import { contextFor } from './context.js'
 import { checkEnds } from './endless.js'
@@ -904,6 +904,14 @@ function withImports(before, now) {
 /** What the code has known of its names, it knows after an edit as well. */
 const withSureNames = (before, now) => inSteps(now, (s) => { for (const at of unsure(before, now, placeIn)) s.appendLeft(at, '!') })
 
+/** In code from before Dart 3 a row cannot be made once for the whole app. What an edit has put one into, is not any more, and all else in there still is. */
+function withoutRowsIn(now) {
+  const { libraries } = librariesNow()
+  if (!libraries.isOld(now.unit)) return now
+  const row = [...now.elements.values()].find(({ node, way }) => fixedBy(way) && isComparing(node, placeIn(now, way)))
+  return row ? withoutRowsIn(inSteps(now, (s) => unfix(s, now, [...row.way, { type: 'New' }]))) : now
+}
+
 /** Widgets that say no to what they are told, with the words that they say it by. */
 const brokenIn = (mod) => [...mod.elements.values(), ...mod.objects].flatMap(({ tag, node, thing, how, way }) => brokenBy(node, thing.ways?.get(how), placeIn(mod, way)).map((text) => ({ tag, text })))
 /** An app stops at a widget that says no: a tab without words and without an icon is none. */
@@ -934,7 +942,7 @@ export function applyDart(mod, edit) {
     return withRoom(mod, now, edit)
   }
   const placed = inSteps(isMoving(edit) ? moved() : changed, nameConstants)
-  const now = checkAsserts(mod, withSureNames(mod, withImports(mod, placed)))
+  const now = checkAsserts(mod, withoutRowsIn(withSureNames(mod, withImports(mod, placed))))
   if (hasUnsaid(now.code) && !hasUnsaid(mod.code)) throw unseen()
   return now
 }
