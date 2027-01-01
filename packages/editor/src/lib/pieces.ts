@@ -163,6 +163,8 @@ const wordFor = (words: string[]) => {
 export const NAMELESS = "Часть"
 /** The same for a tag that a library has thought of: `mat-card-title`. Null for one that nobody knows here. */
 export const wordForTag = (tag: string) => (tag.includes("-") ? wordFor(parted(tag, null)) : null)
+/** All that it holds is one drawing. */
+const isDrawing = (dom: Element | undefined) => dom?.querySelectorAll("svg").length === 1 && !dom.textContent!.trim()
 /** What a person calls it: "Вкладка", and with its state "Вкладка, выбранная". */
 export function nameOf(piece: Piece, written: Pick<Written, "prefix" | "nameOf" | "theirName">): { name: string; state: string } {
   const by = (dom: HTMLElement) => {
@@ -174,7 +176,7 @@ export function nameOf(piece: Piece, written: Pick<Written, "prefix" | "nameOf" 
   }
   // What only holds a window in its place is not what is seen of it.
   const seen = piece.length > 1 ? piece.filter((dom) => hasFrame(lookOf(dom))) : []
-  const name = [...seen, ...piece].map(by).find((one) => one !== null) ?? (piece.some(speaks) ? "Текст" : piece.at(-1)?.querySelector("svg") ? "Значок" : NAMELESS)
+  const name = [...seen, ...piece].map(by).find((one) => one !== null) ?? (piece.some(speaks) ? "Текст" : isDrawing(piece.at(-1)) ? "Значок" : NAMELESS)
   const classes = piece.flatMap((dom) => [...dom.classList].flatMap((cls) => parted(cls, written.prefix).at(-1) ?? []))
   const said = Object.keys(STATES).find((state) => classes.includes(state) || piece.some((dom) => dom.getAttribute(`aria-${state}`) === "true" || dom.dataset.state === state))
   const state = !said ? "" : / /.test(STATES[said]) ? STATES[said] : STATES[said] + ENDINGS.find(([end]) => end.test(name))![1]
@@ -203,6 +205,43 @@ export function kindsIn(ground: Ground, written: Written, most = 14): Piece[] {
   ground.tops.forEach(visit)
   return [...found.values()]
 }
+
+/** Every kind of thing there that the project has taken off the page, each by its outermost element. */
+export function hiddenIn(ground: Ground, written: Written, most = 14): HTMLElement[] {
+  const kindOf = (dom: Element) => [dom, dom.parentElement].map((one) => one?.getAttribute("class")).join()
+  const met = new Map<string, boolean>()
+  const isGone = (dom: Element | null): boolean => dom !== null && (met.get(kindOf(dom)) || isGone(dom.parentElement))
+  const found: HTMLElement[] = []
+  for (const dom of written.hidden()) {
+    if (found.length >= most) break
+    const kind = kindOf(dom)
+    if (met.has(kind) || !isWithin(dom, ground) || !ground.isIn(dom) || isGone(dom.parentElement)) continue
+    met.set(kind, written.hiderOf(dom) !== null)
+    if (met.get(kind)) found.push(dom)
+  }
+  return found.filter((dom) => !found.some((other) => other !== dom && other.contains(dom)))
+}
+/** What lies over the page behind a window, and has nothing in it. */
+const isMask = (dom: Element) => !dom.childElementCount && !speaks(dom) && lookOf(dom).position === "fixed"
+/** The boxes that hold all that is seen of some elements, from the outside in. Whoever takes one of them takes the whole. */
+export function allIn(doms: Element[]): Element[] {
+  // The box of a window has no height of its own, as all in it floats.
+  const seen = (some: Element[]): Element[] => some.flatMap((dom) => (isMask(dom) || lookOf(dom).display === "none" ? [] : isSeen(dom) ? [dom] : seen([...dom.children])))
+  const all: Element[] = []
+  for (let some = seen(doms); some.length === 1; some = speaks(some[0]) || some[0].matches("svg") ? [] : seen([...some[0].children])) all.push(some[0])
+  return all.length ? all : doms
+}
+/** A box without any size cuts off all that is in it. A table measures its columns in such ones. */
+const isCutOff = ({ parentElement: box }: Element): boolean => {
+  if (!box) return false
+  const { width, height } = box.getBoundingClientRect()
+  return ((width < 1 || height < 1) && /hidden|clip/.test(lookOf(box).overflow)) || isCutOff(box)
+}
+/** Those of a kind that can be seen, each of them once. */
+export const seenOf = (doms: HTMLElement[]) => doms.filter((dom) => isSeen(dom) && !isCutOff(dom) && !doms.some((other) => other !== dom && other.contains(dom)))
+
+/** By what the list of changes knows that a part was hidden, or shown again. */
+export const DISPLAY = "/display"
 
 const TEXT = ["fontSize", "weight", "color", "align", "leading", "tracking", "italic", "line", "letters"]
 const FRAME = ["bg", "radius", "borderWidth", "borderT", "borderR", "borderB", "borderL", "borderColor", "borderStyle", "shadow"]
@@ -569,7 +608,14 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
     return { doms: [...new Set([...piece, ...lines.flatMap(({ doms }) => [...doms])])], look: shown, keeps: (dom: Element, name: string) => !lines.some((line) => line.name === name && line.doms.has(dom as HTMLElement)) || (piece.includes(dom as HTMLElement) && isAbout(Object.keys(own), name)) }
   }
 
-  return { piece, box, slot, style, usual, only, quick, common, editOf, tryOn, whose, alikeBy, /** The line of CSS that a property goes by. */ nameOf: (property: string) => lines(property)[0][1], isEmpty: !tokens(slot.classes).length }
+  const OFF = { dom: outer, names: ["display"], state: "", but }
+  /** Takes the part off the page, or with null brings it back, and tells what on the page goes with it. With `isAlone` the others that go by the same name stay. Null when the code has no place for it. */
+  const turn = (display: string | null, about: { name: string; piece: string; id?: string }, isAlone = false): { edit: EditInput; doms: HTMLElement[]; /** It is so on all of the site. */ isCommon: boolean } | null => {
+    const ways = written.waysTo({ ...reach, ...OFF, want: display === null ? { gone: true } : { text: display }, isBeside: display === "none", isAlone })
+    return ways.length ? { edit: { type: "piece", ...about, changes: { [DISPLAY]: { css: { display }, util: display === "none" ? "hidden" : display, ways } } }, doms: written.meantBy(ways[0]), isCommon: written.isCommon({ ...reach, ...OFF }) } : null
+  }
+
+  return { piece, box, slot, style, usual, only, quick, common, editOf, turn, tryOn, whose, alikeBy, /** The line of CSS that a property goes by. */ nameOf: (property: string) => lines(property)[0][1], isEmpty: !tokens(slot.classes).length }
 }
 
 /** Things that are changed together, and what such a one is called among others. */
