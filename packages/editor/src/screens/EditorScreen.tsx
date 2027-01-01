@@ -130,6 +130,8 @@ const LANDED = 600
 const PATIENCE = 5000
 /** So often the page is asked whether it shows something new by now. */
 const SOON = 60
+/** The edits that change words. */
+const SAID = ["text", "prop", "literal", "locale"]
 /** What would be for all places a moment before one of them is apart. */
 const WAIT = "Ещё секунда: этому месту готовится свой вид"
 const WANTED = 90_000
@@ -628,6 +630,11 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
         const { uses, was } = next.shared
         say(`Изменено в ${places(uses)}`, false, was === null ? undefined : { label: "Только здесь", run: () => void actions.stage({ ...only, alone: was }) })
       }
+      // The look is for this place alone by now, and what a component says itself is the same wherever it stands.
+      const spoken = open.mark && only && SAID.includes(only.type) && !next.shared ? next.edits.findLast((e) => e.type === only.type) : undefined
+      const speaker = spoken && "id" in spoken && typeof spoken.id === "string" ? next.elements[spoken.id] : undefined
+      const heard = timesSeen(next, speaker?.owner ?? null)
+      if (speaker && heard > 1) say(`Слова изменились в ${places(heard)}: у этого места свой только вид`, false, entrust(speaker.id, "Сделай так, чтобы эти слова были другими только в этом месте, а в остальных остались как были."))
       if (only?.type === "class" && !sayOwn([slot, ...(design.dress?.slots ?? [])].find((one) => one?.target === only.target), only.changes)) {
         // Blocks that take their look from the same line of the code change together.
         const where = next.shared ? ` в ${places(next.shared.uses)}` : ""
