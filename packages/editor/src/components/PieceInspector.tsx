@@ -1,6 +1,7 @@
 import { Component, Square } from "lucide-react"
 
 import { SourceLink } from "@/components/Inspector"
+import { ReachNote } from "@/components/ReachNote"
 import { StyleFields } from "@/components/StyleFields"
 import { Badge } from "@/components/ui/badge"
 import { PanelNote, PanelSection, PanelTitle } from "@/components/ui/panel"
@@ -9,7 +10,6 @@ import type { Changes, Model, Slot } from "@/lib/api"
 import type { Design, PartOf } from "@/lib/design"
 import { fullName, WHENS, WIDE, type Piece } from "@/lib/pieces"
 import type { Look } from "@/lib/preview"
-import { places } from "@/lib/words"
 
 export type DesignDoing = {
   /** Goes to another part of what is open. */
@@ -27,12 +27,6 @@ export type DesignDoing = {
   /** Has the copy that is looked at look like the others again. */
   likeOthers(): void
   resolveColor(token: string): string
-}
-
-/** Where else a change will be seen. */
-export function reachIn({ component, isAnchored }: Design) {
-  if (!isAnchored) return "Изменится на всём сайте, везде, где есть такая же часть"
-  return component ? `Изменится ${component.usages.length > 1 ? `в ${places(component.usages.length)}, где стоит ${component.name}` : "только здесь"}` : "Изменится только здесь"
 }
 
 /** What the component is made of: not everything that can be pressed is seen on the page. */
@@ -58,7 +52,7 @@ export function PartList({ design, picked, onPick }: { design: Design; /** The b
 }
 
 /** A part of the component that is open, with all that can be changed in its look. */
-export function PieceInspector({ design, model, doing }: { design: Design; model: Model; doing: DesignDoing }) {
+export function PieceInspector({ design, model, doing, reach, onAlone }: { design: Design; model: Model; doing: DesignDoing; reach: string; onAlone?(): void }) {
   const { look, slot, component, title, open, label } = design
   if (!look || !slot) return null
   const [name, state] = label.split(", ")
@@ -73,9 +67,7 @@ export function PieceInspector({ design, model, doing }: { design: Design; model
         </div>
         {code && <SourceLink file={code.file} line={code.line} />}
       </PanelSection>
-      <PanelSection className="mx-2 rounded-xl bg-component-muted px-2">
-        <p className="text-component">{reachIn(design)}</p>
-      </PanelSection>
+      <ReachNote onAlone={onAlone}>{reach}</ReachNote>
       <PartList design={design} onPick={doing.pick} />
       <PanelSection>
         <StyleFields

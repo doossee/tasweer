@@ -49,8 +49,8 @@ export function cssColor(colors, said) {
 function homeFor(project, selector) {
   const main = project.cssFile()
   const files = project.filesLike(/(?<!\.module)\.(css|scss|sass|less)$/)
-  const [family] = selector.match(/\.[a-z]+-/i) ?? ['']
-  const count = (file) => (family ? project.disk(file).split(family).length - 1 : 0)
+  const families = [...new Set(selector.match(/\.[a-z]+-/gi))]
+  const count = (file) => families.reduce((sum, family) => sum + project.disk(file).split(family).length - 1, 0)
   const [best] = files.toSorted((a, b) => count(b) - count(a))
   return best && count(best) ? best : main ? project.rel(main) : (best ?? null)
 }
