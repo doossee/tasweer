@@ -169,6 +169,19 @@ test('библиотеки, в которых одно имя значит ра�
   assert.ok(lab.code(OTHER).startsWith(`import 'package:flutter/material.dart';\n\nimport 'sizes.dart' show Sizes;\nimport 'trial.dart';\n\nclass Other`), lab.code(OTHER))
 })
 
+test('значение, которое на новом месте стоит вместо имени, приносит и то, чего просит само', async () => {
+  const words = `import 'package:flutter/material.dart';\n\nextension Words on BuildContext {\n  String get hello => 'Привет';\n}\n`
+  const page = file(widget('Trial', "Column(children: [Card(child: Text(hello)), Text('б')])")).replace("material.dart';\n", "material.dart';\nimport 'words.dart';\n").replace('    return', '    final hello = context.hello;\n    return')
+  const lab = await edited(page, [], { files: { [OTHER]: EMPTY, 'lib/words.dart': words } })
+  await carry('Card')(lab)
+  assert.equal(lab.code(OTHER), other('Card(child: Text(context.hello))').replace("material.dart';\n", "material.dart';\n\nimport 'words.dart';\n"))
+})
+
+test('блок, который показывают из двух мест, в другой файл не уходит, и об этом говорится прямо', async () => {
+  const page = file(widget('Trial', 'Column(children: [_row(), _row()])', "Widget _row() => Row(children: [Text('а')]);"))
+  await assert.rejects(both(page, EMPTY, carry('Row')), { message: 'Это основа страницы или компонента, отдельно её не взять.' })
+})
+
 test('то, что живёт только в своём виджете, в другой не едет', async () => {
   const shown = (words, lines = '') => file(live('Trial', `Column(children: [_header(), Text('б')])`, `Widget _header() => Row(children: [Text(${words})]);${lines}`))
   const message = 'Этот блок показывает данные, которых здесь нет.'

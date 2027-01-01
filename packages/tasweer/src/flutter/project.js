@@ -688,8 +688,8 @@ export class FlutterProject extends Project {
     const goal = there.elements.get(addressOf(place))
     if (!goal) throw missing(addressOf(place))
     const whole = (!bare && element.whole) || element.top
-    const { uses, names, open, along } = reach(live, whole, there, place, ownFor(live, whole, there))
-    const needs = [...[...uses.keys()].flatMap((name) => this.needed(name, live, there, goal)), ...this.extended(live, [whole, ...along.map(({ way }) => way.at(-1))], there)]
+    const { uses, names, values, open, along } = reach(live, whole, there, place, ownFor(live, whole, there))
+    const needs = [...[...uses.keys()].flatMap((name) => this.needed(name, live, there, goal)), ...this.extended(live, [whole, ...values, ...along.map(({ way }) => way.at(-1))], there)]
     const block = blockOf(live, whole === element.whole ? element : { ...element, whole, listNode: null }, { mod: there, place }, names, open)
     if (!along.length) return { code: unmarked(block.code(false)), needs }
     const lines = linesWith(live, along, block).map((line) => ({ ...line, code: inHand(line.code, id) }))
