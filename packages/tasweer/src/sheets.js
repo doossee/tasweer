@@ -321,6 +321,8 @@ export function toldIn(file, code) {
     return { file, ...(rule.sheet && { sheet: rule.sheet }), line: rule.line, selector, at: rule.at, ...(rule.around && { around: rule.around }), nth: met.get(key), says: rule.says.map(({ name, value, important }) => [name, value, ...(important ? [true] : [])]), applies: rule.applies.map(({ classes }) => classes.replace(/\s*!important$/, '')).join(' ') }
   })
 }
+/** Whether the code of the component works out what a rule says of these lines: `color: v-bind(tone)`. */
+export const isBound = ({ says }, names) => says.some((one) => /\bv-bind\(/.test(one.value) && names.some((name) => speaks(one.name, name)))
 /** All that a rule says, in its own words. */
 export const wordsIn = ({ says, applies }) => [...says.map(({ name, value }) => `${name}: ${value}`), ...applies.map(({ classes }) => classes)].join('; ')
 /**
@@ -349,30 +351,35 @@ const BOXES = {
   overflow: ['overflow-x', 'overflow-y'],
 }
 /** The same sides by the way that a text goes, and by older names. */
-const FLOW = { inline: ['left', 'right'], block: ['top', 'bottom'], 'inline-start': ['left'], 'inline-end': ['right'], 'block-start': ['top'], 'block-end': ['bottom'] }
-const LOGICAL = Object.fromEntries([
-  ...Object.entries(FLOW).flatMap(([way, sides]) => [
-    [`inset-${way}`, sides], ...['padding', 'margin'].map((box) => [`${box}-${way}`, sides.map((side) => `${box}-${side}`)]), ...KINDS.map((what) => [`border-${way}-${what}`, sides.map((side) => `border-${side}-${what}`)]),
-  ]),
-  ...['start-start', 'start-end', 'end-end', 'end-start'].map((corner, i) => [`border-${corner}-radius`, [`border-${CORNERS[i]}-radius`]]),
-  ['grid-gap', ['row-gap', 'column-gap']], ['grid-row-gap', ['row-gap']], ['grid-column-gap', ['column-gap']],
-])
-/** Lines that say of a line around how wide it is, of what kind and in what colour, with the sides that they say it for. */
-const EDGES = { border: SIDES, ...Object.fromEntries([...SIDES.map((side) => [side, [side]]), ...Object.entries(FLOW)].map(([way, sides]) => [`border-${way}`, sides])) }
+const flowing = (left, right) => {
+  const flow = { inline: [left, right], block: ['top', 'bottom'], 'inline-start': [left], 'inline-end': [right], 'block-start': ['top'], 'block-end': ['bottom'] }
+  const logical = Object.fromEntries([
+    ...Object.entries(flow).flatMap(([way, sides]) => [
+      [`inset-${way}`, sides], ...['padding', 'margin'].map((box) => [`${box}-${way}`, sides.map((side) => `${box}-${side}`)]), ...KINDS.map((what) => [`border-${way}-${what}`, sides.map((side) => `border-${side}-${what}`)]),
+    ]),
+    ...[['start-start', `top-${left}`], ['start-end', `top-${right}`], ['end-end', `bottom-${right}`], ['end-start', `bottom-${left}`]].map(([corner, its]) => [`border-${corner}-radius`, [`border-${its}-radius`]]),
+    ['grid-gap', ['row-gap', 'column-gap']], ['grid-row-gap', ['row-gap']], ['grid-column-gap', ['column-gap']],
+  ])
+  /** Lines that say of a line around how wide it is, of what kind and in what colour, with the sides that they say it for. */
+  const edges = { border: SIDES, ...Object.fromEntries([...SIDES.map((side) => [side, [side]]), ...Object.entries(flow)].map(([way, sides]) => [`border-${way}`, sides])) }
+  return { logical, edges }
+}
+/** A text goes from the left to the right, or the other way. */
+const [LTR, RTL] = [flowing('left', 'right'), flowing('right', 'left')]
 const boxOf = (name) => Object.keys(BOXES).find((box) => box === name || BOXES[box].includes(name)) ?? null
 /** What a line says of a box: the names of those of its sides that it is about. */
-function sidesIn(line, box) {
+function sidesIn(line, box, { logical, edges } = LTR) {
   if (line === box) return BOXES[box]
   const [, what] = box.match(/^border-(width|style|color)$/) ?? []
-  const names = what && EDGES[line] ? EDGES[line].map((side) => `border-${side}-${what}`) : (LOGICAL[line] ?? [line])
+  const names = what && edges[line] ? edges[line].map((side) => `border-${side}-${what}`) : (logical[line] ?? [line])
   return names.filter((name) => BOXES[box].includes(name))
 }
 
 /** Words that send on to somebody else. */
 const GIVEN = /^(inherit|initial|unset|revert|revert-layer)$/i
 /** The value for each of the sides. Null when nobody can tell without the page. */
-function spread(name, value) {
-  const names = BOXES[name] ?? LOGICAL[name] ?? [name]
+function spread(name, value, { logical } = LTR) {
+  const names = BOXES[name] ?? logical[name] ?? [name]
   const words = wordsOf(value)
   if (names.length > 1 && (words.length > names.length || words.some((word) => GIVEN.test(word) || /^[*/%+]|[*/+-]$/.test(word)) || (words.length === 1 && /var\(|[$@#]/.test(value)))) return null
   const [first, second = first, third = first, fourth = second] = words
@@ -380,7 +387,7 @@ function spread(name, value) {
 }
 /** The other way round. Two of them are said like four of which each comes twice. */
 function gather(values) {
-  const [top, right, bottom = top, left = right] = values
+  const [top, right = top, bottom = top, left = right] = values
   return (left !== right ? [top, right, bottom, left] : bottom !== top ? [top, right, bottom] : right !== top ? [top, right] : [top]).join(' ')
 }
 
@@ -453,14 +460,16 @@ const NONE = { 'background-color': 'transparent', 'background-image': 'none', 't
 /**
  * Other values for lines of a rule. What it says in one line for several things at once is told apart only where it has to be.
  * @param {Map<string, string | null>} wanted by the names of CSS, null for what is not said any more
+ * @param {{ turned?: Set<string>, strong?: Set<string> }} [marks] those of them that are meant for a text from the right to the left, and those that are important
  * @returns {{ puts: Map<Said, string>, gone: Set<Said>, more: [string, string][] }}
  */
-export function tell({ says }, wanted) {
+export function tell({ says }, wanted, { turned = new Set(), strong = new Set() } = {}) {
   const [puts, gone, more] = [new Map(), new Set(), []]
   /** The one of several lines that counts in the end. */
   const deciding = (some) => some.findLast(({ important }) => important) ?? some.at(-1) ?? null
   /** One more line, as strong as the one that it is to win over. */
-  const add = (name, value, over) => more.push([name, over?.important ? `${value} !important` : value])
+  const add = (name, value, over) => more.push([name, over?.important || isStrong(name) ? `${value} !important` : value])
+  const isStrong = (name) => strong.has(name) || Boolean(BOXES[name]?.some((one) => strong.has(one)))
   const boxes = new Map()
   for (const [name, value] of wanted) {
     const box = boxOf(name)
@@ -482,9 +491,10 @@ export function tell({ says }, wanted) {
   }
   for (const [box, asked] of boxes) {
     const names = BOXES[box]
+    const flow = names.some((name) => turned.has(name)) ? RTL : LTR
     const [, what] = box.match(/^border-(width|style|color)$/) ?? []
-    const about = says.filter((one) => !gone.has(one) && sidesIn(one.name, box).length)
-    const from = new Map(names.map((name) => [name, deciding(about.filter((one) => sidesIn(one.name, box).includes(name)))]))
+    const about = says.filter((one) => !gone.has(one) && sidesIn(one.name, box, flow).length)
+    const from = new Map(names.map((name) => [name, deciding(about.filter((one) => sidesIn(one.name, box, flow).includes(name)))]))
     const isAll = asked.size === names.length
     const left = new Map(asked)
     /** What a line says for several sides is changed in it, as long as that is right for each of them that has it from there. */
@@ -497,16 +507,16 @@ export function tell({ says }, wanted) {
       for (const name of its) left.delete(name)
     }
     const lines = new Set([...from.values()].filter(Boolean))
-    const isEdge = (line) => line !== null && line.name in EDGES
+    const isEdge = (line) => line !== null && line.name in flow.edges
     for (const line of lines)
       if (isEdge(line)) {
         inPlace(line, (its) => {
           const values = new Set(its.map((name) => left.get(name)))
           return values.size > 1 || values.has(undefined) ? null : lineWith(puts.get(line) ?? line.value, what, left.get(its[0]))
         })
-      } else if (!isAll && LOGICAL[line.name]) {
+      } else if (!isAll && flow.logical[line.name]) {
         inPlace(line, (its) => {
-          const [old, sides] = [spread(line.name, line.value), LOGICAL[line.name]]
+          const [old, sides] = [spread(line.name, line.value, flow), flow.logical[line.name]]
           const all = sides.map((name) => (left.has(name) ? left.get(name) : its.includes(name) ? old?.[name] : left.get(its[0])))
           if (all.includes(undefined)) return null
           if (!all.includes(null)) return gather(all)
@@ -515,7 +525,7 @@ export function tell({ says }, wanted) {
         })
       }
     // One side is another way than the rest of the line that it is in.
-    const isOther = (line) => isEdge(line) || (!isAll && line !== null && line.name in LOGICAL)
+    const isOther = (line) => isEdge(line) || (!isAll && line !== null && line.name in flow.logical)
     const apart = [...left].filter(([name]) => isOther(from.get(name)))
     const values = apart.map(([, value]) => value)
     const isWhole = apart.length === names.length
@@ -530,7 +540,7 @@ export function tell({ says }, wanted) {
 
     const rest = about.filter((one) => !isOther(one) && !gone.has(one))
     const live = [...lines].filter((line) => rest.includes(line))
-    const now = Object.fromEntries(names.filter((name) => live.includes(from.get(name))).map((name) => [name, spread(from.get(name).name, from.get(name).value)?.[name] ?? null]))
+    const now = Object.fromEntries(names.filter((name) => live.includes(from.get(name))).map((name) => [name, spread(from.get(name).name, from.get(name).value, flow)?.[name] ?? null]))
     const isKnown = isAll || (!Object.values(now).includes(null) && new Set(live.map(({ important }) => important)).size < 2)
     // Where each side has a line of its own, or nobody can tell what the others have, only these sides are said anew.
     const isApart = !isKnown || [...left.keys()].every((name) => from.get(name)?.name === name)
@@ -556,6 +566,7 @@ export function tell({ says }, wanted) {
       }
     }
   }
+  for (const [line, value] of puts) if (!line.important && [...strong].some((name) => speaks(line.name, name))) puts.set(line, `${value} !important`)
   return { puts, gone, more }
 }
 
@@ -595,6 +606,11 @@ export function speaks(line, name) {
   const box = boxOf(name)
   return line === name || Boolean(ALSO[name]?.includes(line) || PARTS[name]?.includes(line)) || (box !== null && sidesIn(line, box).length > 0)
 }
+/** What is to be known of the lines of a change: which are about the left or the right of a text that goes the other way, and which have to win over an important one. */
+export function marksOf(changes) {
+  const marked = (mark) => new Set(Object.values(changes).flatMap((one) => (one[mark] ? Object.keys(one.css) : [])))
+  return { turned: marked('isTurned'), strong: marked('isImportant') }
+}
 
 const FOCUS = /:focus(-visible|-within)?(?![\w-])/
 /** How a selector says the states of an element. */
@@ -626,7 +642,7 @@ function changesIn(code, rule, { changes, isTaken }) {
     else throw new EditError('Для этого состояния здесь нет места.')
   }
   const puts = []
-  const { puts: values, gone, more } = tell(rule, asLines)
+  const { puts: values, gone, more } = tell(rule, asLines, marksOf(changes))
   const last = rule.applies.findLast(({ classes }) => Object.keys(asClasses).some((key) => tokens(classes).some(isKin(key)))) ?? rule.applies.at(-1)
   if (last && Object.keys(asClasses).length) {
     const [, classes, important = ''] = last.classes.match(/^([^]*?)(\s*!important)?$/)
@@ -736,7 +752,7 @@ export const placeFor = (file, code, edit) => spotFor(sheetsIn(file, code), code
 /** A rule that the sheet does not have yet. It stands after the one that it is like, so that it wins over it, or before the one that is to win over it. */
 function newRule(file, sheets, code, rules, edit) {
   const { selector, at = [], changes } = edit
-  const { more } = tell({ says: [] }, new Map(Object.values(changes).flatMap(({ css }) => Object.entries(css).filter(([, value]) => value !== null))))
+  const { more } = tell({ says: [] }, new Map(Object.values(changes).flatMap(({ css }) => Object.entries(css).filter(([, value]) => value !== null))), marksOf(changes))
   if (!more.length) return []
   // Styles whose classes have other names on the page are no place for one that the code calls by its own.
   if (!edit.after && isSfc(file) && !roomIn(file, code)) return newStyles(file, code, { selector, at }, more)

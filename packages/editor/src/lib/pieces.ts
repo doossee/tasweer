@@ -2,11 +2,11 @@
 import { changeClasses, colorName, tokens } from "tasweer/classes"
 
 import type { Changes, EditInput, ElementInfo, Slot, Theme, Way, Wish } from "@/lib/api"
-import { split, type But, type PageRule, type Said } from "@/lib/cascade"
+import { isTurned, split, type But, type PageRule, type Said } from "@/lib/cascade"
 import { hasFrame, hasLine, hexOf, isClear, rgbOf, SIDES } from "@/lib/colors"
 import { isAbout, isKept, wornFrom, type Own } from "@/lib/copies"
 import type { Look } from "@/lib/preview"
-import { chainTo, endIn, endsOf, given, isOfLetters, letterStep, PROPERTIES, splitKey, stepBy, stepFor, stepsOf } from "@/lib/properties"
+import { alignIn, chainTo, endIn, endsOf, given, isOfLetters, letterStep, PROPERTIES, splitKey, stepBy, stepFor, stepsOf } from "@/lib/properties"
 import { codesOf } from "@/lib/sides"
 import { lookOf, seenBy, speaks, typeOf, type Tree, type TreeNode } from "@/lib/tree"
 import { canGo, isLike, type Reach, type Want, type Written } from "@/lib/written"
@@ -259,7 +259,7 @@ const ROUND = 999
 const WORDS: Record<string, string> = { minW: "min-w", maxW: "max-w", minH: "min-h", maxH: "max-h", weight: "font", stretch: "flex", cols: "grid-cols", radius: "rounded" }
 /** One line may be said in several ways, and the browser has one more for some of them. */
 const ALIKE: Record<string, Record<string, string>> = {
-  stretch: { "0 0 auto": "none", "1 1 0px": "1 1 0%", "1 1 0": "1 1 0%" }, aspect: { "1 / 1": "1" }, weight: { bold: "700", normal: "400" }, align: { start: "left" },
+  stretch: { "0 0 auto": "none", "1 1 0px": "1 1 0%", "1 1 0": "1 1 0%" }, aspect: { "1 / 1": "1" }, weight: { bold: "700", normal: "400" },
 }
 /** Those that say where in a row something stands. */
 const PLACED = /^(items|justify|self)$/
@@ -424,7 +424,7 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
     if (property === "radius" && Number.parseFloat(size) >= ROUND) return "rounded-full"
     if (/^-?[\d.]+px$/.test(size) && def.sized) return stepFor(property, String(Math.round(Number.parseFloat(size) * 100) / 100), theme)?.util ?? null
     if (property === "cols") return PROPERTIES.cols.steps!(theme).find(({ name }) => Number(name) === columnsIn(first.line.value))?.util ?? utilFor(property, first.line.value)
-    const plain = PLACED.test(property) ? endIn(said) : (ALIKE[property]?.[said] ?? said)
+    const plain = PLACED.test(property) ? endIn(said) : property === "align" ? alignIn(said, lookOf(dom).direction) : (ALIKE[property]?.[said] ?? said)
     if (def.icons) return Object.entries(def.icons).find(([, [, , css]]) => css === plain)?.[0] ?? null
     const step = stepsOf(property, theme).find((step) => step.css === plain || (property === "shadow" && shadowIn(SHADOWS[step.util] ?? "") === shadowIn(plain)) || shareOf(step.css) === plain)
     return step?.util ?? (isLaid && /^[\d.]+(%|[a-z]+)$/.test(said) ? `${WORDS[property] ?? property}-[${said}]` : utilFor(property, said))
@@ -521,7 +521,7 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
         const said = line && (line.rule ? written.sourceOf(line.rule)?.says.map(([one]) => one) : dom.getAttribute("style")?.split(";").map((one) => one.split(":")[0].trim()))
         return said && !canGo(said, name) ? "revert" : null
       }
-      return [`${state}/${splitKey(key).property}`, { css: { ...Object.fromEntries(names.map((name) => [name, util === null ? without(name) : inWords(name)])), ...line }, util: util && (state ? `${state}:${util}` : util), ...(color !== undefined && { color }), ways }]
+      return [`${state}/${splitKey(key).property}`, { css: { ...Object.fromEntries(names.map((name) => [name, util === null ? without(name) : inWords(name)])), ...line }, util: util && (state ? `${state}:${util}` : util), ...(color !== undefined && { color }), ...(isTurned(dom, names) && { isTurned: true }), ways }]
     })
     // What nobody says does not have to go.
     const real = wishes.filter(([, { util, ways }]) => util !== null || ways.length)

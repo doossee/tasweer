@@ -10,7 +10,7 @@ import { libraryEdit, libraryOf } from './library.js'
 import { everyClass } from './looks.js'
 import { isSfc } from './nodes.js'
 import { apply } from './render.js'
-import { alikeIn, hasStyles, placeFor, roomIn, ruleAt, ruleFor, rulesIn, sheetsIn, takesFrom, toldIn, wordsIn } from './sheets.js'
+import { alikeIn, hasStyles, isBound, placeFor, roomIn, ruleAt, ruleFor, rulesIn, sheetsIn, takesFrom, toldIn, wordsIn } from './sheets.js'
 import { STYLES } from './skin.js'
 
 const newId = () => randomBytes(4).toString('hex')
@@ -18,9 +18,11 @@ const newId = () => randomBytes(4).toString('hex')
 /**
  * @typedef {{ file: string, sheet?: number, line: number, selector: string, at: string[], around?: string[], nth: number, says: [name: string, value: string, important?: true][], applies: string }} SheetRule
  * @typedef {{ to: 'rule', file: string, selector: string, at?: string[], nth?: number } | { to: 'new', selector: string, at?: string[], after?: string, behind?: { at: string[], nth: number }, isInside?: boolean, before?: string, file?: string, sheet?: number } | { to: 'library', component: string, token: string, px?: number, text?: string | number } | { to: 'own', selector: string, at?: string[], after?: string, behind?: { at: string[], nth: number }, isInside?: boolean, file: string, sheet?: number } | { to: 'style' }} Way
+ *   Any rule may have `isImportant`, where the line has to win over one that is.
  *   `around` is `at` with the layers, for a rule that is in any. With `isInside` a new one stands in the same layer as the rule that it goes behind
  *   `own` is a rule for the block alone, which gets a class for that: the sign `&` in its selector, `h1&`, stands for this class. `style` is the attribute of its tag
- * @typedef {{ css: Record<string, string | null>, util?: string | null, color?: string, ways: Way[] }} Wish `css` has the lines, and `color` is the name of a colour of the site that stands in them
+ * @typedef {{ css: Record<string, string | null>, util?: string | null, color?: string, isTurned?: boolean, ways: Way[] }} Wish `css` has the lines, and `color` is the name of a colour of the site that stands in them.
+ *   With `isTurned` they are about the left or the right of a text that goes from the right to the left
  */
 
 /** What the stylesheets of the project and the theme of its library say, with the drafts. */
@@ -88,11 +90,11 @@ const isSameRule = (e, { file, sheet, selector, at = [], nth = 0 }) => e.type ==
 const isSameToken = (e, { file, component, token }) => e.type === 'library' && e.file === file && e.component === component && e.token === token
 
 /** One more change behind all others. What they have said of the same lines since the last one of its kind counts. */
-function withChange(before = {}, key, { css, util }) {
+function withChange(before = {}, key, { css, util, isTurned, isImportant }) {
   const { [key]: last, ...others } = before
   const keys = Object.keys(before)
   const since = last ? keys.slice(keys.indexOf(key) + 1).flatMap((one) => Object.keys(before[one].css)) : []
-  return { ...others, [key]: { css: { ...Object.fromEntries(Object.entries(last?.css ?? {}).filter(([name]) => !since.includes(name))), ...css }, util } }
+  return { ...others, [key]: { css: { ...Object.fromEntries(Object.entries(last?.css ?? {}).filter(([name]) => !since.includes(name))), ...css }, util, ...(isTurned && { isTurned }), ...(isImportant && { isImportant }) } }
 }
 /** Whether some stylesheet of the project takes its lines from the rules about these classes. */
 function isTaken(project, selector) {
@@ -143,7 +145,7 @@ export async function stagePiece(project, { name, piece, id, changes }, together
     const { file, sheet } = dubbed
     return { to: 'new', selector: way.selector.replaceAll('&', `.${dubbed.name}`), ...(way.at && { at: way.at }), file, ...(sheet !== undefined && { sheet }), ...(file === way.file && spotOf({ after: way.after, behind: way.behind, isInside: way.isInside })) }
   }
-  for (const [key, { css, util = null, color, ways }] of Object.entries(changes)) {
+  for (const [key, { css, util = null, color, isTurned, ways }] of Object.entries(changes)) {
     const paint = color === undefined ? null : cssColor(colors, color)
     if (color !== undefined && paint === null) throw new EditError('Такого цвета на сайте нет.')
     const lines = Object.fromEntries(Object.entries(css).map(([line, value]) => [line, value === null ? null : (paint ?? value)]))
@@ -153,9 +155,9 @@ export async function stagePiece(project, { name, piece, id, changes }, together
       if (!way) return false
       if (way.to === 'style') {
         const { live, element } = project.find(id)
-        const change = { type: 'inline', id, changes: { [key]: { css: lines, util } } }
+        const change = { type: 'inline', id, changes: { [key]: { css: lines, util, isTurned } } }
         if (!element || !fits(live, change)) return false
-        add((e) => e.type === 'inline' && e.id === id && e.file === live.file, (last) => ({ ...change, ...told, file: live.file, changes: withChange(last?.changes, key, { css: lines, util }) }))
+        add((e) => e.type === 'inline' && e.id === id && e.file === live.file, (last) => ({ ...change, ...told, file: live.file, changes: withChange(last?.changes, key, { css: lines, util, isTurned }) }))
         return true
       }
       if (way.to === 'library') {
@@ -173,7 +175,7 @@ export async function stagePiece(project, { name, piece, id, changes }, together
       const code = project.current(file)
       const rules = rulesIn(file, code)
       const found = isNew ? null : ruleAt(rules, { selector: way.selector, at: way.at, nth: way.nth })
-      if (!isNew && !found) return false
+      if (!isNew && (!found || isBound(found, Object.keys(lines)))) return false
       const place = { file, selector: way.selector, at: way.at ?? [], nth: 0 }
       // Two components of one file, or two `<style>` of one component: the same words may stand in each.
       const sheets = sheetsIn(file, code)
@@ -194,7 +196,7 @@ export async function stagePiece(project, { name, piece, id, changes }, together
       }
       add((e) => isSameRule(e, place) && Boolean(rule || !before.includes(e)), (last) => {
         const isKept = last?.isTaken || (Object.values(lines).includes(null) && isTaken(project, way.selector))
-        return { type: 'rule', ...told, ...place, had: last ? last.had : rule ? wordsIn(rule) : null, ...((isNew || last?.made) && { made: true, ...spotWith(last) }), ...((isNear || last?.isNear) && { isNear: true }), ...(isKept && { isTaken: true }), changes: withChange(last?.changes, key, { css: lines, util }) }
+        return { type: 'rule', ...told, ...place, had: last ? last.had : rule ? wordsIn(rule) : null, ...((isNew || last?.made) && { made: true, ...spotWith(last) }), ...((isNear || last?.isNear) && { isNear: true }), ...(isKept && { isTaken: true }), changes: withChange(last?.changes, key, { css: lines, util, isTurned, isImportant: given.isImportant }) }
       })
       return true
     })

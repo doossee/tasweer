@@ -67,6 +67,13 @@ test('another look is written the way that the code has it there', () => {
   assert.equal(after('angular', `[style]="{ gap: '4px' }"`, { 'font-size': '13px' }), `[style]="{ gap: '4px', fontSize: '13px' }"`)
 })
 
+test('the sides of a line are the other way round in a text from the right to the left', () => {
+  const { mod, element, bare } = open('jsx', '{{ paddingInlineStart: 30 }}')
+  const put = (css) => bare(apply(mod, { type: 'inline', uid: 'x', id: element.id, changes: { '/x': { css, isTurned: true } } }))
+  assert.equal(put({ 'padding-right': '50px' }), '{{ paddingInlineStart: 50 }}')
+  assert.equal(put({ 'padding-left': '9px' }), '{{ paddingInlineStart: 30, paddingLeft: 9 }}')
+})
+
 test('each line of a style that is told line by line stays on a line of its own', () => {
   const many = `{{\n    display: 'flex',\n    gap: 8, // between them\n    padding: 4,\n  }}`
   assert.equal(after('jsx', many, { color: 'red' }), many.replace('padding: 4,', `padding: 4,\n    color: 'red',`))

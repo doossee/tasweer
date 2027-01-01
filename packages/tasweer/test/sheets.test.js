@@ -202,11 +202,39 @@ test('each side is changed where it is said now', () => {
   assert.equal(after('border-top: 2px solid red;\n  gap: 0;', edges('width', '5px')), 'border-top: 5px solid red;\n  gap: 0;\n  border-right-width: 5px;\n  border-bottom-width: 5px;\n  border-left-width: 5px;')
   assert.equal(after('padding-inline: 4px 8px;\n  padding-block: 2px;', sides('padding', '9px', ['left'])), 'padding-inline: 9px 8px;\n  padding-block: 2px;')
   assert.equal(after('padding-inline: 4px 8px;', sides('padding', null, ['left'])), 'padding-right: 8px;')
+  assert.equal(after('padding-inline-start: 30px;', sides('padding', '9px', ['left'])), 'padding-inline-start: 9px;')
   assert.equal(after('padding-inline: var(--x);', sides('padding', '9px', ['left'])), 'padding-inline: var(--x);\n  padding-left: 9px;')
   assert.equal(after('padding-inline: 4px;\n  padding-block: 2px;', sides('padding', '9px')), 'padding: 9px;')
   assert.equal(after('inset-inline: 0;\n  top: 0;', { left: '8px' }), 'inset-inline: 8px 0;\n  top: 0;')
   // What is not said in numbers is not taken apart.
   for (const value of ['inherit', 'unset', '$box * 2', '@box + 4px', 'var(--box)']) assert.equal(after(`padding: ${value};`, sides('padding', '4px', ['left'])), `padding: ${value};\n  padding-left: 4px;`)
+})
+
+test('a line that has to win over an important one is important itself', () => {
+  const strong = (css, more) => ({ '/x': { css, isImportant: true }, ...more })
+  const put = (says, changes) => setRule('a.css', `.a {\n  ${says}\n}\n`, { selector: '.a', changes }).slice(7, -3)
+  assert.equal(put('gap: 0;', strong({ color: 'red' })), 'gap: 0;\n  color: red !important;')
+  assert.equal(put('color: navy;\n  gap: 0;', strong({ color: 'red' })), 'color: red !important;\n  gap: 0;')
+  assert.equal(put('color: navy !important;', strong({ color: 'red' })), 'color: red !important;')
+  assert.equal(put('gap: 0;', strong(sides('padding', '9px', ['left', 'right']))), 'gap: 0;\n  padding-right: 9px !important;\n  padding-left: 9px !important;')
+  assert.equal(put('gap: 0;', strong(sides('padding', '9px'))), 'gap: 0;\n  padding: 9px !important;')
+  assert.equal(put('gap: 0;', strong({ color: 'red' }, { '/y': { css: { opacity: '1' } } })), 'gap: 0;\n  color: red !important;\n  opacity: 1;')
+  // A rule that there is none of yet.
+  assert.equal(setRule('a.css', '.b { gap: 0 }\n', { selector: '.a', made: true, had: null, changes: strong({ color: 'red' }) }), '.b { gap: 0 }\n\n.a {\n  color: red !important;\n}\n')
+})
+
+test('where a text goes from the right to the left its lines begin on the right', () => {
+  const turned = (says, css) => setRule('a.css', `.a {\n  ${says}\n}\n`, { selector: '.a', changes: { '/x': { css, isTurned: true } } }).slice(7, -3)
+  assert.equal(turned('padding-inline-start: 30px;', sides('padding', '50px', ['right'])), 'padding-inline-start: 50px;')
+  assert.equal(turned('padding-inline-start: 30px;', sides('padding', '9px', ['left'])), 'padding-inline-start: 30px;\n  padding-left: 9px;')
+  assert.equal(turned('margin-inline: 5px 15px;', sides('margin', '25px', ['left'])), 'margin-inline: 5px 25px;')
+  assert.equal(turned('margin-inline: 5px 15px;', sides('margin', null, ['left'])), 'margin-right: 5px;')
+  assert.equal(turned('border-inline-start: 4px solid red;', edges('width', '2px', ['right'])), 'border-inline-start: 2px solid red;')
+  assert.equal(turned('border-start-start-radius: 4px;', { 'border-top-right-radius': '8px' }), 'border-start-start-radius: 8px;')
+  assert.equal(turned('padding: 4px 8px;', sides('padding', '9px', ['left'])), 'padding: 4px 8px 4px 9px;')
+  // Another change of the same rule may be for a text that goes the usual way.
+  const both = { '/a': { css: { 'margin-left': '1px' } }, '/b': { css: { 'padding-right': '2px' }, isTurned: true } }
+  assert.equal(setRule('a.css', '.a { margin-inline: 5px 15px; padding-inline: 5px 15px }', { selector: '.a', changes: both }), '.a { margin-inline: 1px 15px; padding-inline: 2px 15px }')
 })
 
 test('what stands after it or is important still says the same thing, and the new value has to win over that', () => {

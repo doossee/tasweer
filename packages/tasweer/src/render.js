@@ -24,7 +24,7 @@ import { changePaint } from './paints.js'
 import { children, looksIn, MARK, namedIn, oneMore, ownKeys, tagName, VOID, ways } from './parse.js'
 import { outOfQuotes, penFor } from './pen.js'
 import { addHooks, checkGuards, reach } from './reach.js'
-import { putsFor } from './sheets.js'
+import { marksOf, putsFor } from './sheets.js'
 import { changeOf } from './skin.js'
 import { plainName, said } from './selectors.js'
 import { placesOf } from './sources.js'
@@ -243,7 +243,7 @@ const change = {
   paint: (s, mod, edit) => changePaint(s, mod.file, mod.code, mod.ast, edit, mod),
   /** Another look in the tag of the block itself: `style={{ gap: 8 }}`. */
   inline(s, mod, { id, changes }) {
-    putInTag(s, mod, need(mod.elements, id), Object.assign({}, ...Object.values(changes).map(({ css }) => css)))
+    putInTag(s, mod, need(mod.elements, id), Object.assign({}, ...Object.values(changes).map(({ css }) => css)), marksOf(changes))
   },
   prop(s, mod, edit) {
     const element = need(mod.elements, edit.id)

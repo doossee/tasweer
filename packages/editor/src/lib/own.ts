@@ -3,7 +3,7 @@ import { useMemo, useState } from "react"
 import { classKey, propertyOf, splitClass, tokens } from "tasweer/classes"
 
 import type { Changes, EditInput, ElementInfo, Model, SheetRule, Way, Wish } from "@/lib/api"
-import { isStronger, posed, roundOf, saidIn, split, STATES, stepsOf, weigh, windowsIn, type But, type PageRule, type Said, type Step, type Turn, type Windows } from "@/lib/cascade"
+import { isStronger, isTurned, posed, roundOf, saidIn, split, STATES, stepsOf, weigh, windowsIn, type But, type PageRule, type Said, type Step, type Turn, type Windows } from "@/lib/cascade"
 import { inWords, useHeld, useHeldAll, wordsIn } from "@/lib/design"
 import { quickOf, usualOf, wearerOf } from "@/lib/kinds"
 import { gathered, isMeantHere, LAID, linesOn, linesTo, type Lines } from "@/lib/lines"
@@ -234,8 +234,8 @@ export function ownOn(written: Written, model: Model, block: Block, together: Bl
   })()
   /** Code may have put something else there since. */
   const saysItself = (name: string) => {
-    const said = inTag && saidIn(inTag, name)
-    return said !== null && said.value === saidIn(dom.style, name)?.value
+    const said = inTag && saidIn(inTag, name, dom)
+    return said !== null && said.value === saidIn(dom.style, name, dom)?.value
   }
   /** All that is about the block alone. */
   const apart: But = [...mine.map(([rule]) => rule), ...(el.inline === undefined ? [] : [null])]
@@ -347,24 +347,27 @@ export function ownOn(written: Written, model: Model, block: Block, together: Bl
   }
 
   /** Whether others that go by a rule too keep what rules of their own say of it: `.btn-main` is blue, however all of `.btn` look. */
-  const isFair = ({ rule }: Said, { names, state, but }: About) => {
+  const isFair = ({ rule, important }: Said, { names, state, but }: About) => {
     const now = new Map(names.map((name) => [name, cascade.saidOn(dom, name, state, but)?.rule]))
     return goingBy(rule!, state).every((one) => {
       const by = copies.has(one) ? undefined : cascade.about(one, state).find(([its]) => its === rule)?.[1]
       return !by || names.every((name) => {
         const there = cascade.saidOn(one, name, state)
-        return !there || there.rule === rule || there.rule === now.get(name) || !isStronger({ dom: one, rule, by, name, value: "", important: false }, there)
+        return !there || there.rule === rule || there.rule === now.get(name) || !isStronger({ dom: one, rule, by, name, value: "", important }, there)
       })
     })
   }
 
+  /** Whether the code of a component works out what wins, `color: v-bind(tone)`. */
+  const isBound = (line: Said | null, state: string) => line !== null && isForState(line, state) && Boolean(sourceOf(line.rule)?.says.some(([name, value]) => name === line.name && /\bv-bind\(/.test(value)))
+
   /** What a rule weighs that is still to be written, and how far down the page it will be. */
-  const weights = new WeakMap<Way, { weight: number; order: number; layer?: number[] }>()
+  const weights = new WeakMap<Way, { weight: number; order: number; layer?: number[]; important: boolean }>()
   /** A line as it is once it stands in such a place. */
   const lineAt = (way: Way, name: string): Said | null => {
     const its = weights.get(way)
     const [rule, by] = (way.to === "rule" && cascade.about(dom).find(([one]) => { const source = kinds.get(one)?.source; return source?.file === way.file && source.selector === way.selector && source.nth === (way.nth ?? 0) && String(source.at) === String(way.at ?? []) })) || []
-    return rule ? { dom, rule, by: by!, name, value: "", important: false } : its ? { ...written.coming(dom, { ...way, ...its }, its.weight), name } : null
+    return rule ? { dom, rule, by: by!, name, value: "", important: way.to === "rule" && Boolean(way.isImportant) } : its ? { ...written.coming(dom, { ...way, ...its }, its.weight), name, important: its.important } : null
   }
   /**
    * The places for another look, the best one first. With `isAll` it is one of all that go by the same rule, and otherwise of this block alone.
@@ -376,13 +379,17 @@ export function ownOn(written: Written, model: Model, block: Block, together: Bl
     const about: About = { names: lines, state, but, limit: isWide || state ? null : limit }
     const rival = strongest([...lines.map((name) => cascade.saidOn(dom, name, state, but)), ...over])
     // What stands in the tag itself wins over everything, but it says nothing of states.
-    if (rival && !rival.rule) return !state && !about.limit && lines.every((name) => !saidIn(dom.style, name) || saysItself(name)) ? [{ to: "style" }] : []
+    if (rival && !rival.rule) return !state && !about.limit && lines.every((name) => !saidIn(dom.style, name, dom) || saysItself(name)) ? [{ to: "style" }] : []
     const now = rival && isIts(rival.rule, isAll) && isForState(rival, state) && isApt(rival, about) ? sourceOf(rival.rule) : null
     if (want && "gone" in want) return now ? [place(now)] : []
-    if (rival?.important && !now) return []
+    // What the code of a component works out is no matter of its styles.
+    if (isBound(rival, state)) return []
+    /** Only another one of its kind wins over an important line. */
+    const important = Boolean(rival?.important) && !now
+    const forced = important && { isImportant: true as const }
     const like = cascade.about(dom, state).flatMap(([rule, by]) => {
       const kind = kinds.get(rule)
-      const line = { dom, rule, by, name: lines[0], value: "", important: false }
+      const line = { dom, rule, by, name: lines[0], value: "", important }
       if (!kind || kind.source === now || !isIts(rule, isAll) || !rule.at.every(windowsIn) || !isForState(line, state) || (rival && !isStronger(line, rival)) || !isApt(line, about) || !isFair(line, about)) return []
       // It is there in all windows that the look is to be for.
       const { from, to } = windowsFor({ ...line, rule: { ...rule, widths: [] } }, about)
@@ -397,7 +404,7 @@ export function ownOn(written: Written, model: Model, block: Block, together: Bl
     }))
     const leavesRest = (line: Said) => lines.every((name) => elsewhere.get(name)!.every((there) => !isStronger({ ...line, name }, there)))
     const isGentle = (way: Way) => {
-      const line = way.to === "style" ? { dom, rule: null, by: { text: "", weight: Infinity }, name: "", value: "", important: false } : lineAt(way, lines[0])
+      const line = way.to === "style" ? { dom, rule: null, by: { text: "", weight: Infinity }, name: "", value: "", important } : lineAt(way, lines[0])
       return !line || leavesRest(line)
     }
     /** Those go first that leave all of this as it is. */
@@ -409,7 +416,7 @@ export function ownOn(written: Written, model: Model, block: Block, together: Bl
       let found: string | null = null
       for (const [i, one] of some.entries()) {
         const all = [one, ...others.flatMap((list) => list[i] ?? [])].map((one) => one + end)
-        const line = written.coming(dom, at, weightOf(all.join(), at))
+        const line = { ...written.coming(dom, at, weightOf(all.join(), at)), important }
         if (all.length !== bases.length || !written.wins(line, rival)) continue
         if (leavesRest(line)) return all.join(", ")
         found ??= all.join(", ")
@@ -420,12 +427,12 @@ export function ownOn(written: Written, model: Model, block: Block, together: Bl
     const made = (bases: string[], some: Place[]): Way[] =>
       some.flatMap((at) => {
         const selector = fresh(bases, at)
-        const { order, mark, layer, ...where } = at
+        const { order, mark: _, layer, ...where } = at
         if (!selector) return []
         const weight = weightOf(selector, at)
-        const room = { to: "new" as const, selector, ...where }
-        const put = (way: Way, order: number) => (weights.set(way, { weight, order, layer }), [way])
-        const line = (order: number) => written.coming(dom, { ...where, layer, order }, weight)
+        const room = { to: "new" as const, selector, ...where, ...forced }
+        const put = (way: Way, order: number) => (weights.set(way, { weight, order, layer, important }), [way])
+        const line = (order: number) => ({ ...written.coming(dom, { ...where, layer, order }, weight), important })
         const late = windowsFor(line(order), about)
         const asks = ({ from, to }: Windows) => Number(from !== null) + Number(to !== null)
         if (!asks(late)) return put(room, order)
@@ -442,10 +449,10 @@ export function ownOn(written: Written, model: Model, block: Block, together: Bl
     const inFull = (source: SheetRule) => made(split(source.selector).filter((one, i, all) => all.length === 1 || !/::|:(before|after)\b/.test(one)), [behind(source)])
     // What a rule says for all windows is said once more in the same words for some of them.
     const again = !now && !state && isIts(rival?.rule, isAll) ? sourceOf(rival!.rule) : null
-    const known = [...(now ? [place(now)] : []), ...ranked(like).slice(0, 1).map(({ source }) => place(source)), ...(again ? inFull(again) : [])]
+    const known = [...(now ? [place(now)] : []), ...ranked(like).slice(0, 1).map(({ source }): Way => ({ ...place(source), ...forced })), ...(again ? inFull(again) : [])]
     const others = (some: Way[]) => some.filter((one) => !known.some((other) => JSON.stringify(other) === JSON.stringify(one)))
     if (isAll) return gentle([...known, ...others(main ? inFull(main.source) : [])])
-    const inTagAlone: Way[] = !state && !isInStates && isApt(written.coming(dom, { order: Infinity }, Infinity), about) ? [{ to: "style" }] : []
+    const inTagAlone: Way[] = !state && !isInStates && !important && isApt(written.coming(dom, { order: Infinity }, Infinity), about) ? [{ to: "style" }] : []
     if (isBare) return gentle([...known, ...inTagAlone])
     const rooms = homes()
     const top = rival && sourceOf(rival.rule)
@@ -464,7 +471,7 @@ export function ownOn(written: Written, model: Model, block: Block, together: Bl
     })
     const own = madeAt(["&"], rooms).flatMap((one): Way[] => {
       if (one.to !== "new") return []
-      const way: Way = { to: "own", selector: one.selector, ...(one.at && { at: one.at }), ...(one.after && { after: one.after, ...(one.behind && { behind: one.behind }), ...(one.isInside && { isInside: one.isInside }) }), file: one.file!, ...(one.sheet && { sheet: one.sheet }), ...(!isByName(one.file!) && { busy: busyOn(written.doc, cascade.all) }) }
+      const way: Way = { to: "own", selector: one.selector, ...(one.at && { at: one.at }), ...(one.after && { after: one.after, ...(one.behind && { behind: one.behind }), ...(one.isInside && { isInside: one.isInside }) }), file: one.file!, ...(one.sheet && { sheet: one.sheet }), ...forced, ...(!isByName(one.file!) && { busy: busyOn(written.doc, cascade.all) }) }
       weights.set(way, weights.get(one)!)
       return [way]
     })
@@ -551,7 +558,7 @@ export function ownOn(written: Written, model: Model, block: Block, together: Bl
       if (!state) for (const name of names) if (css[name] !== null) rests.set(name, lineAt(ways[0], name))
       const word = isGone ? undefined : given(words, chainTo(property), state)?.util
       const util = word && (sidesOf(property) ? restated(property, word) : word)
-      changes[`${state}/${property}`] = { css, util: util ? (state ? `${state}:${util}` : util) : null, ways }
+      changes[`${state}/${property}`] = { css, util: util ? (state ? `${state}:${util}` : util) : null, ...(isTurned(dom, names) && { isTurned: true }), ways }
     }
     return { changes, missed }
   }
@@ -563,6 +570,7 @@ export function ownOn(written: Written, model: Model, block: Block, together: Bl
     /** The classes of its look are for narrow screens alone where they say so. */
     theme: limit ? { ...model.theme, max: true, screens: { [NARROW]: Math.max(limit.to + 0.01, roundOf(limit)) } } : model.theme,
     lines: () => linesOn(cascade, dom),
+    isBound: (name: string, state: string) => isBound(cascade.saidOn(dom, name, state), state),
     /** What else on the page looks the same by the same rule. */
     alike: () => [...new Set(mains.flatMap((rule) => goingBy(rule)))].filter((one) => !copies.has(one)),
     /** Others look the same by the same rules, in so many places of the site. */
@@ -624,7 +632,10 @@ export function useOwn({ model, tree, chosen, written, isOn }: Asked) {
   return {
     el, dom, doms: own.doms, label, slot, hold, isAll, alike, only: look.only, theme: own.theme, width: own.width,
     /** Why the code has no place for a change, where that is no common reason. */
-    refused: own.isBare ? "У этого блока нет класса, и стили сайта на это смотрят. Отдельно для телефона и для наведения его вид не задать" : own.limit ? "Этот вид задан в самом блоке сразу для всех экранов. Измените его на компьютере" : undefined,
+    whyNot: (changes: Changes): string | undefined =>
+      without(() => Object.keys(changes).some((key) => { const { property, condition } = splitKey(key); return own.isBound(look.nameOf(property), condition === NARROW ? "" : condition) }))
+        ? "Это значение считает код компонента, и стилями его не изменить"
+        : own.isBare ? "У этого блока нет класса, и стили сайта на это смотрят. Отдельно для телефона и для наведения его вид не задать" : own.limit ? "Этот вид задан в самом блоке сразу для всех экранов. Измените его на компьютере" : undefined,
     /** In how many places of the site others look the same. None where nothing else does. */
     places: own.places,
     /** What is said of this block alone, while others look the same by a rule with it. */

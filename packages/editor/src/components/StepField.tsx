@@ -4,6 +4,7 @@ import { ChevronDown, type LucideIcon } from "lucide-react"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { RowButton } from "@/components/ui/row-button"
 import { isSame, nextTo, rowOf, stepsWith, type Step } from "@/lib/properties"
+import { useRefused } from "@/lib/refused"
 import { cn } from "@/lib/utils"
 
 /** A row of quick presses is one edit. */
@@ -45,7 +46,8 @@ export function StepField({ label, title, step, steps, shown = "", find, kept, i
   const pull = useRef<{ x: number; row: Step[]; at: number } | null>(null)
   const input = useRef<HTMLInputElement>(null)
   const now = ahead ?? step
-  useEffect(() => setAhead(null), [step?.util])
+  const refused = useRefused()
+  useEffect(() => setAhead(null), [step?.util, refused])
 
   const commit = (chosen: Step | null) => {
     clearTimeout(timer.current)

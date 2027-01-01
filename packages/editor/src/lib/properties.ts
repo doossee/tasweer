@@ -259,6 +259,9 @@ export function rowOf(steps: Step[], now: Step | null, shown: string): { row: St
   const at = (s: Step) => Number.parseFloat(s.name.replace(",", "."))
   return { row: unit ? steps.filter((s) => counted(s.name)?.[2] === unit).toSorted((a, b) => at(a) - at(b)) : [], at, from: Number.parseFloat(count?.replace(",", ".") ?? "0") }
 }
+/** On which side the lines of a text stand. Where it goes from the right to the left, they begin on the right. */
+export const alignIn = (textAlign: string, direction: string) => (/^(start|end)$/.test(textAlign) ? ((textAlign === "start") === (direction === "rtl") ? "right" : "left") : textAlign)
+
 /** The next one in one direction. */
 export function nextTo(steps: Step[], now: Step | null, shown: string, way: number): Step | undefined {
   const { row, at, from } = rowOf(steps, now, shown)

@@ -343,3 +343,16 @@ test('a new look is written, taken back and kept by the editor like any other ed
     await site.close()
   }
 })
+
+test('what the code of a component works out stays there, and the next place gets the look', async () => {
+  const file = 'src/Dot.vue'
+  const css = '.dot {\n  background: v-bind(tone);\n  color: v-bind("site.ink");\n  opacity: 0.5;\n}\n'
+  const code = `<script setup>\ndefineProps({ tone: String })\n</script>\n\n<template>\n  <i class="dot">Ok</i>\n</template>\n\n<style scoped>\n${css}</style>\n`
+  const { project, stage } = await projectWith({ [file]: code, 'src/styles.css': '' })
+  const own = { to: 'rule', file, selector: '.dot' }
+  const red = (...ways) => ({ '/bg': { css: { 'background-color': 'red' }, ways } })
+  await assert.rejects(() => stage(red(own)), /нет места/)
+  await stage(red(own, { to: 'new', selector: '.dot-red', file: 'src/styles.css' }))
+  await stage({ '/opacity': { css: { opacity: '1' }, ways: [own] } })
+  assert.deepEqual([project.current('src/styles.css'), project.current(file)], ['.dot-red {\n  background-color: red;\n}\n', code.replace('0.5', '1')])
+})

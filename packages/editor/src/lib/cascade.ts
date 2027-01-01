@@ -260,16 +260,19 @@ function allOn(doc: Document): PageRule[] {
   return found
 }
 
-const SIDES = { top: ["block", "start"], right: ["inline", "end"], bottom: ["block", "end"], left: ["inline", "start"] }
-const CORNERS = { "top-left": "start-start", "top-right": "start-end", "bottom-right": "end-end", "bottom-left": "end-start" }
-/** Other names that say the same, the narrowest first. */
-const ALSO: Record<string, string[]> = {
-  ...Object.fromEntries(Object.entries(SIDES).flatMap(([side, [way, end]]) => [
+/** Other names that say the same of a side, the narrowest first. Lines of a text begin on the left, or on the right. */
+const flowing = (left: string, right: string): Record<string, string[]> => ({
+  ...Object.fromEntries(Object.entries({ top: ["block", "start"], [right]: ["inline", "end"], bottom: ["block", "end"], [left]: ["inline", "start"] }).flatMap(([side, [way, end]]) => [
     ...["padding", "margin"].map((box) => [`${box}-${side}`, [`${box}-${way}-${end}`, `${box}-${way}`, box]]),
     [side, [`inset-${way}-${end}`, `inset-${way}`, "inset"]],
     ...["width", "style", "color"].map((what) => [`border-${side}-${what}`, [`border-${way}-${end}-${what}`, `border-${way}-${what}`, `border-${what}`, `border-${side}`, `border-${way}-${end}`, `border-${way}`, "border"]]),
   ])),
-  ...Object.fromEntries(Object.entries(CORNERS).map(([corner, logical]) => [`border-${corner}-radius`, [`border-${logical}-radius`, "border-radius"]])),
+  ...Object.fromEntries([[`top-${left}`, "start-start"], [`top-${right}`, "start-end"], [`bottom-${right}`, "end-end"], [`bottom-${left}`, "end-start"]].map(([corner, logical]) => [`border-${corner}-radius`, [`border-${logical}-radius`, "border-radius"]])),
+})
+const TURNED = flowing("right", "left")
+/** The same for all the rest. */
+const ALSO: Record<string, string[]> = {
+  ...flowing("left", "right"),
   ...Object.fromEntries(["font-size", "font-weight", "font-style", "font-family", "line-height"].map((name) => [name, ["font"]])),
   ...Object.fromEntries(["", "min-", "max-"].flatMap((limit) => [[`${limit}width`, [`${limit}inline-size`]], [`${limit}height`, [`${limit}block-size`]]])),
   "background-color": ["background"], "background-position": ["background"],
@@ -280,7 +283,7 @@ const ALSO: Record<string, string[]> = {
 }
 const BOX = ["top", "right", "bottom", "left"]
 /** What one line says of several things at once, for the one that was asked about. */
-function partOf(name: string, by: string, value: string): string {
+function partOf(name: string, by: string, value: string, isTurned: boolean): string {
   if (by === name || !/\s/.test(value) || !value.includes("var(")) return value
   const parts = split(value, " ")
   if (/^(padding|margin|inset|border-(width|style|color))$/.test(by)) {
@@ -288,20 +291,23 @@ function partOf(name: string, by: string, value: string): string {
     return parts.length > 4 ? value : (parts[side] ?? parts[side - 2] ?? parts[0])
   }
   // One of them alone, or the first and the last by the way that a text goes.
-  if (/^(padding|margin|inset)-(inline|block)$/.test(by)) return parts[/right|bottom/.test(name) ? 1 : 0] ?? parts[0]
+  if (/^(padding|margin|inset)-(inline|block)$/.test(by)) return parts[(isTurned ? /left|bottom/ : /right|bottom/).test(name) ? 1 : 0] ?? parts[0]
   if (/^border(-\w+)*$/.test(by) && parts.length === 3) return parts[["width", "style", "color"].findIndex((what) => name.endsWith(what))] ?? value
   return value
 }
-/** The line of a style that says `name`, `padding-left`, maybe together with others. */
-export function saidIn(style: CSSStyleDeclaration, name: string) {
-  for (const one of [name, ...(ALSO[name] ?? [])]) {
+/** Whether these lines are about the left or the right of something whose text goes from the right to the left. */
+export const isTurned = (dom: Element, names: string[]) => names.some((name) => /(^|-)(left|right)(-|$)/.test(name)) && dom.ownerDocument.defaultView?.getComputedStyle(dom).direction === "rtl"
+/** The line of a style that says `name` of an element, `padding-left`, maybe together with others. */
+export function saidIn(style: CSSStyleDeclaration, name: string, dom: Element) {
+  const turned = isTurned(dom, [name])
+  for (const one of [name, ...((turned && TURNED[name]) || ALSO[name] || [])]) {
     const value = style.getPropertyValue(one).trim()
-    if (value) return { name: one, value: partOf(name, one, value), important: style.getPropertyPriority(one) === "important" }
+    if (value) return { name: one, value: partOf(name, one, value, turned), important: style.getPropertyPriority(one) === "important" }
   }
   return null
 }
 /** What an element takes from the one around it when nobody says it about the element itself. */
-export const INHERITED = new Set(["color", "font-size", "font-weight", "font-style", "font-family", "line-height", "letter-spacing", "text-align", "text-transform", "white-space", "word-spacing", "visibility", "cursor"])
+export const INHERITED = new Set(["color", "font-size", "font-weight", "font-style", "font-family", "line-height", "letter-spacing", "text-align", "text-transform", "white-space", "word-spacing", "visibility", "cursor", "direction"])
 
 /** What the browser says of some tags by itself, so that it does not come from the ones around them: a button has its own colour and size of text until somebody says something else. */
 const ITSELF: [tag: string, names: RegExp][] = [
@@ -388,10 +394,10 @@ export function cascadeOn(doc: Document) {
   const turnsOf = (dom: Element, state = "") => aboutAnywhere(dom, state).flatMap(([{ widths }]) => widths.flatMap(turnsIn))
   /** The line that wins about the element itself, also when that only sends on to the one around it. The rules in `but` are not asked, and with `width` it is the one that wins in such a window. */
   const saidOn = (dom: Element, name: string, state = "", but: But = [], width?: number): Said | null => {
-    const own = "style" in dom && !but.includes(null) ? saidIn((dom as HTMLElement).style, name) : null
+    const own = "style" in dom && !but.includes(null) ? saidIn((dom as HTMLElement).style, name, dom) : null
     let best: Said | null = own && { dom, rule: null, by: { text: "", weight: Infinity }, ...own }
     for (const [rule, by] of width === undefined ? about(dom, state) : aboutAnywhere(dom, state).filter(([rule]) => isOnAt(rule, width))) {
-      const line = but.includes(rule) ? null : saidIn(rule.style, name)
+      const line = but.includes(rule) ? null : saidIn(rule.style, name, dom)
       const one = line && { dom, rule, by, ...line }
       if (one && (!best || isStronger(one, best))) best = one
     }
@@ -407,7 +413,7 @@ export function cascadeOn(doc: Document) {
     const best = new Map<string, Said>()
     const there = themed.filter(({ by, rest }) => !isMet(dom, by, "") && isMet(dom, rest, ""))
     for (const { rule, by, when } of [...met(others, dom, "").map(([rule, by]) => ({ rule, by, when: rule.at.join() })), ...there]) {
-      const line = saidIn(rule.style, name)
+      const line = saidIn(rule.style, name, dom)
       const one = line && { dom, rule, by, ...line }
       if (one && (!best.has(when) || isStronger(one, best.get(when)!))) best.set(when, one)
     }

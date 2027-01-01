@@ -252,6 +252,35 @@ test('a side that stays what it is keeps the words that the code has for it', ()
   assert.deepEqual(linesFor({ '/px': across })[0][0], '/px')
 })
 
+test('only an important line wins over one that is, and nothing over what the code works out', () => {
+  const two = (css, { onPage = css } = {}) => {
+    const doms = [dom('p.note'), dom('p.note')]
+    return siteOf(dom('body', [dom('div.box', doms)]), { 'src/app.css': css }, [block('one', 'p', { cls: 'note' }), block('two', 'p', { cls: 'note' })], { onPage: { 'src/app.css': onPage } })(['one', doms[0]])
+  }
+  const firstOf = (own, isAll, changes) => Object.values(own.read(isAll).editOf(changes, about)?.changes ?? {}).map(({ ways: [{ to, selector, isImportant }] }) => [to, selector, isImportant])[0]
+  const css = '.note { color: rgb(1, 1, 1) !important; opacity: 0.5 }'
+  const [color, opacity] = [{ '/color': 'text-[#ff0000]' }, { '/opacity': 'opacity-80' }]
+  assert.deepEqual([firstOf(two(css), false, color), firstOf(two(css), false, opacity)], [['own', '&', true], ['own', '&', undefined]])
+  assert.deepEqual(firstOf(two(css), true, color), ['rule', '.note', undefined], 'the line stays as important as it is')
+  assert.deepEqual(firstOf(two(`${css} .box .note { color: rgb(2, 2, 2) !important }`), false, color), ['own', '&&', true])
+  assert.deepEqual(firstOf(two(`${css} .note:hover { color: rgb(2, 2, 2) }`), false, { 'hover/color': 'hover:text-[#ff0000]' }), ['own', '&:hover', true])
+  // `v-bind()` of Vue is a variable on the page.
+  const bound = two('.note { color: v-bind(tone); opacity: 0.5 }', { onPage: '.note { color: var(--7a7a37b1-tone); opacity: 0.5 }' })
+  for (const isAll of [true, false]) assert.deepEqual([firstOf(bound, isAll, color), firstOf(bound, isAll, { 'hover/color': 'hover:text-[#ff0000]' })?.[0]], [undefined, isAll ? 'new' : 'own'])
+  assert.deepEqual([bound.isBound('color', ''), bound.isBound('color', 'hover'), bound.isBound('opacity', '')], [true, false, false])
+})
+
+test('a text from the right to the left has its first side on the right', () => {
+  const [one, two] = [dom('p.old'), dom('p.new')]
+  const own = siteOf(dom('body', [one, two]), { 'src/app.css': '.old { direction: rtl; padding-inline-start: 30px; margin-inline: var(--a) var(--b); text-align: start } .new { direction: rtl }' }, [block('one', 'p', { cls: 'old' }), block('two', 'p', { cls: 'new' })])
+  const look = own(['one', one]).read(false)
+  assert.equal(look.slot.classes, 'text-right pr-7.5')
+  const { changes } = look.editOf({ '/pl': 'pl-[9px]', '/opacity': 'opacity-50' }, about)
+  assert.deepEqual(Object.entries(changes).map(([key, { css, isTurned }]) => [key, css, isTurned]), [['/pl', { 'padding-left': '9px' }, true], ['/opacity', { opacity: '0.5' }, undefined]])
+  const taken = own(['two', two]).takeOn(own(['one', one]).lines(), '').changes
+  assert.deepEqual(Object.values(taken).filter(({ css }) => 'padding-right' in css).map(({ css, isTurned }) => [css['padding-right'], isTurned]), [['30px', true]])
+})
+
 test('a button that is to have no frame is told so, because the browser has one for it', () => {
   const [button, quote] = [dom('button.go'), dom('blockquote.quote')]
   const edges = SIDES.map((side) => `border-${side}-width: 1px; border-${side}-style: solid; padding-${side}: 8px`).join('; ')

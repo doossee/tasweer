@@ -89,6 +89,7 @@ import { usePaints } from "@/lib/paints"
 import { keepPreview, preview } from "@/lib/preview"
 import { acting, limitOf, listOf, splitKey, stronger, turnsOf, worksOn } from "@/lib/properties"
 import { isAmong, learnPages, learnRoutes, likeness, pageName, pageOf, placeName, saidOn, type Item, type Said } from "@/lib/search"
+import { refuse } from "@/lib/refused"
 import { shootPage } from "@/lib/shot"
 import { withRoom } from "@/lib/sides"
 import { paintSkin, SkinContext, type Trial } from "@/lib/skin"
@@ -1306,6 +1307,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     const claude = { label: "Поручить Claude", run: () => askClaude(`Измени вид: ${label}${within}. ${inWords(changes)}`) }
     if (!edit) {
       preview([], null)
+      refuse()
       say(refused, false, claude)
       return null
     }
@@ -1774,7 +1776,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       if (!own) return
       const { isAll, el, setAll, editHere, label } = own
       const [alone, times] = [isAll ? editHere(changes) : null, own.timesFor(changes)]
-      const next = await dress(own, changes)
+      const next = await dress({ ...own, refused: own.whyNot(changes) }, changes)
       if (!next || times < 2 || toldAll.current === el.id) return
       toldAll.current = el.id
       say(`Изменено в ${places(times)}`, false, alone ? { label: "Только здесь", run: async () => {

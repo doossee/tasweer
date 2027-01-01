@@ -157,8 +157,9 @@ function noted(rest) {
  * Another look in the tag of a block.
  * @param {import('./render.js').Draft} s
  * @param {Record<string, string | null>} css null for what it does not say any more
+ * @param {Parameters<typeof tell>[2]} [marks] what is to be known of them
  */
-export function putInTag(s, mod, element, css) {
+export function putInTag(s, mod, element, css, marks) {
   const styles = stylesOf(mod, element)
   // What the code puts on a tag all at once may bring a style of its own.
   const isHere = element.node.openingElement?.attributes.every((one) => one.type === 'JSXAttribute')
@@ -177,7 +178,7 @@ export function putInTag(s, mod, element, css) {
     wanted.set(style, new Map([...(wanted.get(style) ?? []), [name, value]]))
   }
   for (const [style, lines] of wanted) {
-    const text = changed(style, tell({ says: style.lines.filter((one) => one.value !== null) }, lines))
+    const text = changed(style, tell({ says: style.lines.filter((one) => one.value !== null) }, lines, marks))
     const { attr, start, end } = style
     if (text === null) s.remove(attr.start - mod.code.slice(0, attr.start).match(/\s*$/)[0].length, attr.end)
     else if (start < end) s.overwrite(start, end, text)

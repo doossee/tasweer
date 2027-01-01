@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import './alias.js'
 
-const { acting, given, letterStep, nearestTo, nextTo, spotAt, stepBy, stepFor, stepsOf, stronger } = await import('../src/lib/properties.ts')
+const { acting, alignIn, given, letterStep, nearestTo, nextTo, spotAt, stepBy, stepFor, stepsOf, stronger } = await import('../src/lib/properties.ts')
 const { propertyOf } = await import('tasweer/classes')
 
 test('a size of its own is told the closest step, and only when it is close', () => {
@@ -91,4 +91,9 @@ test('a class with the sign wins over all that have none', () => {
   const changes = { '/mt': 'mt-2', 'md/mt': 'md:mt-4', '/mb': null, '/ml': '!ml-1' }
   assert.deepEqual(stronger(changes, { signLast: false }), { '/mt': '!mt-2', 'md/mt': 'md:!mt-4', '/mb': null, '/ml': '!ml-1' })
   assert.deepEqual(stronger(changes, { signLast: true }), { '/mt': 'mt-2!', 'md/mt': 'md:mt-4!', '/mb': null, '/ml': '!ml-1' })
+})
+
+test('a text that goes from the right to the left begins on the right', () => {
+  const both = (align) => ['ltr', 'rtl'].map((direction) => alignIn(align, direction))
+  assert.deepEqual(['start', 'end', 'left', 'center'].map(both), [['left', 'right'], ['right', 'left'], ['left', 'left'], ['center', 'center']])
 })
