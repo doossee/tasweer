@@ -125,6 +125,23 @@ async function isDressedApart(project, ruled, mod, name) {
 
 /** The class of a place by its name: `dashboard-tabs` for DashboardTabs, and `dashboard-tabs-2` for DashboardTabs2. */
 const classFor = (name) => parted(name.replace(/(\D)(\d+)$/, '$1-$2'), '-').toLowerCase()
+/** Whether a class is the one that a place gets by its name, or the next one like it. */
+const isFor = (one, name) => one.replace(/-\d+$/, '') === classFor(name)
+/** All the classes that the stylesheets of the project have rules for. */
+const ruledIn = (project) => new Set(sheetsOf(project).rules.flatMap(({ selector }) => selector.match(/(?<=\.)[a-z_][\w-]*/gi) ?? []))
+
+/**
+ * Which places have a look of their own by now, each with the class that it goes by. Of several classes it is the one that the fewest places have.
+ * @param {import('./project.js').Project} project
+ * @param {{ el: object, name: string }[]} blocks with what each of them shows: a component, or a tag of a library
+ * @returns {Map<string, string>} by the ids of the blocks
+ */
+export function marksOf(project, blocks) {
+  const all = blocks.map(({ el, name }) => ({ id: el.id, names: everyClass(el.className).filter((one) => isFor(one, placeIn(el.owner, name) + name)) })).filter(({ names }) => names.length)
+  const ruled = all.length ? ruledIn(project) : new Set()
+  const worn = (one) => all.filter(({ names }) => names.includes(one)).length
+  return new Map(all.flatMap(({ id, names }) => names.filter((one) => ruled.has(one)).sort((a, b) => worn(a) - worn(b)).slice(0, 1).map((one) => [id, one])))
+}
 
 const ALONE = 'Отдельного вида для этого места в коде не задать. Поручите это Claude.'
 
@@ -141,17 +158,16 @@ const ALONE = 'Отдельного вида для этого места в к�
 export async function detach(project, { ids, inside = [] }) {
   const livesNow = () => new Map([...project.scan().mods].map(([file, mod]) => [file, project.live(mod)]))
   const lives = livesNow()
-  const ruledIn = () => new Set(sheetsOf(project).rules.flatMap(({ selector }) => selector.match(/(?<=\.)[a-z_][\w-]*/gi) ?? []))
   const [one] = ids
   const live = lives.get(fileOf(one))
   const el = live?.elements.get(one)
   if (el && !live.sfc && !live.dart && /^[A-Z]/.test(el.tag) && (await isForeign(project, live, el.tag))) {
     const name = el.tag.replaceAll('.', '')
-    return lend(project, { ids, levels: [{ shown: [{ el }], name, prefix: placeIn(el.owner, name), key: null }], lives, ruled: ruledIn() })
+    return lend(project, { ids, levels: [{ shown: [{ el }], name, prefix: placeIn(el.owner, name), key: null }], lives, ruled: ruledIn(project) })
   }
   const levels = []
   for (const places of [ids, ...inside.map((id) => [id])]) levels.push(await shownAt(project, lives, places))
-  const ruled = ruledIn()
+  const ruled = ruledIn(project)
   const { home, name } = levels.at(-1)
   if (await isDressedApart(project, ruled, home, name)) return lend(project, { ids, levels, lives, ruled })
   // What does more than show something stays one, and then the copy is for all the places where that stands.
@@ -189,7 +205,7 @@ async function lend(project, { ids, levels, lives, ruled }) {
   const { key } = levels.at(-1)
   const worn = [...lives.values()].flatMap(({ elements }) => [...elements.values()]).flatMap(({ id, className }) => everyClass(className).map((one) => ({ one, id })))
   // A class that only these places have does as well, be it from here or one that the project has rules for.
-  const isMark = (one) => ruled.has(one) || one.replace(/-\d+$/, '') === classFor(prefix + name)
+  const isMark = (one) => ruled.has(one) || isFor(one, prefix + name)
   const had = everyClass(el.className).find((one) => isMark(one) && !propertyOf(splitClass(one).util) && worn.every((other) => other.one !== one || ids.includes(other.id)))
   if (had) return { files: [], key, mark: had }
   const mark = classFor(freeOf(prefix + name, (one) => ruled.has(classFor(one)) || worn.some((other) => other.one === classFor(one))))

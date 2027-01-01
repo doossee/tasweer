@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import './alias.js'
 
-const { dresserOf, groundIn, isForeign, isMade, isTaken, lineOf, ownAt } = await import('../src/lib/design.ts')
+const { dresserOf, groundIn, isForeign, isMade, isTaken, lineOf, ownAt, standsOut } = await import('../src/lib/design.ts')
 const { slotFor, slotsFor, variantsOn, wearers } = await import('../src/lib/dress.ts')
 const { hasClasses } = await import('../src/lib/kinds.ts')
 const { homeOfPiece, linesOf, nameOf } = await import('../src/lib/words.ts')
@@ -191,6 +191,19 @@ test('where only one place is open all that it shows is a part of it, and anothe
   // What another component has made of it is found in it, and what the page has put there is not.
   const isIn = (within, node, mark) => groundIn(model, tree, within, { key: 'Card', mark }).isIn(node.doms[0])
   assert.deepEqual([isIn(front.card, front.face, 'front-card'), isIn(front.card, front.line, 'front-card'), isIn(front.card, front.given, 'front-card'), isIn(front.send, front.title, 'front-card'), isIn(front.card, front.face, undefined)], [true, true, false, false, false])
+})
+
+test('where all the places are meant, one that has a look of its own lies beside them', () => {
+  const model = modelOf(
+    [element('front', { component: 'Card', owner: 'Page', mark: 'front-card' }), element('other', { component: 'Card', owner: 'Page' }), element('title', { owner: 'Card' })],
+    { Card: { key: 'Card', kind: 'component', usages: ['front', 'other'] } }
+  )
+  const made = (id, mark, parent = null) => ({ id, parent, children: [], doms: [{ closest: (one) => (mark && one === `.${mark}` ? {} : null), querySelector: () => null }] })
+  const [front, other] = [['front', 'front-card'], ['other', null]].map(([id, mark]) => made('title', mark, made(id, mark)))
+  const open = { key: 'Card', block: null, stage: false }
+  const seen = (mark) => [front, other].map((hit) => [ownAt(model, hit, { ...open, mark })?.id ?? null, standsOut(model, hit, { ...open, mark })])
+  assert.deepEqual([seen(undefined), seen('front-card')], [[[null, true], ['title', false]], [['title', false], [null, true]]])
+  assert.equal(standsOut(model, front, { key: 'Page' }), false, 'it is a part of the page like any other')
 })
 
 const slot = (target, classes) => ({ target, classes })

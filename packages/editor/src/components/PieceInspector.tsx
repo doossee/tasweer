@@ -1,7 +1,7 @@
 import { Component, Square } from "lucide-react"
 
 import { SourceLink } from "@/components/Inspector"
-import { ReachNote } from "@/components/ReachNote"
+import { ReachNote, type Reaching } from "@/components/ReachNote"
 import { StyleFields } from "@/components/StyleFields"
 import { Badge } from "@/components/ui/badge"
 import { PanelNote, PanelSection, PanelTitle } from "@/components/ui/panel"
@@ -52,7 +52,7 @@ export function PartList({ design, picked, onPick }: { design: Design; /** The b
 }
 
 /** A part of the component that is open, with all that can be changed in its look. */
-export function PieceInspector({ design, model, doing, reach, onAlone }: { design: Design; model: Model; doing: DesignDoing; reach: string; onAlone?(): void }) {
+export function PieceInspector({ design, model, doing, reach, ...ways }: { design: Design; model: Model; doing: DesignDoing; reach: string } & Reaching) {
   const { look, slot, component, title, open, label } = design
   if (!look || !slot) return null
   const [name, state] = label.split(", ")
@@ -67,7 +67,7 @@ export function PieceInspector({ design, model, doing, reach, onAlone }: { desig
         </div>
         {code && <SourceLink file={code.file} line={code.line} />}
       </PanelSection>
-      <ReachNote onAlone={onAlone}>{reach}</ReachNote>
+      <ReachNote {...ways}>{reach}</ReachNote>
       <PartList design={design} onPick={doing.pick} />
       <PanelSection>
         <StyleFields
