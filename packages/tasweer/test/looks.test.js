@@ -109,6 +109,12 @@ export const Icons = ({ on, ...more }) => (
   assert.match(change(0, { '/color': 'text-main' }), /className: "shrink-0 text-main" \}/)
   assert.match(change(3, { '/size': 'size-4' }), /\{\.\.\.ICON\} className="size-4"/)
   assert.match(change(1, { '/color': 'text-main' }), /<Bell className="text-main" \{\.\.\.PLAIN\} \/>/)
+  // What the place gives is there under its own name alone, and words beside it need both.
+  const field = parseModule('Field.tsx', 'export function Field({ className, on }) {\n  const common = { className, on }\n  return <p><Bell {...common} /></p>\n}')
+  const [bell] = [...field.elements.values()].filter((e) => e.tag === 'Bell')
+  assert.match(apply(field, { type: 'class', target: bell.id, changes: { '/color': 'text-main' } }), /const common = \{ className: `text-main \$\{className \?\? ""\}`, on \}/)
+  // The class of one place is not for all that the things in the brackets go to.
+  assert.match(apply(mod, { type: 'wear', id: bells[5].id, name: 'icons-bell' }), /<Bell \{\.\.\.\(on \? ICON : BIG\)\} className=\{`icons-bell \$\{\(on \? ICON : BIG\)\.className \?\? ""\}`\} \/>/)
 })
 
 test('меняется то состояние, которое на странице', () => {

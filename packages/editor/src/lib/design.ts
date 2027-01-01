@@ -7,15 +7,22 @@ import { isAbout, isKept, wornFrom } from "@/lib/copies"
 import { slotFor, slotsFor, variantsOn, wearers, type Variants } from "@/lib/dress"
 import { isFlutter } from "@/lib/flutter"
 import { hasClasses, isWorded, ownLook, PLACING, propsIn } from "@/lib/kinds"
-import { around, fewFor, fullName, groundOf, hasFrame, inside, kindsIn, nameOf, pathTo, pieceBy, readPiece, type Piece, type PieceLook } from "@/lib/pieces"
+import { around, fewFor, fullName, groundOf, hasFrame, inside, kindsIn, NAMELESS, nameOf, pathTo, pieceBy, readPiece, type Ground, type Piece, type PieceLook } from "@/lib/pieces"
 import { without } from "@/lib/preview"
 import { describeChange } from "@/lib/properties"
-import { chainOf, lookOf, reachable, samplesAround, speaks, toldAt, typeOf, type Tree, type TreeNode } from "@/lib/tree"
+import { chainOf, isOpen as isOpenIn, lookOf, reachable, samplesAround, speaks, toldAt, typeOf, type Tree, type TreeNode } from "@/lib/tree"
 import { nameOf as calledOf, nodeOn, pressedOn } from "@/lib/words"
 import { writtenOn, type Written } from "@/lib/written"
 
 /** What is open: a component of the project by its key, or by its id a block of a library that stands on a page by itself. */
-export type Open = { key: string | null; block: string | null; /** It is looked at in all its variants. */ stage: boolean }
+export type Open = {
+  key: string | null
+  block: string | null
+  /** It is looked at in all its variants. */
+  stage: boolean
+  /** Only the places with this class are meant, and not all that show the component. */
+  mark?: string
+}
 export const CLOSED: Open = { key: null, block: null, stage: false }
 /** What is meant in it: a part of what a library has made, by the way to it from its outermost element. Without a way it is all of the block. */
 export type At = { id: string; copy: number; path: number[] | null }
@@ -41,10 +48,10 @@ export function isMade(model: Model, tree: Tree, node: TreeNode, written: Pick<W
  * into its place, an `OrderStatus` a `Badge`: nothing of its own is seen, and whoever wants it to look different means that one. With a press on it, `hit`,
  * it is whichever of them has put there what was pressed: a window, or the form that stands in it.
  */
-export function dresserOf(model: Model, node: TreeNode, hit: TreeNode | null = null): { key: string; node: TreeNode } {
+export function dresserOf(model: Model, node: TreeNode, hit: TreeNode | null = null): { key: string; node: TreeNode; /** The blocks that lead to it from there, each in the code of the one before. */ way: string[] } {
   const own = model.elements[node.id].component!
   /** The components that it is made of on the way to the first thing that is seen, each with its copy and the component that has it. */
-  const homes = new Map<string | null, { node: TreeNode; within: string | null }>([[own, { node, within: null }]])
+  const homes = new Map<string | null, { node: TreeNode; within: string | null; id: string }>([[own, { node, within: null, id: node.id }]])
   /** Whose code that thing stands in. */
   let by: string | null = own
   for (let at = node; !isFlutter(model); ) {
@@ -56,7 +63,7 @@ export function dresserOf(model: Model, node: TreeNode, hit: TreeNode | null = n
     // Nothing of its own is there where it has told another component of all that it knows, to be shown around the page.
     const told: string | null | undefined = mine ? null : model.elements[model.components[by!].hands ?? ""]?.component
     if (told && !homes.has(told)) {
-      homes.set(told, { node: at, within: by })
+      homes.set(told, { node: at, within: by, id: model.components[by!].hands! })
       by = told
       continue
     }
@@ -68,7 +75,7 @@ export function dresserOf(model: Model, node: TreeNode, hit: TreeNode | null = n
     if (el.component) {
       // It is given a look right there.
       if (ownLook(el.className?.classes ?? "").some((property) => !PLACING.includes(property.replace(/^m\w$/, "m")))) break
-      homes.set(el.component, { node: next, within: by })
+      homes.set(el.component, { node: next, within: by, id: next.id })
       by = el.component
     } else if (el.icon || isForeign(el) || speaks(next.doms[0]) || hasFrame(lookOf(next.doms[0]))) break
     at = next
@@ -78,33 +85,56 @@ export function dresserOf(model: Model, node: TreeNode, hit: TreeNode | null = n
   // A press goes on into whatever holds what was pressed. A part of the design system is a copy there, with settings of its own.
   for (const at of isFlutter(model) ? [] : inner.toReversed()) {
     const { component, owner } = model.elements[at.id] ?? {}
-    if (component && owner && homes.has(owner) && !homes.has(component) && !model.components[component].system) homes.set(component, { node: at, within: owner })
+    if (component && owner && homes.has(owner) && !homes.has(component) && !model.components[component].system) homes.set(component, { node: at, within: owner, id: at.id })
   }
   // An icon goes with what it stands in.
   const pressed = lineOf(model, inner.find(({ id }) => !model.elements[id]?.icon && homes.has(model.elements[id]?.owner ?? null)) ?? null, hit, true)
   if (pressed) by = [...homes].find(([, home]) => home.node === pressed)?.[0] ?? model.elements[pressed.id].owner
   // One that stands in a single place is open together with what it stands in.
   while (by !== own && model.components[by!].kind === "single") by = homes.get(by)!.within
-  return { key: by!, node: homes.get(by)!.node }
+  const way: string[] = []
+  for (let key = by; key !== own && homes.has(key); key = homes.get(key)!.within) way.unshift(homes.get(key)!.id)
+  return { key: by!, node: homes.get(by)!.node, way }
 }
 /** The same for a block of the page, with how this copy of it looks. */
 export function lookHome(model: Model, id: string) {
   const node = nodeOn(id)
-  const { key, node: copy } = node ? dresserOf(model, node, pressedOn()) : { key: model.elements[id].component!, node: null }
-  return { key, name: model.components[key].name, look: propsIn(copy ? toldAt(model, copy) : model.elements[id]), node: copy }
+  const { key, node: copy, way } = node ? dresserOf(model, node, pressedOn()) : { key: model.elements[id].component!, node: null, way: [] }
+  return { key, name: model.components[key].name, look: propsIn(copy ? toldAt(model, copy) : model.elements[id]), node: copy, way }
 }
 
-/** The same for what is open. A copy of another component that stands in it is changed as one everywhere. */
-export function isTaken(model: Model, tree: Tree, node: TreeNode, { key, block }: Omit<Open, "stage">, written: Parameters<typeof isMade>[3]): boolean {
+/** Whether a copy stands in a place that has a class: it is on the copy, in it where a window hangs somewhere else, or on what is around it. */
+export const wears = ({ doms }: TreeNode, mark: string | undefined) => !mark || doms.some((dom) => dom.closest(`.${CSS.escape(mark)}`) ?? dom.querySelector(`.${CSS.escape(mark)}`))
+
+/**
+ * The same for what is open. A copy of another component that stands in it is changed as one everywhere. Where only some places are meant, what the code says
+ * of a block or of such a copy is for all of them, and both are taken like a part of a library.
+ */
+export function isTaken(model: Model, tree: Tree, node: TreeNode, { key, block, mark }: Omit<Open, "stage">, written: Parameters<typeof isMade>[3]): boolean {
   const el = model.elements[node.id]
-  const isInside = block !== null ? node.id === block : key !== null && (el?.component === key || (el?.owner === key && !el.component))
-  return isInside && isMade(model, tree, node, written)
+  const isMine = () => (mark ? isOpenIn(model, el?.owner ?? null, key) : el?.owner === key && !el.component)
+  const isInside = block !== null ? node.id === block : key !== null && (el?.component === key || isMine())
+  return isInside && (mark ? wears(node, mark) : isMade(model, tree, node, written))
 }
-/** What a press goes to in the component that is open: a block of its own, or its copy where none of them is on the page. */
-export function ownAt(model: Model, hit: TreeNode | null, { key, block }: Open): TreeNode | null {
+/** Whether the code of a component has made a block, itself or through others that it shows, and nobody has put it there from outside. */
+function isMadeFor(model: Model, node: TreeNode, key: string): boolean {
+  let by = model.elements[node.id]?.owner ?? null
+  for (let n = node.parent; n && by !== null && by !== key; n = n.parent) if (model.elements[n.id]?.component === by) by = model.elements[n.id].owner
+  return by === key
+}
+/** Where in a block its parts are looked for. Where only some places are meant, what other components have made there is among them. */
+export function groundIn(model: Model, tree: Tree, node: TreeNode, { key, mark }: Pick<Open, "key" | "mark">): Ground {
+  const ground = groundOf(tree, node)
+  if (!mark || key === null) return ground
+  const isMine = (one: TreeNode | undefined) => Boolean(one && chainOf(one).includes(node) && isMadeFor(model, one, key))
+  return { ...ground, isIn: (dom) => ground.isIn(dom) || isMine(tree.byDom.get(dom)) }
+}
+/** What a press goes to in the component that is open: a block of its own, or its copy where none of them is on the page. Nothing where only some places are meant and this is another one. */
+export function ownAt(model: Model, hit: TreeNode | null, { key, block, mark }: Open): TreeNode | null {
   const chain = chainOf(hit)
   if (block !== null) return hit?.id === block ? hit : null
   const copy = key === null ? undefined : chain.find((n) => model.elements[n.id]?.component === key)
+  if (copy && !wears(copy, mark)) return null
   const part = copy && reachable(model, hit, key)
   return copy ? (part && chain.indexOf(part) < chain.indexOf(copy) ? part : copy) : null
 }
@@ -222,7 +252,7 @@ type Asked = {
 }
 export type Design = ReturnType<typeof useDesign>
 export function useDesign({ model, frame, open, at, chosen, soon, isAway }: Asked) {
-  const { key, block } = open
+  const { key, block, mark } = open
   const isOpen = (key !== null || block !== null) && !isAway && Boolean(frame) && !isFlutter(model)
   const { tree, doc } = frame ?? {}
   const copies = (at && tree?.byId.get(at.id)?.filter((n) => n.doms[0]?.isConnected)) || []
@@ -231,20 +261,20 @@ export function useDesign({ model, frame, open, at, chosen, soon, isAway }: Aske
   const scope = useMemo(() => {
     if (!isOpen || !tree) return null
     const inside = node ?? chosen
-    return inside ? scopeOf(model, inside, open) : (tree.all.find((n) => model.elements[n.id]?.component === key && n.doms[0]?.isConnected) ?? null)
+    return inside ? scopeOf(model, inside, open) : (tree.all.find((n) => model.elements[n.id]?.component === key && n.doms[0]?.isConnected && wears(n, mark)) ?? null)
   }, [isOpen, tree, node, chosen, open, model])
   const written = useWritten(doc, scope, model, (isOpen || soon) && Boolean(frame) && !isFlutter(model))
   const holds = (tree: Tree, node: TreeNode) => isOpen && isTaken(model, tree, node, open, written)
 
-  const ground = node && tree && at?.path && written && holds(tree, node) ? groundOf(tree, node) : null
+  const ground = node && tree && at?.path && written && holds(tree, node) ? groundIn(model, tree, node, open) : null
   const piece = ground && (pieceBy(at!.path!, ground) ?? pieceBy([0], ground))
   const isOwn = (name: string) => {
     const all = usersOf(model, name)
     return all.length > 0 && all.every((el) => (block !== null ? el.id === block : el.owner === key))
   }
   const look: PieceLook | null = useMemo(
-    () => (piece && written && scope ? without(() => readPiece(piece, written, { theme: model.theme, colorValues: model.colorValues, tops: scope.doms, isOwn, copy: model.elements[scope.id] })) : null),
-    [piece?.[0], piece?.length, written, scope, model.theme, model.colorValues]
+    () => (piece && written && scope ? without(() => readPiece(piece, written, { theme: model.theme, colorValues: model.colorValues, tops: scope.doms, isOwn, mark, copy: model.elements[scope.id] })) : null),
+    [piece?.[0], piece?.length, written, scope, mark, model.theme, model.colorValues]
   )
 
   /** What has been chosen and is not on the page yet. */
@@ -261,14 +291,20 @@ export function useDesign({ model, frame, open, at, chosen, soon, isAway }: Aske
     return () => clearTimeout(timer)
   }, [pending])
 
-  const called = piece && written ? nameOf(piece, written) : null
+  /** What a part is called: by its look, and where that tells nothing, as the block of the code that it is. */
+  const wordsFor = (piece: Piece, { id }: TreeNode, path: number[]) => {
+    const told = nameOf(piece, written!)
+    const el = model.elements[id]
+    return told.name === NAMELESS && el && path.length === 1 && !path[0] ? { ...told, name: calledOf(model, el) } : told
+  }
+  const called = piece && written && node ? wordsFor(piece, node, pathTo(piece, ground!) ?? at!.path!) : null
   const [root] = (block !== null && tree?.byId.get(block)?.[0]?.doms) || []
   /** What is open, in a word. */
   const title = component?.name ?? (root && written ? nameOf([root as HTMLElement], written).name : "")
   const [outer, inner]: Piece[][] = useMemo(() => (piece && ground ? [around(piece, ground), inside(piece, ground)] : [[], []]), [piece?.[0], tree])
-  const isAnchored = Boolean(look && written && scope && written.anchorFor(look.box, scope.doms, isOwn))
+  const isAnchored = Boolean(look && written && scope && written.anchorFor(look.box, { tops: scope.doms, isOwn, mark }))
   /** All that a change goes to: the copies of the component, where the project tells them from others, or the same parts wherever they are. */
-  const within = useMemo(() => (isAnchored && tree ? tree.all.filter((n) => (block !== null ? n.id === block : model.elements[n.id]?.component === key)).flatMap((n) => n.doms) : null), [isAnchored, tree, open, model])
+  const within = useMemo(() => (isAnchored && tree ? tree.all.filter((n) => (block !== null ? n.id === block : model.elements[n.id]?.component === key)).filter((n) => wears(n, mark)).flatMap((n) => n.doms) : null), [isAnchored, tree, open, model])
   /** It dresses itself by classes: which of them this copy has, and the few things that are changed in it most often. */
   const dress = useMemo(() => {
     const [dom] = node?.doms ?? []
@@ -314,8 +350,11 @@ export function useDesign({ model, frame, open, at, chosen, soon, isAway }: Aske
       const el = model.elements[n.id]
       const copy = tree.byId.get(n.id)!.indexOf(n)
       if (holds(tree, n)) {
-        const ground = groundOf(tree, n)
-        for (const one of kindsIn(ground, written)) add({ id: n.id, copy, path: pathTo(one, ground) ?? [0], ...nameOf(one, written) })
+        const ground = groundIn(model, tree, n, open)
+        for (const one of kindsIn(ground, written)) {
+          const path = pathTo(one, ground) ?? [0]
+          add({ id: n.id, copy, path, ...wordsFor(one, n, path) })
+        }
       } else if (el && el.owner === key && n !== scope && n.doms.length && (el.component || el.texts.length || el.phrases.length || el.icon)) add({ id: n.id, copy, name: calledOf(model, el), state: "" })
       n.children.forEach(visit)
     }
@@ -332,10 +371,10 @@ export function useDesign({ model, frame, open, at, chosen, soon, isAway }: Aske
     slot: look && { ...look.slot, classes },
     nameOf: (piece: Piece) => (written ? fullName(nameOf(piece, written)) : ""),
     /** What the page calls the part, for whoever looks for it in the code. */
-    selector: (piece && written && piece.flatMap((dom) => written.wordsFor(dom) ?? []).join(" > ")) || "",
+    selector: (piece && written && [...(mark ? [`.${mark}`] : []), piece.flatMap((dom) => written.wordsFor(dom) ?? []).join(" > ")].join(" ")) || "",
     /** The way to a part, as the state keeps it. */
     pathOf: (piece: Piece) => (ground && pathTo(piece, ground)) ?? [0],
-    isAnchored,
+    isAnchored, mark,
     tryOn: (shown: Record<string, string>) => look!.tryOn(shown, within),
     /** The change as an edit, or null where the code has no place for it. */
     editOf: (changes: Changes): EditInput | null => look && without(() => look.editOf(changes, { name: title, piece: label, id: at!.id })),
