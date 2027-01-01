@@ -10,6 +10,7 @@ import { asSeen, tagTold } from './asis.js'
 import { Assets, digest, isSame } from './assets.js'
 import { carry, rewritten } from './carry.js'
 import { changeClasses, classKey, isToken, knowSizes, propertyOf, splitClass, tokens } from './classes.js'
+import { standing } from './dart/standing.js'
 import { isSheet, readCss, tailwindColors, tailwindIn } from './styles.js'
 import { applyPatch, createTwoFilesPatch } from 'diff'
 import { bornId, fold, foldText, output, play } from './draft.js'
@@ -1202,7 +1203,7 @@ export class Project {
     const edit = { ...input, uid: newId(), file: mod.file, rev: mod.rev, ...(input.type === 'class' && { was: classesOf(live, input) }) }
     await this.prepare(edit, live, mods)
     const played = play(live, edit)
-    if (edit.type === 'move') await this.checkHooks(reach(live, live.elements.get(edit.id).whole, live, edit.place).hooks, mod.file, mods)
+    if (edit.type === 'move' && !live.dart) await this.checkHooks(reach(live, live.elements.get(edit.id).whole, live, edit.place).hooks, mod.file, mods)
 
     const mine = this.editsFor(mod)
     const before = fold(mod, mine)
@@ -1338,7 +1339,7 @@ export class Project {
     const pair = newId()
     const shared = await this.share(mod.file, shares, pair)
     // What is changed in it here later has not gone there, so it has to stay then.
-    const was = sourceOf(live, live.elements.get(input.id).whole)
+    const was = sourceOf(live, standing(live.elements.get(input.id)).whole)
     const gone = await this.stage({ type: 'remove', id: input.id, name: input.name, pair, was, to: fileOf(addressOf(input.place)) })
     const born = await this.stage({ type: 'insert', place: input.place, ...ready, name: input.name, pair, from: mod.file })
     return { files: [...new Set([...shared, ...gone.files, ...born.files])], select: born.select }
@@ -1437,7 +1438,7 @@ export class Project {
     let goal = place
     for (const { id, live, seen } of blocks) {
       const { mods } = this.scan()
-      const { whole } = live.elements.get(id) ?? {}
+      const { whole } = standing(live.elements.get(id)) ?? {}
       const asks = whole?.expression ?? (whole?.test ? whole : undefined)
       const ready = await this.packed(live, id, place, mods).catch(async (error) => {
         if (!(error instanceof EditError)) throw error
@@ -1935,10 +1936,10 @@ export class Project {
     const copies = this.edits.filter((e) => e.type === 'duplicate' || (e.type === 'insert' && e.from && (e.of || !e.pair)))
     const covers = (e, el) => {
       if (el.id === e.id || el.id === e.of || el.id.startsWith(bornId(e.file, e.uid, ''))) return true
-      const [first, last] = [e.id, e.last].map((id) => live.elements.get(id))
+      const [first, last] = [e.id, e.last].map((id) => standing(live.elements.get(id)))
       return Boolean(first && last && el.list === first.list && el.unit >= first.unit && el.unit <= last.unit)
     }
-    for (let el = element; el; el = live.elements.get(el.parent) ?? el.slot?.holder) if (copies.some((e) => covers(e, el))) return true
+    for (let el = standing(element); el; el = standing(live.elements.get(el.parent) ?? el.slot?.holder)) if (copies.some((e) => covers(e, el))) return true
     return false
   }
 

@@ -21,6 +21,7 @@ import { wideIn } from '../dart/room.js'
 import { apartBy, thingsIn } from '../dart/spacing.js'
 import { isBar, spotFor, spotsOf } from '../dart/spots.js'
 import { asShares } from '../dart/stand.js'
+import { standing } from '../dart/standing.js'
 import { colorAt, skinIn } from '../dart/theme.js'
 import { countsOf, sizedAs, sumOf } from '../dart/units.js'
 import { isSame } from '../dart/uses.js'
@@ -95,7 +96,7 @@ const firsts = new WeakMap()
 function boxesIn(mod, { look, className }) {
   if (!tokens(className?.classes).some((util) => util.startsWith('gap-[') && sizesOf(util))) return undefined
   // Of what stands in one place of a list the outer widget is the first.
-  if (!firsts.has(mod)) firsts.set(mod, new Map([...mod.elements.values()].reverse().map(({ unitNode, id }) => [unitNode, id])))
+  if (!firsts.has(mod)) firsts.set(mod, new Map([...mod.elements.values()].map(standing).reverse().map(({ unitNode, id }) => [unitNode, id])))
   return thingsIn(look).map((thing) => (thing && firsts.get(mod).get(thing)) ?? null)
 }
 
@@ -280,7 +281,7 @@ export class FlutterProject extends Project {
 
   /** What only the server needs to know of a widget leads from one thing to the next without an end. */
   async infoOf(element, mod, mods) {
-    const { thing, how, told, around, cover, top, words, pieces, nameAt, at, way, holds, look, asked, ...el } = element
+    const { thing, how, told, around, cover, top, words, pieces, nameAt, at, way, holds, look, asked, stand, steps, ...el } = standing(element)
     const info = await super.infoOf(el, mod, mods)
     const { can, busy, asks } = el.className ?? {}
     const { thing: set } = shownIn(mod, element, this.libraries) ?? {}
@@ -291,7 +292,7 @@ export class FlutterProject extends Project {
     const props = component ? info.props : { ...Object.fromEntries(Object.entries(info.props).filter(([name, value]) => typeof value !== 'string' || !(isAddress(value) || isChosen(name)))), ...ready.props }
     return {
       ...info, props, settings: ready?.settings.length ? ready.settings : undefined, className: info.className && { ...info.className, can, busy, asks, units: unitsIn(mod) ?? undefined, boxes: boxesIn(mod, element) }, component, icon: (set && this.addressOfSet(set)) || undefined,
-      apart: (element.listNode && isLone(mod, element)) || undefined,
+      apart: (el.listNode && isLone(mod, { listNode: el.listNode, way })) || undefined,
       spots: spotsOf(element),
       ...gripOf(element),
       ...stepOf(mod, element),
@@ -677,7 +678,7 @@ export class FlutterProject extends Project {
   }
 
   async packed(live, id, place, mods, bare = false) {
-    const element = live.elements.get(id)
+    const element = standing(live.elements.get(id))
     if (!element) throw missing(id)
     const target = fileOf(addressOf(place))
     const home = mods.get(target)

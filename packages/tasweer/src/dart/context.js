@@ -1,4 +1,5 @@
 // What the code calls the thing that tells a widget where it stands, and how a function can get it that has none, `Widget _title() => …`: whoever calls it hands on its own.
+import { children } from '../nodes.js'
 import { homeOf, knowsItself, madeBy, membersOf, namedIn, typeAround } from './names.js'
 
 /**
@@ -23,7 +24,7 @@ export function contextAt(way, isSure = true) {
 }
 
 /** The function of a file or of a class that a place is in, by its number on the way. */
-function outerIn(way) {
+export function outerIn(way) {
   const i = way.findIndex(({ type }) => type === 'NamedFunction' || type === 'Method')
   return i > 0 && way[i + 1] === way[i].body && /^(File|Class)$/.test(way[i - 1].type) ? i : -1
 }
@@ -66,11 +67,29 @@ function isItsOwn(use, name, home, others) {
   if (/^_?[A-Z]/.test(of)) return of === home.name
   return isOwn(name) && !others.length ? true : null
 }
+const asked = new WeakMap()
+/** The ways to all places of a file that have the name of one of its functions. They are looked for once for all of these. */
+function asksFor(name, file) {
+  if (!asked.has(file)) {
+    const own = file.list.flatMap((line) => (line.type === 'Class' ? line.list : line)).filter(({ type }) => type === 'Method' || type === 'NamedFunction')
+    const found = new Map(own.map((one) => [one.name, []]))
+    const way = []
+    const visit = (node) => {
+      way.push(node)
+      if (node.type === 'Name' || node.type === 'Member') found.get(node.name)?.push([...way])
+      for (const child of children(node)) visit(child)
+      way.pop()
+    }
+    visit(file)
+    asked.set(file, found)
+  }
+  return asked.get(file).get(name) ?? []
+}
 /**
  * All calls of the function at the end of a way, where nothing else asks for it: it can be told something more then.
  * @returns {object[][] | null} the ways to what is called there
  */
-function callsOf(way, at) {
+export function callsOf(way, at) {
   const [home, { name, words, notes }] = way.slice(-2)
   const [file] = way
   const isClass = (line) => line.type === 'Class'
@@ -81,7 +100,7 @@ function callsOf(way, at) {
   if (isClass(home) && !words.has('static') && (others.some(isMadeOfOurs) || isFromBefore(home, name, at))) return null
   if (isKnownElsewhere(name, at)) return null
   const calls = []
-  for (const use of namedIn(name, [file])) {
+  for (const use of asksFor(name, file)) {
     const isOurs = isItsOwn(use, name, home, others)
     if (isOurs === false) continue
     if (!isOurs || use.at(-2).type !== 'Call' || use.at(-2).callee !== use.at(-1)) return null

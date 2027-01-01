@@ -4,8 +4,9 @@ import { unmarked } from '../ids.js'
 import { children } from '../nodes.js'
 import { contextFor } from './context.js'
 import { librariesNow } from './module.js'
-import { askedOf, freeNames, homeOf, isStatic, madeBy, references, topNames } from './names.js'
+import { askedOf, freeNames, homeOf, isStatic, madeBy, references, topNames, wayTo } from './names.js'
 import { isSureAt } from './narrow.js'
+import { standing } from './standing.js'
 import { heldBy, isDoubted } from './sure.js'
 import { bare, isSettledBy, textOf } from './values.js'
 
@@ -14,11 +15,14 @@ const elementAt = (mod, place) => mod.elements.get(place.into ?? place.before ??
 export function wayToPlace(mod, place) {
   const element = elementAt(mod, place)
   if (!element) return []
-  const { way, node, unitNode } = element
+  const { way, node, unitNode } = place.into ? element : standing(element)
   return place.into || !unitNode ? way : way.slice(0, way.indexOf(unitNode) + 1 || way.indexOf(node) + 1)
 }
 /** The same for a block that is in the file. */
-const wayToBlock = (mod, node) => [...mod.elements.values()].find((el) => el.whole === node || el.node === node)?.way ?? [mod.ast]
+function wayToBlock(mod, node) {
+  const all = [...mod.elements.values()]
+  return (all.map(standing).find((el) => el.whole === node) ?? all.find((el) => el.whole === node || el.node === node))?.way ?? wayTo(mod.ast, node)
+}
 
 const gives = (node, name) => (node.type === 'Assign' && node.left.type === 'Name' && node.left.name === name) || [...children(node)].some((child) => gives(child, name))
 /** Whether the name is there before the code that asks for it, with its value. */

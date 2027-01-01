@@ -3,6 +3,7 @@
 import { isLone } from './lone.js'
 import { librariesNow } from './module.js'
 import { behindIt, mainOf, sizesOf, siteOf, widgetOf } from './room.js'
+import { standing } from './standing.js'
 import { argOf, bare, countsInUnits, madeIn, numberOf, placesOf, ROOMS, textOf, UNITS } from './values.js'
 import { ways } from './ways.js'
 
@@ -266,7 +267,8 @@ function stepsIn(mod, listed) {
  * What the editor is told of a block in a list where something keeps the blocks apart.
  * @returns {{ gap: true } | { nth: number } | null} `gap` for what does that, and for the others which of them it is
  */
-export function stepOf(mod, element) {
+export function stepOf(mod, one) {
+  const element = standing(one)
   const { listNode, whole } = element
   if (!listNode || isLone(mod, element)) return null
   if (!steps.has(listNode)) steps.set(listNode, stepsIn(mod, listedAt(element)))
