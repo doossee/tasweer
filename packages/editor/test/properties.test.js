@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import './alias.js'
 
-const { acting, alignIn, given, letterStep, nearestTo, nextTo, spotAt, stepBy, stepFor, stepsOf, stronger, variesNow } = await import('../src/lib/properties.ts')
+const { acting, alignIn, given, letterStep, nearestTo, nextTo, paintNow, spotAt, stepBy, stepFor, stepsOf, stronger, variesNow } = await import('../src/lib/properties.ts')
 const { propertyOf } = await import('tasweer/classes')
 
 test('a size of its own is told the closest step, and only when it is close', () => {
@@ -109,4 +109,10 @@ test('several blocks are told apart by what the page shows where nobody sets it'
   assert.equal(varies('leading', { lineHeight: '24px', fontSize: '16px' }, { lineHeight: '36px', fontSize: '24px' }), false)
   assert.equal(varies('leading', { lineHeight: '24px', fontSize: '16px' }, { lineHeight: '24px', fontSize: '24px' }), true)
   assert.equal(variesNow('color', [], theme), false)
+})
+
+test('what a thing is painted with is told by a side that has a line, and by a gradient', () => {
+  const plain = { borderTopWidth: '0px', borderRightWidth: '0px', borderBottomWidth: '0px', borderLeftWidth: '0px', borderTopColor: 'rgb(1, 1, 1)', borderLeftColor: 'rgb(255, 215, 0)', borderColor: 'rgb(1, 1, 1) rgb(1, 1, 1) rgb(1, 1, 1) rgb(255, 215, 0)', backgroundColor: 'rgba(0, 0, 0, 0)', backgroundImage: 'none', backgroundSize: 'auto', backgroundRepeat: 'repeat', backgroundClip: 'border-box' }
+  assert.deepEqual([paintNow('borderColor', { ...plain, borderLeftWidth: '3px' }), paintNow('bg', plain)], ['rgb(255, 215, 0)', 'rgba(0, 0, 0, 0)'])
+  assert.equal(paintNow('bg', { ...plain, backgroundImage: 'linear-gradient(rgb(1, 1, 1), rgb(2, 2, 2))' }), 'linear-gradient(rgb(1, 1, 1), rgb(2, 2, 2))')
 })

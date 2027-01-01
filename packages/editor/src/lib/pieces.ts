@@ -465,7 +465,7 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
   const slot: Slot = { target: "", classes: classes.join(" "), ...(Object.keys(own).length > 0 && { own }) }
 
   /** Each thing as the element has it that it is about. */
-  const owners = new Map([...can.flatMap((property) => (PROPERTIES[property].css ?? []).map((name) => [name, whose(property)] as const)).reverse(), ...["Image", "Size", "Repeat", "Clip"].map((what) => [`background${what}`, box] as const)])
+  const owners = new Map([...can.flatMap((property) => (PROPERTIES[property].css ?? []).map((name) => [name, whose(property)] as const)).reverse(), ...[...["Image", "Size", "Repeat", "Clip"].map((what) => `background${what}`), ...SIDES.flatMap((side) => [`border${side}Width`, `border${side}Color`])].map((name) => [name, box] as const)])
   const style = new Proxy(styleOf(outer), {
     get: (whole, name: string) => (name === "getPropertyValue" ? (prop: string) => whole.getPropertyValue(prop) : name === "height" && isAtLeast ? styleOf(tall).height : (owners.has(name) ? styleOf(owners.get(name)!) : whole)[name as "color"]),
   })

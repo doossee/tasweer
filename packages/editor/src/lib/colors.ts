@@ -11,10 +11,11 @@ export const hasLine = (style: CSSStyleDeclaration) => SIDES.some((side) => Numb
 const WHOLE = /^(auto|cover|[1-9]\d{2,}(\.\d+)?%)( (auto|[1-9]\d{2,}(\.\d+)?%))?$/
 /** The gradient that all of a background is, as the browser writes it: no colour is seen beneath that. Null where one is, where a picture lies there too, and where it only fills the letters or draws a line on one side. */
 export function gradientIn({ backgroundImage, backgroundSize, backgroundRepeat, backgroundClip }: CSSStyleDeclaration): string | null {
+  if (!/gradient\(/.test(backgroundImage) || backgroundClip.includes("text")) return null
   const [images, sizes, repeats] = [backgroundImage, backgroundSize, backgroundRepeat].map((value) => split(value).map((one) => one.trim()))
-  if (!images.every((one) => /^[a-z-]*gradient\(/.test(one)) || backgroundClip.includes("text")) return null
   const isSolid = (one: string) => !/\btransparent\b|rgba\(|\/\s*[\d.]+%?\s*\)/.test(one)
-  return images.some((one, i) => isSolid(one) && (repeats[i % repeats.length] === "repeat" || WHOLE.test(sizes[i % sizes.length]))) ? backgroundImage : null
+  const isAlone = images.every((one) => /^[a-z-]*gradient\(/.test(one))
+  return isAlone && images.some((one, i) => isSolid(one) && (repeats[i % repeats.length] === "repeat" || WHOLE.test(sizes[i % sizes.length]))) ? backgroundImage : null
 }
 /** Whether a box is seen by itself, and not only what stands in it. */
 export const hasFrame = (style: CSSStyleDeclaration) => !isClear(style.backgroundColor) || style.backgroundImage !== "none" || style.boxShadow !== "none" || hasLine(style)

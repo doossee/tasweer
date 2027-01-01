@@ -409,8 +409,11 @@ export const describeChange = (key: string, value: string | null, theme: Theme) 
 
 /** Where a row begins and ends goes by several names, and newer browsers answer with one more, `flow-start`. */
 export const endIn = (value: string) => value.replace(/^(?:flow-)?(start|end)$/, "flex-$1")
-/** What a thing is painted with now: a colour, or the gradient that is all of its background. */
-export const paintNow = (property: string, style: CSSStyleDeclaration): string => (property === "bg" ? gradientIn(style) : null) ?? style[PROPERTIES[property].css![0] as "color"]
+/** What a thing is painted with now: a colour, or the gradient that is all of its background. A line may be drawn on some of the sides alone. */
+export function paintNow(property: string, style: CSSStyleDeclaration): string {
+  const edge = property === "borderColor" && Object.values(SIDES).find(([, edge]) => Number.parseFloat(style[`border${edge}Width`]) > 0)?.[1]
+  return (property === "bg" && gradientIn(style)) || style[(edge ? `border${edge}Color` : PROPERTIES[property].css![0]) as "color"]
+}
 /** What the page has for a property that has no class of its own, in the same words: "14" or "Обычная". */
 export function shownNow(property: string, style: CSSStyleDeclaration | null, theme: Theme): string {
   const { css, sized } = PROPERTIES[property]
