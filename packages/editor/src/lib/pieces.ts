@@ -3,13 +3,13 @@ import { changeClasses, colorName, tokens } from "tasweer/classes"
 
 import type { Changes, EditInput, ElementInfo, Slot, Theme, Way, Wish } from "@/lib/api"
 import { isTurned, split, type But, type PageRule, type Said } from "@/lib/cascade"
-import { hasFrame, hasLine, hexOf, isClear, rgbOf, SIDES } from "@/lib/colors"
+import { gradientIn, hasFrame, hasLine, hexOf, isClear, rgbOf, SIDES } from "@/lib/colors"
 import { isAbout, isKept, wornFrom, type Own } from "@/lib/copies"
 import type { Look } from "@/lib/preview"
 import { alignIn, chainTo, endIn, endsOf, given, isOfLetters, letterStep, PROPERTIES, splitKey, stepBy, stepFor, stepsOf } from "@/lib/properties"
 import { codesOf } from "@/lib/sides"
 import { lookOf, seenBy, speaks, typeOf, type Tree, type TreeNode } from "@/lib/tree"
-import { canGo, isLike, type Reach, type Want, type Written } from "@/lib/written"
+import { canGo, isForState, isLike, type Reach, type Want, type Written } from "@/lib/written"
 
 export { hasFrame }
 
@@ -376,8 +376,13 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
     TEXT.includes(property) ? tellerOf(property) : FRAME.includes(property) ? box : INSIDE.includes(property) ? (row ?? inner) : /^p[xytrbl]?$/.test(property) ? roomy : property === "h" ? tall : outer
   /** The colour of a line is asked about where there is one. */
   const drawn = Object.values(EDGE).filter((side) => Number.parseFloat(styleOf(box).getPropertyValue(`border-${side}-width`)) > 0)
-  const lines = (property: string): Line[] =>
-    property === "h" && isAtLeast ? [["h", "min-height"]] : /^border(Color|Style)$/.test(property) && drawn.length ? linesOf(property).filter(([, name]) => drawn.some((side) => name.includes(side))) : linesOf(property)
+  /** A colour takes the place of a gradient, and does not lie beneath it. */
+  const isGradient = (state: string): boolean => {
+    const line = state ? written.cascade.saidOn(box, "background-image", state) : null
+    return line && isForState(line, state) ? /gradient\(/.test(line.value) : gradientIn(styleOf(box)) !== null
+  }
+  const lines = (property: string, state = ""): Line[] =>
+    property === "bg" && isGradient(state) ? [["bg", "background-image"], ["bg", "background-color"]] : property === "h" && isAtLeast ? [["h", "min-height"]] : /^border(Color|Style)$/.test(property) && drawn.length ? linesOf(property).filter(([, name]) => drawn.some((side) => name.includes(side))) : linesOf(property)
 
   /** The classes that decide a property, line by line. Null when something else says one of them. */
   const utilitiesOf = (property: string) => {
@@ -398,9 +403,10 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
   /** The class that says the same as the project does. Nothing where the project says nothing itself. */
   const utilOf = (property: string, state: string): string | null => {
     const dom = whose(property)
-    const names = lines(property).map(([, name]) => name)
+    const names = lines(property, state).map(([, name]) => name)
     const all = names.map((name) => written.saidBy(dom, name, reach.tops, state, but))
     const [first] = all
+    if (first && names[0] === "background-image") return `bg-[${(state ? first.line.value : styleOf(dom).backgroundImage).replace(/\s+/g, "_")}]`
     if (!first || all.some((one) => !one)) return null
     const now = !state && isKept(own, property) ? written.without(dom, names, but) : names.map((name) => styleOf(dom).getPropertyValue(name))
     if (!state && now.some((value) => value !== now[0])) return null
@@ -432,7 +438,7 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
   /** The same for any condition: what narrow screens alone have is told apart there. */
   const utilAt = (property: string, condition: string): string | null => {
     if (!narrow || WHENS.includes(condition)) return utilOf(property, condition)
-    return narrow.isOnly(lines(property).map(([, name]) => name)) === (condition === narrow.name) ? utilOf(property, "") : null
+    return narrow.isOnly(lines(property, condition).map(([, name]) => name)) === (condition === narrow.name) ? utilOf(property, "") : null
   }
   const classes: string[] = []
   const put = (util: string | null, state: string) => util && classes.push(state ? `${state}:${util}` : util)
@@ -459,7 +465,7 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
   const slot: Slot = { target: "", classes: classes.join(" "), ...(Object.keys(own).length > 0 && { own }) }
 
   /** Each thing as the element has it that it is about. */
-  const owners = new Map(can.flatMap((property) => (PROPERTIES[property].css ?? []).map((name) => [name, whose(property)] as const)).reverse())
+  const owners = new Map([...can.flatMap((property) => (PROPERTIES[property].css ?? []).map((name) => [name, whose(property)] as const)).reverse(), ...["Image", "Size", "Repeat", "Clip"].map((what) => [`background${what}`, box] as const)])
   const style = new Proxy(styleOf(outer), {
     get: (whole, name: string) => (name === "getPropertyValue" ? (prop: string) => whole.getPropertyValue(prop) : name === "height" && isAtLeast ? styleOf(tall).height : (owners.has(name) ? styleOf(owners.get(name)!) : whole)[name as "color"]),
   })
@@ -476,7 +482,7 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
     const wishes: Record<string, { property: string; state: string; names: string[]; util: string | null }> = {}
     const all = Object.keys(changes).flatMap((key) => {
       const { condition: state, property } = splitKey(key)
-      return lines(property).map(([code, name]) => {
+      return lines(property, state).map(([code, name]) => {
         const [was, by] = [slot.classes, after].map((classes) => given(classes, chainTo(code), state))
         return { property, state, name, by, isKept: Boolean(was && by) && behind(was!.util) === behind(by!.util) }
       })
@@ -514,7 +520,7 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
       // A line around of no kind is not there, however wide it is. Only the sides that this is about get one.
       const bare = util && /^border(Width|[TRBL])$/.test(property) && css !== "0px" ? names.map((name) => name.replace("width", "style")).filter((name) => styleOf(box).getPropertyValue(name) === "none") : []
       const line = bare.length === 4 ? { "border-style": "solid" } : Object.fromEntries(bare.map((name) => [name, "solid"]))
-      const inWords = (name: string) => (css === null ? "" : (shareOf(css) ?? inUnits(dom, name, state, css)))
+      const inWords = (name: string) => (name === "background-image" ? "none" : css === null ? "" : (shareOf(css) ?? inUnits(dom, name, state, css)))
       /** A line that the code has no words for by itself is said to be as if nobody spoke of it. */
       const without = (name: string) => {
         const line = written.cascade.saidOn(dom, name, state, but)
@@ -554,8 +560,9 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
     return all.filter((one) => one === dom || ((!within || within.some((top) => top.contains(one))) && isAlike(one)))
   }
   /** A look to try on the page: each line of it with the element that it is for. */
-  const tryOn = (look: Look, copies: Element[] | null) => {
-    const propertyBy = (name: string) => can.find((property) => PROPERTIES[property].css?.includes(name)) ?? "opacity"
+  const tryOn = (given: Look, copies: Element[] | null) => {
+    const look: Look = "backgroundColor" in given && isGradient("") ? { ...given, backgroundImage: "none" } : given
+    const propertyBy = (name: string) => name === "backgroundImage" ? "bg" : can.find((property) => PROPERTIES[property].css?.includes(name)) ?? "opacity"
     const lines = Object.keys(look).map((name) => ({ name: name === "height" && isAtLeast ? "minHeight" : name, value: look[name], doms: new Set(alikeBy(name === "height" ? "h" : propertyBy(name), copies)) }))
     const shown = Object.fromEntries(lines.map(({ name, value }) => [name, value]))
     // The page is asked about the first of them, and that is the one that was pressed.

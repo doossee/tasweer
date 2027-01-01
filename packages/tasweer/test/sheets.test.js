@@ -164,7 +164,16 @@ test('a line around says several things at once', () => {
   assert.equal(after('background: linear-gradient(red, blue);', back('#fff', null)), 'background-color: #fff;')
   assert.equal(after('background: var(--glow);', back('#fff', null)), 'background: #fff;')
   assert.equal(after('background: linear-gradient(red, blue);\n  background-color: red;', { 'background-color': null }), 'background: linear-gradient(red, blue);')
-  assert.equal(after('background: #fff linear-gradient(red, blue);', { 'background-image': null }), 'background: #fff linear-gradient(red, blue);\n  background-image: none;')
+  assert.equal(after('background: #fff linear-gradient(red, blue);', { 'background-image': null }), 'background: #fff;')
+  // Цвет встаёт на место картинки, которой больше нет, вместе с тем, как она лежала.
+  const plain = back('#fff', 'none')
+  assert.equal(after('background: linear-gradient(red, blue);', plain), 'background: #fff;')
+  assert.equal(after(`background: ${dot}, linear-gradient(red, blue) center / cover;`, plain), 'background: #fff;')
+  assert.equal(after('background: #eef;', plain), 'background: #fff;')
+  assert.equal(after('background-image: linear-gradient(red, blue);', plain), 'background-image: none;\n  background-color: #fff;')
+  assert.equal(after('background: linear-gradient(red, blue) padding-box;', plain), 'background: linear-gradient(red, blue) padding-box;\n  background-image: none;\n  background-color: #fff;')
+  // Строка для старых браузеров уходит вместе с главной.
+  assert.equal(after('background: red;\n  background: linear-gradient(red, blue);\n  color: red;', back(null, null)), 'color: red;')
   // Одна сторона уходит вместе со всем, что о ней сказано, а остальные остаются.
   const edge = (side, value = null) => Object.fromEntries(['width', 'style', 'color'].map((what) => [`border-${side}-${what}`, value]))
   assert.equal(after('gap: 4px;\n  border-bottom: 1px solid var(--line);', edge('bottom')), 'gap: 4px;')

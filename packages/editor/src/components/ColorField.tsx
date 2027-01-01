@@ -65,7 +65,8 @@ export function ColorField({ label, title, look = "field", ink = false, value, n
   const [red, green, blue, alpha] = rgbOf(color)
   /** `Colors.teal` is a colour of Flutter, and no app can make another one of it. */
   const whole = chosen && /^(Cupertino)?Colors\./.test(chosen) ? undefined : chosen
-  const taken = same ? colorWords(same) : seen === NOTHING ? "нет" : colors.length && !isFree ? "не из дизайн-системы" : hexOf([red, green, blue, alpha])
+  const isDrawn = /gradient\(/.test(value || now || "")
+  const taken = isDrawn || same ? colorWords(same ?? (value || now!)) : seen === NOTHING ? "нет" : colors.length && !isFree ? "не из дизайн-системы" : hexOf([red, green, blue, alpha])
   return (
     <Popover defaultOpen={fresh} onOpenChange={(open) => (setTurning(false), setMixing(false), open || onPreview?.(null))}>
       <PopoverTrigger asChild>
@@ -74,7 +75,7 @@ export function ColorField({ label, title, look = "field", ink = false, value, n
             {value || seen !== NOTHING ? <Swatch color={color} /> : <Palette />}
           </Button>
         ) : (
-          <RowButton aria-label={label} title={inCode(value ? colorWords(value) : taken, value || same || taken)} className={cn("justify-between border bg-input px-2.5 text-foreground", value && colors.length > 0 && !isFree && !isToken(value, colors) && "border-custom")}>
+          <RowButton aria-label={label} title={inCode(value ? colorWords(value) : taken, value || same || taken)} className={cn("justify-between border bg-input px-2.5 text-foreground", value && colors.length > 0 && !isFree && !isDrawn && !isToken(value, colors) && "border-custom")}>
             <Swatch color={color} />
             <span className={cn("flex-1 truncate", !value && "text-muted-foreground")}>{value ? colorWords(value) : shown || taken}</span>
             <ChevronDown className="text-muted-foreground" />

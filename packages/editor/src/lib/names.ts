@@ -205,6 +205,7 @@ const inClass = (token: string) =>
   : token.replace(/^k([A-Z])(?=\w*Color$)/, (_, first: string) => first.toLowerCase())
 /** "primary/90", or a colour that is written out: "[#ff5500]". */
 export function colorWords(value: string) {
+  if (/gradient\(/.test(value)) return "Градиент"
   const [written, opacity] = value.split("/")
   const own = inClass(written)
   // What Flutter calls `primaryColor` is there beside its `primary`. A project has only one of them.

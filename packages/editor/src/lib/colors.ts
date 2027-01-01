@@ -1,10 +1,21 @@
 // Colours as numbers: read the way the browser does, chosen in a picker, and written the way the code has them.
 import { seenAs } from "tasweer/hues"
 
+import { split } from "@/lib/cascade"
+
 /** Whether nothing is seen of a colour, the way the browser writes it: `rgba(0, 0, 0, 0)`, `oklch(0.5 0 0 / 0)`. Black and yellow end in a nought as well. */
 export const isClear = (color: string) => /^transparent$|^rgba\(.*, 0\)$|\/ 0\)$/.test(color)
 export const SIDES = ["Top", "Right", "Bottom", "Left"] as const
 export const hasLine = (style: CSSStyleDeclaration) => SIDES.some((side) => Number.parseFloat(style[`border${side}Width`]) > 0 && !isClear(style[`border${side}Color`]))
+/** As large as what it is the background of, or larger. */
+const WHOLE = /^(auto|cover|[1-9]\d{2,}(\.\d+)?%)( (auto|[1-9]\d{2,}(\.\d+)?%))?$/
+/** The gradient that all of a background is, as the browser writes it: no colour is seen beneath that. Null where one is, where a picture lies there too, and where it only fills the letters or draws a line on one side. */
+export function gradientIn({ backgroundImage, backgroundSize, backgroundRepeat, backgroundClip }: CSSStyleDeclaration): string | null {
+  const [images, sizes, repeats] = [backgroundImage, backgroundSize, backgroundRepeat].map((value) => split(value).map((one) => one.trim()))
+  if (!images.every((one) => /^[a-z-]*gradient\(/.test(one)) || backgroundClip.includes("text")) return null
+  const isSolid = (one: string) => !/\btransparent\b|rgba\(|\/\s*[\d.]+%?\s*\)/.test(one)
+  return images.some((one, i) => isSolid(one) && (repeats[i % repeats.length] === "repeat" || WHOLE.test(sizes[i % sizes.length]))) ? backgroundImage : null
+}
 /** Whether a box is seen by itself, and not only what stands in it. */
 export const hasFrame = (style: CSSStyleDeclaration) => !isClear(style.backgroundColor) || style.backgroundImage !== "none" || style.boxShadow !== "none" || hasLine(style)
 

@@ -276,7 +276,7 @@ const ALSO: Record<string, string[]> = {
   ...flowing("left", "right"),
   ...Object.fromEntries(["font-size", "font-weight", "font-style", "font-family", "line-height"].map((name) => [name, ["font"]])),
   ...Object.fromEntries(["", "min-", "max-"].flatMap((limit) => [[`${limit}width`, [`${limit}inline-size`]], [`${limit}height`, [`${limit}block-size`]]])),
-  "background-color": ["background"], "background-position": ["background"],
+  "background-color": ["background"], "background-image": ["background"], "background-position": ["background"],
   "row-gap": ["gap"], "column-gap": ["gap"],
   "align-items": ["place-items"], "justify-content": ["place-content"], "align-self": ["place-self"],
   "flex-grow": ["flex"], "flex-shrink": ["flex"], "flex-basis": ["flex"], "flex-direction": ["flex-flow"], "flex-wrap": ["flex-flow"],

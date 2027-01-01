@@ -12,7 +12,7 @@ import { RowButton } from "@/components/ui/row-button"
 import type { Changes, Slot, Theme } from "@/lib/api"
 import { isKept, type Own } from "@/lib/copies"
 import type { Look } from "@/lib/preview"
-import { acting, chainTo, conditionFor, conditionLabel, given, GROUPS, iconNow, limitOf, listOf, PROPERTIES, propertiesOf, shownNow, stepBy, stepFor, stepsOf, themeFor, unitIn, variesNow, worksOn, type Acting, type Group } from "@/lib/properties"
+import { acting, chainTo, conditionFor, conditionLabel, given, GROUPS, iconNow, limitOf, listOf, paintNow, PROPERTIES, propertiesOf, shownNow, stepBy, stepFor, stepsOf, themeFor, unitIn, variesNow, worksOn, type Acting, type Group } from "@/lib/properties"
 import { ALL, codesOf, decidesOn, isBox, sideChanges, type Box, type Side } from "@/lib/sides"
 import { cn } from "@/lib/utils"
 import { isElsewhere, variesIn } from "@/lib/ways"
@@ -145,7 +145,7 @@ export function StyleFields({ title, slots, theme, colors, resolveColor, width, 
             theme={own}
             colors={colors}
             resolveColor={resolveColor}
-            now={def.color && style && !differ && !keeps && (when === null || !at) ? style[def.css![0] as "color"] : undefined}
+            now={def.color && style && !differ && !keeps && (when === null || !at) ? paintNow(property, style) : undefined}
             onPreview={(look) => onPreview(look)}
             onChange={set}
           />

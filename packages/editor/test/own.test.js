@@ -15,7 +15,7 @@ const SIDES = ['top', 'right', 'bottom', 'left']
 /** What the browser has for lines that nobody says. */
 const USUAL = {
   display: 'block', 'font-size': '16px', 'font-weight': '400', 'line-height': 'normal', 'letter-spacing': 'normal', color: 'rgb(0, 0, 0)', opacity: '1', width: 'auto', height: 'auto',
-  'background-color': 'rgba(0, 0, 0, 0)', 'background-image': 'none', 'text-decoration-line': 'none', 'font-style': 'normal', 'text-align': 'start', 'text-transform': 'none', 'box-shadow': 'none',
+  'background-color': 'rgba(0, 0, 0, 0)', 'background-image': 'none', 'background-size': 'auto', 'background-repeat': 'repeat', 'background-clip': 'border-box', 'text-decoration-line': 'none', 'font-style': 'normal', 'text-align': 'start', 'text-transform': 'none', 'box-shadow': 'none',
   ...Object.fromEntries(SIDES.flatMap((side) => [[`padding-${side}`, '0px'], [`margin-${side}`, '0px'], [`border-${side}-width`, '0px'], [`border-${side}-style`, 'none'], [`border-${side}-color`, 'rgb(0, 0, 0)']])),
   ...Object.fromEntries(['top-left', 'top-right', 'bottom-left', 'bottom-right'].map((corner) => [`border-${corner}-radius`, '0px'])),
 }
@@ -298,6 +298,26 @@ test('the page is asked which class of a CSS module a block has where the code d
   assert.deepEqual([on({ box: [box] })(['box', box]).places, on({ box: [box], one: [title] })(['box', box]).hasOwn], [0, true])
   const warm = dom(`h3.${made('head')}.${made('warm')}`)
   assert.equal(siteOf(dom('body', [box, warm]), { [file]: css((name) => name) }, [blocks[0], block('one', 'h3', { byName: [`${file}#head`, `${file}#warm`] })], { onPage: { [file]: css(made) }, stands: { box: [box] } })(['one', warm]).places, 2)
+})
+
+test('a colour takes the place of a gradient', () => {
+  const image = 'linear-gradient(90deg, rgb(255, 0, 102), rgb(102, 0, 255))'
+  const [one, two, veil] = [dom('div.hero'), dom('div.plain'), dom('div.veil')]
+  const css = `.hero { background-image: ${image} } .hero:hover { opacity: 0.9 } .plain { background-color: #fff } .plain:hover { background-image: ${image} } .veil { background-image: linear-gradient(rgba(0, 0, 0, 0), rgb(0, 0, 0)) }`
+  const own = siteOf(dom('body', [one, two, veil]), { 'src/app.css': css }, [['one', 'hero'], ['two', 'plain'], ['veil', 'veil']].map(([id, cls]) => block(id, 'div', { cls })))
+  const look = own(['one', one]).read(false)
+  assert.equal(look.slot.classes, 'bg-[linear-gradient(90deg,_rgb(255,_0,_102),_rgb(102,_0,_255))] hover:opacity-90')
+  const wish = (its, changes) => Object.entries(its.editOf(changes, about).changes).map(([key, { css, color, ways }]) => [key, css, color, inShort(ways)[0]])
+  const plain = { 'background-image': 'none', 'background-color': '' }
+  assert.deepEqual(wish(look, { '/bg': 'bg-[#ff0000]' }), [['/bg', plain, '[#ff0000]', 'rule .hero']])
+  // The gradient goes as a whole, and it would be seen under the mouse as well.
+  assert.deepEqual(wish(look, { '/bg': null }), [['/bg', { 'background-image': null, 'background-color': null }, undefined, 'rule .hero']])
+  assert.deepEqual(wish(look, { 'hover/bg': 'hover:bg-[#ff0000]' }), [['hover/bg', plain, '[#ff0000]', 'rule .hero:hover']])
+  assert.deepEqual(look.tryOn({ backgroundColor: '#ff0000' }, null).look, { backgroundColor: '#ff0000', backgroundImage: 'none' })
+  // One that is there under the mouse alone, and one that the colour is seen through.
+  const other = own(['two', two]).read(false)
+  assert.deepEqual([wish(other, { '/bg': 'bg-[#ff0000]' })[0][1], wish(other, { 'hover/bg': 'hover:bg-[#ff0000]' })[0][1]], [{ 'background-color': '' }, plain])
+  assert.deepEqual(wish(own(['veil', veil]).read(false), { '/bg': 'bg-[#ff0000]' })[0][1], { 'background-color': '' })
 })
 
 test('a text from the right to the left has its first side on the right', () => {

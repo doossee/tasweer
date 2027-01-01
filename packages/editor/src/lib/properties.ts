@@ -2,6 +2,7 @@ import { ALargeSmall, AlignCenter, AlignCenterHorizontal, AlignEndHorizontal, Al
 import { changeClasses, colorName, countOf, inUnit, propertyOf, splitClass, strongly, tokens, unitFor } from "tasweer/classes"
 
 import type { Changes, Slot, Theme } from "@/lib/api"
+import { gradientIn } from "@/lib/colors"
 import { colorWords, typeWords } from "@/lib/names"
 
 /** One thing that can be chosen for a property. */
@@ -408,6 +409,8 @@ export const describeChange = (key: string, value: string | null, theme: Theme) 
 
 /** Where a row begins and ends goes by several names, and newer browsers answer with one more, `flow-start`. */
 export const endIn = (value: string) => value.replace(/^(?:flow-)?(start|end)$/, "flex-$1")
+/** What a thing is painted with now: a colour, or the gradient that is all of its background. */
+export const paintNow = (property: string, style: CSSStyleDeclaration): string => (property === "bg" ? gradientIn(style) : null) ?? style[PROPERTIES[property].css![0] as "color"]
 /** What the page has for a property that has no class of its own, in the same words: "14" or "Обычная". */
 export function shownNow(property: string, style: CSSStyleDeclaration | null, theme: Theme): string {
   const { css, sized } = PROPERTIES[property]
@@ -430,7 +433,7 @@ export const iconNow = (property: string, style: CSSStyleDeclaration | null) => 
 export function variesNow(property: string, styles: CSSStyleDeclaration[], theme: Theme): boolean {
   const [name] = PROPERTIES[property].css ?? []
   // The height of lines goes by the size of the text.
-  const plain = (style: CSSStyleDeclaration) => (property === "leading" ? String(round(Number.parseFloat(style.lineHeight) / Number.parseFloat(style.fontSize))) : name ? style[name as "color"] : "")
+  const plain = (style: CSSStyleDeclaration) => (property === "leading" ? String(round(Number.parseFloat(style.lineHeight) / Number.parseFloat(style.fontSize))) : PROPERTIES[property].color ? paintNow(property, style) : name ? style[name as "color"] : "")
   return new Set(styles.map((style) => iconNow(property, style) ?? (shownNow(property, style, theme) || plain(style)))).size > 1
 }
 

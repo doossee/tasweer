@@ -443,7 +443,12 @@ const WIDER = {
   },
   'background-image': (value, next) => {
     const words = wordsOf(value)
-    if (next === null && !words.some((word) => PICTURE.test(word) || /^(var\(|[$@])/.test(word))) return value
+    if (next === null || next === 'none') {
+      if (!words.some((word) => PICTURE.test(word) || /^(var\(|[$@])/.test(word))) return value
+      // Where a picture lies means nothing without it, but how far a background goes does for a colour as well.
+      const rest = words.filter((word) => !PICTURE.test(word) && !LAYS.test(word.replace(/,$/, '')))
+      if (rest.length < 2 && !words.some((word) => /^(var\(|[$@])|^(text|(border|padding|content)-(box|area)),?$/i.test(word))) return rest[0] ?? next ?? ''
+    }
     return words.length === 1 && (value === 'none' || !isPaint(value) || /^(var\(|[$@])/.test(value)) ? (next ?? '') : null
   },
   'text-decoration-line': (value, next) => {
@@ -471,7 +476,9 @@ export function tell({ says }, wanted, { turned = new Set(), strong = new Set() 
   const add = (name, value, over) => more.push([name, over?.important || isStrong(name) ? `${value} !important` : value])
   const isStrong = (name) => strong.has(name) || Boolean(BOXES[name]?.some((one) => strong.has(one)))
   const boxes = new Map()
-  for (const [name, value] of wanted) {
+  // A colour takes the place of a picture that goes.
+  const isNoPicture = ([name, value]) => name === 'background-image' && value === 'none'
+  for (const [name, value] of [...wanted].toSorted((a, b) => Number(isNoPicture(b)) - Number(isNoPicture(a)))) {
     const box = boxOf(name)
     if (box) {
       for (const one of box === name ? BOXES[box] : [name]) boxes.set(box, (boxes.get(box) ?? new Map()).set(one, value))
@@ -479,15 +486,22 @@ export function tell({ says }, wanted, { turned = new Set(), strong = new Set() 
     }
     for (const one of says) if (PARTS[name]?.includes(one.name)) gone.add(one)
     const its = says.filter((one) => one.name === name)
-    const wide = deciding(says.filter((one) => ALSO[name]?.includes(one.name) && !gone.has(one)))
+    const wides = says.filter((one) => ALSO[name]?.includes(one.name) && !gone.has(one))
+    const wide = deciding(wides)
     const line = deciding(says.filter((one) => one === wide || its.includes(one)))
     const isHid = line === wide
-    const next = wide && (value === null || isHid) ? (WIDER[name]?.(puts.get(wide) ?? wide.value, value) ?? null) : null
+    const without = (one, value) => WIDER[name]?.(puts.get(one) ?? one.value, value) ?? null
+    const next = wide && (value === null || isHid) ? without(wide, value) : null
     if (value === null || (isHid && next === null)) for (const one of its) gone.add(one)
     if (next !== null) next ? puts.set(wide, next) : gone.add(wide)
     else if (value === null) wide && NONE[name] && add(name, NONE[name], wide)
     else if (isHid) add(name, value, wide)
     else puts.set(line, value)
+    // What older browsers are told before it would be all that is left: `background: red; background: linear-gradient(…)`.
+    for (const one of value === null && next !== null ? wides.filter((one) => one !== wide) : []) {
+      const rest = without(one, null)
+      rest ? puts.set(one, rest) : gone.add(one)
+    }
   }
   for (const [box, asked] of boxes) {
     const names = BOXES[box]

@@ -28,7 +28,7 @@ import type { OwnLook } from "@/lib/own"
 import type { Shown } from "@/lib/paints"
 import { fewFor } from "@/lib/pieces"
 import type { Look } from "@/lib/preview"
-import { acting, chainTo, conditionFor, conditionLabel, PROPERTIES, shownNow, themeFor } from "@/lib/properties"
+import { acting, chainTo, conditionFor, conditionLabel, paintNow, PROPERTIES, shownNow, themeFor } from "@/lib/properties"
 import { decides, restated, sideChanges, sidesOf } from "@/lib/sides"
 import { useStyle } from "@/lib/style"
 import { nameOfThing, type Thing, type ThingDoing } from "@/lib/things"
@@ -167,7 +167,7 @@ export function QuickFields({ properties, slot, style, width, model, resolveColo
         note={conditionLabel(condition, model.theme) ?? ""}
         util={at ? (sides ? restated(property, at.util) : at.util) : ""}
         shown={shownNow(property, style, theme)}
-        now={PROPERTIES[property].color ? style?.[PROPERTIES[property].css![0] as "color"] : undefined}
+        now={PROPERTIES[property].color && style ? paintNow(property, style) : undefined}
         kept={Boolean(at && at.condition !== condition)}
         theme={theme}
         colors={model.colors}

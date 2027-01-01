@@ -227,6 +227,13 @@ test('a look for phones leaves the variants further down their own', async () =>
   assert.equal(await withLines(sheet(far('color: gold;')), [['color', 'red']]), sheet(far('color: red;')))
 })
 
+test('a colour stands in the lines that wait for it, and the others say what they say', async () => {
+  const css = '.card {\n  background: linear-gradient(90deg, #f06, #60f) center / cover;\n}\n'
+  const { project, stage } = await projectWith({ 'src/styles.css': css })
+  await stage({ '/bg': { css: { 'background-image': 'none', 'background-color': '' }, color: '[#112233]', ways: [{ ...rule, selector: '.card' }] } })
+  assert.equal(project.current('src/styles.css'), '.card {\n  background: #112233;\n}\n')
+})
+
 test('a change goes to the rule that is left once another one in the same words is gone', async () => {
   const css = '.card {\n  padding: 8px;\n}\n\n.card {\n  color: navy;\n}\n'
   const card = { ...rule, selector: '.card' }

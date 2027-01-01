@@ -21,7 +21,7 @@ const newId = () => randomBytes(4).toString('hex')
  *   Any rule may have `isImportant`, where the line has to win over one that is.
  *   `around` is `at` with the layers, for a rule that is in any. With `isInside` a new one stands in the same layer as the rule that it goes behind
  *   `own` is a rule for the block alone, which gets a class for that: the sign `&` in its selector, `h1&`, stands for this class. `style` is the attribute of its tag
- * @typedef {{ css: Record<string, string | null>, util?: string | null, color?: string, isTurned?: boolean, ways: Way[] }} Wish `css` has the lines, and `color` is the name of a colour of the site that stands in them.
+ * @typedef {{ css: Record<string, string | null>, util?: string | null, color?: string, isTurned?: boolean, ways: Way[] }} Wish `css` has the lines, and `color` is the name of a colour of the site that stands in those of them that are empty.
  *   With `isTurned` they are about the left or the right of a text that goes from the right to the left
  */
 
@@ -148,7 +148,7 @@ export async function stagePiece(project, { name, piece, id, changes }, together
   for (const [key, { css, util = null, color, isTurned, ways }] of Object.entries(changes)) {
     const paint = color === undefined ? null : cssColor(colors, color)
     if (color !== undefined && paint === null) throw new EditError('Такого цвета на сайте нет.')
-    const lines = Object.fromEntries(Object.entries(css).map(([line, value]) => [line, value === null ? null : (paint ?? value)]))
+    const lines = Object.fromEntries(Object.entries(css).map(([line, value]) => [line, value === '' && paint !== null ? paint : value]))
     const isGone = Object.values(lines).every((value) => value === null)
     const done = ways.some((given) => {
       const way = given.to === 'own' ? ownPlace(given) : given
