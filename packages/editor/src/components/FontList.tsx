@@ -126,7 +126,7 @@ export function FontList({ now, coming, onPick }: Props) {
                 onPointerMove={() => at !== first + i && setAt(first + i)}
                 onClick={() => onPick(one.name)}
               >
-                <span className="min-w-0 flex-1 truncate text-base leading-none" style={{ fontFamily: lettersOf(one) }}>
+                <span className="min-w-0 flex-1 truncate text-base leading-8" style={{ fontFamily: lettersOf(one) }}>
                   {one.name}
                 </span>
                 {one.lacks.length > 0 && <span className="shrink-0 text-xs text-muted-foreground">{lackOf(one)}</span>}
