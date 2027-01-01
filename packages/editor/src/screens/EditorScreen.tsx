@@ -1785,8 +1785,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
         if (await send("undo")) await send("edit", { edit: alone, title: here(label), page: onSite(path) })
       } } : undefined)
     },
-    likeOthers() {
-      const edit = own?.likeOthers()
+    likeOthers(properties) {
+      const edit = own?.likeOthers(properties)
       if (edit) void send("edit", { edit, title: here(own!.label), page: onSite(path) })
     },
     ask: (text) => askClaude(text),

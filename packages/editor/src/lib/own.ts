@@ -173,7 +173,11 @@ export type DomsOf = (id: string) => Element[]
 export const domsIn = (tree: Pick<Tree, "byId"> | undefined): DomsOf => (id) => tree?.byId.get(id)?.flatMap(({ doms }) => doms) ?? []
 /** A block of the code as it stands on this page: `dom` is the copy that is looked at, and `doms` are all of them. */
 export type Block = { el: ElementInfo; dom: HTMLElement; doms: Element[] }
-export type Own = ReturnType<typeof ownOn>
+export type Own = ReturnType<typeof ownOn> & {
+  /** What whoever uses a component says of this copy of it, next to what the component says: whether all of these properties are of that kind, and how they are taken off wherever they are said. */
+  isGiven?(properties: string[]): boolean
+  likeOthers?(properties: string[]): Extract<EditInput, { type: "piece" }>[]
+}
 /**
  * Which rules of the project are about a block alone and which about others as well, and where another look of it is written: for this one, or for all that go by the same.
  * Those that are changed `together` with it are as one block here, and what is only about them is their own.
@@ -526,7 +530,7 @@ export function ownOn(written: Written, model: Model, block: Block, domsOf: Doms
       return source && { line: line!, source, theme: null }
     }
     /** All on the page that another look of a line is seen at: others may have one of their own that wins. */
-    const alikeBy = (name: string): HTMLElement[] => {
+    const alikeBy = ([name]: string[]): HTMLElement[] => {
       const [way] = isAll ? waysTo(true, { names: [name], state: "", want: null }) : []
       const line = way && lineAt(way, name)
       if (!line) return doms as HTMLElement[]
@@ -690,7 +694,13 @@ export function useOwn({ model, tree, chosen, written, isOn, isFree = false }: A
     editOf: (changes: Changes): EditInput | null => without(() => look.editOf(changes, about)),
     /** The same for this block alone, and how to have it look like the others again. */
     editHere: (changes: Changes): EditInput | null => without(() => own.read(false).editOf(changes, about)),
-    likeOthers: (): EditInput | null => without(() => { const its = own.read(false); return its.editOf(takenOff(its.slot.classes), about) }),
+    /** It is a copy of a component that says some of it, and not the block for itself. */
+    isCopied: without(() => own.isGiven?.(Object.keys(slot.own ?? {}))) ?? false,
+    likeOthers: (properties: string[]): EditInput | null => without(() => {
+      if (own.likeOthers) return togetherOf(own.likeOthers(properties))
+      const its = own.read(false)
+      return its.editOf(takenOff(its.slot.classes), about)
+    }),
     inWords: (changes: Changes) => inWords(changes, own),
   }
 }

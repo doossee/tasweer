@@ -41,6 +41,11 @@ const PROPS: Record<string, string> = {
   threeLine: "В три строки", initiallyExpanded: "Сразу развёрнуто", centerTitle: "Заголовок по центру", scrollable: "Прокручивается", labelBehavior: "Подписи", labelVisible: "Показывать метку",
   thickness: "Толщина", indent: "Отступ в начале", endIndent: "Отступ в конце", divisions: "Делений", aspectRatio: "Ширина к высоте", widthFactor: "Доля ширины", heightFactor: "Доля высоты",
   spacing: "Промежуток", runSpacing: "Промежуток между рядами", flex: "Доля места", fit: "Картинка в рамке", crossAxisCount: "Колонок", leading: "В начале", trailing: "В конце", actions: "Кнопки", hintText: "Подсказка в поле", labelText: "Подпись", prefixText: "Перед значением", suffixText: "После значения",
+  // Tags of an app on React Native are told these.
+  themeColor: "Цвет из темы", lightColor: "Цвет в светлой теме", darkColor: "Цвет в тёмной теме", tintColor: "Цвет значков", placeholderTextColor: "Цвет подсказки", underlayColor: "Фон при нажатии", activeOpacity: "Непрозрачность при нажатии",
+  numberOfLines: "Строк не больше", ellipsizeMode: "Где обрезать", adjustsFontSizeToFit: "Уменьшать, чтобы поместилось", selectable: "Можно выделить", resizeMode: "Картинка в рамке", contentFit: "Картинка в рамке", numColumns: "Колонок",
+  multiline: "В несколько строк", secureTextEntry: "Скрывать буквы", keyboardType: "Клавиатура", returnKeyType: "Клавиша ввода", autoCapitalize: "Заглавные сами", autoCorrect: "Исправлять ошибки", accessibilityLabel: "Имя для чтения вслух", accessibilityHint: "Пояснение для чтения вслух",
+  onPress: "Что делает нажатие", onChangeText: "Что делает ввод", onSubmitEditing: "Что делает отправка", onValueChange: "Что делает изменение",
 }
 /** What is said of one of them: `reasonRequired`, `footerAlign`. */
 const OF = /^([a-z][a-zA-Z]*?)([A-Z][a-z]+)$/

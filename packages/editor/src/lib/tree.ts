@@ -107,10 +107,10 @@ export function readTree(doc: Document, model?: Model): Tree {
     else tree.byId.set(node.id, [node])
     return node
   }
-  /** The block that a component starts with, when it hands all that it is told on to that one and that one is a component too. */
+  /** The block that a component starts with, when it hands all that it is told on to that one and that one is a component too. In an app on React Native every tag is one. */
   const startOf = (id: string) => {
     const start = model?.elements[model.components[model.elements[id]?.component ?? '']?.hands ?? '']
-    return start?.component ? start.id : undefined
+    return start?.component || model?.theme?.native ? start?.id : undefined
   }
   const standing = new Map<Fiber | Remote, TreeNode>()
   /**

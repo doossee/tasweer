@@ -4,7 +4,7 @@ import { EditError } from '../errors.js'
 import { addImports, quoteOf } from '../imports.js'
 import { changed, ofLines } from '../inline.js'
 import { step } from '../layout.js'
-import { bare } from '../nodes.js'
+import { bare, children } from '../nodes.js'
 import { placesIn } from './places.js'
 import { aboutOf, FAMILIES, isShare, sayAll, valueFor } from './styles.js'
 import { isLaidOver } from './tags.js'
@@ -171,18 +171,53 @@ function wear(s, mod, element, prop, text, isLast) {
   put(attr.value.expression)
 }
 
-/** Takes a style without any lines out of its tag. */
-function shed(s, mod, element, { node, prop }) {
-  const attr = attrNode(element, prop)
+/** Which of the styles of a tag one is. Null where the code chooses whether it is put on. */
+function seatOf({ attr }, node) {
   const whole = bare(attr.value.expression)
   const all = isFlat(whole) ? bare(whole.arguments[0]) : whole
-  if (all === node) return s.remove(attr.start - mod.code.slice(0, attr.start).match(/\s*$/)[0].length, attr.end)
-  const at = all.type === 'ArrayExpression' ? all.elements.findIndex((one) => one && bare(one) === node) : -1
-  if (at < 0) return s.overwrite(node.start, node.end, '{}')
-  const { elements } = all
+  const elements = all.type === 'ArrayExpression' ? all.elements : [all]
+  const at = elements.findIndex((one) => one && bare(one) === node)
+  return at < 0 ? null : { attr, whole, elements, at }
+}
+/** Takes a style out of its tag. */
+function shed(s, { code }, { attr, whole, elements, at }) {
+  if (elements.length === 1) s.remove(attr.start - code.slice(0, attr.start).match(/\s*$/)[0].length, attr.end)
   // One that stays needs no list around it.
-  if (elements.length === 2 && elements[1 - at] && elements[1 - at].type !== 'SpreadElement') return s.remove(whole.start, elements[1 - at].start).remove(elements[1 - at].end, whole.end)
-  return at ? s.remove(elements[at - 1].end, elements[at].end) : s.remove(elements[0].start, elements[1]?.start ?? elements[0].end)
+  else if (elements.length === 2 && elements[1 - at] && elements[1 - at].type !== 'SpreadElement') s.remove(whole.start, elements[1 - at].start).remove(elements[1 - at].end, whole.end)
+  else if (at) s.remove(elements[at - 1].end, elements[at].end)
+  else s.remove(elements[0].start, elements[1].start)
+}
+/** The tags of this file that have a style of a table. Null where anything else is done with it, or may be done in another file. */
+function seatsOf(mod, { table, entry }) {
+  const { tables, dresses } = placesIn(mod)
+  const { name, isInside } = tables.get(table)
+  if (isInside || [...mod.exports.values()].includes(name)) return null
+  const uses = []
+  let isMore = false
+  const visit = (node, holder) => {
+    if (node.type === 'Identifier' && node.name === name) {
+      const isAsked = /^(Optional)?MemberExpression$/.test(holder.type)
+      const isWord = holder.id === node || (!holder.computed && !holder.shorthand && (holder.key === node || (isAsked && holder.property === node)))
+      const asked = isAsked && holder.object === node ? (holder.computed ? holder.property.value : holder.property.name) : undefined
+      if (asked === entry) uses.push(holder)
+      else if (asked === undefined && !isWord) isMore = true
+    }
+    for (const child of children(node)) visit(child, node)
+  }
+  visit(mod.ast.program, null)
+  const seats = uses.map((node) => dresses.map((dress) => seatOf(dress, node)).find(Boolean))
+  return !isMore && seats.length && seats.every((seat, i) => seat && seats.findIndex((one) => one?.attr === seat.attr) === i) ? seats : null
+}
+/** Takes a style out of its table, with the words about it. */
+function cut(s, { code }, { node: { start, end, properties } }, entry) {
+  if (properties.length === 1) return s.overwrite(start, end, '{}')
+  const at = properties.findIndex((p) => String(p.key?.name ?? p.key?.value) === entry)
+  const after = (from) => from + code.slice(from, end - 1).match(/^(\s*,)?([ \t]*(\/\/[^\n]*|\/\*[^\n]*?\*\/)(?=\s*\n))?/)[0].length
+  const isLast = at === properties.length - 1
+  const ends = after(properties[at].end)
+  // What stays last has a comma behind it only if this one had.
+  const isBare = isLast && at > 0 && !/^\s*,/.test(code.slice(properties[at].end, end))
+  s.remove(isBare ? properties[at - 1].end : at ? after(properties[at - 1].end) : start + 1, ends)
 }
 
 /**
@@ -192,7 +227,7 @@ function shed(s, mod, element, { node, prop }) {
  */
 /** @param {import('../render.js').Draft} s */
 export function putLook(s, mod, { of, id, prop = 'style', nth, born, changes }) {
-  const { places, tables } = placesIn(mod)
+  const { places, tables, dresses } = placesIn(mod)
   const wanted = wantedIn(changes)
   const element = id === undefined ? null : mod.elements.get(id)
   if (born) {
@@ -209,5 +244,9 @@ export function putLook(s, mod, { of, id, prop = 'style', nth, born, changes }) 
   if (!place?.node) throw new EditError('Этого стиля в коде больше нет.')
   const { start, end, text } = restyled(mod, place.node, wanted)
   if (text !== null) return start < end ? s.overwrite(start, end, text) : s.appendLeft(start, text)
-  return element ? shed(s, mod, element, place) : s.overwrite(place.node.start, place.node.end, '{}')
+  // Nothing is left of it, and nobody needs it any more.
+  const seats = place.entry !== null ? seatsOf(mod, place) : [dresses.map((dress) => (dress.id === place.id ? seatOf(dress, place.node) : null)).find(Boolean)].filter(Boolean)
+  if (!seats?.length) return s.overwrite(place.node.start, place.node.end, '{}')
+  for (const seat of seats) shed(s, mod, seat)
+  if (place.entry !== null) cut(s, mod, tables.get(place.table), place.entry)
 }

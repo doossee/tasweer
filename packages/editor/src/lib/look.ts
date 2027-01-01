@@ -4,7 +4,7 @@ import { classKey, propertyOf, splitClass, tokens } from "tasweer/classes"
 import type { Changes, EditInput, ElementInfo, Model } from "@/lib/api"
 import { slotOf } from "@/lib/kinds"
 import type { Lines } from "@/lib/lines"
-import { blockAt, domsIn, lookAt, togetherOf } from "@/lib/own"
+import { blockAt, domsIn, lookAt, togetherOf, type Block, type Own } from "@/lib/own"
 import { without } from "@/lib/preview"
 import { conditionLabel, listOf, PROPERTIES } from "@/lib/properties"
 import type { Tree } from "@/lib/tree"
@@ -12,7 +12,17 @@ import { variantEdit } from "@/lib/variants"
 import { isComponent, nameOf } from "@/lib/words"
 import type { Written } from "@/lib/written"
 
-export type Taken = { name: string; component: string | null; classes: string; /** Variants of a component. */ props: Record<string, string>; /** What stylesheets say, on a site where no classes do. */ lines?: Lines }
+export type Taken = {
+  name: string
+  component: string | null
+  classes: string
+  /** Variants of a component. */
+  props: Record<string, string | number | null>
+  /** What stylesheets say, on a site where no classes do. */
+  lines?: Lines
+  /** What the tag of a component says itself in an app on React Native, next to its settings. */
+  own?: string
+}
 
 const inGroups = (...groups: string[]) => Object.keys(PROPERTIES).filter((p) => groups.includes(PROPERTIES[p].group))
 /** Given as a whole: what the first one does not have, the others lose. Which part of a picture is seen is up to the picture. */
@@ -34,15 +44,22 @@ const variantsOf = (model: Model, el: ElementInfo) => {
   return Object.fromEntries(Object.keys(cva?.groups ?? {}).filter((g) => !el.dynamic.includes(g)).map((g) => [g, String(el.props[g] ?? cva!.defaults[g])]))
 }
 
+/** In an app on React Native the looks of a component are settings that its type names, `type="title"`, and every tag may have a style besides. */
+const settingsIn = (model: Model, el: ElementInfo): Taken["props"] =>
+  Object.fromEntries((model.components[el.component ?? ""]?.props ?? []).filter(({ name, kind }) => kind === "choice" && !el.dynamic.includes(name)).map(({ name, fallback }) => [name, (el.props[name] as string) ?? fallback ?? null]))
+/** What a tag says itself, be it in a style of its own or in one that others have too. */
+const ownWords = (own: Own) => (own.places ? [true, false] : [false]).map((isAll) => own.read(isAll).slot.classes).join(" ")
+
 /** Where the page has its look from, on a site that no classes stand for it on. */
 type Site = { tree: Tree | undefined; written: Written | null }
 /** Null for a block that the code dresses in some way of its own. */
 export function takeLook(model: Model, el: ElementInfo, dom: Element | undefined, { tree, written }: Site): Taken | null {
   const component = isComponent(model, el) ? el.component : null
   const taken = { name: nameOf(model, el), component, classes: slotOf(model, el, dom)?.classes ?? "", props: variantsOf(model, el) }
-  if (!model.theme.mute || component) return taken
+  const isNative = Boolean(model.theme.native)
+  if (!model.theme.mute || (component && !isNative)) return taken
   const block = written && blockAt(model, tree, written, el.id, dom)
-  return block ? without(() => { const own = lookAt(written, model, block, domsIn(tree)); return { ...taken, classes: own.words(), lines: own.lines() } }) : null
+  return block ? without(() => { const own = lookAt(written, model, block, domsIn(tree)); return { ...taken, classes: own.words(), lines: own.lines(), ...(isNative && component && block.el === el && { props: settingsIn(model, el), own: ownWords(own) }) } }) : null
 }
 
 /** The edits that make an element look like the one the look was taken from, or the reason why it cannot be done. */
@@ -56,24 +73,43 @@ function giveLook(model: Model, taken: Taken, el: ElementInfo, dom: Element | un
   const props = Object.entries(taken.props).filter(([name, value]) => name in now && now[name] !== value)
   const changes = slot ? changesTo(slot.classes, taken.classes) : {}
   return [
-    ...props.map(([name, value]) => variantEdit(cva!, el.id, name, value)),
+    ...props.map(([name, value]) => variantEdit(cva!, el.id, name, String(value))),
     ...(slot && Object.keys(changes).length ? [{ type: "class", target: slot.target, picked: slot.picked, changes } satisfies EditInput] : []),
   ]
+}
+
+/** The same for another copy of a component on React Native: its settings, and what its tag says. */
+function giveSame(model: Model, taken: Taken, { el }: Block, own: Own): { edits: EditInput[]; missed: string[] } {
+  const now = settingsIn(model, el)
+  const usual = new Map(model.components[el.component!].props.map(({ name, fallback }) => [name, fallback]))
+  const props = Object.entries(taken.props).filter(([name, value]) => name in now && now[name] !== value)
+  const changes = changesTo(ownWords(own), taken.own!)
+  const look = own.read(false)
+  const edit = look.editOf(changes, { name: nameOf(model, el), piece: "", id: el.id })
+  const done = edit?.type === "piece" ? Object.keys(edit.changes) : []
+  return {
+    edits: [...props.map(([name, value]): EditInput => ({ type: "prop", id: el.id, name, value: value === usual.get(name) ? null : value })), ...(edit ? [edit] : [])],
+    missed: Object.keys(changes).filter((key) => !done.includes(key)).map((key) => key.slice(1)),
+  }
 }
 
 /** The same for all that is selected. `refused` is what the person has to know when it does not do for all of it. */
 export function giveLooks(model: Model, taken: Taken, picks: { id: string; dom: Element | undefined }[], { tree, written }: Site): { edits: EditInput[]; refused: string | null } {
   const { lines } = taken
+  const isSame = (el: ElementInfo) => taken.own !== undefined && el.component === taken.component
   const given = picks.map(({ id, dom }) => {
     const el = model.elements[id]
-    const block = lines && !isComponent(model, el) ? blockAt(model, tree, written, id, dom) : null
+    const block = lines && (model.theme.native || !isComponent(model, el)) ? blockAt(model, tree, written, id, dom) : null
     return block ?? giveLook(model, taken, el, dom)
   })
   const edits = given.flatMap((one) => (Array.isArray(one) ? one : []))
-  const blocks = [...new Map(given.flatMap((one) => (typeof one === "object" && "doms" in one ? [[one.el.id, one] as const] : []))).values()]
+  const all = [...new Map(given.flatMap((one) => (typeof one === "object" && "doms" in one ? [[one.el.id, one] as const] : []))).values()]
+  const same = written ? without(() => all.filter(({ el }) => isSame(el)).map((block) => giveSame(model, taken, block, lookAt(written, model, block, domsIn(tree))))) : []
+  const blocks = all.filter(({ el }) => !isSame(el))
   const told = lines && written ? without(() => blocks.map((block) => ({ el: block.el, ...lookAt(written, model, block, domsIn(tree), blocks).takeOn(lines, taken.classes) }))) : []
-  const edit = togetherOf(told.map(({ el, changes }) => ({ type: "piece", name: nameOf(model, el), piece: "", id: el.id, changes })))
-  const left = told.flatMap(({ missed }) => missed)
+  const edit = togetherOf([...same.flatMap(({ edits }) => edits.flatMap((one) => (one.type === "piece" ? [one] : []))), ...told.map(({ el, changes }) => ({ type: "piece" as const, name: nameOf(model, el), piece: "", id: el.id, changes }))])
+  edits.push(...same.flatMap(({ edits }) => edits.filter(({ type }) => type !== "piece")))
+  const left = [...same.flatMap(({ missed }) => missed.map((property) => ({ state: "", property }))), ...told.flatMap(({ missed }) => missed)]
   const missed = [...new Set(left.map(({ state }) => state))].map((state) => `${listOf(left.flatMap((one) => (one.state === state ? [one.property] : [])), {})} ${conditionLabel(state, model.theme)}`.trim())
   const why = given.find((one) => typeof one === "string")
   return { edits: [...edits, ...(edit ? [edit] : [])], refused: why ?? (missed.length ? `Не перенеслось: ${missed.join(", ")}. Это задаёт код самого блока` : null) }

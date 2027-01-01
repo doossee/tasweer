@@ -111,6 +111,11 @@ export async function lookEdit(project, { file, of, id, prop = 'style', nth, isL
   const { live, element } = of === undefined ? project.find(id) : { live: project.isModule(file) ? project.live(project.read(file)) : null }
   if (!live || (of === undefined && !element)) return null
   const { places, dresses } = placesIn(live)
+  // What scrolls throws an error when its own style lays out the content: that is for the style of its inner box.
+  const isOfScroll = (id) => dressesOf(live, live.elements.get(id)?.tag ?? '').length > 1
+  const isRefused = Object.entries(css).some(([line, value]) => value !== null && /^(align-items|justify-content)$/.test(line))
+  const wearsIt = (key) => dresses.some((one) => one.prop === 'style' && one.parts.some((part) => part.key === key) && isOfScroll(one.id))
+  if (isRefused && (of === undefined ? prop === 'style' && isOfScroll(id) : wearsIt(`${live.file}#${of}`))) return null
   const sizes = async (node) => { const names = await sizesAt(project, live, node, Object.entries(css).flatMap(([line, value]) => (value === null ? [] : [line]))); return { ...(names.length && { names }), ...(exact?.length && { exact }) } }
   if (of !== undefined || nth !== undefined) {
     const place = places.get(of === undefined ? `${id}/${prop}/${nth}` : `${live.file}#${of}`)

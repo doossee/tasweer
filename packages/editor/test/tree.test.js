@@ -331,6 +331,23 @@ test('a component that hands all it is told on to another one stands on the page
   assert.deepEqual([...readTree(notesOf(page(Button, 'button')), { ...site, components: { Send: {}, Button: {} } }).byId.keys()], ['page', 'send'])
 })
 
+test('a component of an app on React Native starts with a tag that is a block of its own', () => {
+  const [Label, Text] = [() => {}, () => {}]
+  const el = (id, tag, owner, component = null) => [id, { id, tag, owner, component, props: {}, dynamic: [] }]
+  const app = {
+    theme: { native: true }, components: { Page: { kind: 'single', usages: [] }, Label: { kind: 'reused', usages: ['label'], hands: 'text' } },
+    elements: Object.fromEntries([el('page', 'View', 'Page'), el('label', 'Label', 'Page', 'Label'), el('text', 'Text', 'Label')]),
+  }
+  // `<Label />` and its `<Text {...props}>`. What that one makes knows nothing of the code.
+  const page = notesOf(['page', 'div', 'page', null, ['one', Label, 'label', null, ['two', Text, 'label', 'one', ['words', 'div', undefined, 'two']]]])
+  const { byId, byDom } = readTree(page, app)
+  const [[label], [text]] = [byId.get('label'), byId.get('text')]
+  assert.deepEqual([text.parent, text.as, byDom.get(label.doms[0]), label.doms], [label, 'label', text, text.doms])
+  // A press is about it only while its component is open.
+  assert.deepEqual([null, 'Label'].map((open) => reachable(app, text, open).id), ['label', 'text'])
+  assert.deepEqual([...readTree(page, { ...app, theme: {} }).byId.keys()], ['page', 'label'], 'a site has tags for that')
+})
+
 test('a part that is given all that its component is told is a block of that component as well', () => {
   const [Field, Picker, Row, Slot] = [() => {}, () => {}, () => {}, () => {}]
   const el = (id, tag, owner, component = null, props = {}, dynamic = []) => [id, { id, tag, owner, component, props, dynamic }]

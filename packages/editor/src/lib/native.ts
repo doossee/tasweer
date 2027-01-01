@@ -9,10 +9,11 @@ import { readPiece, type PieceLook } from "@/lib/pieces"
 import { chainTo, given } from "@/lib/properties"
 import { restated, sidesOf } from "@/lib/sides"
 import { fiberOf, HOST_TAGS, lookOf, type Fiber } from "@/lib/tree"
-import { timesSeen } from "@/lib/words"
+import { nameOf, timesSeen } from "@/lib/words"
 import type { Written } from "@/lib/written"
 
 type Place = NativeLooks["places"][string]
+type Look = Extract<Way, { to: "look" }>
 /** One of the objects that a block has its look from. `isInline`: on the web it goes into the tag and wins over those that became classes. */
 type Layer = { style: Record<string, unknown>; key: string | undefined; place: Place | undefined; isInline: boolean; /** Stands for it where a rule is asked about. */ rule: PageRule }
 /** A name in one of them that says something of a line. Of those that are about the same lines only the last one counts. */
@@ -39,7 +40,15 @@ function makersOf(dom: Element): Fiber[] {
   const end = chain.findIndex(({ tag }) => HOST_TAGS.has(tag))
   return chain.slice(0, end < 0 ? undefined : end).filter(({ tag }) => COMPONENTS.has(tag))
 }
-const idOf = ({ memoizedProps }: Fiber) => memoizedProps?.["data-tsv"]
+const idOf = ({ memoizedProps }: Fiber) => memoizedProps?.["data-tsv"] as string | undefined
+/** Which of those that have made an element is this block: the farthest one with its id. Where its component hands all that it is told on to it, it has the id of that copy, and then it is known by who has put it there. */
+function makerIn(makers: Fiber[], model: Model, { id, owner }: ElementInfo): number {
+  const at = makers.findLastIndex((maker) => idOf(maker) === id)
+  if (at >= 0 || !owner) return at
+  const { hands, passes } = model.components[owner]
+  if (hands !== id && !passes?.includes(id)) return -1
+  return makers.findLastIndex((maker) => { const by = maker._debugOwner ? idOf(maker._debugOwner as Fiber) : undefined; return by !== undefined && by === idOf(maker) && model.elements[by]?.component === owner })
+}
 /** All objects of a style, which may be a list with lists in it. */
 const objectsIn = (style: unknown): Record<string, unknown>[] => (Array.isArray(style) ? style.flatMap(objectsIn) : style && typeof style === "object" ? [style as Record<string, unknown>] : [])
 
@@ -47,6 +56,8 @@ const isOver = (one: Entry, other: Entry, isWeb: boolean) => (isWeb && one.isInl
 const topOf = (all: Entry[], isWeb: boolean) => all.reduce<Entry | null>((best, one) => (!best || isOver(one, best, isWeb) ? one : best), null)
 /** How narrow a name may be that a line is said by: with others together, or alone. */
 const levelsFor = (line: string) => (FAMILIES.some(({ lines }) => lines.includes(line)) ? [1, 2, 4] : [4])
+/** And how narrow the one is that says just these lines. */
+const levelOf = (names: string[]) => (FAMILIES.some(({ lines }) => lines.every((line: string) => names.includes(line))) ? 1 : names.length === 2 && levelsFor(names[0]).length > 1 ? 2 : 4)
 
 /** What a block is without any style, where that is not what the browser starts with. */
 const USUAL: [RegExp, string][] = [
@@ -90,12 +101,16 @@ export function nativeOn(written: Written, model: Model, block: Block, domsOf: D
   const told = tags[el.id] ?? {}
   const ids = new Set(together.map(({ el }) => el.id))
   const copies = new Set(together.flatMap(({ doms }) => doms))
-  /** What scrolls holds the rest in a box of its own, and the room around that is said of this one. */
-  const content = told.contentContainerStyle && dom.childElementCount === 1 ? (dom.firstElementChild as HTMLElement) : null
+  const ROOM = "contentContainerStyle"
+  /** The element that an attribute of a tag dresses. What scrolls holds the rest in a box of its own, and the room around that is said of this one. */
+  const dressedBy = (one: Element, prop: string) => (prop === "style" ? one : prop === ROOM && one.childElementCount === 1 ? one.firstElementChild : null) as HTMLElement | null
+  const content = told[ROOM] ? dressedBy(dom, ROOM) : null
   const piece = content ? [dom, content] : [dom]
-  const propOf = (one: Element) => (one === content ? "contentContainerStyle" : "style")
-  const ownIn = (prop: string): NonNullable<NativeLooks["tags"][string][string]> => told[prop] ?? { own: [] }
-  const isNamed = (key: string | undefined, prop: string) => { const { own, of } = ownIn(prop); return key !== undefined && (own.includes(key) || Boolean(of?.some((table) => key.startsWith(`${table}.`)))) }
+  /** Which attribute of which tag dresses an element, and the element that this tag stands for. */
+  const seats = new Map<Element, { id: string; host: Element; prop: string }>(piece.map((one) => [one, { id: el.id, host: dom, prop: one === dom ? "style" : ROOM }]))
+  const propOf = (one: Element) => seats.get(one)?.prop ?? "style"
+  const ownIn = (prop: string, id = el.id): NonNullable<NativeLooks["tags"][string][string]> => tags[id]?.[prop] ?? { own: [] }
+  const isNamed = (key: string | undefined, prop: string, id = el.id) => { const { own, of } = ownIn(prop, id); return key !== undefined && (own.includes(key) || Boolean(of?.some((table) => key.startsWith(`${table}.`)))) }
   const isMine = ({ by }: Place) => by.every((id) => ids.has(id))
 
   const keyOf = (style: object) => win.__tasweerLook?.of(style)
@@ -104,27 +119,29 @@ export function nativeOn(written: Written, model: Model, block: Block, domsOf: D
     const place = key === undefined ? undefined : places[key]
     return { style, key, place, isInline: place ? !place.isMade : !Object.isFrozen(style), rule: {} as PageRule }
   }
-  const known = new Map<Element, { layers: Layer[]; given: But; told: But }>()
+  type State = { layers: Layer[]; given: But; told: But }
+  const known = new Map<Element, State>()
   /** All that an element has its look from, in the order that it is put on. `told` is what its tag says, and `given` what whoever uses the component has said of it. */
-  const readOn = (one: Element) => {
+  const readOn = (one: Element): State => {
     const makers = makersOf(one)
     // Some of them only tell others something, and have no look: a provider of a language.
     const all = objectsIn(makers.find((maker) => "style" in (maker.memoizedProps ?? {}) || idOf(maker))?.memoizedProps?.style)
-    const outers = makersOf(dom)
-    const mine = outers.findLastIndex((maker) => idOf(maker) === el.id)
-    const isIt = one === dom || one === content
-    const { own: keys, maybe = [], isSafe } = ownIn(propOf(one))
-    const told = isIt ? objectsIn(outers[mine]?.memoizedProps?.[propOf(one)]) : []
+    const seat = seats.get(one)
+    const { id, host, prop } = seat ?? { id: "", host: one, prop: "style" }
+    const outers = makersOf(host)
+    const mine = seat ? makerIn(outers, model, model.elements[id]) : -1
+    const { own: keys, maybe = [], isSafe, isGiven: takes } = ownIn(prop, id)
+    const told = seat ? objectsIn(outers[mine]?.memoizedProps?.[prop]) : []
     const own = told.filter(keyOf)
     // Some make one object of all that they are told, and then it is not known any more. Where that comes before the block itself, the code has to say what it is told.
-    const lost = (own.length || !isIt ? own : keys.flatMap((key): Record<string, unknown>[] => { const made = maybe.includes(key) ? undefined : win.__tasweerLook?.by(key); return made ? [made] : [] })).filter((style) => !all.includes(style))
-    if (isSafe && isIt && all.length > 1 && !keyOf(all.at(-1)!) && Object.keys(all.at(-1)!).every((key) => /^(padding|margin)(Top|Right|Bottom|Left)$/.test(key))) all.pop()
+    const lost = (own.length || !seat ? own : keys.flatMap((key): Record<string, unknown>[] => { const made = maybe.includes(key) ? undefined : win.__tasweerLook?.by(key); return made ? [made] : [] })).filter((style) => !all.includes(style))
+    if (isSafe && seat && all.length > 1 && !keyOf(all.at(-1)!) && Object.keys(all.at(-1)!).every((key) => /^(padding|margin)(Top|Right|Bottom|Left)$/.test(key))) all.pop()
     const sum: Record<string, unknown> = Object.assign({}, ...lost)
     const at = lost.length ? all.findIndex((style) => !keyOf(style) && Object.keys(sum).some((key) => style[key] === sum[key])) : -1
     const styles = at < 0 ? all : [...all.slice(0, at), ...lost, Object.fromEntries(Object.entries(all[at]).filter(([key, value]) => sum[key] !== value)), ...all.slice(at + 1)]
     const layers = styles.map((style) => ({ ...layerOf(style), ...(lost.includes(style) && { isInline: true }) }))
-    const outer = new Set(one === dom && ownIn("style").isGiven ? outers.slice(mine + 1).flatMap(({ memoizedProps }) => objectsIn(memoizedProps?.style)) : [])
-    const isGiven = ({ style, key }: Layer) => outer.has(style) && !isNamed(key, "style")
+    const outer = new Set(one === host && takes ? outers.slice(mine + 1).flatMap(({ memoizedProps }) => objectsIn(memoizedProps?.style)) : [])
+    const isGiven = ({ style, key }: Layer) => outer.has(style) && !isNamed(key, "style", id)
     const rules = (some: Layer[]) => some.map(({ rule }) => rule)
     return { layers, given: rules(layers.filter(isGiven)), told: rules(layers.filter((layer) => (told.includes(layer.style) || lost.includes(layer.style)) && !isGiven(layer))) }
   }
@@ -187,14 +204,14 @@ export function nativeOn(written: Written, model: Model, block: Block, domsOf: D
   const addressOf = ({ file, of, id, prop, nth }: Place) => (of === undefined ? { id, prop, nth } : { file, of })
 
   /** The places for another look, the best one first. With `isAll` it is one of all that share a style, and otherwise of this block alone. */
-  const waysTo = (isAll: boolean, { dom: one, names, state, want }: Pick<Parameters<Written["waysTo"]>[0], "dom" | "names" | "state" | "want">): Way[] => {
+  const waysTo = (isAll: boolean, { dom: one, names, state, want }: Pick<Parameters<Written["waysTo"]>[0], "dom" | "names" | "state" | "want">): Look[] => {
     if (state) return []
     const but: But = [...stateOf(one).given, ...(isAll ? stateOf(one).layers.flatMap(({ place, rule }) => (place && isMine(place) ? [rule] : [])) : [])]
     const tops = names.map((name) => saidOn(one, name, "", but))
     const now = entryBy(tops.find((line) => line !== null) ?? null)?.layer ?? null
     const isNow = now !== null && isNamed(now.key, propOf(one)) && isIts(now.place, isAll) && isPlain(now.place, names)
     if (want && "gone" in want) return isNow ? [{ to: "look", ...addressOf(now.place!) }] : []
-    const way = (spot: Spot): Way[] => {
+    const way = (spot: Spot): Look[] => {
       const { layers } = stateOf(one)
       const exact = exactly(one, names, spot.at, !spot.place.isMade, layers[spot.at] ?? null, but)
       return exact && isPlain(spot.place, names) ? [{ to: "look", ...addressOf(spot.place), ...(exact.length && { exact }) }] : []
@@ -215,11 +232,33 @@ export function nativeOn(written: Written, model: Model, block: Block, domsOf: D
       const at = after ? layers.length : layers.findLastIndex((layer) => own.includes(layer.rule) && (isLast || !isLater(layer)))
       return at >= 0 ? at + 0.5 : Math.min(end, ...layers.flatMap(({ rule }, i) => (own.includes(rule) ? [i - 0.5] : [])))
     }
-    const fresh = [false, true].flatMap((isLast) => [false, true].flatMap((isInTag): Way[] => {
+    const fresh = [false, true].flatMap((isLast) => [false, true].flatMap((isInTag): Look[] => {
       const exact = exactly(one, names, behind(isLast), isInTag, null, but)
       return exact ? [{ to: "look", id: el.id, prop: propOf(one), ...(isLast && { isLast }), ...(isInTag && { isInTag }), ...(exact.length && { exact }) }] : []
     }))
     return [...ways, ...fresh.slice(0, 2)]
+  }
+
+  /** All on the page that have a style, each with the tag that puts it on. */
+  const wearing = (key: string, whom: string[]): HTMLElement[] => whom.flatMap((id) => Object.keys(tags[id] ?? {}).filter((prop) => isNamed(key, prop, id)).flatMap((prop) => domsOf(id).flatMap((host) => {
+    const one = host.isConnected ? dressedBy(host, prop) : null
+    if (one && !seats.has(one)) seats.set(one, { id, host, prop })
+    return one && stateOf(one).layers.some((layer) => layer.key === key) ? [one] : []
+  })))
+  /** All on the page that another look of a line is seen at. Of several copies some may not have the style that it will be written into, and others say more of it. */
+  const seenAt = (isAll: boolean, names: string[], one: HTMLElement): HTMLElement[] => {
+    const [way] = waysTo(isAll, { dom: one, names, state: "", want: null })
+    const spot = way && spotsOn(one).find(({ place }) => { const at: Partial<Look> = addressOf(place); return (["id", "prop", "nth", "file", "of"] as const).every((part) => at[part] === way[part]) })
+    const isIn = ({ layers }: State, at: number, other: Element) => names.some((name) => wins(other, name, at, !spot!.place.isMade, way.exact?.includes(name) ? 4 : levelOf(names), layers[at], []))
+    const all = spot ? wearing(spot.key, [...new Set([el.id, ...spot.place.by])]).filter((other) => isIn(stateOf(other), stateOf(other).layers.findIndex(({ key }) => key === spot.key), other))
+      : doms.flatMap((host) => {
+        const other = dressedBy(host, propOf(one))
+        if (!other) return []
+        if (!seats.has(other)) seats.set(other, { id: el.id, host, prop: propOf(one) })
+        const isGiven = (name: string) => { const top = topOf(entriesOn(other, name), true); return Boolean(top && top.level >= levelOf(names) && stateOf(other).given.includes(top.layer!.rule)) }
+        return names.every(isGiven) ? [] : [other]
+      })
+    return [...new Set([one, ...all])]
   }
 
   const isOnly = (one: Element, line: Said | null, isAll: boolean) => { const layer = line && line.dom === one ? layerBy(one, line.rule) : null; return Boolean(layer && isNamed(layer.key, propOf(one)) && isIts(layer.place, isAll) && isPlain(layer.place, [line!.name])) }
@@ -233,9 +272,39 @@ export function nativeOn(written: Written, model: Model, block: Block, domsOf: D
     // What is said there by one name can be taken back line by line.
     const sourceOf: Written["sourceOf"] = (rule) => { const layer = piece.flatMap((one) => layerBy(one, rule ?? null) ?? [])[0]; return layer ? ({ says: Object.keys(layer.style).flatMap((key) => aboutOf(key).lines.map((line: string): [string, string] => [line, ""])) } as ReturnType<Written["sourceOf"]>) : null }
     const its: Written = { ...written, cascade, saidBy, sourceOf, without, unitFor: () => "px", waysTo: (goal) => waysTo(isAll, goal), isCommon: () => isAll }
-    const alikeBy = () => [...new Set([...doms, ...(isAll && main ? main.by.flatMap(domsOf) : [])])] as HTMLElement[]
-    const look = readPiece(piece, its, { ...site, but: butFor(isAll), ...(piece.length < 2 && { alikeBy }), isShared: together.length > 1 })
-    return { ...look, editOf: (changes, about) => inPixels(look.editOf(changes, about), look) }
+    const look = readPiece(piece, its, { ...site, but: butFor(isAll), alikeBy: (names, one) => seenAt(isAll, names, one), isShared: together.length > 1 })
+    // A line is as high as the code says, whatever the letters are: with larger ones it would be too low for them.
+    const words = look.whose("fontSize")
+    const { fontSize, lineHeight } = lookOf(words)
+    const isHigh = saidOn(words, "line-height") !== null && Number.parseFloat(lineHeight) > 0
+    const highFor = (size: string | null | undefined) => (isHigh && size && Number.parseFloat(size) ? `${Math.round((Number.parseFloat(lineHeight) / Number.parseFloat(fontSize)) * Number.parseFloat(size))}px` : null)
+    const editOf: PieceLook["editOf"] = (changes, about) => {
+      const edit = inPixels(look.editOf(changes, about), look)
+      const high = edit?.type === "piece" && !edit.changes["/leading"] ? highFor(edit.changes["/fontSize"]?.css["font-size"]) : null
+      const ways = high ? waysTo(isAll, { dom: words, names: ["line-height"], state: "", want: null }) : []
+      return edit?.type === "piece" && ways.length ? { ...edit, changes: { ...edit.changes, "/leading": { css: { "line-height": high }, util: `leading-[${high}]`, ways } } } : edit
+    }
+    const tryOn: PieceLook["tryOn"] = (given, copies) => { const high = given.lineHeight ? null : highFor(given.fontSize); return look.tryOn(high ? { ...given, lineHeight: high } : given, copies) }
+    return { ...look, editOf, tryOn }
+  }
+  /** Who says what an element is given, by each property: the block itself, or the tag that puts it there as a copy. */
+  const sayerOf = (look: PieceLook, property: string): string | null => {
+    const one = look.whose(property)
+    const layer = layerBy(one, saidOn(one, look.nameOf(property))?.rule ?? null)
+    if (!layer || !stateOf(one).given.includes(layer.rule)) return layer && el.id
+    return makersOf(seats.get(one)!.host).map(idOf).find((id) => id !== undefined && id !== el.id && isNamed(layer.key, "style", id)) ?? null
+  }
+  const isGiven = (properties: string[]) => { const look = read(false); return properties.length > 0 && properties.every((property) => { const by = sayerOf(look, property); return by !== null && by !== el.id }) }
+  const likeOthers: Own["likeOthers"] = (properties) => {
+    const look = read(false)
+    const by = new Map(properties.map((property) => [property, sayerOf(look, property)]))
+    return [...new Set(by.values())].flatMap((id) => {
+      const its = id === null ? null : model.elements[id]
+      if (!its) return []
+      const said = its.id === el.id ? look : nativeOn(written, model, { el: its, dom, doms: domsOf(its.id) }, domsOf).read(false)
+      const edit = said.editOf(Object.fromEntries(properties.flatMap((property) => (by.get(property) === id ? [[`/${property}`, null]] : []))), { name: nameOf(model, its), piece: "", id: its.id })
+      return edit?.type === "piece" ? [edit] : []
+    })
   }
   /** Everything that it looks like, whoever says that or nobody does, in the words of classes. */
   const words = () => {
@@ -243,10 +312,18 @@ export function nativeOn(written: Written, model: Model, block: Block, domsOf: D
       state ? null : { line: said(one, name) ?? { dom: one, rule: null, by: { text: "", weight: 0 }, name, value: lookOf(one).getPropertyValue(name), important: false }, source: null, theme: null }
     return readPiece(piece, { ...written, cascade, saidBy, unitFor: () => "px" }, site).slot.classes
   }
-  const linesAt = (): Lines => ({ ...linesOn(cascade, dom), ...(!isText && { letters: "none" as const }) })
+  /** What scrolls lays out its content in the inner box, and would not take it at all that the outer one does. */
+  const INSIDE = /^(align-items|justify-content|flex-(direction|wrap)|(row|column)-gap)$/
+  const isRoomy = Boolean(content) && ["paddingTop", "paddingRight", "paddingBottom", "paddingLeft"].some((side) => Number.parseFloat(lookOf(dom)[side as "paddingTop"]) > 0 && !(Number.parseFloat(lookOf(content!)[side as "paddingTop"]) > 0))
+  const wearer = (name: string) => (content && (INSIDE.test(name) || (!isRoomy && name.startsWith("padding-"))) ? content : dom)
+  const linesAt = (): Lines => {
+    const [lines, within] = [linesOn(cascade, dom), content && linesOn(cascade, content)]
+    const rest = within ? Object.fromEntries(Object.entries(lines.rest).map(([name, line]) => [name, wearer(name) === content ? within.rest[name] : line])) : lines.rest
+    return { ...lines, rest, ...(!isText && { letters: "none" as const }) }
+  }
   /** What it takes for the block to look like another one, line by line, each with the places for that. */
   const takeOn: Own["takeOn"] = (lines: Lines, words: string) => {
-    const isAlone = (name: string) => { const line = saidOn(dom, name); return isOnly(dom, line, false) && !saidOn(dom, name, "", [line!.rule]) }
+    const isAlone = (name: string) => { const one = wearer(name); const line = saidOn(one, name); return isOnly(one, line, false) && !saidOn(one, name, "", [line!.rule]) }
     const comesAs = (lines: Record<string, string>) => Object.entries(lines).every(([name, value]) => USUAL.some(([test, usual]) => test.test(name) && usual === value))
     const changes: Record<string, Wish> = {}
     const missed: { state: string; property: string }[] = []
@@ -255,7 +332,7 @@ export function nativeOn(written: Written, model: Model, block: Block, domsOf: D
       const names = lines.map(({ name }) => name)
       const css = Object.fromEntries(lines.map(({ name, value, isGone }) => [name, isGone ? null : value]))
       const isGone = Object.values(css).every((value) => value === null)
-      const ways = waysTo(false, { dom, names, state: "", want: isGone ? { gone: true } : null })
+      const ways = waysTo(false, { dom: wearer(names[0]), names, state: "", want: isGone ? { gone: true } : null })
       if (!ways.length) {
         missed.push({ state: "", property })
         continue
@@ -267,11 +344,11 @@ export function nativeOn(written: Written, model: Model, block: Block, domsOf: D
   }
   const timesOf = (whom: string[]) => [...new Set([...whom, el.id])].reduce((sum, id) => sum + timesSeen(model, model.elements[id]?.owner ?? null), 0)
   return {
-    doms, read, words, takeOn, width: win.innerWidth, limit: null, isBare: false,
+    doms, read, words, takeOn, isGiven, likeOthers, width: win.innerWidth, limit: null, isBare: false,
     theme: { ...model.theme, rem: 16 },
     lines: () => linesAt(),
     isBound: (name, state) => { const layer = state ? null : entryBy(saidOn(dom, name))?.layer; return Boolean(layer?.place && !isPlain(layer.place, [name])) },
-    alike: () => (main ? [...new Set(main.by.flatMap(domsOf))].filter((one) => !copies.has(one)) as HTMLElement[] : []),
+    alike: () => (main ? [...new Set(wearing(shared[0].key, main.by))].filter((one) => !copies.has(one)) : []),
     places: main ? Math.max(2, timesOf(main.by)) : 0,
     timesFor: () => (main ? timesOf(main.by) : 1),
     hasOwn: mine.length > 0,

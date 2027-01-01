@@ -165,7 +165,8 @@ export async function stagePiece(project, { name, piece, id, changes }, together
         const isSame = (e) => e.type === 'look' && targetOf(e) === targetOf(put)
         const mod = put.file && project.isModule(put.file) ? project.live(project.read(put.file)) : null
         if (!mod || !fits(mod, { type: 'look', ...put, changes: withChange({}, key, wish) })) return false
-        add(isSame, (last) => ({ type: 'look', ...told, ...(last?.born ? { ...last, ...told } : put), changes: withChange(last?.changes, key, wish) }))
+        // One that was new stays new, and one whose last line has gone is still the same.
+        add(isSame, (last) => ({ type: 'look', ...told, ...(last ? { ...last, ...told } : put), changes: withChange(last?.changes, key, wish) }))
         return true
       }
       if (way.to === 'style') {

@@ -751,11 +751,17 @@ export const SAME_PROPS = /^(Readonly|Partial|Required|PropsWithChildren|Omit|Pi
 /** Names in a list of them: `Omit<Props, 'size' | 'tone'>`. */
 const namesOf = (type) => (type?.type === 'TSUnionType' ? type.types : [type]).flatMap((t) => t?.literal?.value ?? [])
 
+/** What an object of the code has in it, also one that stands in another: `typeof COLORS.light`. */
+const objectAt = (name, types) => {
+  if (name.type !== 'TSQualifiedName') return types.get(`typeof ${name.name}`)?.members ?? []
+  const own = bare(objectAt(name.left, types).find((p) => !p.computed && (p.key?.name ?? p.key?.value) === name.right.name)?.value)
+  return own?.type === 'ObjectExpression' ? own.properties : []
+}
 const membersOf = (type, types, depth = 0) => {
   if (depth > 12) return []
   const deeper = (t) => membersOf(t, types, depth + 1)
   if (type?.type === 'TSParenthesizedType') return deeper(type.typeAnnotation)
-  if (type?.type === 'TSTypeQuery') return types.get(`typeof ${type.exprName.name}`)?.members ?? []
+  if (type?.type === 'TSTypeQuery') return objectAt(type.exprName, types)
   if (type?.type === 'TSTypeLiteral') {
     const own = new Set(type.members.map((m) => m.key?.name))
     return [...type.members, ...(type.above ?? []).flatMap((x) => deeper(typeAbove(x))).filter((m) => !own.has(m.key?.name))]
@@ -785,6 +791,9 @@ const fallbackOf = (component, name) => {
 
 /** Props that only mean something to the code, to React or to the browser. */
 const INNER = /^(key|ref|className|style|children|id|type|role|name|htmlFor|as|asChild|form|tabIndex|autoComplete|testId)$|^on[A-Z]|class(es|Names?)?$/i
+/** What `type` stands for in the browser. With other words it is a setting like any other: `type?: 'title' | 'link'`. */
+const TYPES = /^(button|submit|reset|text|password|email|number|search|tel|url|date|time|datetime-local|month|week|color|file|checkbox|radio|range|hidden|image|module)$/
+const isOwnType = (name, { kind, values }) => name === 'type' && kind === 'choice' && !values.every((value) => TYPES.test(value))
 /** Any markup fits here, and a name like this says that words are meant. */
 const WORDS = /label|title|text|description|sub|hint|note|caption|heading|message|name$/i
 
@@ -806,6 +815,12 @@ function kindOf(type, types, name, depth = 0) {
     const values = stringsIn(type, types)
     return values && { kind: 'choice', values }
   }
+  // `keyof typeof COLORS.light & keyof typeof COLORS.dark`
+  if (type.type === 'TSIntersectionType') {
+    const all = type.types.map(deeper)
+    const values = all.every((one) => one?.kind === 'choice') ? all[0].values.filter((value) => all.every((one) => one.values.includes(value))) : []
+    return values.length ? { kind: 'choice', values } : null
+  }
   if (type.type !== 'TSUnionType') return null
   const parts = type.types.filter((t) => !['TSUndefinedKeyword', 'TSNullKeyword'].includes(t.type))
   if (parts.length === 1) return deeper(parts[0])
@@ -823,20 +838,20 @@ const onlyOne = ({ optional, typeAnnotation }) => {
   return optional && ['string', 'number'].includes(typeof value) ? { kind: 'choice', values: [value] } : null
 }
 
-/** What can be told by the members of a type: switches, words, numbers and choices. */
-export function toldBy(members, types, fallbackOf = () => null) {
+/** What can be told by the members of a type: switches, words, numbers and choices. `isOwn` where they are what a component takes, and not a thing of a list. */
+export function toldBy(members, types, fallbackOf = () => null, isOwn = false) {
   const seen = new Set()
   return members.flatMap((m) => {
     const name = m.key?.name
-    const found = m.type === 'TSPropertySignature' && name && !INNER.test(name) && !seen.has(name) && (kindOf(m.typeAnnotation?.typeAnnotation, types, name) ?? onlyOne(m))
-    if (!found) return []
+    const found = m.type === 'TSPropertySignature' && name && !seen.has(name) && (kindOf(m.typeAnnotation?.typeAnnotation, types, name) ?? onlyOne(m))
+    if (!found || (INNER.test(name) && !(isOwn && isOwnType(name, found)))) return []
     seen.add(name)
     const note = m.leadingComments?.at(-1)?.value.split('\n').map((l) => l.replace(/^[\s*]+/, '').trim()).find((l) => l && !l.startsWith('@'))
     return [{ name, ...found, optional: Boolean(m.optional), fallback: fallbackOf(name), ...(note && { note }) }]
   })
 }
 /** The same for a copy of a component, by its props type. */
-const readProps = (component, types) => toldBy(membersOf(propsType(component, types), types), types, (name) => fallbackOf(component, name))
+const readProps = (component, types) => toldBy(membersOf(propsType(component, types), types), types, (name) => fallbackOf(component, name), true)
 
 /** Props that a new instance could not do without, and that nobody but the developer can fill in. */
 function requiredIn(component, types) {

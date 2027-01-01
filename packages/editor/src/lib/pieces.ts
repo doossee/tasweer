@@ -341,7 +341,7 @@ type Site = {
   /** Rules that only this one goes by, where the look of all others like it is meant. */
   but?: But
   /** What on the page has a line of CSS from the same place. */
-  alikeBy?(name: string): HTMLElement[]
+  alikeBy?(names: string[], dom: HTMLElement): HTMLElement[]
   /** It is a tag of the code, and all that is said of such a one can be said of it. */
   isBlock?: boolean
   /** Others get the same line with it, and their letters may be of another size. */
@@ -542,7 +542,7 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
   const common = new Set(only.filter((property) => ["", ...WHENS].some((state) => written.isCommon({ ...reach, dom: whose(property), names: lines(property).map(([, name]) => name), state, but }))))
   /** The elements of the page that a line is about, wherever the same part stands. `copies` are those of what is open. */
   const alikeBy = (property: string, copies: Element[] | null): HTMLElement[] => {
-    if (site.alikeBy) return site.alikeBy(lines(property)[0][1])
+    if (site.alikeBy) return site.alikeBy(lines(property).map(([, name]) => name), whose(property))
     const dom = whose(property)
     const within = common.has(property) ? null : copies
     const [[, name]] = lines(property)
