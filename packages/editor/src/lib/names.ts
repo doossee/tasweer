@@ -43,7 +43,7 @@ const PROPS: Record<string, string> = {
   spacing: "Промежуток", runSpacing: "Промежуток между рядами", flex: "Доля места", fit: "Картинка в рамке", crossAxisCount: "Колонок", leading: "В начале", trailing: "В конце", actions: "Кнопки", hintText: "Подсказка в поле", labelText: "Подпись", prefixText: "Перед значением", suffixText: "После значения",
   // Tags of an app on React Native are told these.
   themeColor: "Цвет из темы", lightColor: "Цвет в светлой теме", darkColor: "Цвет в тёмной теме", tintColor: "Цвет значков", placeholderTextColor: "Цвет подсказки", underlayColor: "Фон при нажатии", activeOpacity: "Непрозрачность при нажатии",
-  source: "Адрес картинки", numberOfLines: "Строк не больше", ellipsizeMode: "Где обрезать", adjustsFontSizeToFit: "Уменьшать, чтобы поместилось", selectable: "Можно выделить", resizeMode: "Картинка в рамке", contentFit: "Картинка в рамке", numColumns: "Колонок",
+  source: "Источник", numberOfLines: "Строк не больше", ellipsizeMode: "Где обрезать", adjustsFontSizeToFit: "Уменьшать, чтобы поместилось", selectable: "Можно выделить", resizeMode: "Картинка в рамке", contentFit: "Картинка в рамке", numColumns: "Колонок",
   multiline: "В несколько строк", secureTextEntry: "Скрывать буквы", keyboardType: "Клавиатура", returnKeyType: "Клавиша ввода", autoCapitalize: "Заглавные сами", autoCorrect: "Исправлять ошибки", accessibilityLabel: "Имя для чтения вслух", accessibilityHint: "Пояснение для чтения вслух",
   onPress: "Что делает нажатие", onChangeText: "Что делает ввод", onSubmitEditing: "Что делает отправка", onValueChange: "Что делает изменение",
 }
@@ -67,8 +67,8 @@ const VALUES: Record<string, string> = {
   xs: "Очень маленький", sm: "Маленький", md: "Средний", lg: "Большой", xl: "Очень большой", icon: "Под иконку",
   left: "Слева", right: "Справа", top: "Сверху", bottom: "Снизу", start: "В начале", center: "По центру", end: "В конце", horizontal: "В ряд", vertical: "В колонку", none: "Нет", auto: "Авто",
   small: "Маленький", medium: "Средний", large: "Большой", compact: "Компактный", full: "Целиком", short: "Короткий", long: "Длинный", dark: "Тёмный", light: "Светлый", plain: "Простой", subtle: "Едва заметный", text: "Текст", button: "Кнопка", switch: "Переключатель", underline: "Подчёркнутый", filled: "С заливкой", outlined: "Контурный", tonal: "Мягкий", elevated: "С тенью", alwaysShow: "Всегда", alwaysHide: "Никогда", onlyShowSelected: "У выбранного",
-  rounded: "Скруглённый", square: "Квадратный", circle: "Круглый", pill: "Капсула", row: "В ряд", column: "В колонку", inline: "В строке", stacked: "Друг под другом", between: "По краям", stretch: "Растянуто", cover: "Заполняет", contain: "Помещается целиком", fill: "Растянуто", iconOnly: "Только иконка",
-  "email-address": "Для почты", "number-pad": "Для чисел", "decimal-pad": "Для чисел с запятой", "phone-pad": "Для номера телефона", url: "Для адресов",
+  rounded: "Скруглённый", square: "Квадратный", circle: "Круглый", pill: "Капсула", row: "В ряд", column: "В колонку", inline: "В строке", stacked: "Друг под другом", between: "По краям", stretch: "Растянуто", cover: "Заполняет", contain: "Помещается целиком", iconOnly: "Только иконка",
+  "email-address": "Для почты", "number-pad": "Для чисел", "decimal-pad": "Для чисел с запятой", "phone-pad": "Для номера телефона",
   asc: "По возрастанию", desc: "По убыванию", always: "Всегда", never: "Никогда", hover: "Под мышкой", click: "По щелчку", single: "Один", multiple: "Несколько", warn: "Внимание", good: "Хорошо", bad: "Плохо", positive: "Хорошо", negative: "Плохо", added: "Добавлено", removed: "Убрано", moved: "Перенесено", create: "Создание", edit: "Правка", view: "Просмотр", active: "Активный", inactive: "Неактивный", loading: "Загрузка", empty: "Пусто",
 }
 
@@ -193,8 +193,10 @@ export const valueName = (value: string | number) => {
 const NARROWER: Record<string, string> = { sm: "На телефоне", md: "На маленьком планшете и меньше", lg: "На планшете и меньше", xl: "На ноутбуке и меньше" }
 /** Columns are as wide as what stands in them, or as they are told to be. */
 const LAID: Record<string, string> = { auto: "По содержимому", fixed: "Как задано" }
+/** Some words mean more than one thing, and only the setting tells which. A tag of an app has these. */
+const OF_SETTING: Record<string, Record<string, string>> = { tableLayout: LAID, keyboardType: { url: "Для адресов" }, contentFit: { fill: "Растянуто" }, resizeMode: { fill: "Растянуто" } }
 /** The same where the setting says what is meant by it. */
-export const valueOf = (value: string | number, setting = "") => (/Below$/.test(setting) && NARROWER[value]) || (setting === "tableLayout" && LAID[value]) || valueName(value)
+export const valueOf = (value: string | number, setting = "") => (/Below$/.test(setting) && NARROWER[value]) || known(Object.hasOwn(OF_SETTING, setting) ? OF_SETTING[setting] : {}, String(value)) || valueName(value)
 
 /** `Colors.grey.shade600` is a step of a hue, and `Colors.black87` a black that so much is seen of. */
 function stockWords(token: string): string | null {
@@ -241,6 +243,24 @@ export function colorWords(value: string) {
   const of = known(COLORS, first) ?? known(THINGS, first)
   const name = stockWords(written) ?? partWords(written) ?? known(COLORS, token) ?? (under ? `Текст на «${under}»` : of && after.every(Boolean) ? of + after.join("") : (tintWords(token) ?? token.replace(/^\[(.+)\]$/, "$1")))
   return opacity ? `${name} ${opacity}%` : name
+}
+
+/** The class or the object that a colour is in: `AppColors.surface`, `theme.surface`. */
+const homeOf = (name: string) => name.match(/^(\w+)\./)?.[1]
+/**
+ * What to call each of these colours. Those that would go by the same words are told apart by where they are, "Поверхность (AppColors)", or else by
+ * what the code calls them: `primary` and `primary-color`.
+ */
+export function wordsAmong(names: string[]) {
+  const same = new Map<string, string[]>()
+  for (const name of names) same.set(colorWords(name), [...(same.get(colorWords(name)) ?? []), name])
+  return (name: string) => {
+    const words = colorWords(name)
+    const others = (same.get(words) ?? []).filter((one) => one !== name)
+    const near = others.filter((one) => homeOf(one) === homeOf(name))
+    if (!others.length || (!homeOf(name) && near.every((one) => one.length > name.length))) return words
+    return `${words} (${near.length ? rawName(name) : homeOf(name)})`
+  }
 }
 
 /** `onSurface`, `muted-foreground`, `primaryText` */

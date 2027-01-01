@@ -63,6 +63,8 @@ type Props = {
   whens?: string[]
   /** What it has of its own is that of a block among others like it, and not of a copy of a component. */
   isBlock?: boolean
+  /** An icon of an app may be a letter, and has a size like one. */
+  isIcon?: boolean
   onPreview(look: Look | null): void
   onChange(given: Given[]): void
   /** Claude is asked for what comes from somewhere else in the code. */
@@ -74,7 +76,7 @@ type Props = {
 }
 
 /** The look of an element, property by property, in groups. What is set stands there, and the rest is one press away. */
-export function StyleFields({ title, slots, theme, colors, resolveColor, width, style, styles = [], usual, only, whens, isBlock, onPreview, onChange, onAsk, onCopy, onReset }: Props) {
+export function StyleFields({ title, slots, theme, colors, resolveColor, width, style, styles = [], usual, only, whens, isBlock, isIcon, onPreview, onChange, onAsk, onCopy, onReset }: Props) {
   /** Null is the usual view: what works on this screen. Otherwise only what is given for one condition. */
   const [when, setWhen] = useState<string | null>(null)
   const [adding, setAdding] = useState<string[]>([])
@@ -170,8 +172,7 @@ export function StyleFields({ title, slots, theme, colors, resolveColor, width, 
   )
   /** What has a colour but no letters is a drawing. */
   const groupOf = (property: string) => (property === "color" && only && !only.includes("fontSize") ? "look" : PROPERTIES[property].group)
-  /** And a letter that is as large as one likes, but never bold, is an icon of an app. */
-  const titleOf = (name: Group) => (name === "text" && only?.includes("fontSize") && !only.includes("weight") ? "Иконка" : GROUPS[name])
+  const titleOf = (name: Group) => (name === "text" && isIcon ? "Иконка" : GROUPS[name])
   const parts = (Object.keys(GROUPS) as Group[]).map((name) => {
     const all = (name === "space" ? [...SPACE] : propertiesOf(theme).filter((p) => groupOf(p) === name)).filter((p) => allowed(p) && !isSaid(p))
     const visible = all.filter((p) => some(...(isBox(p) ? codesOf(p) : [p])) || (when === null && (isBox(p) || usual.includes(p))) || adding.includes(p) || (!isBox(p) && elsewhere(p)))

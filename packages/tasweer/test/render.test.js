@@ -1393,6 +1393,31 @@ test('import, который пришёл со вставленным блоко
   assert.match(code, /^import React from "react"\n/)
 })
 
+test('то, что приносит Claude, остаётся как есть, и он может вернуть блок, который пришёл и ушёл', () => {
+  const PAGE = `import { a } from './a'\nimport { b } from './b'\n\nexport function A() {\n  return (\n    <main>\n      <h1>{a}</h1>\n      <p>{b}</p>\n      <i>1</i>\n      <i>2</i>\n      <u>3</u>\n    </main>\n  )\n}\n`
+  const mod = parseModule('a.tsx', PAGE)
+  const at = (tag) => [...mod.elements.values()].find((el) => el.tag === tag).id
+  const [text, put] = [{ type: 'text', uid: 'cc', id: at('i'), index: 0, value: 'Один' }, { type: 'insert', uid: 'aa', place: { after: at('h1') }, code: '<Badge />', needs: [{ component: 'Badge', importPath: './Badge' }] }]
+  const gone = { type: 'remove', uid: 'bb', id: bornId('a.tsx', 'aa') }
+  const next = (edits) => fold(mod, edits)
+  /** What Claude makes of the file as it would be with these drafts. */
+  const patch = (edits, change, uid = 'dd') => {
+    const before = output(mod, next(edits).draft)
+    return { type: 'patch', uid, patch: createTwoFilesPatch('a.tsx', 'a.tsx', before, change(before)) }
+  }
+  const brings = (line, tag) => (code) => code.replace("from './b'\n", `from './b'\n${line}\n`).replace('<u>3</u>', `<u>3</u>\n      ${tag}`)
+  const edits = [text, put, gone]
+  const again = patch(edits, brings("import { Badge } from './Badge'", '<Badge />'))
+  const { draft, failed } = next([...edits, again])
+  assert.equal(failed.size, 0)
+  assert.equal(output(mod, draft), brings("import { Badge } from './Badge'", '<Badge />')(PAGE.replace('>1<', '>Один<')))
+  // Blocks keep their ids on the way: a change of one that stood there before finds it.
+  assert.equal(next([...edits, again, { type: 'text', uid: 'ee', id: at('u'), index: 0, value: 'Три' }]).failed.size, 0)
+  // Somebody may need what Claude imports though no code speaks of it: a chart its parts, a comment its type.
+  const quiet = patch([text], brings("import { Chart } from 'chart.js/auto'", '<b />'))
+  assert.match(output(mod, next([text, quiet]).draft), /import \{ Chart \} from 'chart\.js\/auto'\n/)
+})
+
 test('блок из нескольких строк встаёт среди слов ровно, а пробелы между словами остаются', () => {
   const put = (inside, place, code = '<svg>\n  <path />\n</svg>') => {
     const mod = parseModule('a.tsx', `export const A = () => (\n  <main>\n    ${inside}\n  </main>\n)\n`)

@@ -43,7 +43,7 @@ export function openedIn(apps) {
 export function otherIn(dir) {
   const all = asked(dir)
   const what =
-    'react-native' in all ? 'проект на React Native без Expo, а такой'
+    'react-native' in all && !('expo' in all) ? 'проект на React Native без Expo, а такой'
     // Nx says what a site is made of in files of its own.
     : '@angular/core' in all ? 'проект на Angular без файла angular.json, а такой'
     : 'astro' in all ? 'проект на Astro, а его'

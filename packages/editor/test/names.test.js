@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import './alias.js'
-const { colorWords, isInk, namesake, paintName, propName, propWords, valueName, valueOf } = await import('../src/lib/names.ts')
+const { colorWords, isInk, namesake, paintName, propName, propWords, valueName, valueOf, wordsAmong } = await import('../src/lib/names.ts')
 
 test('settings of a component are called by words, and what nobody but its developers knows keeps its name', () => {
   assert.deepEqual(['title', 'isLoading', 'isNew', 'emptyMessage', 'pageSize'].map(propName), ['Заголовок', 'Загрузка', 'Новое', 'Текст, когда пусто', 'Строк на странице'])
@@ -14,7 +14,9 @@ test('settings of a component are called by words, and what nobody but its devel
 
 test('what the tags of an app on React Native are told goes by words as well', () => {
   assert.deepEqual(['themeColor', 'numberOfLines', 'secureTextEntry', 'keyboardType', 'onChangeText'].map(propName), ['Цвет из темы', 'Строк не больше', 'Скрывать буквы', 'Клавиатура', 'Что делает ввод'])
-  assert.deepEqual([valueOf('email-address', 'keyboardType'), valueOf('number-pad', 'keyboardType')], ['Для почты', 'Для чисел'])
+  assert.deepEqual([valueOf('email-address', 'keyboardType'), valueOf('number-pad', 'keyboardType'), valueOf('url', 'keyboardType'), valueOf('fill', 'contentFit')], ['Для почты', 'Для чисел', 'Для адресов', 'Растянуто'])
+  // On a site the same words may mean something else.
+  assert.deepEqual([valueOf('url', 'from'), valueOf('fill', 'variant'), propName('source')], ['url', 'fill', 'Источник'])
 })
 
 test('a switch that puts something in says so', () => {
@@ -81,6 +83,17 @@ test('the colours of an app on React Native go by the same words, however its co
   }
   assert.deepEqual(Object.fromEntries(Object.keys(said).map((name) => [name, colorWords(name)])), said)
   assert.deepEqual(Object.keys(said).filter(isInk), ['theme.textSecondary', 'theme.colors.onPrimary', 'colors.textDim'])
+})
+
+test('two colours of one project never go by the same words', () => {
+  const said = (names) => names.map(wordsAmong(names))
+  assert.deepEqual(said(['primary', 'primary-color', 'text', 'text-color', 'line']), ['Главный', 'Главный (primary-color)', 'Текст', 'Текст (text-color)', 'Линии'])
+  // One of them alone needs no more than the words.
+  assert.deepEqual(said(['primary-color', 'card']), ['Главный', 'Карточка'])
+  // The theme of an app, and a class or an object of the project itself.
+  assert.deepEqual(said(['surface', 'AppColors.surface']), ['Поверхность', 'Поверхность (AppColors)'])
+  assert.deepEqual(said(['theme.primary', 'Colors.primary', 'Colors.primaryColor']), ['Главный (theme)', 'Главный (Colors.primary)', 'Главный (Colors.primaryColor)'])
+  assert.equal(wordsAmong(['primary', 'primary-color'])('primary/90'), 'Главный 90%')
 })
 
 test('of colours that look the same the name is one that fits what it is for', () => {

@@ -52,6 +52,7 @@ export function OwnFields({ own, model, doing }: Props) {
         usual={own.usual}
         only={own.only}
         isBlock={!own.isCopied}
+        isIcon={own.isIcon}
         onPreview={doing.preview}
         onChange={([{ changes }]) => doing.give(changes)}
         onAsk={doing.ask}

@@ -753,7 +753,7 @@ export function useOwnAll({ model, tree, picks, written, isOn }: Omit<Asked, "ch
   if (!first) return null
   const only = looks[0].only.filter((property) => looks.every((look) => look.only.includes(property)))
   return {
-    slots, hold, only, theme: first.theme, colors, width: first.width,
+    slots, hold, only, theme: first.theme, colors, width: first.width, isIcon: looks[0].isIcon,
     ids: owns.map(({ el }) => el.id),
     doms: owns.map(({ dom }) => dom as Element),
     usual: (looks[0].isIcon ? looks[0].usual : usualOf(asDressed(first.el, first.dom, slots[0].classes), first.dom, false)).filter((property) => only.includes(property)),

@@ -51,12 +51,28 @@ const patched = (code, patch) => {
   return next
 }
 
-/** The code that a patch is for. It was made of what goes into the file, and from there the imports are gone that nothing needs any more. */
-function baseFor(draft, patch) {
+/**
+ * The code that a patch is for, and what it makes of it. It was made of what goes into the file, and from there the imports are gone that
+ * nothing needs any more: where it brings one of them, the code of the draft would have it twice.
+ */
+function bothSides(draft, { patch, brings = [] }) {
+  const sides = (before) => ({ before, after: read(draft.file, patched(before.code, patch), [...(draft.brought ?? []), ...brings]) })
   const fits = (mod) => applyPatch(mod.code, patch) !== false
   const plain = read(draft.file, unmarked(draft.code), draft.brought)
-  const next = fits(plain) || !draft.disk ? plain : read(draft.file, output(draft.disk, draft), draft.brought)
-  return fits(next) ? next : plain
+  const isExact = fits(plain)
+  if (!draft.disk) return sides(plain)
+  const inFile = () => read(draft.file, output(draft.disk, draft), draft.brought)
+  if (!isExact) {
+    const next = inFile()
+    return sides(fits(next) ? next : plain)
+  }
+  try {
+    return sides(plain)
+  } catch (error) {
+    const next = inFile()
+    if (next.code === plain.code || !fits(next)) throw error
+    return sides(next)
+  }
 }
 
 /**
@@ -64,8 +80,7 @@ function baseFor(draft, patch) {
  * rewritten lines an element with the same tag in the same order counts as the same one.
  */
 function rewrite(draft, edit) {
-  const before = baseFor(draft, edit.patch)
-  const after = read(draft.file, patched(before.code, edit.patch), broughtBy(draft, edit))
+  const { before, after } = bothSides(draft, edit)
   const ids = [...draft.elements.keys()]
   const old = [...before.elements.values()].map((el, i) => ({ id: ids[i], tag: el.tag, line: el.node.loc.start.line, column: el.node.loc.start.column }))
   const lines = new Map([...lineMap(before.code, after.code)].map(([a, b]) => [b, a]))
@@ -98,7 +113,7 @@ const ENDED = /`<\/([\w-]+)>` attempted to close|Unexpected closing tag "([\w-]+
 
 const broughtBy = (draft, edit) => [...(draft.brought ?? []), ...(edit.brings ?? [])]
 
-/** One edit over a draft. Throws EditError and changes nothing when it does not fit. */
+/** One edit over a draft. Throws EditError and changes nothing when it does not fit. What the edits of a person import is `owed`: it is there for their blocks only. */
 export function play(draft, edit) {
   let next
   try {
@@ -112,7 +127,11 @@ export function play(draft, edit) {
     const tag = tags.find(Boolean)
     throw new EditError(tag ? `Внутрь <${tag}> такой блок не положить: для браузера <${tag}> на нём кончается.` : 'С этой правкой код уже не прочитать, поэтому она не сделана.')
   }
-  return Object.assign(marked(next, edit.uid), { disk: draft.disk })
+  const now = Object.assign(marked(next, edit.uid), { disk: draft.disk, owed: draft.owed })
+  if (edit.type === 'patch' || draft.dart) return now
+  const known = new Set(draft.imports.map(({ local }) => local))
+  const fresh = next.imports.map(({ local }) => local).filter((name) => !known.has(name))
+  return fresh.length ? Object.assign(now, { owed: new Set([...(draft.owed ?? []), ...fresh]) }) : now
 }
 
 /**
@@ -202,7 +221,7 @@ function written(mod, draft) {
   const asks = ownAsks(plain, mod)
   if (mod.dart) dropDartImports(s, plain, mod)
   else giveUses(s, plain, asks)
-  const next = mod.dart ? s.toString() : asks.length ? tidied(mod, s.toString()) : tidied(mod, plain.code, plain)
+  const next = mod.dart ? s.toString() : asks.length ? tidied(mod, s.toString(), undefined, draft.owed) : tidied(mod, plain.code, plain, draft.owed)
   // A script that came for a block goes with it.
   const code = mod.sfc && !mod.sfc.setup && EMPTY_SCRIPT[mod.sfc.lang] ? next.replace(EMPTY_SCRIPT[mod.sfc.lang], '') : next
   return sameEnds(code, mod.code)

@@ -12,7 +12,7 @@ import { CALLED } from "@/lib/called"
 import { contrastOf, hexOf, paint, rgbOf, writtenLike, type Rgb } from "@/lib/colors"
 import { isApp, turnDark } from "@/lib/flutter"
 import { pressOf } from "@/lib/keys"
-import { colorWords, cornerName, inCode, isInk, rawName } from "@/lib/names"
+import { colorWords, cornerName, inCode, isInk, rawName, wordsAmong } from "@/lib/names"
 import { hasCome, nativeTheme, paintedOn, pairIn, spotsOn, tryNative, turnFrames, useLooks, type Spot } from "@/lib/nativeskin"
 import { cssOf, groundUnder, isStyles, namedOn, onPage, shownOn, themeOn, toldOn, type Trial } from "@/lib/skin"
 import type { Tree } from "@/lib/tree"
@@ -166,11 +166,9 @@ export function SkinPanel({ model, page, asked, onTry: onTrySite, onChange, onDr
   if (!theme || !skin.colors.length) return <PanelNote className="p-4">Цвета этого {CALLED.of} записаны не в одном месте, поэтому сразу все их не поменять. Попросите об этом Claude в чате.</PanelNote>
 
   const isOne = skin.themes.length < 2
-  /** The theme of an app and the project itself may both have a colour for the same thing, and then the second one goes by its class too: "Поверхность (AppColors)". */
-  const wordsOf = ({ name }: SkinColor) => {
-    const [words, home] = [colorWords(name), name.match(isNative ? /^(\w+)\./ : /^([A-Z]\w*)\./)?.[1]]
-    return home && colors.some((one) => one.name !== name && colorWords(one.name) === words) ? `${words} (${home})` : words
-  }
+  /** The theme of an app and the project itself may both have a colour for the same thing. */
+  const among = wordsAmong(colors.map(({ name }) => name))
+  const wordsOf = ({ name }: SkinColor) => among(name)
   const paletteName = (name: string) => (isNative ? colorWords(name) : rawName(name))
   const save = async (edit: Token) => {
     const trial = tried.current

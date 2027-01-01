@@ -1393,8 +1393,9 @@ export class Project {
   }
 
   /** Finds the colours that an app on React Native has names for, as its code is now. With Tailwind its styles say them, as those of a site do. */
-  async meetPaints(lives = new Map([...this.scan().mods].map(([file, mod]) => [file, this.tried(mod)]))) {
-    this.paints = this.known.native && this.theme().mute ? await colorsOf(this, lives) : null
+  async meetPaints(lives) {
+    const isNamed = this.known.native && this.theme().mute
+    this.paints = isNamed ? await colorsOf(this, lives ?? new Map([...this.scan().mods].map(([file, mod]) => [file, this.tried(mod)]))) : null
   }
   /** Colour tokens by name, with the value CSS knows them by. */
   colors() {

@@ -34,10 +34,10 @@ import { vite } from './vite.js'
  */
 
 /** Those that are told by more than others come first: a site of theirs may have the marks of others too. @type {Platform[]} */
-export const PLATFORMS = [flutter, expo, nuxt, next, kit, angular, astro, vite]
+export const PLATFORMS = [flutter, nuxt, next, kit, angular, astro, vite, expo]
 
-/** What can be opened, in a sentence. */
-export const FITS = PLATFORMS.toReversed().map(({ fits }) => fits).join(', ')
+/** What can be opened, in a sentence: sites first, then apps. */
+export const FITS = [vite, astro, angular, kit, next, nuxt, expo, flutter].map(({ fits }) => fits).join(', ')
 
 /** What tasweer.json says of it. */
 function saidIn(dir) {
@@ -50,13 +50,13 @@ function saidIn(dir) {
 
 /**
  * What kind of project a folder holds. It may have the marks of several: settings that are left from another time, or that only its tests need.
- * Then it is the one that its own scripts start.
+ * Then it is the one that its own scripts start. Where they start both a site and an app for phones, it is the site: who means the app says so in tasweer.json.
  */
 export function platformOf(dir) {
   const found = PLATFORMS.filter((platform) => platform.isIn(dir))
   if (found.length < 2) return found[0] ?? null
   const said = saidIn(dir)
-  const started = () => scriptsIn(dir).flatMap((line) => found.find(({ programs = [] }) => programs.length && starts(line, ...programs)) ?? [])[0]
+  const started = (ones) => scriptsIn(dir).flatMap((line) => ones.find(({ programs = [] }) => programs.length && starts(line, ...programs)) ?? [])[0]
   const isSet = ({ configs = [] }) => configs.some((file) => fs.existsSync(path.join(dir, file)))
-  return found.find(({ name }) => name === said) ?? started() ?? found.find(isSet) ?? found[0]
+  return found.find(({ name }) => name === said) ?? started(found.filter((one) => one !== expo)) ?? started(found) ?? found.find(isSet) ?? found[0]
 }

@@ -186,13 +186,16 @@ function cutName(s, code, list, gone, x) {
 
 /** What JSX itself is made with: a file may need it though nothing there speaks of it. */
 const MAKERS = /^(react|preact|solid-js)(\/|$)/
-/** Remove imports that the drafts left without use, and pictures and components that they brought for a block that has gone since. Imports that were already unused stay. */
-export function dropImports(s, mod, before) {
+/**
+ * Remove imports that the drafts left without use, and pictures and components that they brought for a block that has gone since. Imports that were already unused stay.
+ * @param {Set<string>} [owed] names that are there for such blocks only. What Claude has written may be needed though nothing speaks of it
+ */
+export function dropImports(s, mod, before, owed) {
   const { code } = mod
   const [was, now] = [used(before.ast), used(mod.ast)]
   const own = new Set(before.imports.map((i) => i.local))
   const goneOf = ({ source: { value }, specifiers }) => {
-    const isNew = ({ local: { name } }) => !own.has(name) && (isPicture(value) || (!mod.sfc && /^[A-Z]/.test(name) && !MAKERS.test(value)))
+    const isNew = ({ local: { name } }) => !own.has(name) && (isPicture(value) || (!mod.sfc && owed?.has(name) && !MAKERS.test(value)))
     return specifiers.filter((x) => (was.has(x.local.name) || isNew(x)) && !now.has(x.local.name))
   }
   // The line behind the imports is theirs too, where the file had none.
@@ -219,8 +222,8 @@ export function dropImports(s, mod, before) {
 }
 
 /** New code of a file without the imports that nobody in it needs any more. They go when what has come instead is there: both may stand in one line. */
-export function tidied(before, code, now = parseModule(before.file, code)) {
+export function tidied(before, code, now = parseModule(before.file, code), owed) {
   const s = new MagicString(code)
-  dropImports(s, now, before)
+  dropImports(s, now, before, owed)
   return s.toString()
 }

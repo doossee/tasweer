@@ -2,15 +2,17 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { StartError } from '../errors.js'
-import { asked, own } from '../packages.js'
+import { asked, mainOf, own } from '../packages.js'
 import { withNode } from './node.js'
 
 /** The first one that is taken here. */
 const LEAST = 54
 /** Building an app for the first time takes long. */
 const PATIENCE = 5 * 60_000
-const CONFIGS = ['app.json', ...['js', 'ts', 'cjs', 'mjs'].map((end) => `app.config.${end}`)]
+const CONFIGS = ['app.json', ...['json', 'js', 'ts', 'cjs', 'mjs'].map((end) => `app.config.${end}`)]
 const has = (dir, ...files) => files.some((file) => fs.existsSync(path.join(dir, file)))
+/** Whether an app begins in this folder. Large repositories name all packages at their top, those of the apps below too. */
+const beginsIn = (dir) => has(dir, ...CONFIGS, ...['tsx', 'jsx', 'ts', 'js'].map((end) => `App.${end}`)) || /\bexpo\b/.test(mainOf(dir))
 
 /** Where the code of the app is. */
 export const srcOf = (root) => (has(root, 'src/app', 'src/App.tsx', 'src/App.js') && !has(root, 'app', 'components', 'screens') ? 'src' : '.')
@@ -22,7 +24,7 @@ const FOR_WEB = ['react-dom', 'react-native-web']
 export const expo = {
   name: 'expo',
   fits: `React Native с Expo ${LEAST} или новее`,
-  isIn: (dir) => 'expo' in asked(dir) && 'react-native' in asked(dir),
+  isIn: (dir) => 'expo' in asked(dir) && 'react-native' in asked(dir) && beginsIn(dir),
   configs: CONFIGS,
   programs: ['expo'],
 

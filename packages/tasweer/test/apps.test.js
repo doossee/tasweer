@@ -77,3 +77,42 @@ test('из нескольких проектов открывается тот, 
   assert.deepEqual(findApps(path.join(root, 'gone')), [])
   fs.rmSync(root, { recursive: true })
 })
+
+test('приложение на Expo не заслоняет сайт, который лежит рядом с ним', () => {
+  const phone = { expo: '~58.0.0', 'react-native': '0.88.0' }
+  const both = { next: '^16', vite: '^7', astro: '^6', ...phone }
+  const nextSite = { 'next.config.js': '', 'pages/index.tsx': '' }
+  /** What is found in a folder with these files, from the folder itself on. */
+  const found = (files, more = {}) => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tasweer-apps-')))
+    for (const [file, said] of Object.entries({ 'package.json': { dependencies: both, ...more }, ...files })) {
+      fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
+      fs.writeFileSync(path.join(root, file), typeof said === 'string' ? said : JSON.stringify(said))
+    }
+    const all = findApps(root).map((dir) => `${path.relative(root, dir) || '.'} ${platformOf(dir).name}`)
+    const other = all.length ? null : otherIn(root)
+    fs.rmSync(root, { recursive: true })
+    return other ?? all.sort().join(', ')
+  }
+  // A large repository names the packages of all its apps at the top.
+  const web = { 'apps/web/next.config.js': '', 'apps/web/src/app/page.tsx': '' }
+  const mobile = { 'apps/mobile/package.json': { dependencies: { expo: '*', 'react-native': '*' } }, 'apps/mobile/app.json': {} }
+  assert.equal(found(web), 'apps/web next')
+  assert.equal(found({ ...web, ...mobile }), 'apps/mobile expo, apps/web next')
+  assert.equal(found({ ...web, ...mobile, 'tasweer.json': { app: 'apps/web' } }), 'apps/web next')
+  assert.match(found({}, { dependencies: phone }), /^нет проекта, который Tasweer умеет открывать\. Подходят React/)
+  // One package may be both. Then it is what it was before there were apps for phones, unless only the app is ever started.
+  const beside = { ...nextSite, 'app.json': {} }
+  assert.equal(found(beside, { scripts: { start: 'expo start', web: 'next dev' } }), '. next')
+  assert.equal(found(beside, { scripts: { dev: 'turbo dev' } }), '. next')
+  assert.equal(found(beside, { scripts: { start: 'expo start', web: 'expo start --web' } }), '. expo')
+  assert.equal(found({ ...beside, 'tasweer.json': { platform: 'expo' } }, { scripts: { web: 'next dev' } }), '. expo')
+  assert.equal(found({ 'vite.config.ts': '', 'index.html': '', 'App.tsx': '' }, { scripts: { start: 'expo start', web: 'vite' } }), '. vite')
+  assert.equal(found({ 'astro.config.mjs': '', 'src/pages/index.astro': '', 'app.json': {} }), '. astro')
+  // The app is started from a folder of its own.
+  assert.equal(found({ ...nextSite, 'vite.config.ts': '' }, { dependencies: { next: '^16' }, scripts: { mobile: 'cd mobile && expo start' } }), '. next')
+  // An app tells itself by its settings, by its first file or by what its package begins with.
+  for (const files of [{ 'app.json': {} }, { 'app.config.ts': '' }, { 'App.js': '' }]) assert.equal(found(files), '. expo')
+  assert.equal(found({}, { main: 'expo-router/entry' }), '. expo')
+  assert.match(found({}, { dependencies: phone, main: 'build/index.js' }), /^нет проекта/)
+})
