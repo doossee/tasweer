@@ -18,6 +18,7 @@ import { libraryPuts } from './library.js'
 import { changeList } from './lists.js'
 import { classesNow, everyClass, inQuotes, ownOf, redress } from './looks.js'
 import { namesOf, renamed } from './names.js'
+import { keepRoom, putLook } from './native/write.js'
 import { readMarkup } from './nodes.js'
 import { withOwnNames } from './ownnames.js'
 import { changePaint } from './paints.js'
@@ -245,6 +246,8 @@ const change = {
   inline(s, mod, { id, changes }) {
     putInTag(s, mod, need(mod.elements, id), Object.assign({}, ...Object.values(changes).map(({ css }) => css)), marksOf(changes))
   },
+  /** Another look of a block in an app on React Native. */
+  look: putLook,
   prop(s, mod, edit) {
     const element = need(mod.elements, edit.id)
     // Without what it is known by, `<button appButton>`, it would be no component any more.
@@ -258,8 +261,10 @@ const change = {
     if (edit.drawn) return changeDrawing(s, mod, edit)
     const element = need(mod.elements, edit.id)
     const { value } = attrNode(element, edit.name) ?? {}
-    const node = placesOf(value)[edit.at]?.node
+    const place = placesOf(value)[edit.at]
+    const node = edit.whole ? place?.holder : place?.node
     if (!node || sourceOf(mod, node) !== edit.was) throw new EditError('Картинка в коде уже другая.')
+    if (edit.whole) keepRoom(s, mod, element, node)
     const code = renamed(edit.code, addImports(s, mod, edit.needs, { after: edit.id }))
     const dialect = dialectOf(mod)
     const [, quote] = (node === value && edit.was.match(/^\\?(["'])/)) || []
@@ -352,7 +357,7 @@ const change = {
     const { branch } = element.node
     const node = edit.last ? run(mod, element, need(mod.elements, edit.last)) : branch?.by && !branch.single ? branch.whole : element.node
     const seat = langOf(mod) === 'astro' ? (element.node.seat?.raw ?? null) : null
-    const tag = isInParagraph(mod, element) ? 'span' : 'div'
+    const tag = edit.needs ? addImports(s, mod, edit.needs, { after: edit.id }).get(edit.needs[0].component) : isInParagraph(mod, element) ? 'span' : 'div'
     const holder = mod.elements.get(element.parent)
     if (isDrawn(mod, element)) throw new EditError('Часть рисунка в ряд или колонку не обернуть: браузер её там не покажет.')
     if (isStray(tagIn(element), tag) || (holder && isStray(tag, tagIn(holder)))) throw new EditError('Части таблицы в ряд или колонку не обернуть: в таблице место только для её строк и ячеек.')

@@ -2,6 +2,7 @@
 // markup of its own there, so the things of a list change places right in it.
 import MagicString from 'magic-string'
 import { EditError } from './errors.js'
+import { unmarked } from './ids.js'
 import { dropImports } from './imports.js'
 import { cut, indentAt, lineStart } from './layout.js'
 import { LABELS, TECHNICAL } from './literals.js'
@@ -254,7 +255,7 @@ function placesOf(code, { node, things }) {
 }
 
 /** What the code says of a thing, wherever it stands. */
-export const thingOf = (code, node) => code.slice(node.start, node.end).replace(/ data-tsv="[^"]*"/g, '').replace(/\s+/g, ' ')
+export const thingOf = (code, node) => unmarked(code.slice(node.start, node.end)).replace(/\s+/g, ' ')
 /** The same, whatever its words are. */
 const shapeOf = (text) => text.replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`/g, '""')
 
@@ -280,7 +281,13 @@ export function thingAt(file, code, edit) {
 /** The code of a copy. What the code tells things by is another in it, and so are the keys of its phrases. */
 function copyOf(code, things, { node }, keys) {
   const s = new MagicString(code.slice(node.start, node.end))
-  const own = (thing) => (whole(thing, new Map())?.properties ?? []).filter((p) => p.type === 'ObjectProperty' && !p.computed && ['key', 'id', 'value', 'name'].includes(nameOf(p.key)) && p.value.type === 'StringLiteral')
+  const said = (thing) => (whole(thing, new Map())?.properties ?? []).filter((p) => p.type === 'ObjectProperty' && !p.computed)
+  const own = (thing) => said(thing).filter((p) => ['key', 'id', 'value', 'name'].includes(nameOf(p.key)) && p.value.type === 'StringLiteral')
+  for (const { key, value } of said(node).filter((p) => ['key', 'id'].includes(nameOf(p.key)) && p.value.type === 'NumericLiteral')) {
+    const all = things.flatMap((t) => said(t.node).flatMap((p) => (nameOf(p.key) === nameOf(key) ? p.value.value : [])))
+    // Numbers that repeat tell nothing apart.
+    if (all.every(Number.isInteger) && new Set(all).size === all.length) s.overwrite(value.start - node.start, value.end - node.start, String(Math.max(...all) + 1))
+  }
   for (const { key, value } of own(node)) {
     // Words are what a person reads, and they stay.
     if (!/^[\w./:-]+$/.test(value.value) || /^\p{Lu}/u.test(value.value) || Object.hasOwn(keys, value.value)) continue
@@ -295,7 +302,7 @@ function copyOf(code, things, { node }, keys) {
     else for (const child of children(inner)) rename(child)
   }
   rename(node)
-  return s.toString().replace(/ data-tsv="[^"]*"/g, '')
+  return unmarked(s.toString())
 }
 
 /** One thing of a list goes to the place of another, also `into` another list, gets a copy there or right after it, is told something else, or goes away. */

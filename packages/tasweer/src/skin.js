@@ -3,7 +3,7 @@
 import { propertyOf } from './classes.js'
 import { EditError } from './errors.js'
 import { nameFor, sameColor } from './hues.js'
-import { bare, children, isSfc, parseSource } from './nodes.js'
+import { bare, chainOf, children, isSfc, parseSource, thawed, written } from './nodes.js'
 import { sheetsIn, silent } from './sheets.js'
 
 export const STYLES = /\.(css|scss|sass|less)$/
@@ -14,9 +14,9 @@ const ROOT = /^(:root|:host|html|body|\*|:where\((:root|html)\)|@(layer|theme|su
 const isForAll = (scope) => scope.split(/\s*,\s*/).some((one) => ROOT.test(one) && one !== ':host')
 
 /**
- * A named value and where it stands. `way` leads to it through all that it stands in: `['.dark', '--card']` or `['themes', 'dark', 'card']`. `line` is the whole property of an object.
- * @typedef {{ way: string[], value: string, start: number, end: number, line?: import('@babel/types').ObjectProperty }} Named
- * @typedef {{ all: Named[], from: Map<string, string[]> }} Values `from` tells which other objects an object takes the rest of
+ * A named value and where it stands. `way` leads to it through all that it stands in: `['.dark', '--card']` or `['themes', 'dark', 'card']`. `line` is the whole property of an object, and one that `isName` stands for something else: `palette.gray`.
+ * @typedef {{ way: string[], value: string, start: number, end: number, line?: import('@babel/types').ObjectProperty, isName?: true }} Named
+ * @typedef {{ all: Named[], from: Map<string, string[]>, others?: Named[] }} Values `from` tells which other objects an object takes the rest of, and `others` are no part of a theme by themselves: names, and constants that are no more than one text
  */
 
 function inStyles(css, isPlain) {
@@ -59,25 +59,34 @@ function inSheets(file, code) {
 const nameOf = ({ computed, key }) => (computed ? null : (key?.name ?? (key?.value === undefined ? null : String(key.value))))
 function inCode(file, code) {
   const all = []
+  const others = []
   const from = new Map()
+  const textOf = (value) => (value?.type === 'StringLiteral' || (value?.type === 'TemplateLiteral' && !value.expressions.length) ? [value.start + 1, value.end - 1] : null)
   const read = (object, way) => {
     for (const line of object.properties) {
       if (line.type === 'SpreadElement' && line.argument.type === 'Identifier') from.set(way.join('\n'), [...(from.get(way.join('\n')) ?? []), line.argument.name])
       const name = line.type === 'ObjectProperty' ? nameOf(line) : null
       if (name === null) continue
-      const value = bare(line.value)
-      const at = value.type === 'NumericLiteral' ? [value.start, value.end] : value.type === 'StringLiteral' || (value.type === 'TemplateLiteral' && !value.expressions.length) ? [value.start + 1, value.end - 1] : null
+      const value = thawed(line.value)
+      const at = value.type === 'NumericLiteral' ? [value.start, value.end] : textOf(value)
+      const chain = at ? null : chainOf(value)
       if (value.type === 'ObjectExpression') read(value, [...way, name])
       else if (at) all.push({ way: [...way, name], value: code.slice(...at), start: at[0], end: at[1], line })
+      else if (chain) others.push({ way: [...way, name], value: chain.join('.'), start: value.start, end: value.end, line, isName: true })
     }
   }
   const visit = (node) => {
-    const value = node.type === 'VariableDeclarator' && node.id.type === 'Identifier' ? bare(node.init) : node.type === 'ExportDefaultDeclaration' ? bare(node.declaration) : null
+    const value = node.type === 'VariableDeclarator' && node.id.type === 'Identifier' ? thawed(node.init) : node.type === 'ExportDefaultDeclaration' ? thawed(node.declaration) : null
     if (value?.type === 'ObjectExpression') return read(value, [node.id?.name ?? 'default'])
     for (const child of children(node)) visit(child)
   }
-  visit(parseSource(code, file).program)
-  return { all, from }
+  const { program } = parseSource(code, file)
+  visit(program)
+  for (const { id, init } of program.body.flatMap((line) => (line.declaration ?? line).declarations ?? [])) {
+    const at = id.type === 'Identifier' ? textOf(bare(init)) : null
+    if (at) others.push({ way: [id.name], value: code.slice(...at), start: at[0], end: at[1] })
+  }
+  return { all, from, others }
 }
 
 /** The last versions of each file: the one on the disk, and the ones with drafts. */
@@ -98,7 +107,7 @@ export function valuesIn(file, code) {
 
 export const isSameWay = (a, b) => a.length === b.length && a.every((name, i) => name === b[i])
 /** Of two in one block the last one counts. */
-export const valueAt = (file, code, way) => valuesIn(file, code).all.findLast((one) => isSameWay(one.way, way))
+export const valueAt = (file, code, way) => { const { all, others = [] } = valuesIn(file, code); return all.findLast((one) => isSameWay(one.way, way)) ?? others.findLast((one) => isSameWay(one.way, way)) }
 
 /** One more property after another one, written the way that one is. */
 function beside(code, { line, start, end }, name, value) {
@@ -110,12 +119,18 @@ function beside(code, { line, start, end }, name, value) {
   return { start: line.end, end: line.end + rest.length, text: comma ? `${rest}${gap}${text},` : `,${rest}${gap}${text}` }
 }
 
+/** The quotes that most of the texts in a file have. */
+const quoteIn = (code) => (code.split('"').length > code.split("'").length ? '"' : "'")
 /**
- * What to write where for another value in one of these places. One that is not there yet comes after its neighbour `beside`.
+ * What to write where for another value in one of these places. One that is not there yet comes after its neighbour `beside`, and one that `isName` stands there without quotes.
  * @returns {{ start: number, end: number, text: string }}
  */
-export function changeOf(file, code, { way, value, beside: near }) {
+export function changeOf(file, code, { way, value, beside: near, isName = false }) {
   const at = valueAt(file, code, way)
+  // `{ tint }` says both at once.
+  const key = at?.line?.shorthand ? `${way.at(-1)}: ` : ''
+  if (at && isName) return { start: at.start - (at.isName ? 0 : 1), end: at.end + (at.isName ? 0 : 1), text: key + written(value.split('.'), quoteIn(code)) }
+  if (at?.isName) return { start: at.start, end: at.end, text: key + quoteIn(code) + value + quoteIn(code) }
   if (at) return { start: at.start, end: at.end, text: value }
   const neighbour = near && valueAt(file, code, [...way.slice(0, -1), near])
   if (!neighbour?.line) throw new EditError('Этого места в теме сайта больше нет.')
@@ -162,6 +177,8 @@ export function saysColors(colors) {
 /** Whether a component says in its styles how the site looks: what its colours are, or those of its themes. */
 export const saysForAll = (file, code) => /<style\b[^]*--[\w-]+\s*:/.test(code) && valuesIn(file, code).all.length > 0
 const WORDS = new Set(`aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen transparent currentcolor`.split(' '))
+/** Whether a word is a colour, `tomato`. */
+export const isWord = (text) => WORDS.has(text.toLowerCase())
 /** One call and nothing after it: the shadow `rgb(0 0 0 / 5%) 0 1px 2px` begins like a colour too. */
 const isPaintCall = (value) => {
   if (!/^(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|light-dark)\(/i.test(value)) return false
@@ -200,8 +217,8 @@ export function colorsNamed(files, text) {
 }
 
 /** Words that say what a theme is, and not those that only have such a one in them: `.highlight`, `.lightbox`, `.darken`. */
-const DARK = /dark(?!en)/i
-const LIGHT = /(?<!high|spot|flash|sun|moon|day|star|head|back|twi)light(?!box|house|weight|ning|en)/i
+export const DARK = /dark(?!en)/i
+export const LIGHT = /(?<!high|spot|flash|sun|moon|day|star|head|back|twi)light(?!box|house|weight|ning|en)/i
 
 /** What a theme is called, by where it stands: `.dark`, `[data-theme="sea"]` or `const payTheme`. Nothing for the usual one. */
 function themeName(scopes) {

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { called } from 'tasweer/called'
 
 import './alias.js'
 
@@ -17,4 +18,8 @@ test('an app is called an app wherever the editor speaks of it', () => {
   assert.ok(FIXED.some(([, what]) => what === 'Нажать в приложении'))
   assert.deepEqual(PLACES.map((p) => p.label), ['Строкой под приложением', 'Внизу во всю ширину', 'Слева от приложения'])
   assert.equal(stateOf({ status: 'done', turns: [{ place: 'page' }] }).label, 'В приложении')
+})
+
+test('whatever runs on a phone is an app, and the rest are sites', () => {
+  assert.deepEqual(['flutter', 'expo', 'next', undefined].map((platform) => `${called(platform).it}, ${called(platform).all}`), ['приложение, во всём приложении', 'приложение, во всём приложении', 'сайт, на всём сайте', 'сайт, на всём сайте'])
 })

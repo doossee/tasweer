@@ -74,7 +74,7 @@ export function SelectionInspector({ model, picks, blocks, count, dom, width, ow
   const instances = all.some((el) => isComponent(model, el))
   const slots = own?.slots ?? all.flatMap((el) => slotOf(model, el, domOf(el.id)) ?? [])
   const doms = own?.doms ?? all.flatMap((el) => { const its = domOf(el.id); return its && slotOf(model, el, its) ? its : [] })
-  const common = { slots, theme: model.theme, colors: model.colors, resolveColor: actions.resolveColor, style, styles: style ? doms.filter((one) => one.isConnected).map(lookOf) : [] }
+  const common = { slots, theme: model.theme, colors: own?.colors ?? model.colors, resolveColor: actions.resolveColor, style, styles: style ? doms.filter((one) => one.isConnected).map(lookOf) : [] }
   const { cva } = component ?? {}
 
   const pickVariant = (group: string, value: string) =>
@@ -119,7 +119,7 @@ export function SelectionInspector({ model, picks, blocks, count, dom, width, ow
       {slots.length > 0 && (
         <PanelSection>
           {own ? (
-            <StyleFields {...common} key={own.ids.join()} title="Вид" theme={own.theme} width={own.width} whens={WHENS} usual={own.usual} only={own.only} isBlock onPreview={onOwn.preview} onChange={(given) => onOwn.give(given.map(({ changes }) => changes))} onAsk={onOwn.ask} />
+            <StyleFields {...common} key={own.ids.join()} title="Вид" theme={own.theme} width={own.width} whens={WHENS} usual={own.usual} only={own.only} isBlock isIcon={own.isIcon} onPreview={onOwn.preview} onChange={(given) => onOwn.give(given.map(({ changes }) => changes))} onAsk={onOwn.ask} />
           ) : (
             <StyleFields
               {...common}

@@ -6,7 +6,7 @@ import './alias.js'
 globalThis.window = { getComputedStyle: () => ({ backgroundImage: '' }) }
 globalThis.location = { origin: 'http://localhost:5173' }
 globalThis.NodeFilter = { SHOW_TEXT: 4 }
-const { fileName, isOneOfMany, onScreens, pictureIn, sourceOf, spotOf } = await import('../src/lib/photos.ts')
+const { fileName, isImage, isOneOfMany, isShown, lookAt, onScreens, pictureIn, sourceOf, spotOf } = await import('../src/lib/photos.ts')
 const { pictureFiles } = await import('../src/lib/api.ts')
 
 test('a picture in a frame is found, also while its page is being loaded anew', () => {
@@ -15,6 +15,29 @@ test('a picture in a frame is found, also while its page is being loaded anew', 
     const frame = { localName: 'span', textContent: '', ownerDocument: { defaultView }, querySelectorAll: () => [photo] }
     assert.equal(pictureIn({ doms: [frame] }), photo)
   }
+})
+
+test('an app on React Native draws a picture behind its box, and the other one over it is not there for the eyes', () => {
+  const src = 'http://localhost:5173/assets/tea.png'
+  const looks = new Map()
+  const made = (localName, style, more) => { const dom = { localName, textContent: '', ownerDocument: { defaultView: { getComputedStyle: (one) => looks.get(one) } }, previousElementSibling: null, querySelector: () => null, querySelectorAll: () => [], ...more }; looks.set(dom, { backgroundImage: 'none', opacity: '1', ...style }); return dom }
+  const drawn = made('div', { backgroundImage: `url("${src}")` })
+  const [over, plain] = [made('img', { opacity: '0' }, { src, previousElementSibling: drawn }), made('img', {}, { src })]
+  // One that only waits to be shown is a picture like any other.
+  const waiting = made('img', { opacity: '0' }, { src, previousElementSibling: made('div') })
+  assert.deepEqual([over, plain, waiting].map(isImage), [false, true, true])
+  const box = made('div', {}, { querySelectorAll: () => [drawn, over] })
+  assert.equal(pictureIn({ doms: [box] }), drawn)
+  const model = { elements: { photo: { picture: true }, card: {} } }
+  assert.deepEqual(['photo', 'card'].map((id) => isShown(model, { dom: drawn, ids: [id] })), [true, false], 'behind words it is their background')
+})
+
+test('a new picture in an app on React Native is told its size, and only a row has something to say of that', () => {
+  const asked = (flexDirection, height) => {
+    const box = { ownerDocument: { defaultView: { getComputedStyle: () => ({ display: 'flex', flexDirection, paddingLeft: '16px', paddingRight: '16px', alignItems: 'stretch' }) } }, clientWidth: 332, getBoundingClientRect: () => ({ height }) }
+    return lookAt({ byId: new Map([['a', [{ doms: [{ parentElement: box }] }]]]) }, { after: 'a' }, [{ width: 800 }], true)
+  }
+  assert.deepEqual([asked('row', 48), asked('row', 0), asked('column', 400)], [{ room: 150, side: 48 }, { room: 150 }, undefined])
 })
 
 test('a drawing of the code is one thing, however many lines it has', () => {

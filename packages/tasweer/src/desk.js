@@ -19,6 +19,7 @@ import { readKeys, saveKeys } from './keys.js'
 import { mayHold } from './locales.js'
 import { adoptProject } from './legacy.js'
 import { hash, Project } from './project.js'
+import { looksFor } from './native/looks.js'
 import { Phrases } from './phrases.js'
 import { recent } from './recent.js'
 import { isProse } from './prose.js'
@@ -1049,7 +1050,7 @@ export async function openDesk(host, settings = {}) {
     outcomes: (asked) => project.findOutcomes(asked),
     openers: (asked) => project.findOpeners(asked),
     shapes: (asked) => project.findShapes(asked),
-    sheets: () => sheetsOf(project),
+    sheets: async () => ({ ...sheetsOf(project), ...(project.known.native && { native: await looksFor(project) }) }),
     pages: (asked) => project.pages(asked),
     search: (asked) => project.search(asked),
     /** Where the page takes data from: a server from the project's list, or null for the project's own setup. */

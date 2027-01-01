@@ -114,6 +114,15 @@ test('a copy is told from the first one by the code, and may have phrases of its
   assert.equal(change("const a = [{ name: 'Home' }, { name: 'Work' }]\n", 'a', 'copy', 1), "const a = [{ name: 'Home' }, { name: 'Work' }, { name: 'Work' }]\n")
 })
 
+test('a copy of a thing with a number gets the next one', () => {
+  const rows = (...ids) => `const a = [\n${ids.map((id) => `  { id: ${id}, size: 3 },\n`).join('')}]\n`
+  assert.equal(change(rows(1, 2, 7), 'a', 'copy', 0), rows(1, 8, 2, 7))
+  assert.equal(change("const a = [{ key: 1 }, { key: 2 }]\n", 'a', 'copy', 1), "const a = [{ key: 1 }, { key: 2 }, { key: 3 }]\n")
+  // Numbers that repeat, and those with a part of one, are about something else.
+  assert.equal(change(rows(1, 1), 'a', 'copy', 0), rows(1, 1, 1))
+  assert.equal(change(rows(1.5, 2), 'a', 'copy', 0), rows(1.5, 1.5, 2))
+})
+
 test('a thing that is there only sometimes moves with what it depends on', () => {
   const code = "const a = [\n  { id: 'one' },\n  isAdmin && { id: 'two' },\n  ...(isAdmin ? [{ id: 'three' }] : []),\n]\n"
   assert.equal(change(code, 'a', 'move', 2, { to: 0 }), "const a = [\n  ...(isAdmin ? [{ id: 'three' }] : []),\n  { id: 'one' },\n  isAdmin && { id: 'two' },\n]\n")

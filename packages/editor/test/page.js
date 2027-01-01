@@ -42,7 +42,7 @@ const styleOf = (text, parentRule) => {
     // What is said of all is the answer to everything, whatever it is called.
     getPropertyValue: (name) => (lines.get(name) ?? lines.get('all'))?.value ?? '',
     getPropertyPriority: (name) => lines.get(name)?.priority ?? '',
-    setProperty: (name, value, priority = '') => void lines.set(name, { value, priority }),
+    setProperty: (name, value, priority = '') => void (value ? lines.set(name, { value, priority }) : lines.delete(name)),
     removeProperty: (name) => void lines.delete(name),
     [Symbol.iterator]: () => lines.keys(),
   }
@@ -145,11 +145,13 @@ globalThis.CSSStyleSheet = class {
   deleteRule() {}
 }
 globalThis.CSS = { escape: (name) => name.replace(/[^\w-]/g, '\\$&') }
-/** A canvas that knows `#142878` and some colours by their names, and paints nothing for the rest. */
+/** A canvas that knows `#142878`, `rgb(20, 40, 120)` and some colours by their names, and paints nothing for the rest. */
 const PAINTS = { black: '#000000', gray: '#808080', white: '#ffffff', red: '#ff0000', blue: '#0000ff' }
 const brush = {
   clearRect() {}, fillRect() {},
   getImageData() {
+    const numbers = brush.fillStyle.match(/^rgb\((\d+), (\d+), (\d+)\)$/)
+    if (numbers) return { data: [...numbers.slice(1).map(Number), 255] }
     const parts = (PAINTS[brush.fillStyle] ?? brush.fillStyle).match(/^#(..)(..)(..)$/)
     return { data: parts ? [...parts.slice(1).map((two) => Number.parseInt(two, 16)), 255] : [0, 0, 0, 0] }
   },

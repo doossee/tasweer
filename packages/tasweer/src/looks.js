@@ -2,7 +2,7 @@
 // `tab ${on ? "bold" : "faint"}`. A change goes to the words that are on the page now, or to all of them that say the same.
 import { changeClasses, classKey, kinOf, tokens } from './classes.js'
 import { EditError } from './errors.js'
-import { madeBy } from './names.js'
+import { madeBy, namesOf } from './names.js'
 import { bare, children } from './nodes.js'
 
 /**
@@ -51,7 +51,7 @@ const isUnquoted = (node) => node?.type === 'OpaqueExpression' && typeof node.va
 const isPlain = ({ value }) => value?.type === 'StringLiteral' || isUnquoted(value?.expression)
 
 /** What a framework works out anew when something changes: `computed(() => …)` and `useMemo(() => …, [])` give what their function does, and `$derived(…)` is the value itself. */
-function workedOut(node) {
+export function workedOut(node) {
   if (node?.type !== 'CallExpression') return null
   const { callee, arguments: [made] } = node
   const name = callee.type === 'MemberExpression' ? `${callee.object.name}.${callee.property.name}` : callee.name
@@ -59,23 +59,56 @@ function workedOut(node) {
   return /^(computed|(React\.)?useMemo|\$derived\.by)$/.test(name) && /Function/.test(made?.type) ? made : null
 }
 
-/** What the code of this file calls by a name, once and for all. One that other files know too is not only its own. */
-function called(name, at) {
-  const inner = at.way.findLastIndex((node) => node.type !== 'Program' && madeBy(node).has(name))
-  const home = at.way[Math.max(0, inner)]
+const changing = new WeakMap()
+/** Names that the code of a file gives something else later on. */
+function changedIn(program) {
+  if (changing.has(program)) return changing.get(program)
+  const names = new Set()
+  changing.set(program, names)
+  const visit = (node) => {
+    if (node.type === 'AssignmentExpression') namesOf(node.left, names)
+    for (const child of children(node)) visit(child)
+  }
+  visit(program)
+  return names
+}
+/** The lines of the function or of the file that a name is made in, and the way to them. */
+function linesWith(name, { way }) {
+  const inner = way.findLastIndex((node) => node.type !== 'Program' && madeBy(node).has(name))
+  const home = way[Math.max(0, inner)]
   // A block of Svelte may have lines of its own among its markup: `{@const tone = …}`.
   const lines = /^(BlockStatement|Program)$/.test(home?.type) ? home.body : home?.children
-  if (!lines) return null
-  for (const line of lines) {
+  return lines ? { lines, way: way.slice(0, way.indexOf(home) + 1) } : null
+}
+const shared = (line) => (line.type === 'ExportNamedDeclaration' && line.declaration) || line
+/**
+ * What the code of this file calls by a name, once and for all. One that other files know too is not only its own: whoever asks for `all` has to count those himself.
+ * There a `let` counts as well, when nobody gives it anything else.
+ */
+export function called(name, at, all = false) {
+  const { lines, way } = linesWith(name, at) ?? {}
+  for (const one of lines ?? []) {
+    const line = all ? shared(one) : one
     const made = line.declarations?.find((d) => d.id.name === name)?.init
-    const node = line.type === 'FunctionDeclaration' && line.id?.name === name ? line : (line.kind === 'const' || workedOut(made)) && made
-    if (node) return { ...at, node: bare(node), way: at.way.slice(0, at.way.indexOf(home) + 1) }
+    const isKept = line.kind === 'const' || workedOut(made) || (all && !changedIn(at.way[0]).has(name))
+    const node = line.type === 'FunctionDeclaration' && line.id?.name === name ? line : isKept && made
+    if (node) return { ...at, node: bare(node), way }
+  }
+  return null
+}
+/** The object that a name is taken out of, and what it is called in there: `const { card } = styles`. */
+export function takenFrom(name, at) {
+  const { lines, way } = linesWith(name, at) ?? {}
+  for (const line of (lines ?? []).map(shared)) {
+    const made = line.declarations?.find(({ id, init }) => init && id.type === 'ObjectPattern' && id.properties.some((p) => p.type === 'ObjectProperty' && p.value.name === name))
+    const key = made && nameOf(made.id.properties.find((p) => p.value?.name === name))
+    if (key && !changedIn(at.way[0]).has(name)) return { ...at, node: bare(made.init), way, key }
   }
   return null
 }
 
 /** All that a function may give back. */
-function returnsOf(made, at) {
+export function returnsOf(made, at) {
   if (made.body.type !== 'BlockStatement') return [{ ...at, node: made.body, way: [...at.way, made] }]
   const found = []
   const visit = (node, way) => {
@@ -94,7 +127,7 @@ function tablesOf(node, at) {
   if (either) return either.flatMap((way) => tablesOf(way, at))
   return behind(e, at).flatMap((found) => (found ? tablesOf(found.node, found) : null))
 }
-const nameOf = ({ computed, key }) => (computed ? null : (key?.name ?? key?.value))
+export const nameOf = ({ computed, key }) => (computed ? null : (key?.name ?? key?.value))
 
 /** So many names may lead from one to another. More of them is one that leads to itself. */
 const DEEP = 12

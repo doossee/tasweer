@@ -13,6 +13,7 @@ import { Project } from '../src/project.js'
 import { rebase } from '../src/rebase.js'
 import { apply, EditError } from '../src/render.js'
 import { detect } from '../src/config.js'
+import { bornId } from '../src/ids.js'
 import { addImports } from '../src/imports.js'
 import { slug } from '../src/slug.js'
 import { readWith } from '../src/sveltefile.js'
@@ -247,6 +248,20 @@ test('new attributes and imports follow the layout of the file', () => {
   const mod = parseModule('t.tsx', 'const A = () => (\n  <button\n    type="button"\n    className="px-4"\n  >\n    x\n  </button>\n)\n')
   const code = render(mod, [swap([...mod.elements.keys()][0])]).code
   assert.equal(code, 'import { Button } from "@/components/ui/button"\n\nconst A = () => (\n  <Button\n    variant="outline"\n    type="button"\n  >\n    x\n  </Button>\n)\n')
+})
+
+test('a new import leaves the remarks of the others where they are', () => {
+  const added = (head, importPath = '@/components/ui/button') => {
+    const code = `${head}export const A = () => <button>x</button>\n`
+    const mod = parseModule('t.tsx', code)
+    const s = new MagicString(code)
+    addImports(s, mod, [{ component: 'Button', importPath }])
+    return s.toString().slice(0, s.toString().indexOf('\nexport const A'))
+  }
+  assert.equal(added("import a from '@/a' // the first\n\n"), "import a from '@/a' // the first\nimport { Button } from '@/components/ui/button'\n")
+  // What is said of the next line goes on being about that one.
+  assert.equal(added("// eslint-disable-next-line import/order\nimport z from '@/z'\n\n"), "import { Button } from '@/components/ui/button'\n// eslint-disable-next-line import/order\nimport z from '@/z'\n")
+  assert.equal(added("import a from '@/a'\n// @ts-ignore\nimport z from '@/z'\n\n"), "import a from '@/a'\nimport { Button } from '@/components/ui/button'\n// @ts-ignore\nimport z from '@/z'\n")
 })
 
 test('a link is wrapped, also when it moves', () => {
@@ -585,6 +600,37 @@ test('основа компонента в другой файл не уходи
   const of = (tag) => Object.values(elements).find((e) => e.tag === tag).id
   await assert.rejects(stage(p, { type: 'move', id: of('aside'), place: { after: of('h1') } }), /Это основа страницы или компонента, отдельно её не взять/)
   assert.deepEqual(p.edits, [])
+  fs.rmSync(root, { recursive: true })
+})
+
+test('a block in the place that another one gives away goes together with that', async () => {
+  const code = `import { Button } from "@/components/ui/button"
+
+export function Home({ isOn }) {
+  return (
+    <main>
+      <h1>Hello</h1>
+      <Button asChild><a href="/a">Go</a></Button>
+      <Button asChild={false}><i>Plain</i></Button>
+      <Button asChild>{isOn ? <b>One</b> : <s>Two</s>}</Button>
+    </main>
+  )
+}
+`
+  const { root, p } = project({ ...files, 'src/Home.tsx': code })
+  const { elements } = await p.model()
+  const id = (tag, nth = 0) => Object.values(elements).filter((e) => e.tag === tag)[nth].id
+  const tried = async (edit) => { await stage(p, edit); const [{ after }] = await p.output(); p.unstage(p.edits[0].uid); return after.match(/<main>\n([\s\S]*) {4}<\/main>/)[1].split('\n').map((line) => line.trim()).slice(0, -1) }
+  const [hello, go, plain, one] = code.split('\n').slice(5, 9).map((line) => line.trim())
+  assert.deepEqual(await tried({ type: 'duplicate', id: id('a') }), [hello, go, go, plain, one])
+  assert.deepEqual(await tried({ type: 'remove', id: id('a') }), [hello, plain, one])
+  assert.deepEqual(await tried({ type: 'move', id: id('a'), place: { before: id('h1') } }), [go, hello, plain, one])
+  assert.deepEqual(await tried({ type: 'move', id: id('h1'), place: { after: id('a') } }), [go, hello, plain, one])
+  await assert.rejects(stage(p, { type: 'move', id: id('h1'), place: { into: id('Button') } }), /Здесь может стоять только один блок/)
+  await assert.rejects(stage(p, { type: 'remove', id: id('b') }), /который без него работать не может/)
+  // A button that is a button itself holds as much as anyone likes.
+  assert.match((await tried({ type: 'duplicate', id: id('i') })).join(' '), /<Button asChild=\{false\}><i>Plain<\/i> ?<i>Plain<\/i><\/Button>/)
+  assert.deepEqual([0, 1, 2].map((nth) => elements[id('Button', nth)].single), [true, undefined, true])
   fs.rmSync(root, { recursive: true })
 })
 
@@ -1361,7 +1407,7 @@ test('код и примечания вокруг правки остаются'
   assert.equal(drop('import W, { X } from "./x"\nW()\n'), 'import W from "./x"\nW()\n')
   assert.equal(drop('import X, { W } from "./x"\nW()\n'), 'import { W } from "./x"\nW()\n')
 
-  const add = (head) => run(head + page('<b />'), 'insert', 'p', (mod) => ({ place: { after: at(mod, 'p') }, code: '<X />', needs: [{ component: 'X', importPath: './x' }, { component: 'Y', importPath: './y' }] })).split('export function')[0]
+  const add = (head) => run(head + page('<b />'), 'insert', 'p', (mod) => ({ place: { after: at(mod, 'p') }, code: '<X><Y /></X>', needs: [{ component: 'X', importPath: './x' }, { component: 'Y', importPath: './y' }] })).split('export function')[0]
   const both = 'import { X } from "./x"\nimport { Y } from "./y"\n\n'
   assert.equal(add(''), both)
   assert.equal(add('\uFEFF'), `\uFEFF${both}`)
@@ -1371,6 +1417,50 @@ test('код и примечания вокруг правки остаются'
 
   assert.match(run(page('<div>\n        {/* keep the box */}\n      </div>'), 'move', 'p', (mod) => ({ place: { into: at(mod, 'div') } })), /<div>\n {8}\{\/\* keep the box \*\/\}\n {8}<p>1<\/p>\n {6}<\/div>/)
   assert.match(run(page('<b\n        // why\n        id="b"\n      />'), 'prop', 'b', () => ({ name: 'title', value: 'x' })), /<b\n {8}title="x"\n {8}\/\/ why\n {8}id="b"\n/)
+})
+
+test('import, который пришёл со вставленным блоком, уходит вместе с ним', () => {
+  const page = (head, inside) => `${head}export function A() {\n  return (\n    <main>${inside}</main>\n  )\n}\n`
+  const back = (head, needs) => {
+    const code = page(head, '<p>1</p>')
+    const mod = parseModule('a.tsx', code)
+    const { id } = [...mod.elements.values()].find(({ tag }) => tag === 'p')
+    const tag = needs.at(-1).component
+    const [put, gone] = [{ type: 'insert', uid: 'aa', place: { after: id }, code: `<${tag} />`, needs }, { type: 'remove', uid: 'bb', id: bornId('a.tsx', 'aa') }]
+    assert.match(render(mod, [put]).code, new RegExp(`import .*\\b${tag}\\b.* from`))
+    return [render(mod, [put, gone]).code, code]
+  }
+  for (const head of ['', 'import { Text } from "ui"\n\n', 'import { Card } from "./card"\n\n']) assert.equal(...back(head, [{ component: 'X', importPath: 'ui' }]))
+  // One that nobody has used before was there for a reason that is not ours.
+  assert.equal(...back('import { Y } from "./y"\n\n', [{ component: 'X', importPath: './x' }]))
+  // JSX may need React by its name, though nothing speaks of it.
+  const [code] = back('', [{ component: 'React', imported: 'default', importPath: 'react' }, { component: 'X', importPath: './x' }])
+  assert.match(code, /^import React from "react"\n/)
+})
+
+test('то, что приносит Claude, остаётся как есть, и он может вернуть блок, который пришёл и ушёл', () => {
+  const PAGE = `import { a } from './a'\nimport { b } from './b'\n\nexport function A() {\n  return (\n    <main>\n      <h1>{a}</h1>\n      <p>{b}</p>\n      <i>1</i>\n      <i>2</i>\n      <u>3</u>\n    </main>\n  )\n}\n`
+  const mod = parseModule('a.tsx', PAGE)
+  const at = (tag) => [...mod.elements.values()].find((el) => el.tag === tag).id
+  const [text, put] = [{ type: 'text', uid: 'cc', id: at('i'), index: 0, value: 'Один' }, { type: 'insert', uid: 'aa', place: { after: at('h1') }, code: '<Badge />', needs: [{ component: 'Badge', importPath: './Badge' }] }]
+  const gone = { type: 'remove', uid: 'bb', id: bornId('a.tsx', 'aa') }
+  const next = (edits) => fold(mod, edits)
+  /** What Claude makes of the file as it would be with these drafts. */
+  const patch = (edits, change, uid = 'dd') => {
+    const before = output(mod, next(edits).draft)
+    return { type: 'patch', uid, patch: createTwoFilesPatch('a.tsx', 'a.tsx', before, change(before)) }
+  }
+  const brings = (line, tag) => (code) => code.replace("from './b'\n", `from './b'\n${line}\n`).replace('<u>3</u>', `<u>3</u>\n      ${tag}`)
+  const edits = [text, put, gone]
+  const again = patch(edits, brings("import { Badge } from './Badge'", '<Badge />'))
+  const { draft, failed } = next([...edits, again])
+  assert.equal(failed.size, 0)
+  assert.equal(output(mod, draft), brings("import { Badge } from './Badge'", '<Badge />')(PAGE.replace('>1<', '>Один<')))
+  // Blocks keep their ids on the way: a change of one that stood there before finds it.
+  assert.equal(next([...edits, again, { type: 'text', uid: 'ee', id: at('u'), index: 0, value: 'Три' }]).failed.size, 0)
+  // Somebody may need what Claude imports though no code speaks of it: a chart its parts, a comment its type.
+  const quiet = patch([text], brings("import { Chart } from 'chart.js/auto'", '<b />'))
+  assert.match(output(mod, next([text, quiet]).draft), /import \{ Chart \} from 'chart\.js\/auto'\n/)
 })
 
 test('блок из нескольких строк встаёт среди слов ровно, а пробелы между словами остаются', () => {

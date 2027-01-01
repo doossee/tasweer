@@ -41,6 +41,11 @@ const PROPS: Record<string, string> = {
   threeLine: "В три строки", initiallyExpanded: "Сразу развёрнуто", centerTitle: "Заголовок по центру", scrollable: "Прокручивается", labelBehavior: "Подписи", labelVisible: "Показывать метку",
   thickness: "Толщина", indent: "Отступ в начале", endIndent: "Отступ в конце", divisions: "Делений", aspectRatio: "Ширина к высоте", widthFactor: "Доля ширины", heightFactor: "Доля высоты",
   spacing: "Промежуток", runSpacing: "Промежуток между рядами", flex: "Доля места", fit: "Картинка в рамке", crossAxisCount: "Колонок", leading: "В начале", trailing: "В конце", actions: "Кнопки", hintText: "Подсказка в поле", labelText: "Подпись", prefixText: "Перед значением", suffixText: "После значения",
+  // Tags of an app on React Native are told these.
+  themeColor: "Цвет из темы", lightColor: "Цвет в светлой теме", darkColor: "Цвет в тёмной теме", tintColor: "Цвет значков", placeholderTextColor: "Цвет подсказки", underlayColor: "Фон при нажатии", activeOpacity: "Непрозрачность при нажатии",
+  source: "Источник", numberOfLines: "Строк не больше", ellipsizeMode: "Где обрезать", adjustsFontSizeToFit: "Уменьшать, чтобы поместилось", selectable: "Можно выделить", resizeMode: "Картинка в рамке", contentFit: "Картинка в рамке", numColumns: "Колонок",
+  multiline: "В несколько строк", secureTextEntry: "Скрывать буквы", keyboardType: "Клавиатура", returnKeyType: "Клавиша ввода", autoCapitalize: "Заглавные сами", autoCorrect: "Исправлять ошибки", accessibilityLabel: "Имя для чтения вслух", accessibilityHint: "Пояснение для чтения вслух",
+  onPress: "Что делает нажатие", onChangeText: "Что делает ввод", onSubmitEditing: "Что делает отправка", onValueChange: "Что делает изменение",
 }
 /** What is said of one of them: `reasonRequired`, `footerAlign`. */
 const OF = /^([a-z][a-zA-Z]*?)([A-Z][a-z]+)$/
@@ -63,6 +68,7 @@ const VALUES: Record<string, string> = {
   left: "Слева", right: "Справа", top: "Сверху", bottom: "Снизу", start: "В начале", center: "По центру", end: "В конце", horizontal: "В ряд", vertical: "В колонку", none: "Нет", auto: "Авто",
   small: "Маленький", medium: "Средний", large: "Большой", compact: "Компактный", full: "Целиком", short: "Короткий", long: "Длинный", dark: "Тёмный", light: "Светлый", plain: "Простой", subtle: "Едва заметный", text: "Текст", button: "Кнопка", switch: "Переключатель", underline: "Подчёркнутый", filled: "С заливкой", outlined: "Контурный", tonal: "Мягкий", elevated: "С тенью", alwaysShow: "Всегда", alwaysHide: "Никогда", onlyShowSelected: "У выбранного",
   rounded: "Скруглённый", square: "Квадратный", circle: "Круглый", pill: "Капсула", row: "В ряд", column: "В колонку", inline: "В строке", stacked: "Друг под другом", between: "По краям", stretch: "Растянуто", cover: "Заполняет", contain: "Помещается целиком", iconOnly: "Только иконка",
+  "email-address": "Для почты", "number-pad": "Для чисел", "decimal-pad": "Для чисел с запятой", "phone-pad": "Для номера телефона",
   asc: "По возрастанию", desc: "По убыванию", always: "Всегда", never: "Никогда", hover: "Под мышкой", click: "По щелчку", single: "Один", multiple: "Несколько", warn: "Внимание", good: "Хорошо", bad: "Плохо", positive: "Хорошо", negative: "Плохо", added: "Добавлено", removed: "Убрано", moved: "Перенесено", create: "Создание", edit: "Правка", view: "Просмотр", active: "Активный", inactive: "Неактивный", loading: "Загрузка", empty: "Пусто",
 }
 
@@ -84,7 +90,9 @@ const COLORS: Record<string, string> = {
   seed: "Основа темы", barBackgroundColor: "Фон шапки и меню", primaryContrastingColor: "Текст на главном",
   // FlutterFlow calls them so.
   primaryText: "Основной текст", secondaryText: "Второстепенный текст", primaryBackground: "Фон страниц", secondaryBackground: "Фон карточек",
-  ground: "Фон", ink: "Текст", line: "Линии", brand: "Фирменный", alternate: "Другой", divider: "Разделитель", overlay: "Затемнение", shadow: "Тень", surface: "Поверхность", sidebar: "Боковое меню", chart: "График",
+  // The template of Expo, and the ones that go with it, have these.
+  tint: "Акцентный", backgroundElement: "Фон блоков", backgroundSelected: "Фон выбранного", tabIconDefault: "Иконка вкладки", tabIconSelected: "Иконка открытой вкладки", notification: "Отметка о новом", backdrop: "Затемнение под окном",
+  ground: "Фон", ink: "Текст", line: "Линии", brand: "Фирменный", alternate: "Другой", divider: "Разделитель", separator: "Разделитель", overlay: "Затемнение", shadow: "Тень", surface: "Поверхность", sidebar: "Боковое меню", chart: "График",
   white: "Белый", black: "Чёрный", transparent: "Прозрачный", current: "Как текст", inherit: "Как вокруг", text: "Текст",
 }
 /** Those that Material has in stock for any app: `Colors.teal`. */
@@ -137,7 +145,7 @@ const OF_INK = /^(text|primaryText|icon|primaryIcon)Theme\.|\.(foregroundColor|t
 const SHADES: Record<string, string> = {
   foreground: "текст", fg: "текст", background: "фон", bg: "фон", border: "рамка", ring: "обводка", fill: "заливка", hover: "при наведении", active: "при нажатии", pressed: "при нажатии", focus: "в фокусе", selected: "выбранное", primary: "главный", accent: "акцент",
   success: "успех", warning: "внимание", danger: "опасность", error: "ошибка", info: "сведения", button: "кнопка", banner: "сообщение", alert: "сообщение", icon: "иконка", link: "ссылка", header: "шапка",
-  text: "текст", secondary: "второстепенный", muted: "приглушённый", disabled: "недоступный", hint: "подсказка", light: "светлый", dark: "тёмный", soft: "мягкий", container: "мягкий",
+  text: "текст", secondary: "второстепенный", muted: "приглушённый", disabled: "недоступный", inactive: "неактивный", dim: "приглушённый", hint: "подсказка", light: "светлый", dark: "тёмный", soft: "мягкий", container: "мягкий",
 }
 
 /** Where such corners are, or how large they are. */
@@ -170,19 +178,25 @@ const PAINTS: Record<string, string> = {
   stroke: "Цвет линии", stopColor: "Цвет",
   "tick.fill": "Цвет подписей", "label.fill": "Цвет подписи", "axisLine.stroke": "Линия оси", "tickLine.stroke": "Чёрточки", "cursor.fill": "Полоса под мышкой", "cursor.stroke": "Линия под мышкой",
   "style.color": "Цвет текста", "style.background": "Фон", "style.backgroundColor": "Фон", "style.borderColor": "Цвет рамки",
+  // A style of React Native has these.
+  borderTopColor: "Рамка сверху", borderRightColor: "Рамка справа", borderBottomColor: "Рамка снизу", borderLeftColor: "Рамка слева", borderStartColor: "Рамка в начале", borderEndColor: "Рамка в конце",
+  borderBlockColor: "Рамка сверху и снизу", borderBlockStartColor: "Рамка сверху", borderBlockEndColor: "Рамка снизу", outlineColor: "Обводка", shadowColor: "Тень", textShadowColor: "Тень текста", textDecorationColor: "Подчёркивание", caretColor: "Курсор в поле",
 }
 export const paintName = (name: string) => known(PAINTS, name) ?? propName(name.split(".").at(-1)!)
-/** `icon-sm` is made of two known words. */
+/** `icon-sm` is made of two known words, and `number-pad` is one. */
 export const valueName = (value: string | number) => {
-  const words = String(value).split("-").map((part) => known(VALUES, part))
+  const whole = known(VALUES, String(value))
+  const words = whole ? [whole] : String(value).split("-").map((part) => known(VALUES, part))
   return words.every(Boolean) ? words.map((word, i) => (i ? word!.toLowerCase() : word)).join(", ") : String(value)
 }
 /** `hideBelow: "lg"` hides a thing on every screen that is narrower than a laptop. */
 const NARROWER: Record<string, string> = { sm: "На телефоне", md: "На маленьком планшете и меньше", lg: "На планшете и меньше", xl: "На ноутбуке и меньше" }
 /** Columns are as wide as what stands in them, or as they are told to be. */
 const LAID: Record<string, string> = { auto: "По содержимому", fixed: "Как задано" }
+/** Some words mean more than one thing, and only the setting tells which. A tag of an app has these. */
+const OF_SETTING: Record<string, Record<string, string>> = { tableLayout: LAID, keyboardType: { url: "Для адресов" }, contentFit: { fill: "Растянуто" }, resizeMode: { fill: "Растянуто" } }
 /** The same where the setting says what is meant by it. */
-export const valueOf = (value: string | number, setting = "") => (/Below$/.test(setting) && NARROWER[value]) || (setting === "tableLayout" && LAID[value]) || valueName(value)
+export const valueOf = (value: string | number, setting = "") => (/Below$/.test(setting) && NARROWER[value]) || known(Object.hasOwn(OF_SETTING, setting) ? OF_SETTING[setting] : {}, String(value)) || valueName(value)
 
 /** `Colors.grey.shade600` is a step of a hue, and `Colors.black87` a black that so much is seen of. */
 function stockWords(token: string): string | null {
@@ -192,27 +206,37 @@ function stockWords(token: string): string | null {
   return step && /^(black|white)$/.test(name) ? `${COLORS[name]} ${step}%` : null
 }
 
+/** What makes another colour of a hue: `darkBlue`, `light-gray`. */
+const TURNS: Record<string, string> = { light: "Светло", dark: "Тёмно", deep: "Тёмно", pale: "Бледно", bright: "Ярко" }
 /** `lightBlue` and `emerald-500`: a hue, and maybe a step of it. */
 function tintWords(token: string): string | null {
-  const [, name, step] = token.match(/^([a-z][a-zA-Z]*?)(?:[- ]?(\d+))?$/) ?? []
-  const tint = known(TINTS, name)
+  const [, name, step] = token.match(/^([a-z][a-zA-Z]*?(?:-[a-z]+)?)(?:[- ]?(\d+))?$/) ?? []
+  const [, turn, of] = name?.match(/^(light|dark|deep|pale|bright)-?([a-zA-Z]+)$/) ?? []
+  const hue = of && (known(TINTS, small(of)) ?? (/^(white|black)$/i.test(of) ? COLORS[small(of)] : null))
+  const tint = known(TINTS, name) ?? (hue ? `${TURNS[turn]}-${small(hue)}` : null)
   return tint && tint + (step ? ` ${step}` : "")
 }
 
-/** `AppColors.brand` is a colour by the name that a class has for it, and `AppTheme.colors.brand` has it in a part of that. A file may have `kBrandColor` without any class. */
-const inClass = (token: string) =>
-  /^[A-Z]\w*\./.test(token) ? token.replace(/^\w+\./, "").replace(/^(colors?|palette)\./, "").replace(/\.shade/, " ")
-  : token.replace(/^k([A-Z])(?=\w*Color$)/, (_, first: string) => first.toLowerCase())
+/**
+ * `AppColors.brand` is a colour by the name that a class has for it, and `AppTheme.colors.brand` or `theme.colors.brand` has it in a part of that. A file may have `kBrandColor` or `BRAND_COLOR` without any class.
+ * JavaScript has the steps of a hue one by one: `Colors.gray.100`.
+ */
+function inClass(token: string): string {
+  const own = /^[A-Za-z]\w*\./.test(token) ? token.replace(/^\w+\./, "").replace(/^((colors?|palette)\.)+/, "").replace(/\.shade/, " ").replace(/\.(?=\d+$)/, "")
+    : token.replace(/^k([A-Z])(?=\w*Color$)/, (_, first: string) => first.toLowerCase())
+  // There is nothing else that `strangeTheme.color` says.
+  return own === "color" ? token : /^([A-Z][A-Z\d_]+|[a-z]+(_[a-z\d]+)+)$/.test(own) ? own.toLowerCase().replaceAll("_", "-") : own
+}
 /** "primary/90", or a colour that is written out: "[#ff5500]". */
 export function colorWords(value: string) {
   if (/gradient\(/.test(value)) return "Градиент"
   const [written, opacity] = value.split("/")
   const own = inClass(written)
   // What Flutter calls `primaryColor` is there beside its `primary`. A project has only one of them.
-  const plain = own.replace(/Color$/, "")
-  const token = own !== written && known(COLORS, plain) ? plain : own
+  const plain = own.replace(/(Color|-color)$/, "")
+  const token = (own !== written || !known(COLORS, own)) && known(COLORS, plain) ? plain : own.replace(/(?<=[a-z])Color(?=[A-Z])/, "")
   // Dart and JavaScript write such a name as one word: `textPrimary`.
-  const [first, ...rest] = /^[a-z]+([A-Z][a-z]+)*\d*$/.test(token) ? token.split(/(?=[A-Z])|(?<=[a-z])(?=\d)/).map((part) => part.toLowerCase()) : token.split("-")
+  const [first, ...rest] = /^[a-z]+([A-Z][a-z]+)*\d*$/.test(token) ? token.split(/(?=[A-Z])|(?<=[a-z])(?=\d)/).map((part) => part.toLowerCase()) : token.split(/[-.]/)
   const after = rest.map((part) => (/^\d+$/.test(part) ? ` ${part}` : SHADES[part] && `, ${SHADES[part]}`))
   const under = first === "on" && known(COLORS, small(token.slice(2)))
   // What is no colour by itself may be a thing that has one: `button-border`.
@@ -221,8 +245,26 @@ export function colorWords(value: string) {
   return opacity ? `${name} ${opacity}%` : name
 }
 
+/** The class or the object that a colour is in: `AppColors.surface`, `theme.surface`. */
+const homeOf = (name: string) => name.match(/^(\w+)\./)?.[1]
+/**
+ * What to call each of these colours. Those that would go by the same words are told apart by where they are, "Поверхность (AppColors)", or else by
+ * what the code calls them: `primary` and `primary-color`.
+ */
+export function wordsAmong(names: string[]) {
+  const same = new Map<string, string[]>()
+  for (const name of names) same.set(colorWords(name), [...(same.get(colorWords(name)) ?? []), name])
+  return (name: string) => {
+    const words = colorWords(name)
+    const others = (same.get(words) ?? []).filter((one) => one !== name)
+    const near = others.filter((one) => homeOf(one) === homeOf(name))
+    if (!others.length || (!homeOf(name) && near.every((one) => one.length > name.length))) return words
+    return `${words} (${near.length ? rawName(name) : homeOf(name)})`
+  }
+}
+
 /** `onSurface`, `muted-foreground`, `primaryText` */
-export const isInk = (name: string) => (/^[a-z]\w*Theme\./.test(name) ? OF_INK.test(name) : /^on[A-Z]|(^|-)(foreground|fg|text)$|^text[A-Z-]|[a-z]Text$/.test(inClass(name)))
+export const isInk = (name: string) => (/^[a-z]\w*Theme\./.test(name) ? OF_INK.test(name) : /^on[A-Z]|(^|-)(foreground|fg|text)$|^text[A-Z.-]|[a-z]Text$/.test(inClass(name).replace(/(Color|-color)$/, "")))
 /** White may be the ground of a card, and what the words on a button have. Of colours that look the same this is the one meant for words, or for what they stand on. */
 export const namesake = (names: string[], ink: boolean): string | undefined => names.find((name) => isInk(name) === ink) ?? names[0]
 

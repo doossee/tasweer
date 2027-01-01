@@ -2,16 +2,19 @@
 import { useMemo, useState } from "react"
 import { classKey, propertyOf, splitClass, tokens } from "tasweer/classes"
 
-import type { Changes, EditInput, ElementInfo, Model, SheetRule, Way, Wish } from "@/lib/api"
+import { addressOf, type Changes, type EditInput, type ElementInfo, type IconLook, type Model, type NewIcon, type Place as At, type SheetRule, type Way, type Wish } from "@/lib/api"
 import { isStronger, isTurned, posed, roundOf, saidIn, split, STATES, stepsOf, weigh, windowsIn, type But, type PageRule, type Said, type Step, type Turn, type Windows } from "@/lib/cascade"
 import { inWords, useHeld, useHeldAll, wordsIn } from "@/lib/design"
-import { quickOf, usualOf, wearerOf } from "@/lib/kinds"
+import { sideBeside } from "@/lib/icons"
+import { PLACING, quickOf, usualOf, wearerOf } from "@/lib/kinds"
+import { isLetter } from "@/lib/letters"
 import { gathered, isMeantHere, LAID, linesOn, linesTo, type Lines } from "@/lib/lines"
-import { readPiece } from "@/lib/pieces"
+import { nativeOn, nativeWearer } from "@/lib/native"
+import { hexIn, readPiece } from "@/lib/pieces"
 import { without, type Look } from "@/lib/preview"
 import { chainTo, COMPUTER, given, splitKey } from "@/lib/properties"
 import { restated, sidesOf } from "@/lib/sides"
-import { lookOf, type Tree, type TreeNode } from "@/lib/tree"
+import { blockOf, lookOf, type Tree, type TreeNode } from "@/lib/tree"
 import { nameOf, timesSeen } from "@/lib/words"
 import { asInCode, canGo, classesIn, hasRoom, isByName, isForState, marked, markIn, nameFrom, place, SENDS, strongest, type Place, type Written } from "@/lib/written"
 
@@ -168,11 +171,21 @@ function limitOn({ cascade, doc, turns }: Written, doms: Element[]): Turn | null
 const NARROW = "narrow"
 
 /** What stands on the page for a block of the code. */
-type DomsOf = (id: string) => Element[]
+export type DomsOf = (id: string) => Element[]
 export const domsIn = (tree: Pick<Tree, "byId"> | undefined): DomsOf => (id) => tree?.byId.get(id)?.flatMap(({ doms }) => doms) ?? []
 /** A block of the code as it stands on this page: `dom` is the copy that is looked at, and `doms` are all of them. */
 export type Block = { el: ElementInfo; dom: HTMLElement; doms: Element[] }
-export type Own = ReturnType<typeof ownOn>
+export type Own = ReturnType<typeof ownOn> & {
+  /** What whoever uses a component says of this copy of it, next to what the component says: whether all of these properties are of that kind, and how they are taken off wherever they are said. */
+  isGiven?(properties: string[]): boolean
+  likeOthers?(properties: string[]): Extract<EditInput, { type: "piece" }>[]
+  /** What the tag of a copy says itself, line by line, and what it takes for another one to look the same. With `isApart` nothing of the component's own look is left on it. */
+  toldHere?(): ToldHere
+  likeCopy?(told: ToldHere, lines: Lines, words: string, isOther: boolean): { changes: Record<string, Wish>; missed: { state: string; property: string }[] }
+  /** The names of colours that can be written where another look of it goes: in an app the colours of a theme are there only for its components. */
+  colorsFor?(isAll: boolean): string[]
+}
+export type ToldHere = { lines: Record<string, string>; isApart: boolean }
 /**
  * Which rules of the project are about a block alone and which about others as well, and where another look of it is written: for this one, or for all that go by the same.
  * Those that are changed `together` with it are as one block here, and what is only about them is their own.
@@ -525,7 +538,7 @@ export function ownOn(written: Written, model: Model, block: Block, domsOf: Doms
       return source && { line: line!, source, theme: null }
     }
     /** All on the page that another look of a line is seen at: others may have one of their own that wins. */
-    const alikeBy = (name: string): HTMLElement[] => {
+    const alikeBy = ([name]: string[]): HTMLElement[] => {
       const [way] = isAll ? waysTo(true, { names: [name], state: "", want: null }) : []
       const line = way && lineAt(way, name)
       if (!line) return doms as HTMLElement[]
@@ -615,13 +628,37 @@ export function ownOn(written: Written, model: Model, block: Block, domsOf: Doms
 }
 
 /** The block of the code that has the look of what stands there: a component that is used once is dressed in the tag that it starts with. Null for one that gets its look in another way. */
-function wearerAt(model: Model, id: string, dom: Element | undefined): ElementInfo | null {
+function wearerAt(model: Model, written: Written | null, id: string, dom: Element | undefined): ElementInfo | null {
+  if (model.theme.native) return written?.native ? nativeWearer(model, written.native, model.elements[id], dom) : null
   const el = wearerOf(model, model.elements[id], dom)
   return el.component || el.chart ? null : el
 }
-export function blockAt(model: Model, tree: Tree | undefined, id: string, dom: Element | undefined): Block | null {
-  const el = wearerAt(model, id, dom)
+/** Who has which look on a site without Tailwind, and where another one is written: in stylesheets, or in the code of an app on React Native. */
+export const lookAt = (written: Written, model: Model, block: Block, domsOf: DomsOf, together?: Block[]): Own => (written.native && model.theme.native ? nativeOn : ownOn)(written, model, block, domsOf, together)
+export function blockAt(model: Model, tree: Tree | undefined, written: Written | null, id: string, dom: Element | undefined): Block | null {
+  const el = wearerAt(model, written, id, dom)
   return el && dom?.isConnected && "style" in dom ? { el, dom: dom as HTMLElement, doms: tree?.byId.get(el.id)?.flatMap((n) => n.doms) ?? [dom] } : null
+}
+
+/**
+ * A new icon of an app, with the colour of the words in its box: none takes that from around it there. In a row or a button it is also as large as goes with them.
+ * Where no words stand, it stays like the other icons of the app.
+ */
+export function iconBeside(model: Model, tree: Tree, written: Written | null, at: At, icon: NewIcon): NewIcon {
+  const dom = tree.byId.get(addressOf(at))?.[0]?.doms.find((one) => one.isConnected)
+  const box = "into" in at ? dom : dom?.parentElement
+  const isWords = (one: Element) => /\bcss-text/.test(one.getAttribute("class") ?? "") && !isLetter(one) && Boolean(one.textContent?.trim())
+  const words = dom && !("into" in at) && isWords(dom) ? dom : [...(box?.children ?? [])].find(isWords)
+  const color = words && hexIn(lookOf(words).color)
+  if (!box || !words || !color) return icon
+  const its = blockOf(tree, words)
+  const block = its && written && blockAt(model, tree, written, its.id, words)
+  const paint = block && without(() => lookAt(written, model, block, domsIn(tree)).lines().rest.color?.paint)
+  const isRow = lookOf(box).flexDirection.startsWith("row") || lookOf(box).cursor === "pointer"
+  const side = sideBeside(words)
+  // One set has no word for both sides.
+  const size: IconLook = !isRow ? {} : /^iconoir/.test(icon.source) ? { width: side, height: side } : { size: side }
+  return { ...icon, props: { ...icon.props, ...size, color }, ...(paint && { paint }) }
 }
 
 type Asked = {
@@ -631,22 +668,25 @@ type Asked = {
   written: Written | null
   /** It is the block itself that is worked with, and no library has made it. */
   isOn: boolean
+  /** All of its look may be changed right here, though a component gives it one. */
+  isFree?: boolean
 }
 export type OwnLook = NonNullable<ReturnType<typeof useOwn>>
 /** What a block would be if classes said all of its look. */
 const asDressed = (el: ElementInfo, dom: Element, classes: string): ElementInfo => ({ ...el, className: { target: "", classes: `${LAID[lookOf(dom).display] ?? ""} ${classes}` } })
 /** The look of the block that is selected, where the stylesheets of the project say it and no classes that are known here. Null for one that has none of its own. */
-export function useOwn({ model, tree, chosen, written, isOn }: Asked) {
+export function useOwn({ model, tree, chosen, written, isOn, isFree = false }: Asked) {
   const [dom] = chosen?.doms ?? []
-  const el = isOn && chosen && model.theme.mute ? wearerAt(model, chosen.id, dom) : null
+  const el = isOn && chosen && model.theme.mute ? wearerAt(model, written, chosen.id, dom) : null
   const own = useMemo(() => {
-    const block = el && written && blockAt(model, tree, chosen!.id, dom)
-    return block ? without(() => ownOn(written, model, block, domsIn(tree))) : null
+    const block = el && written && blockAt(model, tree, written, chosen!.id, dom)
+    return block ? without(() => lookAt(written, model, block, domsIn(tree))) : null
   }, [el, written, dom, tree, model])
   const [picked, setPicked] = useState<{ id: string; isAll: boolean } | null>(null)
   // One that has nothing of its own is changed together with all that look the same, unless the person says otherwise.
   const isAll = Boolean(own?.places) && (picked?.id === el?.id ? picked!.isAll : !own!.hasOwn)
   const look = useMemo(() => own && without(() => own.read(isAll)), [own, isAll])
+  const colors = useMemo(() => (own?.colorsFor ? without(() => own.colorsFor!(isAll)) : model.colors), [own, isAll, model])
   const alike = useMemo(() => (own && isAll ? own.alike() : []), [own, isAll])
   const { slot, hold } = useHeld(`${el?.id} ${isAll}`, look)
   if (!el || !own || !look || !slot) return null
@@ -657,8 +697,13 @@ export function useOwn({ model, tree, chosen, written, isOn }: Asked) {
   const dressed = asDressed(el, dom, slot.classes)
   const keysOf = (classes: string) => (tokens(classes) as string[]).map((cls) => classKey(cls)!)
   const takenOff = (classes: string): Changes => Object.fromEntries(keysOf(classes).map((key) => [key, null]))
+  /** A copy of a component has its place to itself, and what it says already. The rest of its look is that of the component. */
+  const isCopy = el.component !== null
+  const its = new Set([...PLACING, ...PLACING.flatMap((property) => (property === "m" ? ["mx", "my", "mt", "mr", "mb", "ml"] : [])), ...keysOf(slot.classes).flatMap((key) => chainTo(splitKey(key).property))])
+  // An icon is told all of its look where it stands, and a component that is one hands that on.
+  const only = isCopy && !isFree && !look.isIcon ? look.only.filter((property) => its.has(property)) : look.only
   return {
-    el, dom, doms: own.doms, label, slot, hold, isAll, alike, only: look.only, theme: own.theme, width: own.width,
+    el, dom, doms: own.doms, isIcon: look.isIcon, label, slot, hold, isAll, alike, only, theme: own.theme, colors, width: own.width, isCopy,
     /** Why the code has no place for a change, where that is no common reason. */
     whyNot: (changes: Changes): string | undefined =>
       without(() => Object.keys(changes).some((key) => { const { property, condition } = splitKey(key); return own.isBound(look.nameOf(property), condition === NARROW ? "" : condition) }))
@@ -673,14 +718,20 @@ export function useOwn({ model, tree, chosen, written, isOn }: Asked) {
     setAll: (isAll: boolean) => setPicked({ id: el.id, isAll }),
     /** In how many places of the site a change will be seen. */
     timesFor: (changes: Changes) => (isAll ? without(() => own.timesFor(look, Object.keys(changes).map((key) => splitKey(key).property), domsIn(tree))) : 1),
-    usual: usualOf(dressed, dom, false),
-    quick: quickOf(dressed, dom).filter((property) => look.only.includes(property) && !slot.own?.[property]),
+    usual: look.isIcon ? look.usual : isCopy && !isFree ? [] : usualOf(dressed, dom, false),
+    quick: quickOf(dressed, dom).filter((property) => only.includes(property) && !slot.own?.[property]),
     tryOn: (shown: Look) => look.tryOn(shown, null),
     /** The change as an edit, or null where the code has no place for it. */
     editOf: (changes: Changes): EditInput | null => without(() => look.editOf(changes, about)),
     /** The same for this block alone, and how to have it look like the others again. */
     editHere: (changes: Changes): EditInput | null => without(() => own.read(false).editOf(changes, about)),
-    likeOthers: (): EditInput | null => without(() => { const its = own.read(false); return its.editOf(takenOff(its.slot.classes), about) }),
+    /** It is a copy of a component that says some of it, and not the block for itself. */
+    isCopied: without(() => own.isGiven?.(Object.keys(slot.own ?? {}))) ?? false,
+    likeOthers: (properties: string[]): EditInput | null => without(() => {
+      if (own.likeOthers) return togetherOf(own.likeOthers(properties))
+      const its = own.read(false)
+      return its.editOf(takenOff(its.slot.classes), about)
+    }),
     inWords: (changes: Changes) => inWords(changes, own),
   }
 }
@@ -690,21 +741,27 @@ export type OwnLooks = NonNullable<ReturnType<typeof useOwnAll>>
 export function useOwnAll({ model, tree, picks, written, isOn }: Omit<Asked, "chosen"> & { picks: string[] }) {
   const owns = useMemo(() => {
     if (!isOn || !written || !tree || !model.theme.mute) return []
-    const all = picks.flatMap((id) => blockAt(model, tree, id, tree.byId.get(id)?.[0]?.doms[0]) ?? [])
+    const all = picks.flatMap((id) => blockAt(model, tree, written, id, tree.byId.get(id)?.[0]?.doms[0]) ?? [])
     const blocks = [...new Map(all.map((block) => [block.el.id, block])).values()]
-    return without(() => blocks.map((block) => ({ ...block, ...ownOn(written, model, block, domsIn(tree), blocks) })))
+    return without(() => blocks.map((block) => ({ ...block, ...lookAt(written, model, block, domsIn(tree), blocks) })))
   }, [isOn, written, tree, model, picks])
   const looks = useMemo(() => without(() => owns.map((own) => own.read(false))), [owns])
+  /** The names of colours that can be written for each of them. */
+  const colors = useMemo(() => owns.reduce((all, own) => { const its = own.colorsFor?.(false); return its ? all.filter((name) => its.includes(name)) : all }, model.colors), [owns, model])
   const { slots, hold } = useHeldAll(owns.map(({ el }) => el.id).join(), looks)
   const [first] = owns
   if (!first) return null
   const only = looks[0].only.filter((property) => looks.every((look) => look.only.includes(property)))
   return {
-    slots, hold, only, theme: first.theme, width: first.width,
+    slots, hold, only, theme: first.theme, colors, width: first.width, isIcon: looks[0].isIcon,
     ids: owns.map(({ el }) => el.id),
     doms: owns.map(({ dom }) => dom as Element),
-    usual: usualOf(asDressed(first.el, first.dom, slots[0].classes), first.dom, false).filter((property) => only.includes(property)),
-    tryOn: (shown: Look) => ({ doms: owns.flatMap(({ doms }) => doms as HTMLElement[]), look: Object.assign({}, ...looks.map((look) => look.tryOn(shown, null).look)) as Look, keeps: () => false }),
+    usual: (looks[0].isIcon ? looks[0].usual : usualOf(asDressed(first.el, first.dom, slots[0].classes), first.dom, false)).filter((property) => only.includes(property)),
+    tryOn: (shown: Look) => {
+      const all = looks.map((look, i) => ({ ...look.tryOn(shown, null), isIcon: look.isIcon, own: owns[i].doms as HTMLElement[] }))
+      // The lines of a drawing have its colour each for itself, and some of them another one.
+      return { doms: all.flatMap(({ doms, own, isIcon }) => (isIcon ? doms : own)), look: Object.assign({}, ...all.map(({ look }) => look)) as Look, keeps: (dom: Element, name: string) => all.some(({ doms, isIcon, keeps }) => isIcon && doms.includes(dom as HTMLElement) && keeps(dom, name)) }
+    },
     /** The change of each of them as one edit, and in how many the code has no place for it. */
     editOf: (given: Changes[]): { edit: EditInput | null; left: number } =>
       without(() => {

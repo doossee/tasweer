@@ -13,13 +13,14 @@ import { addImports, dropImports, quoteOf } from './imports.js'
 import { sameEnds, step } from './layout.js'
 import { plainText } from './literals.js'
 import { madeAround, references, topNames } from './names.js'
+import { drawsVectors, imageTag, sizeStyle, unscaled, uriIn } from './native/pictures.js'
 import { isSfc, parseModule, parseSource, tagName } from './parse.js'
 import { fitting, mayTell, picturesIn, seamIn, withoutPicture } from './prose.js'
 import { sourceOf } from './render.js'
 import { stylesIn } from './selectors.js'
 import { constantsOf } from './sitemap.js'
 import { wordsOf } from './slug.js'
-import { addressesIn, decoded, isBase, isPicture, names, partOf, placesIn, placesOf, renamed, swapped } from './sources.js'
+import { addressesIn, decoded, isAsked, isBase, isPicture, names, partOf, placesIn, placesOf, renamed, swapped } from './sources.js'
 
 /** Attributes that name a picture and do not show it, or do something else altogether. */
 const ASIDE = /^(on[A-Z]\w*|key|id|ref|href|to|alt|title|aria-.*)$/
@@ -37,6 +38,8 @@ const MOST_DATA = 2_000_000
 const DRAWINGS = /(^|\/)(icons?|svgs?|logos?|flags|sprites?)$/i
 const FROM_DATA = 'Эта картинка приходит из данных, а не из кода сайта.'
 const ELSEWHERE = 'Этот текст приходит не из файлов проекта, и картинку сюда не поставить.'
+const BY_ADDRESS = 'Код берёт эту картинку по адресу из интернета, и файл на её место так не поставить. Попросите Claude.'
+const NO_SVG = 'Рисунок SVG телефон так не покажет: для этого в приложении нужен expo-image. Возьмите картинку в PNG.'
 const PUT_TOGETHER = 'Адрес этой картинки код собирает из данных, и вместе с ней сменились бы другие.'
 /** How a place of the code may say which picture it shows: by all of its address, or by the end of it. */
 const WAYS = ['shows', 'ends']
@@ -96,6 +99,8 @@ function saidBy({ node, className }) {
 }
 /** Pictures of a library, or of another project, are not for this one to change. */
 const isOwn = (file) => !file.startsWith('..') && !file.includes('node_modules/')
+/** What stands for an app on the screen of a phone, and while it starts. */
+const ICONS = /(^|\/)((adaptive|android|notification)-icon|splash|favicon)[^/]*$|\.icon\//i
 /** How far two folders are from each other. */
 const apart = (a, b) => {
   const [one, two] = [a, b].map((dir) => dir.split('/'))
@@ -118,6 +123,11 @@ export class Images {
     this.told = new Map()
     /** Why no place of the code is right for the last picture that was looked for, when there is more to say than that there is none. */
     this.why = null
+  }
+
+  /** An app on React Native names all its pictures as files of the code: phones have no addresses for them. */
+  get isNative() {
+    return Boolean(this.project.known.native)
   }
 
   /** How the name of a file is written where the others there do not tell. */
@@ -273,6 +283,12 @@ export class Images {
   }
 
   async targetsOf(mod, node, near) {
+    if (isAsked(node)) {
+      const file = await this.importOf(node.arguments[0].value, mod.file)
+      return file && isPicture(file) ? [{ file }] : []
+    }
+    const uri = this.isNative && uriIn(node)
+    if (uri) return this.targetsOf(mod, uri, near)
     const name = node.type === 'Identifier' ? node : this.importIn(node)
     if (name) {
       const found = await this.defined(mod, name.name)
@@ -563,7 +579,7 @@ export class Images {
   }
 
   isShared(file) {
-    return this.project.addressAt(file) !== null
+    return !this.isNative && this.project.addressAt(file) !== null
   }
 
   /** Whether TypeScript of this project knows what an import of a picture gives. */
@@ -598,21 +614,27 @@ export class Images {
     }
     const [best] = [...rated.values()].sort((a, b) => b.weight - a.weight)
     if (best?.alike) return best.folder
-    const of = { import: src, address: shared }
+    const of = { import: this.isNative ? [src, ''] : [src], address: shared === null ? [] : [shared] }
     const isThere = (folder) => fs.statSync(path.join(project.root, folder), { throwIfNoEntry: false })?.isDirectory()
     // The code may stand right in the project, and there need not be a public folder.
-    const usual = (form) => (of[form] === null ? null : FOLDERS[form].map((name) => path.posix.join(of[form], name)).find((folder) => isThere(folder) && (form === 'import' || isOut(folder))))
+    const usual = (form) => of[form].flatMap((home) => FOLDERS[form].map((name) => path.posix.join(home, name))).find((folder) => isThere(folder) && (form === 'import' || isOut(folder)))
     if (best && !DRAWINGS.test(best.folder) && best.folder !== shared) return usual(best.form) ?? best.folder
     const forms = only ? [only] : best ? [best.form] : ['import', 'address']
     for (const form of forms) if (usual(form)) return usual(form)
-    const byAddress = only || best?.form === 'address' || (!best && !this.isTyped && project.base === '/')
+    const byAddress = only === 'address' || best?.form === 'address' || (!best && !this.isTyped && project.base === '/')
     return byAddress && shared ? [`${shared}/images`, shared].find(isOut) : path.posix.join(src, 'assets')
+  }
+
+  /** Folders with pictures that lie beside the code, `assets` next to `src`. Only an app on React Native takes its pictures from there. */
+  get homes() {
+    const tops = this.isNative ? [...new Set(FOLDERS.import.map((name) => name.split('/')[0]))] : []
+    return tops.map((name) => path.join(this.project.root, name)).filter((dir) => !dir.startsWith(this.project.src + path.sep))
   }
 
   /** Every picture of the project, those of the drafts too. */
   pictures() {
     const { project } = this
-    return [...new Set([...project.filesLike(/./), ...project.givenFiles(/./), ...project.edits.filter((e) => e.type === 'asset').map((e) => e.file)])].filter(isPicture)
+    return [...new Set([...project.filesLike(/./), ...this.homes.flatMap((dir) => project.filesLike(/./, dir)), ...project.givenFiles(/./), ...project.edits.filter((e) => e.type === 'asset').map((e) => e.file)])].filter(isPicture)
   }
 
   /**
@@ -628,8 +650,9 @@ export class Images {
     const now = shown ? own.find((file) => this.isShown({ file }, shown)) : null
     const far = (file) => [isVector(file) !== (drawn || isVector(now ?? '')), now ? apart(dirOf(file), dirOf(now)) : dirOf(file) === shared].map(Number)
     const byName = new Intl.Collator('en', { numeric: true }).compare
+    const isAside = this.isNative ? (file) => ICONS.test(file) || (unscaled(file) !== file && own.includes(unscaled(file))) : (file) => dirOf(file) === shared && SIGNS.test(path.posix.basename(file))
     return own
-      .filter((file) => file === now || dirOf(file) !== shared || !SIGNS.test(path.posix.basename(file)))
+      .filter((file) => file === now || !isAside(file))
       .map((file) => ({ file, far: far(file) }))
       .sort((a, b) => a.far[0] - b.far[0] || a.far[1] - b.far[1] || byName(a.file, b.file))
       .flatMap(({ file }) => {
@@ -688,7 +711,7 @@ export class Images {
 
   /** How the code names a picture where there is one way for all of it. A template of Angular has no imports, and its class can import no picture. */
   get onlyWay() {
-    return this.project.lang === 'angular' ? 'address' : undefined
+    return this.isNative ? 'import' : this.project.lang === 'angular' ? 'address' : undefined
   }
 
   /** Names of the pictures in a folder, with those that are on their way there. */
@@ -807,13 +830,13 @@ export class Images {
 
   /** Where the name of an import stands, somebody may need more of it than the address: how large the picture is. */
   takesImport({ mod, node, element }) {
-    return Boolean(mod && isRemade(mod, element?.tag)) || (Boolean(this.project.known.pictures) && node?.type === 'Identifier')
+    return this.isNative || isAsked(node) || Boolean(mod && isRemade(mod, element?.tag)) || (Boolean(this.project.known.pictures) && node?.type === 'Identifier')
   }
 
   /** Nothing but an address will do in classes, in data that cannot import anything, and where the code makes something of the address first. */
   takesAddress({ mod, node, near, name, given, text, element }) {
     if (text !== undefined || (mod && this.project.known.addressed?.test(element?.tag))) return true
-    if (!mod || near || node.type === 'Identifier' || this.importIn(node)) return false
+    if (!mod || near || this.isNative || isAsked(node) || node.type === 'Identifier' || this.importIn(node)) return false
     const inner = innerOf(mod, node)
     return name === 'className' || Boolean(given) || /\.json$/.test(mod.file) || isClass(inner) || (!/\burl\(/.test(inner) && isPiece(inner, Boolean(this.pathsIn(mod))))
   }
@@ -822,7 +845,15 @@ export class Images {
    * Another picture for a place of the code, written the way it is written there.
    * @returns {Promise<{ node: object, code: string, needs: object[] }>} `node` is what gives way: the place itself, or the template around a name that is not needed any more
    */
-  async written({ mod, node, near, target, attr, element }, file) {
+  async written({ mod, node, near, target, attr, element, holder }, file) {
+    const asked = isAsked(node) ? node.arguments[0] : null
+    if (this.isNative && isVector(file) && !drawsVectors(this.project, mod, element)) throw new EditError(NO_SVG)
+    if (asked || (this.isNative && (holder || uriIn(node) || attr?.value === node))) {
+      const source = await this.sourceOf(file, mod.file, asked && target.file && { source: asked.value, file: target.file })
+      const quote = asked ? quotedAt(mod, asked)[0] : quoteOf(mod)
+      return { node: holder ?? node, code: `require(${quote}${source}${quote})`, needs: [] }
+    }
+    if (this.isNative && node.type !== 'Identifier') throw new EditError(BY_ADDRESS)
     const text = quotedAt(mod, node)
     const named = node.type === 'Identifier' ? node : this.importIn(node)
     const isName = Boolean(named)
@@ -948,6 +979,8 @@ export class Images {
    * @returns {Promise<{ mod: object, element: object } | null>}
    */
   async drawing({ ids = [], lines = '' }) {
+    // A phone knows none of the tags that would take its place.
+    if (this.isNative) return null
     for (const id of ids) {
       const { live, element } = this.project.find(id)
       const found = element ? await this.drawnBy(live, element) : []
@@ -1057,8 +1090,9 @@ export class Images {
 
   async inTag(place, file, { pair, picture, width, height }) {
     const { node, code, needs } = await this.written(place, file)
-    const at = placesOf(place.attr.value).findIndex((one) => one.node === node)
-    const { files } = await this.project.stage({ type: 'picture', id: place.id, name: place.name, at, was: sourceOf(place.mod, node), code, needs, pair, picture, ...(width && height && { size: [width, height] }) })
+    const whole = node === place.holder
+    const at = placesOf(place.attr.value).findIndex((one) => (whole ? one.holder : one.node) === node)
+    const { files } = await this.project.stage({ type: 'picture', id: place.id, name: place.name, at, ...(whole && { whole }), was: sourceOf(place.mod, node), code, needs, pair, picture, ...(width && height && { size: [width, height] }) })
     return files
   }
 
@@ -1103,7 +1137,7 @@ export class Images {
     for (const src of all) {
       const file = this.fileAt(src)
       const bytes = file && this.project.bytes(file)
-      const heavy = Boolean(bytes) && isHeavy(bytes) && isOwn(file)
+      const heavy = Boolean(bytes) && isHeavy(bytes) && isOwn(file) && !this.hasScales(file)
       const itself = heavy && this.project.exists(file) && !(await this.renaming(file, file)).length
       weights.push({ bytes: bytes ? bytes.length : null, ...(bytes && { file }), heavy, ...(itself && { itself }), ...(bytes && isMoving(bytes) && { moves: true }) })
     }
@@ -1147,6 +1181,7 @@ export class Images {
     const { project } = this
     const old = this.fileAt(src)
     if (!old || !project.assets.has(kept ?? '')) throw new EditError(GONE)
+    if (this.hasScales(old)) throw new EditError('Рядом лежат размеры этой картинки для других экранов, и облегчать их нужно вместе. Попросите Claude в чате.')
     const waits = !project.exists(old)
     const file = this.beside(old, path.extname(kept), waits)
     if (waits) {
@@ -1170,6 +1205,11 @@ export class Images {
     project.edits = project.edits.map((e) => (e.pair === pair ? { ...e, picture, ...(e.file !== files[0] && { quiet: true }) } : e))
     project.bring({ file, kept, pair })
     return { files: [...files, file], select: null }
+  }
+
+  /** Whether an app has the same picture for other screens beside it: `logo@2x.png`. */
+  hasScales(file) {
+    return this.isNative && this.inside(dirOf(file), []).some((name) => name !== path.posix.basename(file) && unscaled(name) === path.posix.basename(unscaled(file)))
   }
 
   /** What the same picture is called in another file: `hero.png` and `hero.webp` lie side by side. One that `waits` for the edits gives its name up. */
@@ -1269,7 +1309,7 @@ export class Images {
     const [lines, needs, shown, brought] = [[], [], [], []]
     for (const { width, height, written, ...picture } of pictures) {
       const { kept } = picture
-      const drawing = written || look.side ? this.inWords(picture, { mod: live, element, side: look.side }) : null
+      const drawing = !this.isNative && (written || look.side) ? this.inWords(picture, { mod: live, element, side: look.side }) : null
       if (drawing) {
         lines.push(drawing)
         continue
@@ -1278,16 +1318,19 @@ export class Images {
       shown.push(file)
       const size = isVector(file) ? sizeOfSvg(project.assets.read(kept).toString()) : null
       const own = size && !size.own ? [size.width, size.height] : [width, height]
-      // The component knows how large an imported picture is, and has to be told so of any other.
-      const isFramed = Boolean(frame) && (!this.isShared(file) || own.every((side) => side > 0))
-      const [w, h] = isFramed ? (this.isShared(file) ? own.map(Math.round) : []) : (size && !size.own) || habits.sized ? own : []
-      const { src, need } = await this.srcOf(file, live, needs, isFramed)
-      for (const one of [need, isFramed && frame]) if (one && !needs.includes(one)) needs.push(one)
-      const classes = [look.stretch && 'self-start', look.fluid === false && 'h-auto max-w-full'].filter(Boolean).join(' ')
-      const style = [look.stretch && "alignSelf: 'flex-start'", look.fluid === false && "maxWidth: '100%', height: 'auto'"].filter(Boolean).join(', ')
-      const shape = !classes ? null : project.hasTailwind() ? `className="${classes}"` : `style={{ ${style} }}`
-      const ways = isFramed ? [] : [habits.lazy && 'loading="lazy"', habits.async && 'decoding="async"']
-      lines.push([`<${isFramed ? frame.component : 'img'}`, `src=${src}`, 'alt=""', w && h && `width={${w}} height={${h}}`, ...ways, shape, '/>'].filter(Boolean).join(' '))
+      if (this.isNative) lines.push(await this.nativeTag({ file, from, size: own, isDrawn: isVector(file), look, quote: quoteOf(live) }, needs))
+      else {
+        // The component knows how large an imported picture is, and has to be told so of any other.
+        const isFramed = Boolean(frame) && (!this.isShared(file) || own.every((side) => side > 0))
+        const [w, h] = isFramed ? (this.isShared(file) ? own.map(Math.round) : []) : (size && !size.own) || habits.sized ? own : []
+        const { src, need } = await this.srcOf(file, live, needs, isFramed)
+        for (const one of [need, isFramed && frame]) if (one && !needs.includes(one)) needs.push(one)
+        const classes = [look.stretch && 'self-start', look.fluid === false && 'h-auto max-w-full'].filter(Boolean).join(' ')
+        const style = [look.stretch && "alignSelf: 'flex-start'", look.fluid === false && "maxWidth: '100%', height: 'auto'"].filter(Boolean).join(', ')
+        const shape = !classes ? null : project.hasTailwind() ? `className="${classes}"` : `style={{ ${style} }}`
+        const ways = isFramed ? [] : [habits.lazy && 'loading="lazy"', habits.async && 'decoding="async"']
+        lines.push([`<${isFramed ? frame.component : 'img'}`, `src=${src}`, 'alt=""', w && h && `width={${w}} height={${h}}`, ...ways, shape, '/>'].filter(Boolean).join(' '))
+      }
       if (!fresh || brought.includes(file)) continue
       brought.push(file)
       // The next one of them must not take the same name.
@@ -1296,6 +1339,14 @@ export class Images {
     const picture = shown.length ? { files: shown } : { name: path.posix.basename(pictures[0].name ?? pictures[0].file ?? 'drawing.svg') }
     const done = await project.stage({ ...input, code: lines.join('\n'), needs: needs.map(({ file: _, ...need }) => need), pair, picture })
     return { ...done, files: [...done.files, ...brought] }
+  }
+
+  /** A new picture of an app on React Native. It asks for the file right there, and says how large it is. */
+  async nativeTag({ file, from, size, isDrawn, look, quote }, needs) {
+    const { draws, ...need } = imageTag(this.project, isDrawn || needs.some(({ importPath }) => importPath === 'expo-image'))
+    if (isDrawn && !draws) throw new EditError(NO_SVG)
+    if (!needs.some(({ importPath }) => importPath === need.importPath)) needs.splice(0, needs.length, need)
+    return `<Image source={require(${quote}${await this.sourceOf(file, from)}${quote})} style={${sizeStyle(size, look, quote)}} />`
   }
 
   /**

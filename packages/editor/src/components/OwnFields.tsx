@@ -17,7 +17,7 @@ export type OwnDoing = {
   preview(look: Look | null, within?: Within): void
   give(changes: Changes): void
   /** Has the block look like all others that go by the same rule. */
-  likeOthers(): void
+  likeOthers(properties: string[]): void
   ask(text: string): void
   resolveColor(token: string): string
 }
@@ -38,24 +38,25 @@ export function OwnFields({ own, model, doing }: Props) {
           </SegmentedItem>
         </Segmented>
       )}
-      <OwnNote own={own.said} slot={own.slot} isBlock isHere onReset={doing.likeOthers} />
+      <OwnNote own={own.said} slot={own.slot} isBlock isHere onReset={() => doing.likeOthers(Object.keys(own.said))} />
       <StyleFields
         key={`${own.el.id} ${own.isAll}`}
         title="Вид"
         slots={[own.slot]}
         theme={own.theme}
-        colors={model.colors}
+        colors={own.colors}
         resolveColor={doing.resolveColor}
         width={own.width}
         whens={WHENS}
         style={style}
         usual={own.usual}
         only={own.only}
-        isBlock
+        isBlock={!own.isCopied}
+        isIcon={own.isIcon}
         onPreview={doing.preview}
         onChange={([{ changes }]) => doing.give(changes)}
         onAsk={doing.ask}
-        onReset={doing.likeOthers}
+        onReset={() => doing.likeOthers(Object.keys(own.slot.own ?? {}))}
       />
     </PanelSection>
   )

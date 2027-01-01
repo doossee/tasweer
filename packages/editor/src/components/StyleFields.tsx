@@ -63,6 +63,8 @@ type Props = {
   whens?: string[]
   /** What it has of its own is that of a block among others like it, and not of a copy of a component. */
   isBlock?: boolean
+  /** An icon of an app may be a letter, and has a size like one. */
+  isIcon?: boolean
   onPreview(look: Look | null): void
   onChange(given: Given[]): void
   /** Claude is asked for what comes from somewhere else in the code. */
@@ -74,7 +76,7 @@ type Props = {
 }
 
 /** The look of an element, property by property, in groups. What is set stands there, and the rest is one press away. */
-export function StyleFields({ title, slots, theme, colors, resolveColor, width, style, styles = [], usual, only, whens, isBlock, onPreview, onChange, onAsk, onCopy, onReset }: Props) {
+export function StyleFields({ title, slots, theme, colors, resolveColor, width, style, styles = [], usual, only, whens, isBlock, isIcon, onPreview, onChange, onAsk, onCopy, onReset }: Props) {
   /** Null is the usual view: what works on this screen. Otherwise only what is given for one condition. */
   const [when, setWhen] = useState<string | null>(null)
   const [adding, setAdding] = useState<string[]>([])
@@ -170,6 +172,7 @@ export function StyleFields({ title, slots, theme, colors, resolveColor, width, 
   )
   /** What has a colour but no letters is a drawing. */
   const groupOf = (property: string) => (property === "color" && only && !only.includes("fontSize") ? "look" : PROPERTIES[property].group)
+  const titleOf = (name: Group) => (name === "text" && isIcon ? "Иконка" : GROUPS[name])
   const parts = (Object.keys(GROUPS) as Group[]).map((name) => {
     const all = (name === "space" ? [...SPACE] : propertiesOf(theme).filter((p) => groupOf(p) === name)).filter((p) => allowed(p) && !isSaid(p))
     const visible = all.filter((p) => some(...(isBox(p) ? codesOf(p) : [p])) || (when === null && (isBox(p) || usual.includes(p))) || adding.includes(p) || (!isBox(p) && elsewhere(p)))
@@ -182,13 +185,13 @@ export function StyleFields({ title, slots, theme, colors, resolveColor, width, 
   const group = ({ name, visible, missing }: (typeof parts)[number]) => (
     <section key={name} data-group={name} className="flex flex-col gap-1.5">
       <header className="flex h-7 items-center gap-2 text-xs">
-        <h4 className="font-medium text-subtle">{GROUPS[name]}</h4>
+        <h4 className="font-medium text-subtle">{titleOf(name)}</h4>
         <span className="flex-1 text-muted-foreground tabular-nums">{name === "size" && slots.length === 1 && style && sizeOf(style)}</span>
         {missing.length > 0 &&
           adder(
             name,
             missing,
-            <Button variant="ghost" size="icon-sm" className="-mr-1.5 text-muted-foreground" aria-label={`Добавить в «${GROUPS[name]}»`} title="Добавить свойство">
+            <Button variant="ghost" size="icon-sm" className="-mr-1.5 text-muted-foreground" aria-label={`Добавить в «${titleOf(name)}»`} title="Добавить свойство">
               <Plus />
             </Button>
           )}
@@ -203,7 +206,7 @@ export function StyleFields({ title, slots, theme, colors, resolveColor, width, 
     <>
       <div className="flex items-center justify-between gap-2">
         <PanelTitle>{title}</PanelTitle>
-        {!theme.plain && <WhenSelect theme={theme} value={when} whens={whens} usual={whens && !limitOf(width, theme) ? "обычный вид" : undefined} others={others} onChange={look} />}
+        {!theme.plain && !theme.native && <WhenSelect theme={theme} value={when} whens={whens} usual={whens && !limitOf(width, theme) ? "обычный вид" : undefined} others={others} onChange={look} />}
       </div>
       {when === null && hidden.length > 0 && (
         <p className="-mt-1 text-xs text-pretty text-muted-foreground">
@@ -232,9 +235,9 @@ export function StyleFields({ title, slots, theme, colors, resolveColor, width, 
             adder(
               name,
               missing,
-              <Button variant="ghost" size="sm" className="gap-1 border border-dashed px-2 text-muted-foreground" aria-label={`Добавить в «${GROUPS[name]}»`}>
+              <Button variant="ghost" size="sm" className="gap-1 border border-dashed px-2 text-muted-foreground" aria-label={`Добавить в «${titleOf(name)}»`}>
                 <Plus className="size-3.5" />
-                {GROUPS[name]}
+                {titleOf(name)}
               </Button>
             )
           )}

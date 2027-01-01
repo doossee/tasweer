@@ -88,6 +88,15 @@ export function asked(root) {
   }
 }
 
+/** The file that the package of a project says it begins with. */
+export function mainOf(root) {
+  try {
+    return String(JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).main ?? '')
+  } catch {
+    return ''
+  }
+}
+
 /** The commands of the project itself, those that show its site first. */
 export function scriptsIn(root) {
   try {

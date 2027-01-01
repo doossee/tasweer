@@ -78,10 +78,10 @@ import { bestMatch, samples, type Match } from "@/lib/match"
 import { seenOf } from "@/lib/asis"
 import { canOffer, findOffers, madeFor } from "@/lib/offers"
 import { ASK, aroundAll, bearerOf, blockOf, buttonAround, chainOf, firstWords, HOLDS_PAGES, holdsPages, homeIn, homeOf, homesOf, isBox, isHeld, isInFrame, isOpen, linesOf, neighbours, reachable, rectOf, shownBy, step, tagOf, whyFixed, wholeOf, wordsOn, type Tree, type TreeNode } from "@/lib/tree"
-import { fileName, holderOf, pictureIn, sourceOf, spotOf, usePhotos, type Goal, type Spot } from "@/lib/photos"
+import { fileName, holderOf, pictureIn, sourceOf, spotOf, unbentIn, usePhotos, type Goal, type Spot } from "@/lib/photos"
 import { askClipboard, canAsk, isOpen as isClipboardOpen, SVG } from "@/lib/pasted"
 import { keep, usePictures } from "@/lib/pictures"
-import { useOwn, useOwnAll } from "@/lib/own"
+import { iconBeside, useOwn, useOwnAll } from "@/lib/own"
 import { DISPLAY, fullName, pathTo, pieceAt, pieceBy, WHENS } from "@/lib/pieces"
 import { isShown, openersFor, press, startsOf } from "@/lib/openers"
 import { useOutcomes } from "@/lib/outcomes"
@@ -92,6 +92,7 @@ import { isAmong, learnPages, learnRoutes, likeness, pageName, pageOf, placeName
 import { refuse } from "@/lib/refused"
 import { shootPage } from "@/lib/shot"
 import { withRoom } from "@/lib/sides"
+import { nativeTheme, spotsOn } from "@/lib/nativeskin"
 import { paintSkin, SkinContext, type Trial } from "@/lib/skin"
 import { isGliding, useGlide, useMovingSite } from "@/lib/glide"
 import { hasLooks, standsApart, useStage, type Look } from "@/lib/stage"
@@ -141,7 +142,9 @@ const WAIT = "Ещё секунда: этому месту готовится с
 const WANTED = 90_000
 /** So many times it is said that a picture let go over the page has become a part of it. */
 const TOLD = 3
-const READING = "Стили сайта ещё читаются. Попробуйте через секунду"
+/** For so long a page is taken to be in the same theme. */
+const SHOWN = 300
+const READING = `Стили ${CALLED.of} ещё читаются. Попробуйте через секунду`
 /** In so many files a page with a component is looked for. */
 const FILES = 12
 const GAP = 16
@@ -313,7 +316,9 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   /** The same, on a page that was asked to show itself without its data. */
   const [helpless, setHelpless] = useState<string | null>(null)
   /** How the app itself is. One that does not come to its first page is stuck at its `start`. */
-  const [{ unbuilt, behind, start: stuckAt }, setCondition] = useState<Condition>(WELL)
+  const [{ unbuilt: isOld, behind, start: stuckAt }, setCondition] = useState<Condition>(WELL)
+  /** No edit stops an app of Flutter from being made. Elsewhere one may have done that, and can be taken back. */
+  const unbuilt = isOld && (isFlutter(model) || !(model.edits.length || model.git.back))
   const lacks = model.git.back && model.git.dependencies && inDesktop
   /** A file that cannot be read. Its name says more than the words of what has stumbled over it. */
   const flawed = model.broken.find(({ file }) => broken?.includes(file))
@@ -367,6 +372,15 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     skin.current.trial = trial
     paintPages()
   }, [])
+  /** An app on React Native may show another theme by now, and its names are other colours then. */
+  const themed = useRef<{ since: number; theme: string } | null>(null)
+  const inTheme = (token: string): string | undefined => {
+    const color = model.theme.native && model.skin.themes.length > 1 ? model.skin.colors.find(({ name }) => name === token) : undefined
+    const [doc, looks] = [Object.values(frames)[0]?.doc, design.written?.native]
+    if (!color || !doc || !looks) return undefined
+    if (!themed.current || performance.now() - themed.current.since > SHOWN) themed.current = { since: performance.now(), theme: nativeTheme(doc, model.skin, spotsOn(doc, looks)) }
+    return color.values[themed.current.theme]?.color
+  }
   /** The colour that the panel with all of them has to open. */
   const [tone, setTone] = useState<{ name: string } | null>(null)
   const openSkin = (name?: string) => {
@@ -735,7 +749,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     alone(id) {
       if (!model.elements[id].component) return void detach([id])
       const home = lookHome(model, id)
-      if (!home.way.length && isWorn(model, id, chosen?.doms[0])) return letLoose(id)
+      if (own?.isCopy || (!home.way.length && isWorn(model, id, chosen?.doms[0]))) return letLoose(id)
       void detach([id, ...home.way], home.look)
     },
     swap(id, match) {
@@ -759,7 +773,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       const doc = Object.values(frames)[0]?.doc
       const style = doc?.defaultView?.getComputedStyle(doc.documentElement)
       // One that is off the system is written out in the class, or the palette of Tailwind has it.
-      let value = model.colorValues[token] ?? token.match(/^\[(.+)\]$/)?.[1] ?? style?.getPropertyValue(`--color-${token}`).trim() ?? ""
+      let value = inTheme(token) ?? model.colorValues[token] ?? token.match(/^\[(.+)\]$/)?.[1] ?? style?.getPropertyValue(`--color-${token}`).trim() ?? ""
       for (let i = 0; i < 4 && value.includes("var("); i++) value = value.replace(/var\((--[\w-]+)[^()]*\)/g, (_, name) => style?.getPropertyValue(name).trim() ?? "")
       return value.replace(/^\d+ \d+ \d+$/, "rgb($&)")
     },
@@ -904,7 +918,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   /** Without a `key` it is a copy of blocks as they are now, and what the clipboard has stays there. */
   const putInto = async (place: Place, piece: Piece | Clip | (Pick<Clip, "ids" | "nth" | "name"> & { key: null })) => {
     if (!("key" in piece)) {
-      const next = await actions.stage({ type: "insert", place, ...piece } as EditInput)
+      const next = await actions.stage({ type: "insert", place, ...("icon" in piece && model.theme.native && frame ? { icon: iconBeside(model, frame.tree, design.written, place, piece.icon) } : piece) } as EditInput)
       if (next && "told" in piece && Object.keys(piece.told ?? {}).length)
         say("Данные здесь придуманы. Впишите свои двойным нажатием", false, { label: "Связать с данными", run: () => askClaude("Свяжи этот блок с настоящими данными. Сейчас они придуманы и записаны прямо в коде.") })
       return next
@@ -1203,7 +1217,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     const component = model.components[key]
     if (isPulled) hold(component.name)
     const shapes = await needs
-    const made = frame && shapes && (await madeFor(frame.doc, component, shapes))
+    const made = frame && shapes && (await madeFor(frame.doc, component, shapes, Boolean(model.theme.native)))
     if (isPulled && isLeft.current) return
     if (made) return (isPulled ? setCarried : put)({ componentKey: key, ...made })
     say(`${component.name} сам по себе ничего не показывает: ему нужны настоящие данные или блок вокруг. Скопируйте его там, где он стоит, и вставьте куда нужно`, false, component.usages.length ? { label: "Показать, где он стоит", run: () => void showCopy(key) } : undefined)
@@ -1278,7 +1292,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     const shared = tag && model.components[model.elements[tag.id].component!]
     const parted = shared && sharing(model, shared).length > 1 ? labelOf(model, tag.id) : parting.current
     // An icon in a variable, say, has no line of its own that could go, and is only taken out of sight.
-    const held = why && !tag && node && !el.loop && !el.page && isHeld(model, node) ? node.doms[0] : undefined
+    const held = why && !tag && node && !isFlutter(model) && !el.loop && !el.page && isHeld(model, node) ? node.doms[0] : undefined
     const slot = held && slotOf(model, el, held)
     const hiding: EditInput | null = slot ? { type: "class", target: slot.target, changes: { [DISPLAY]: "hidden" } } : held && held === own?.dom ? own.editHere({ [DISPLAY]: "hidden" }) : null
     if (hiding) {
@@ -1873,7 +1887,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   /** Its look comes from a library, and is changed part by part. */
   const made = Boolean(chosen && frame && picks.length === 1 && isMade(model, frame.tree, chosen, design.written))
   /** Its look comes from a stylesheet, and no classes that are known here say it. */
-  const own = useOwn({ model, tree: frame?.tree, chosen, written: design.written, isOn: picks.length === 1 && !made })
+  const own = useOwn({ model, tree: frame?.tree, chosen, written: design.written, isOn: picks.length === 1 && !made, isFree: loose !== null && loose === current })
   /** The same for several that are selected. */
   const several = useOwnAll({ model, tree: frame?.tree, picks, written: design.written, isOn: picks.length > 1 })
   const onSeveral = {
@@ -1894,7 +1908,13 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       if (!own) return
       const { isAll, el, setAll, editHere, label } = own
       const [alone, times] = [isAll ? editHere(changes) : null, own.timesFor(changes)]
-      const next = await dress({ ...own, refused: own.whyNot(changes) }, changes)
+      // Something else may say this of the block than what all of them have in common, and then it cannot change for all of them at once.
+      const isHere = alone !== null && !own.editOf(changes)
+      const next = await dress({ ...own, ...(isHere && { editOf: () => alone }), refused: own.whyNot(changes) }, changes)
+      if (next && isHere) {
+        setAll(false)
+        return say("Изменено только здесь: у этого блока это значение из другого стиля, чем у остальных")
+      }
       if (!next || times < 2 || toldAll.current === el.id) return
       toldAll.current = el.id
       say(`Изменено в ${places(times)}`, false, alone ? { label: "Только здесь", run: async () => {
@@ -1903,8 +1923,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
         if (await send("undo")) await send("edit", { edit: alone, title: here(label), page: onSite(path) })
       } } : undefined)
     },
-    likeOthers() {
-      const edit = own?.likeOthers()
+    likeOthers(properties) {
+      const edit = own?.likeOthers(properties)
       if (edit) void send("edit", { edit, title: here(own!.label), page: onSite(path) })
     },
     ask: (text) => askClaude(text),
@@ -2052,6 +2072,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const latestUnbend = useRef<(doms: Element[]) => void>(() => {})
   const photos = usePhotos({
     tree: frame?.tree,
+    isNative: Boolean(model.theme.native),
     say,
     stage: actions.stage,
     onLighten: (pictures) => send("picture-lighten", { pictures, title: here("картинка"), page: onSite(path) }),
@@ -2096,13 +2117,15 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   }
   /** Pictures fill their places without being pulled out of shape. What the code dresses in a way of its own is a matter for Claude. */
   const unbend = (doms: Element[]) => {
-    const slots = doms.flatMap((dom) => {
+    const isNative = model.theme.native
+    const slots = (isNative ? [] : doms).flatMap((dom) => {
       const holder = holderOf(model, frame!.tree, dom, null)
       const own = frame!.tree.byDom.get(dom)
       return [holder?.doms.includes(dom) ? holder : null, own].flatMap((node) => (node && model.elements[node.id] && slotOf(model, model.elements[node.id], dom)) || []).slice(0, 1)
     })
-    const edit = [...new Map(slots.map(({ target, picked }) => [`${target} ${picked}`, { type: "class" as const, target, picked, changes: { "/fit": "object-cover" } }])).values()]
-    if (edit.length && model.theme.on) return void send("edit", { edit, title: here("картинка"), page: onSite(path) })
+    const told = isNative ? doms.flatMap((dom) => unbentIn(model, frame!.tree, dom) ?? []) : slots.map(({ target, picked }): EditInput => ({ type: "class", target, picked, changes: { "/fit": "object-cover" } }))
+    const edit = [...new Map(told.map((one) => [JSON.stringify(one), one])).values()]
+    if (edit.length && (model.theme.on || isNative)) return void send("edit", { edit, title: here("картинка"), page: onSite(path) })
     leave()
     askClaude(`Верни пропорции картинкам, которые страница растягивает: ${[...new Set(doms.map((dom) => fileName(sourceOf(dom)!)))].join(", ")}. Пусть они заполняют своё место, а лишнее обрезается.`)
   }
@@ -2114,7 +2137,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const drawn = icon && frame?.tree ? spotOf(icon.svg, frame.tree) : null
   const iconDoing: IconDoing | null = icon && {
     icon,
-    own: drawn && !isFlutter(model) ? { choose: () => void photos.swap(drawn), put: (file) => void putPictures([file], { over: drawn }, frame!.tree) } : null,
+    own: drawn && !isFlutter(model) && !model.theme.native ? { choose: () => void photos.swap(drawn), put: (file) => void putPictures([file], { over: drawn }, frame!.tree) } : null,
     at: picking?.id === current ? picking.at : null,
     onOpen: (at) => setPicking(at && { id: current, at }),
     async put(choice, places) {
@@ -2248,7 +2271,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     props: { label: "Свойства", icon: SlidersHorizontal },
     layers: { label: "Слои", icon: LayersIcon },
     changes: { label: "Изменения", icon: FileDiff },
-    skin: { label: `Цвета ${CALLED.of}`, short: isApp ? "Цвета" : undefined, icon: SwatchBook },
+    skin: { label: `Цвета ${CALLED.of}`, short: isApp || model.theme.native ? "Цвета" : undefined, icon: SwatchBook },
     about: { label: "Название и значок", icon: AppWindow, hidden: !model.about },
     check: { label: "Проверка", icon: ScanSearch },
     system: { label: "Компоненты", icon: Component },
@@ -2297,7 +2320,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
               ) : picks.length > 1 ? (
                 <SelectionInspector model={model} picks={picks} blocks={blocks} count={picks.length} dom={chosen?.doms[0]} width={devices.find((d) => d.id === barOn)!.width} own={several} isReading={isReading} onOwn={onSeveral} actions={actions} doing={doing} onSelect={setSelected} />
               ) : current ? (
-                <ElementInspector key={current} model={model} id={current} block={blocks[0]} made={made} own={own} isReading={!design.written} onOwn={onOwn} free={loose === current} match={matches[current] ?? null} dom={chosen?.doms[0]} copies={times.length} width={devices.find((d) => d.id === barOn)!.width} shown={shown} files={files} page={words} parts={design.isOpen && <PartList design={design} picked={current} doing={onDesign} />} part={entered ? null : part} spread={entered ? null : spread} onCopy={standsIn && (() => revealNode(standsIn))} picture={picture} tree={frame?.tree} icon={iconDoing} paints={paints} outcomes={outcomes} things={things} onThing={onThings} actions={actions} doing={doing} send={send} onSelect={pick} onSwap={swapPicture} onMove={movePicture} onUnbend={() => unbend([picture!])} onLighten={(src, file) => void photos.lighten([{ src, file }])} onTake={() => photos.take([picture!])} />
+                <ElementInspector key={current} model={model} id={current} block={blocks[0]} made={made} own={own} isReading={!design.written} onOwn={onOwn} free={loose === current} match={matches[current] ?? null} dom={chosen?.doms[0]} copies={times.length} width={devices.find((d) => d.id === barOn)!.width} shown={shown} files={files} page={words} parts={design.isOpen && <PartList design={design} picked={current} doing={onDesign} />} part={entered ? null : part} spread={entered ? null : spread} onCopy={standsIn && (() => revealNode(standsIn))} picture={picture} tree={frame?.tree} icon={iconDoing} paints={own?.isIcon ? [] : paints} outcomes={outcomes} things={things} onThing={onThings} actions={actions} doing={doing} send={send} onSelect={pick} onSwap={swapPicture} onMove={movePicture} onUnbend={() => unbend([picture!])} onLighten={(src, file) => void photos.lighten([{ src, file }])} onTake={() => photos.take([picture!])} />
               ) : (
                 <div className="flex flex-col gap-2 p-2">
                   <PanelNote className="p-2">{tool === "view" ? `Включите правку${hint("edit")} и нажмите на элемент ${CALLED.of}.` : `Нажмите на элемент ${CALLED.of}, и здесь будут его свойства.`}</PanelNote>
@@ -2626,7 +2649,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                         <SelectionBar model={model} blocks={blocks} count={picks.length} doing={doing} full={seen("props")} onFull={() => toggleTab("props")} />
                       ) : (
                         <SkinContext value={openSkin}>
-                          <QuickBar key={current} model={model} id={current} dom={chosen?.doms[0]} copies={times.length} width={device.width} match={matches[current] ?? null} made={made} own={own} onOwn={onOwn} free={loose === current} full={seen("props")} part={entered ? null : part} spread={entered ? null : spread} thing={thing?.own ? thing : null} onThing={onThing} onWhole={onThing.leave} actions={actions} outside={outside} onSelect={pick} picture={picture} icon={iconDoing} paints={paints} outcomes={outcomes} onSwap={swapPicture} onMove={movePicture} onFull={() => toggleTab("props")} />
+                          <QuickBar key={current} model={model} id={current} dom={chosen?.doms[0]} copies={times.length} width={device.width} match={matches[current] ?? null} made={made} own={own} onOwn={onOwn} free={loose === current} full={seen("props")} part={entered ? null : part} spread={entered ? null : spread} thing={thing?.own ? thing : null} onThing={onThing} onWhole={onThing.leave} actions={actions} outside={outside} onSelect={pick} picture={picture} icon={iconDoing} paints={own?.isIcon ? [] : paints} outcomes={outcomes} onSwap={swapPicture} onMove={movePicture} onFull={() => toggleTab("props")} />
                         </SkinContext>
                       ))
                     }

@@ -122,6 +122,15 @@ const scriptOf = ({ code, sfc }) => (sfc && sfc.lang !== 'angular' ? [sfc.plain,
 export const quoteOf = (mod) => (mod.code.match(/\bfrom\s+(["'])/) ?? scriptOf(mod).match(/(["'])/))?.[1] ?? (mod.sfc ? "'" : '"')
 const endOf = (mod) => ((/\bfrom\s+["']/.test(mod.code) ? /\bfrom\s+["'][^"']+["'];/ : /;[^\S\n]*$/m).test(scriptOf(mod)) ? ';' : '')
 
+/** What is said of a line behind it stays there, and what a remark above says of the next one goes on being about that. */
+const REMARK = /^[^\S\n]*(\/\/[^\r\n]*|\/\*[^\r\n]*\*\/)(?=[^\S\n]*(\n|$))/
+const OF_NEXT = /^(\/\/|\/\*).*(-next-line|@ts-(ignore|expect-error)|prettier-ignore)/
+function startWith(code, at) {
+  const above = lineStart(code, lineStart(code, at) - 1)
+  const line = code.slice(above, lineStart(code, at))
+  return above < lineStart(code, at) && !code.slice(lineStart(code, at), at).trim() && OF_NEXT.test(line.trim()) ? startWith(code, above + line.search(/\S/)) : at
+}
+
 /** Adds to a line of imports, or makes a new one. Returns it when there is no other to put it next to. */
 function addLine(s, mod, { importPath, typeOnly, base, named, sources }) {
   const { code, importNodes: nodes } = mod
@@ -152,8 +161,9 @@ function addLine(s, mod, { importPath, typeOnly, base, named, sources }) {
   })
   const next = best > 0 && group.find((n) => compare(n.source.value, importPath) > 0)
   // The script of a Svelte file stands a step from the margin.
-  if (next) s.appendLeft(next.start, `${line}\n${indentAt(code, next.start)}`)
-  else s.appendRight(group.at(-1).end, `\n${indentAt(code, group.at(-1).start)}${line}`)
+  const last = group.at(-1)
+  if (next) s.appendLeft(startWith(code, next.start), `${line}\n${indentAt(code, next.start)}`)
+  else s.appendRight(last.end + (code.slice(last.end).match(REMARK)?.[0].length ?? 0), `\n${indentAt(code, last.start)}${line}`)
 }
 
 const usedIn = new WeakMap()
@@ -184,19 +194,29 @@ function cutName(s, code, list, gone, x) {
   s.remove(next ? x.start : list.findLast((y) => !gone.includes(y)).end, next ? next.start : x.end)
 }
 
-/** Remove imports that the drafts left without use, and pictures that they brought for a block that has gone since. Imports that were already unused stay. */
-export function dropImports(s, mod, before) {
+/** What JSX itself is made with: a file may need it though nothing there speaks of it. */
+const MAKERS = /^(react|preact|solid-js)(\/|$)/
+/**
+ * Remove imports that the drafts left without use, and pictures and components that they brought for a block that has gone since. Imports that were already unused stay.
+ * @param {Set<string>} [owed] names that are there for such blocks only. What Claude has written may be needed though nothing speaks of it
+ */
+export function dropImports(s, mod, before, owed) {
   const { code } = mod
   const [was, now] = [used(before.ast), used(mod.ast)]
   const own = new Set(before.imports.map((i) => i.local))
+  const goneOf = ({ source: { value }, specifiers }) => {
+    const isNew = ({ local: { name } }) => !own.has(name) && (isPicture(value) || (!mod.sfc && owed?.has(name) && !MAKERS.test(value)))
+    return specifiers.filter((x) => (was.has(x.local.name) || isNew(x)) && !now.has(x.local.name))
+  }
+  // The line behind the imports is theirs too, where the file had none.
+  const isAll = !own.size && mod.importNodes.every((node) => node.specifiers.length && goneOf(node).length === node.specifiers.length)
   for (const node of mod.importNodes) {
     const all = node.specifiers
-    const isNew = (x) => !own.has(x.local.name) && isPicture(node.source.value)
-    const gone = all.filter((x) => (was.has(x.local.name) || isNew(x)) && !now.has(x.local.name))
+    const gone = goneOf(node)
     if (!gone.length) continue
     if (gone.length === all.length) {
       const from = lineStart(code, node.start)
-      const rest = code.slice(node.end).match(/^[ \t]*(\/\/.*)?(\r?\n|$)/)
+      const rest = code.slice(node.end).match(isAll && node === mod.importNodes.at(-1) ? /^[ \t]*(\/\/.*)?(\r?\n){1,2}/ : /^[ \t]*(\/\/.*)?(\r?\n|$)/)
       // Other code on the same line stays.
       if (rest && !code.slice(from, node.start).trim()) s.remove(from, node.end + rest[0].length)
       else s.remove(node.start, node.end + code.slice(node.end).match(/^[ \t]*/)[0].length)
@@ -212,8 +232,8 @@ export function dropImports(s, mod, before) {
 }
 
 /** New code of a file without the imports that nobody in it needs any more. They go when what has come instead is there: both may stand in one line. */
-export function tidied(before, code, now = parseModule(before.file, code)) {
+export function tidied(before, code, now = parseModule(before.file, code), owed) {
   const s = new MagicString(code)
-  dropImports(s, now, before)
+  dropImports(s, now, before, owed)
   return s.toString()
 }

@@ -1,10 +1,10 @@
 // A site on Next.js. Its pages are made on the server first, by React too, and only the parts that need it run in the browser.
 import fs from 'node:fs'
 import path from 'node:path'
-import { aside } from '../aside.js'
 import { readConfig } from '../config.js'
 import { StartError } from '../errors.js'
 import { asked, own, scriptsIn } from '../packages.js'
+import { withNode } from './node.js'
 
 const CONFIGS = ['js', 'mjs', 'ts', 'cjs', 'mts', 'cts'].map((ext) => `next.config.${ext}`)
 const has = (dir, ...files) => files.some((file) => fs.existsSync(path.join(dir, file)))
@@ -41,14 +41,6 @@ function bundlerOf({ version }, said, css = '') {
   const [major, minor] = version.split('.').map(Number)
   if (major === 15) return minor < 5 || css.endsWith('.scss') ? 'webpack' : (said ?? 'webpack')
   return said ?? 'turbopack'
-}
-
-/** Next starts programs of its own with whatever goes by the name of "node". The app for the desktop may be the only one here that can be it. */
-function withNode(root, env) {
-  if (!process.versions.electron) return { ...env, PATH: [path.dirname(process.execPath), env.PATH].filter(Boolean).join(path.delimiter) }
-  const dir = aside(root, 'bin')
-  fs.writeFileSync(path.join(dir, 'node'), `#!/bin/sh\nELECTRON_RUN_AS_NODE=1 exec ${JSON.stringify(process.execPath)} "$@"\n`, { mode: 0o755 })
-  return { ...env, ELECTRON_RUN_AS_NODE: '1', PATH: [dir, env.PATH].filter(Boolean).join(path.delimiter) }
 }
 
 /** @type {import('./index.js').Platform} */

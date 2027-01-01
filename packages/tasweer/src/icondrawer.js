@@ -1,6 +1,6 @@
 // The thread that iconbook.js asks: it has the sets of icons, and the framework that draws them.
 import fs from 'node:fs'
-import { createRequire } from 'node:module'
+import Module, { createRequire } from 'node:module'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { isMainThread, parentPort } from 'node:worker_threads'
@@ -46,6 +46,22 @@ function componentsOf(set, isComponent) {
   const called = new Map()
   for (const one of names.keys()) for (const name of callsItself(one)) called.set(name, [...(called.get(name) ?? []), one])
   return { names, called }
+}
+
+/** What a drawing of an app on React Native is made of: a package has them that is there for phones. Here they are the tags that any drawing has. */
+const PARTS = ['Svg', 'Circle', 'ClipPath', 'Defs', 'Ellipse', 'ForeignObject', 'G', 'Image', 'Line', 'LinearGradient', 'Marker', 'Mask', 'Path', 'Pattern', 'Polygon', 'Polyline', 'RadialGradient', 'Rect', 'Stop', 'Symbol', 'Text', 'TextPath', 'TSpan', 'Use']
+const OF_PHONES = /^(style|testID|accessib.+|on[A-Z].*)$/
+let isStoodIn = false
+/** Nothing of a phone runs here, so its packages are never read. React Native has a twin for browsers, which the project shows its app with. */
+function standIn(from) {
+  if (isStoodIn) return
+  const need = createRequire(from)
+  const { createElement } = need('react')
+  const plain = (props) => Object.fromEntries(Object.entries(props).filter(([name, value]) => !OF_PHONES.test(name) && /^(string|number|boolean)$/.test(typeof value)))
+  const parts = Object.fromEntries(PARTS.map((name) => { const tag = name === 'TSpan' ? 'tspan' : name[0].toLowerCase() + name.slice(1); return [name, ({ children, ...props }) => createElement(tag, plain(props), children)] }))
+  const load = Module._load
+  Module._load = (name, ...rest) => (name === 'react-native-svg' ? { __esModule: true, ...parts, default: parts.Svg } : load(name === 'react-native' ? need.resolve('react-native-web') : name, ...rest))
+  isStoodIn = true
 }
 
 /** A set for React, drawn by the React of the project. */
@@ -104,6 +120,7 @@ async function openOne(source, from, lang) {
   if (isFiles(source)) return openFiles(source, from)
   if (lang === 'angular') return openAngular(source, from)
   const kind = lang === 'astro' ? (source.match(/astro|svelte|vue/i)?.[0].toLowerCase() ?? 'jsx') : lang
+  if (kind === 'native') standIn(from)
   if (kind === 'astro') return (await import('./astroset.js')).openAstro(source, from)
   if (kind === 'svelte') return (await import('./svelteset.js')).openSvelte(source, from)
   return kind === 'vue' ? openVue(source, from) : openReact(source, from)

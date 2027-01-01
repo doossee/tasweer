@@ -41,6 +41,17 @@ export function relativeImport(from, to) {
   return rel.startsWith('.') ? rel : `./${rel}`
 }
 
+const ASKED = /\b(require|import)(\(\s*)(["'`])(\.{1,2}\/[^"'`]+)\3/g
+/**
+ * A piece of code for another file: what it asks for right where it stands, `require('./tea.png')`, is called otherwise from there.
+ * @param {Set<string>} sources what it does ask for. All else that looks like that is words
+ */
+export function rebased(text, sources, from, to) {
+  const [old, next] = [from, to].map((file) => posix.dirname(file))
+  if (old === next || !sources.size) return text
+  return text.replace(ASKED, (all, word, open, quote, source) => (sources.has(source) ? `${word}${open}${quote}${relativeImport(to, posix.join(old, source))}${quote}` : all))
+}
+
 /** All that code may call a file by: with its ending, without it, or by the folder that it is the index of. */
 const callsOf = (file) => {
   const stem = file.replace(CODE, '')
@@ -155,6 +166,8 @@ export function editAt(edit, moved) {
   if (edit.place) at((next.place = { ...edit.place }), Object.keys(edit.place))
   if (edit.picture) at((next.picture = { ...edit.picture, ...(edit.picture.files && { files: edit.picture.files.map((one) => placeAt(one, moved)) }) }), ['file', 'was'])
   if (edit.needs) next.needs = edit.needs.map(taken)
+  // Each part of a look brings the names of its own colours.
+  if (edit.type === 'look') next.changes = Object.fromEntries(Object.entries(edit.changes).map(([key, change]) => [key, { ...change, ...(change.needs && { needs: change.needs.map(taken) }) }]))
   if (edit.brings) for (const one of (next.brings = edit.brings.map((one) => ({ ...one })))) at(one, ['key', 'by'])
   if (edit.patch) next.patch = codeAt(edit.patch, edit.file, file, moved)
   if (edit.space) next.space = spaceAt(edit.space, edit.file, file)

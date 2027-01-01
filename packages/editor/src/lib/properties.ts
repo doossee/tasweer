@@ -1,5 +1,6 @@
 import { ALargeSmall, AlignCenter, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalJustifyCenter, AlignHorizontalJustifyEnd, AlignHorizontalJustifyStart, AlignHorizontalSpaceBetween, AlignLeft, AlignRight, AlignStartHorizontal, ArrowDown, ArrowRight, BetweenHorizontalStart, Columns3, FoldHorizontal, MoveHorizontal, Scaling, SquareDashed, SquareRoundCorner, StretchHorizontal, UnfoldHorizontal, UnfoldVertical, type LucideIcon } from "lucide-react"
 import { changeClasses, colorName, countOf, inUnit, propertyOf, splitClass, strongly, tokens, unitFor } from "tasweer/classes"
+import { isOnPhones } from "tasweer/native"
 
 import type { Changes, Edit, Slot, Theme } from "@/lib/api"
 import { gradientIn } from "@/lib/colors"
@@ -102,7 +103,13 @@ const offsets = Object.fromEntries(
   })
 )
 
+const LONG = words({ truncate: "Обрезать с точками", "line-clamp-2": "Не больше 2 строк", "line-clamp-3": "Не больше 3 строк", "whitespace-nowrap": "В одну строку", "whitespace-normal": "Переносить", "text-balance": "Ровные строки", "text-pretty": "Без слова в конце" })
+/** All that an app on a phone knows of it is how many lines there may be. */
+const CUTS = words({ "line-clamp-1": "Обрезать с точками", "line-clamp-2": "Не больше 2 строк", "line-clamp-3": "Не больше 3 строк" })
+
 /** Every property offers steps of the design system only. A size that is not among them can be typed. */
+/** React Native has no grids, and a picture there is told by another name how it fills its frame. */
+const onSites = (theme: Theme) => !theme.native
 export const PROPERTIES: Record<string, Property> = {
   typo: { label: "Стиль текста", group: "text", css: ["font"], isIn: (t) => Boolean(t.typo), steps: (t) => Object.entries(t.typo ?? {}).map(([code, size]) => ({ util: `textstyle-${code}`, name: typeWords(code), css: typeof size === "number" ? `var(--type-${code})` : size || undefined })) },
   fontSize: { label: "Размер", group: "text", icon: ALargeSmall, css: ["fontSize"], sized: true, steps: (t) => sizes(t.text).map(([code, px]) => ({ util: `text-${code}`, name: round(px), code, px, css: cssOf(px, t.units?.[code]) })) },
@@ -115,16 +122,16 @@ export const PROPERTIES: Record<string, Property> = {
   italic: { label: "Наклон", group: "text", css: ["fontStyle"], steps: words({ italic: "Курсив", "not-italic": "Прямой" }, { italic: "italic", "not-italic": "normal" }) },
   line: { label: "Черта", group: "text", css: ["textDecorationLine"], steps: words({ underline: "Подчёркнут", "line-through": "Зачёркнут", "no-underline": "Без черты" }, { underline: "underline", "line-through": "line-through", "no-underline": "none" }) },
   letters: { label: "Буквы", group: "text", css: ["textTransform"], steps: words({ uppercase: "ЗАГЛАВНЫЕ", lowercase: "строчные", capitalize: "С Заглавной", "normal-case": "Как написано" }, { uppercase: "uppercase", lowercase: "lowercase", capitalize: "capitalize", "normal-case": "none" }) },
-  long: { label: "Длинный текст", group: "text", steps: words({ truncate: "Обрезать с точками", "line-clamp-2": "Не больше 2 строк", "line-clamp-3": "Не больше 3 строк", "whitespace-nowrap": "В одну строку", "whitespace-normal": "Переносить", "text-balance": "Ровные строки", "text-pretty": "Без слова в конце" }) },
+  long: { label: "Длинный текст", group: "text", steps: (t) => (t.native ? CUTS : LONG)() },
 
   display: { label: "Показ", group: "inside", css: ["display"], steps: words({ block: "Блок", flex: "Ряд или колонка", grid: "Сетка", "inline-block": "Блок в строке", inline: "Как текст", "inline-flex": "Ряд в строке", hidden: "Скрыт" }, { block: "block", flex: "flex", grid: "grid", "inline-block": "inline-block", inline: "inline", "inline-flex": "inline-flex", hidden: "none" }) },
   direction: { label: "Направление", group: "inside", css: ["flexDirection"], icons: { "flex-row": [ArrowRight, "В ряд", "row"], "flex-col": [ArrowDown, "В колонку", "column"] } },
-  cols: { label: "Колонок", group: "inside", icon: Columns3, steps: () => ["1", "2", "3", "4", "5", "6", "8", "10", "12"].map((n) => ({ util: `grid-cols-${n}`, name: n, css: `repeat(${n}, minmax(0, 1fr))` })), css: ["gridTemplateColumns"] },
+  cols: { label: "Колонок", group: "inside", icon: Columns3, steps: () => ["1", "2", "3", "4", "5", "6", "8", "10", "12"].map((n) => ({ util: `grid-cols-${n}`, name: n, css: `repeat(${n}, minmax(0, 1fr))` })), css: ["gridTemplateColumns"], isIn: onSites },
   gap: { label: "Промежуток", group: "inside", icon: BetweenHorizontalStart, css: ["rowGap", "columnGap"], steps: spacing("gap", PADDING), sized: true },
   gapX: { label: "Промежуток в ряду", group: "inside", css: ["columnGap"], steps: spacing("gap-x", PADDING), sized: true },
   gapY: { label: "Промежуток между рядами", group: "inside", css: ["rowGap"], steps: spacing("gap-y", PADDING), sized: true },
-  spaceX: { label: "Между блоками в ряду", group: "inside", steps: spacing("space-x", PADDING), sized: true },
-  spaceY: { label: "Между блоками по высоте", group: "inside", steps: spacing("space-y", PADDING), sized: true },
+  spaceX: { label: "Между блоками в ряду", group: "inside", isIn: onSites, steps: spacing("space-x", PADDING), sized: true },
+  spaceY: { label: "Между блоками по высоте", group: "inside", isIn: onSites, steps: spacing("space-y", PADDING), sized: true },
   items: {
     label: "Поперёк", group: "inside", css: ["alignItems"],
     icons: { "items-start": [AlignStartHorizontal, "К началу", "flex-start"], "items-center": [AlignCenterHorizontal, "По центру", "center"], "items-end": [AlignEndHorizontal, "К концу", "flex-end"], "items-stretch": [StretchHorizontal, "Растянуть", "stretch"] },
@@ -149,7 +156,7 @@ export const PROPERTIES: Record<string, Property> = {
   grow: { label: "Если место есть", group: "size", css: ["flexGrow"], steps: words({ grow: "Растёт", "grow-0": "Не растёт" }, { grow: "1", "grow-0": "0" }) },
   shrink: { label: "Если места мало", group: "size", css: ["flexShrink"], steps: words({ shrink: "Сжимается", "shrink-0": "Не сжимается" }, { shrink: "1", "shrink-0": "0" }) },
   aspect: { label: "Пропорции", group: "size", css: ["aspectRatio"], steps: words({ "aspect-auto": "Свои", "aspect-square": "1:1", "aspect-video": "16:9" }, { "aspect-auto": "auto", "aspect-square": "1", "aspect-video": "16 / 9" }) },
-  span: { label: "Занимает колонок", group: "size", css: ["gridColumn"], steps: () => [...["1", "2", "3", "4", "5", "6"].map((n) => ({ util: `col-span-${n}`, name: n, css: `span ${n} / span ${n}` })), { util: "col-span-full", name: "все", css: "1 / -1" }] },
+  span: { label: "Занимает колонок", group: "size", css: ["gridColumn"], isIn: onSites, steps: () => [...["1", "2", "3", "4", "5", "6"].map((n) => ({ util: `col-span-${n}`, name: n, css: `span ${n} / span ${n}` })), { util: "col-span-full", name: "все", css: "1 / -1" }] },
 
   bg: { label: "Фон", group: "look", color: "bg", css: ["backgroundColor"] },
   bgAt: { label: "Видимая часть фона", group: "look", css: ["backgroundPosition"], steps: spots("bg") },
@@ -167,7 +174,7 @@ export const PROPERTIES: Record<string, Property> = {
   shadow: { label: "Тень", group: "look", css: ["boxShadow"], steps: (t) => [{ util: "shadow-none", name: "нет", css: t.plain ? "none" : undefined }, ...Object.keys(t.shadow).filter((code) => !["none", "inner", "DEFAULT"].includes(code)).map((code) => ({ util: `shadow-${code}`, name: SHADOWS[code] ?? code, code, css: t.plain ? String(t.shadow[code]) : undefined }))] },
   opacity: { label: "Непрозрачность", group: "look", css: ["opacity"], steps: () => ["100", "90", "80", "70", "60", "50", "40", "30", "20", "10", "5", "0"].map((n) => ({ util: `opacity-${n}`, name: `${n}%`, css: String(Number(n) / 100) })) },
   overflow: { label: "Что выходит за край", group: "look", css: ["overflow"], steps: words({ "overflow-visible": "Видно", "overflow-hidden": "Обрезать", "overflow-auto": "Прокручивать" }, { "overflow-visible": "visible", "overflow-hidden": "hidden", "overflow-auto": "auto" }) },
-  fit: { label: "Картинка в рамке", group: "look", css: ["objectFit"], steps: words({ "object-cover": "Заполнить", "object-contain": "Целиком", "object-fill": "Растянуть", "object-none": "Как есть" }, { "object-cover": "cover", "object-contain": "contain", "object-fill": "fill", "object-none": "none" }) },
+  fit: { label: "Картинка в рамке", group: "look", css: ["objectFit"], isIn: onSites, steps: words({ "object-cover": "Заполнить", "object-contain": "Целиком", "object-fill": "Растянуть", "object-none": "Как есть" }, { "object-cover": "cover", "object-contain": "contain", "object-fill": "fill", "object-none": "none" }) },
   fitAt: { label: "Видимая часть", group: "look", css: ["objectPosition"], steps: spots("object") },
 
   self: { label: "Среди соседей", group: "place", css: ["alignSelf"], steps: words({ "self-auto": "Как у всех", "self-start": "К началу", "self-center": "По центру", "self-end": "К концу", "self-stretch": "Растянуть" }, { "self-auto": "auto", "self-start": "flex-start", "self-center": "center", "self-end": "flex-end", "self-stretch": "stretch" }) },
@@ -224,13 +231,24 @@ export const unitIn = (theme: Theme, style: CSSStyleDeclaration | null) => (them
 /** A plain step is counted in the unit. One that has a name says itself what it is. */
 const counted = (step: Step, unit: string): Step => (step.px && step.code === String(step.px) ? { ...step, util: inUnit(step.util, unit), code: `${step.code}.${unit}`, css: cssOf(step.px, unit) } : step)
 
+const kebab = (name: string) => name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)
+/** Whether a style of React Native has words for a step. What goes by the size of the letters is told there in pixels, and a row or a column is everything by itself. */
+const isNative = (property: string, { css }: Step) => css === undefined || /^(leading|tracking)$/.test(property) || (!(property === "display" && css === "flex") && (PROPERTIES[property].css ?? []).every((name) => isOnPhones(kebab(name), css)))
+
+/** Nothing is added up or divided there: a third of the room is so many percent. */
+const divided = (step: Step): Step => {
+  const [, part, of] = step.css?.match(/^calc\(100% \* (\d+)\/(\d+)\)$/) ?? []
+  return of ? { ...step, css: `${Math.round((Number(part) / Number(of)) * 1e4) / 100}%` } : step
+}
+
 const known = new WeakMap<Theme, Map<string, { all: Step[]; list: Step[] }>>()
 function read(property: string, theme: Theme) {
   let kept = known.get(theme)
   if (!kept) known.set(theme, (kept = new Map()))
   let steps = kept.get(property)
   if (!steps) {
-    const given = PROPERTIES[property].steps?.(theme) ?? []
+    const every = PROPERTIES[property].steps?.(theme) ?? []
+    const given = theme.native ? every.map(divided).filter((step) => isNative(property, step)) : every
     const all = theme.plain ? given.filter((s) => s.util === LOOSE || !WEBBY.test(s.util)).map((s) => ({ ...(theme.unit ? counted(s, theme.unit) : s), name: PLAIN[s.util] ?? s.name })) : given
     kept.set(property, (steps = { all, list: all.filter((s, i) => all.findIndex((o) => isSame(o, s)) === i) }))
   }

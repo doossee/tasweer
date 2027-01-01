@@ -9,6 +9,13 @@ import { children } from './parse.js'
 
 /** What a name belongs to where this piece of the code stands. Null when the whole file knows it. */
 export const homeIn = (mod, piece, name) => homeOf(wayFrom(mod.ast.program, piece), name)
+/** What a piece of the code asks for right where it stands: `require('./tea.png')`, `import('./map')`. */
+export function sourcesIn(piece, found = new Set()) {
+  const [given] = (piece.type === 'CallExpression' && (piece.callee.type === 'Import' || piece.callee.name === 'require') && piece.arguments) || []
+  if (given?.type === 'StringLiteral') found.add(given.value)
+  for (const child of children(piece)) sourcesIn(child, found)
+  return found
+}
 const elementAt = (mod, place) => mod.elements.get(place.into ?? place.before ?? place.after)
 const goalOf = (element, place) => (place.into ? element.node : (element.unitNode ?? element.node))
 const wayToPlace = (mod, place) => {

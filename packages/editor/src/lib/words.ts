@@ -219,8 +219,8 @@ export function seenAt(model: Model, e: Edit): { id?: string; key?: string; look
 }
 
 /** Another look that no class of the code says. */
-type RuleEdit = Extract<Edit, { type: "rule" | "library" | "inline" }>
-const isRuleEdit = (e: Edit): e is RuleEdit => e.type === "rule" || e.type === "library" || e.type === "inline"
+type RuleEdit = Extract<Edit, { type: "rule" | "library" | "inline" | "look" }>
+const isRuleEdit = (e: Edit): e is RuleEdit => ["rule", "library", "inline", "look"].includes(e.type)
 /** One for a part that no tag of the code shows: it is known by its name in the component that holds it. */
 export type PieceEdit = RuleEdit & { piece: string }
 export const isPieceEdit = (e: Edit): e is PieceEdit => isRuleEdit(e) && e.piece !== ""
@@ -334,6 +334,7 @@ function describe(model: Model, e: Edit): string {
       return `Свой вид: ${name(e.id)}`
     case "rule":
     case "inline":
+    case "look":
       return changesOf(Object.fromEntries(Object.entries(e.changes).map(([key, { util, css }]) => [key, util ?? linesLabel(css)])))
         // A part is only hidden and shown again, and a block may be laid out in another way.
         .map(([key, value]) => (key === DISPLAY && value === "hidden" ? "Скрыто" : key === DISPLAY && e.piece ? "Снова видно" : e.changes[key].util || !value ? describeChange(key, value, model.theme) : `${propertyLabel(key, model.theme)}: ${value}`))
@@ -349,7 +350,7 @@ function describe(model: Model, e: Edit): string {
       return `${{ title: "Название сайта", description: "Описание сайта", linkTitle: "Название в ссылке", linkDescription: "Описание в ссылке" }[e.name]}: ${e.value ? quote(e.value) : "убрано"}`
     case "token": {
       const isIt = (place: SkinPlace) => place.file === e.file && String(place.way) === String(e.way)
-      if (model.skin.corners.some(isIt)) return `Скругление углов${model.skin.corners.length > 1 ? ` «${cornerName(e.name)}»` : ""} на всём сайте`
+      if (model.skin.corners.some(isIt)) return `Скругление углов${model.skin.corners.length > 1 ? ` «${cornerName(e.name)}»` : ""} ${called(model.platform).all}`
       const [name, theme] = [`«${colorWords(rawName(e.name))}»`, e.theme ? `, тема «${e.theme}»` : ""]
       if (isFlutter(model) && !e.value) return `Цвет ${name} снова выбирает Flutter${theme}`
       return `${model.skin.raw.some(isIt) ? "Цвет палитры" : `Цвет ${called(model.platform).of}`} ${name}${theme}`

@@ -5,7 +5,7 @@ import { PanelNote } from "@/components/ui/panel"
 import { Segmented, SegmentedItem } from "@/components/ui/segmented"
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select"
 import type { IconLook, Model } from "@/lib/api"
-import { isOfDart, stylesOf } from "@/lib/glyphs"
+import { hasStyles, stylesOf } from "@/lib/glyphs"
 import { OUT, stepFrom } from "@/lib/grid"
 import { findIcons, iconsAbout } from "@/lib/icon-words"
 import { calledIn, lookIn, nameIn, setOn, titlesOf, type Icon, type IconChoice, type IconSet } from "@/lib/icons"
@@ -78,7 +78,7 @@ export function IconPicker({ model, doc, icon = null, onTry, onPick, children, f
   const { drawn, ask } = useDrawings(set ?? null, look)
 
   /** Some sets have each icon in several styles, by names of their own, and one style is shown at a time. */
-  const styles = useMemo(() => (set && isOfDart(source) ? stylesOf(set.all) : null), [set])
+  const styles = useMemo(() => (set && hasStyles(source) ? stylesOf(set.all) : null), [set])
   const [chosen, setChosen] = useState<string | null>(null)
   const style = chosen ?? (styles && (icon?.source === source ? styles.read(icon.names[0]).style : styles.usualOf(set?.used ?? []))) ?? ""
   const baseOf = (name: string) => styles?.read(name).base ?? name

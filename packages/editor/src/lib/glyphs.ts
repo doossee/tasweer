@@ -1,6 +1,7 @@
 // Icons of a Flutter app are letters of its fonts. The editor draws them with the same fonts, and tells by the names of a set in which styles it has each icon.
 import { capital } from "tasweer/called"
 import { drawnAs, fontOf, letterIn } from "tasweer/glyphs"
+import { isLetters } from "tasweer/iconnames"
 
 import { SITE } from "@/lib/api"
 
@@ -27,6 +28,8 @@ export function ownFace(svg: Element): string | null {
 
 /** Whether a set comes from the code of an app: `package:flutter/material.dart#Icons`. */
 export const isOfDart = (source: string | null | undefined) => /\.dart#\w+$/.test(source ?? "")
+/** Whether the names of a set tell in which of its styles an icon is drawn: `home_outlined`, `home-outline`. Others have a setting for that, or a set for each. */
+export const hasStyles = (source: string | null | undefined) => isOfDart(source) || isLetters(source)
 /** What the code calls an icon there: `Icons.home`. */
 export const codeName = ({ source, name }: { source: string; name: string }) => `${source.split("#")[1]}.${name}`
 
@@ -48,8 +51,8 @@ const STYLES: Record<string, string> = {
   light: "Лёгкие линии", thin: "Тонкие линии", bold: "Жирные линии", duotone: "Два тона", twotone: "Два тона", bulk: "Два слоя", broken: "С разрывами",
 }
 const ENDS = Object.keys(STYLES)
-/** `home_24_regular` is drawn for that size, and `building_2_fill` is the second of the buildings. */
-const [SNAKE, CAMEL] = [new RegExp(`^(.+?)_((?:\\d\\d_)?(?:${ENDS.join("|")}))$`), new RegExp(`^(.+?)(${ENDS.map(capital).join("|")})$`)]
+/** `home_24_regular` is drawn for that size, and `building_2_fill` is the second of the buildings. Families in apps on React Native say `home-outline`. */
+const [SNAKE, CAMEL] = [new RegExp(`^(.+?)[_-]((?:\\d\\d_)?(?:${ENDS.join("|")}))$`), new RegExp(`^(.+?)(${ENDS.map(capital).join("|")})$`)]
 /** The name of an icon has nothing to say of its style. */
 const PLAIN = "plain"
 /** What an icon is, and how it is drawn, by its name. */

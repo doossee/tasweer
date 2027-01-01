@@ -4,7 +4,9 @@ import { propertyOf, splitClass, tokens } from "tasweer/classes"
 import type { ComponentInfo, ElementInfo, Model, Slot, Theme } from "@/lib/api"
 import { ownOf } from "@/lib/copies"
 import { isFlutter } from "@/lib/flutter"
-import { acting } from "@/lib/properties"
+import { isLetter } from "@/lib/letters"
+import { linesOf } from "@/lib/pieces"
+import { acting, PROPERTIES } from "@/lib/properties"
 import { lookOf, speaks } from "@/lib/tree"
 import { wornBy } from "@/lib/ways"
 
@@ -20,13 +22,18 @@ export const isAfloat = (dom: Element | undefined) => [dom, dom?.firstElementChi
 export const isDeaf = (model: Model, el: ElementInfo) => (isFlutter(model) ? !el.className : !el.hasClassName && el.component !== null && !model.components[el.component].takesClass)
 /** A copy of a widget that is told its look right where it stands, `AppButton(color: …)`. A component of a site has that inside, one for all of its copies. */
 export const hasOwnLook = (model: Model, el: ElementInfo) => isFlutter(model) && [...(el.className?.can ?? []), ...(el.className?.busy ?? [])].some((property) => !PLACING.includes(property))
+/** How what is in a block is laid out. What scrolls in an app on React Native says nothing of that by its classes, and some of it ends the app with an error. */
+const LAYING = ["display", "direction", "cols", "gap", "gapX", "gapY", "spaceX", "spaceY", "items", "justify", "wrap"]
+/** What the tag says itself in an app. No class has a say in that on a phone. */
+const toldBy = ({ tells = [] }: ElementInfo) => (tells.length ? Object.keys(PROPERTIES).filter((property) => linesOf(property).some(([, name]) => tells.includes(name))) : [])
+const without = (only: string[] | undefined, never: string[] = []) => (never.length ? (only ?? Object.keys(PROPERTIES)).filter((property) => !never.includes(property)) : only)
 /** The properties that a place decides about, where those are not all of them. A widget of Flutter knows itself what it has, and what of that its code picks. */
-export const onlyIn = ({ can, busy, classes }: Slot, isInstance: boolean): string[] | undefined => (can ? [...can, ...(busy ?? [])] : isInstance ? [...PLACING, ...ownLook(classes)] : undefined)
+export const onlyIn = ({ can, busy, classes, never }: Slot, isInstance: boolean): string[] | undefined => without(can ? [...can, ...(busy ?? [])] : isInstance ? [...PLACING, ...ownLook(classes)] : undefined, never)
 /** The same for several of them together: what one of them has and another does not is no business of all. */
 export function onlyInAll(slots: Slot[], areInstances: boolean, isOneKind: boolean): string[] | undefined {
   const [first, ...others] = slots.map((slot) => (slot.can ? onlyIn(slot, false)! : null))
   if (first) return first.filter((property) => others.every((list) => list?.includes(property)))
-  return areInstances ? [...PLACING, ...(isOneKind ? slots.flatMap((slot) => ownLook(slot.classes)) : [])] : undefined
+  return without(areInstances ? [...PLACING, ...(isOneKind ? slots.flatMap((slot) => ownLook(slot.classes)) : [])] : undefined, slots.flatMap(({ never = [] }) => never))
 }
 /** A part of the design system is looked at apart from the pages, with all its variants side by side. An app of Flutter has no place for that yet, and it is opened where it stands. */
 export const isStaged = (model: Model, key: string | null | undefined) => !isFlutter(model) && Boolean(key && model.components[key]?.system)
@@ -43,12 +50,14 @@ export function wearerOf(model: Model, el: ElementInfo, dom: Element | undefined
 export function slotOf(model: Model, of: ElementInfo, dom: Element | undefined): Slot | null {
   if (model.theme.mute) return null
   const el = wearerOf(model, of, dom)
+  const told = el.scrolls || el.tells ? [...(el.scrolls ? LAYING : []), ...toldBy(el)] : []
+  const never = told.length > 0 && { never: told }
   if (el.className) {
     const taken = isFlutter(model) && dom && lookOf(dom).getPropertyValue("--taken")
     const own = ownOf(model, el, dom)
-    return { ...wornBy(el.className, dom, Boolean(el.component)), ...(taken && { taken: taken.split(" ") }), ...(Object.keys(own).length > 0 && { own }) }
+    return { ...wornBy(el.className, dom, Boolean(el.component)), ...(taken && { taken: taken.split(" ") }), ...(Object.keys(own).length > 0 && { own }), ...never }
   }
-  return el.hasClassName || el.chart === "part" || isDeaf(model, el) ? null : { target: el.id, classes: "" }
+  return el.hasClassName || el.chart === "part" || isDeaf(model, el) ? null : { target: el.id, classes: "", ...never }
 }
 
 /** The names that the code asks for the texts of an element by. A component that is told none in its tag has its own. */
@@ -86,7 +95,7 @@ export function kindOf(el: ElementInfo, dom: Element | undefined) {
   const classes = (tokens(el.className?.classes ?? "") as string[]).map(splitClass).flatMap(({ mod, util }) => (mod ? [] : [util]))
   const has = (...properties: string[]) => classes.some((cls) => properties.includes(propertyOf(cls) ?? ""))
   const grid = classes.some((cls) => cls === "grid" || cls === "inline-grid")
-  const flex = classes.some((cls) => cls === "flex" || cls === "inline-flex")
+  const flex = el.lays || classes.some((cls) => cls === "flex" || cls === "inline-flex")
   const said = classes.flatMap((cls) => propertyOf(cls) ?? [])
   /** All that its code says of it is how words look: `<p className="text-sm"><Money value={sum} /></p>`. */
   const isWords = said.some((property) => TYPE.includes(property)) && said.every((property) => TYPE.includes(property) || PLACING.includes(property.replace(/^m\w$/, "m")))
@@ -96,15 +105,17 @@ export function kindOf(el: ElementInfo, dom: Element | undefined) {
     // What comes from code may be words as well as blocks, and only the page knows.
     text: isField(el, dom) || el.texts.length > 0 || el.phrases.length > 0 || Boolean(dom && (speaks(dom) || (isWords && !grid && !flex && dom.textContent!.trim()))),
     // The component of a framework that shows a picture: `Image` of Next.
-    picture: ["img", "video", "canvas"].includes(el.tag) || (!el.component && dom?.localName === "img"),
+    picture: Boolean(el.picture) || ["img", "video", "canvas"].includes(el.tag) || (!el.component && dom?.localName === "img"),
     box: ["button", "a", "input"].includes(el.tag) || has("bg", "borderWidth", "shadow", "radius"),
     has,
   }
 }
 
 /** An icon has nothing but its size and its colour, and a line of its drawing not even that. */
-const isDrawing = (el: ElementInfo, dom: Element | undefined) => Boolean(el.icon) || el.tag === "svg" || (!el.component && dom?.localName === "svg")
+const isDrawing = (el: ElementInfo, dom: Element | undefined) => Boolean(el.icon) || el.tag === "svg" || isLetter(dom) || (!el.component && dom?.localName === "svg")
 const isLine = (dom: Element | undefined) => Boolean(dom?.parentElement?.closest("svg"))
+/** One that is a letter is as large as it is written. */
+const sizeOf = (dom: Element | undefined) => (isLetter(dom) ? "fontSize" : "size")
 
 /** A box and words in one. */
 const BUTTON = ["bg", "color", "fontSize", "radius"]
@@ -130,7 +141,7 @@ export function quickOf(el: ElementInfo, dom: Element | undefined): string[] {
     return [...first, ...(first.length < 3 ? there(SIZES) : [])].flatMap((property) => (property === "p" && byPairs ? ["px", "py"] : property)).slice(0, FEW)
   }
   if (isLine(dom)) return []
-  if (isDrawing(el, dom)) return ["size", "color"]
+  if (isDrawing(el, dom)) return [sizeOf(dom), "color"]
   const { grid, flex, text, picture, box, has } = kindOf(el, dom)
   if (isField(el, dom)) return BUTTON
   if (text) return ["fontSize", "weight", "color", "align", ...(box ? ["radius"] : [])]

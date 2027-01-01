@@ -5,8 +5,8 @@ import { hexIn, linesOf, WHENS } from "@/lib/pieces"
 import { lookOf } from "@/lib/tree"
 import { isForState, SENDS } from "@/lib/written"
 
-/** `value` is what the code says there. Where it says nothing of the block itself, that is about what is around it, or how the line comes out. With `isUsual` the browser has such a line for this tag. */
-type Line = { isSaid: boolean; value: string; seen: string; isUsual?: true }
+/** `value` is what the code says there. Where it says nothing of the block itself, that is about what is around it, or how the line comes out. With `isUsual` the browser has such a line for this tag. `paint` is the name that an app has for the colour. */
+type Line = { isSaid: boolean; value: string; seen: string; isUsual?: true; paint?: string }
 export type Lines = {
   /** How it lays out what is in it. */
   box: string | null
@@ -18,8 +18,8 @@ export type Lines = {
   /** What the variables stand for that all of this goes by. */
   vars: Record<string, string>
 }
-/** One thing to say of a block. `isGone` where it is the same once nothing is said of it. */
-export type Given = { state: string; name: string; value: string; isGone: boolean }
+/** One thing to say of a block. `isGone` where it is the same once nothing is said of it. `paint` is the name of a colour that can be said there. */
+export type Given = { state: string; name: string; value: string; isGone: boolean; paint?: string }
 
 /** The words for how a block lays out what is in it, which classes would have. */
 export const LAID: Record<string, string> = { flex: "flex", "inline-flex": "flex", grid: "grid", "inline-grid": "grid" }
@@ -107,9 +107,11 @@ type There = {
   isAlone(name: string, state: string): boolean
   /** Whether lines come out like this once nothing is said of them. The browser has some of its own for a button or a list. */
   comesAs(lines: Record<string, string>): boolean
+  /** The colours that it can have by their names. One that looks the same now may be another one in the next theme. */
+  paints?: Set<string>
 }
 /** All that has to be said of a block for it to look like the one that a look was taken from. */
-export function linesTo(from: Lines, to: Lines, { stands, isShared, isAlone, comesAs }: There): Given[] {
+export function linesTo(from: Lines, to: Lines, { stands, isShared, isAlone, comesAs, paints }: There): Given[] {
   /** What letters look like is nothing to do with a picture, whichever of the two that is. */
   const isOfLetters = (name: string) => (LETTERS.has(name) && (from.letters !== "all" || to.letters !== "all")) || (COLOUR.has(name) && (from.letters === "none" || to.letters === "none"))
   const isAsked = (name: string) => !isOfLetters(name) && (from.rest[name].isSaid || to.rest[name].isSaid)
@@ -159,10 +161,11 @@ export function linesTo(from: Lines, to: Lines, { stands, isShared, isAlone, com
   const names = Object.keys(from.rest).filter((name) => name in to.rest && !isLeft(name) && !isOfLetters(name) && (!INSIDE.includes(name) || from.box === to.box))
   const rest = names.flatMap((name): Given[] => {
     const [his, its] = [from.rest[name], to.rest[name]]
-    if (!isAsked(name) || isSame(his, its, name)) return []
+    const paint = his.paint !== undefined && paints?.has(his.paint) ? his.paint : undefined
+    if (!isAsked(name) || (isSame(his, its, name) && (paint === undefined || paint === its.paint))) return []
     const [, side] = name.match(/^border-(top|right|bottom|left)-width$/) ?? []
     if (side && !hasEdge(from, side)) return withoutEdge(side)
-    return [{ state: "", name, value: told(his, name), isGone: isLeftOut(his, its, name) }]
+    return [{ state: "", name, value: told(his, name), isGone: isLeftOut(his, its, name), ...(paint !== undefined && { paint }) }]
   })
   const states = WHENS.flatMap((state) =>
     names.flatMap((name): Given[] => {

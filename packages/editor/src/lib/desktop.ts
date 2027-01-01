@@ -13,7 +13,7 @@ export type DesktopProject = {
   step: string
   error: string
   /** What has to be put right before it can start. */
-  needs: "install" | "generate" | "node" | "flutter" | null
+  needs: "install" | "generate" | "web" | "node" | "flutter" | null
   log: string
   sessions: Session[]
   /** The session that is open in it. */

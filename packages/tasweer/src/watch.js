@@ -22,14 +22,18 @@ const stampOf = (file) => {
 /**
  * @param {string} root
  * @param {(event: 'add' | 'change' | 'unlink', file: string) => void} seen
- * @param {{ besides?: RegExp }} [how] `besides` are names of files that are told of although a dot stands before them, `.postcssrc.json`
+ * @param {{ besides?: RegExp, made?: string[] }} [how] `besides` are names of files that are told of although a dot stands before them, `.postcssrc.json`.
+ *   `made` are folders right in the project that hold none of its code: only what somebody makes of it, and that may be very much
  * @returns {{ files(): string[], look(): void, close(): void }} `files` are those that are there now, and `look` finds at once what the system has not told of yet
  */
-export function watch(root, seen, { besides } = {}) {
-  const isAside = (rel) => ASIDE.test(rel) && !besides?.test(rel)
+export function watch(root, seen, { besides, made = [] } = {}) {
+  const isAside = (file) => {
+    const rel = posix(path.relative(root, file))
+    return (ASIDE.test(rel) && !besides?.test(rel)) || made.includes(rel.split('/', 1)[0])
+  }
   const known = new Map()
   const add = (file, tell) => {
-    if (isAside(posix(path.relative(root, file)))) return
+    if (isAside(file)) return
     const stamp = stampOf(file)
     if (stamp === 'folder') {
       for (const name of namesIn(file)) add(path.join(file, name), tell)
@@ -67,8 +71,8 @@ export function watch(root, seen, { besides } = {}) {
     const recursive = TELLS_ALL && dir !== root
     try {
       const one = fs.watch(dir, { recursive }, (_, name) => {
-        if (name === null || isAside(posix(name))) return
-        const file = path.join(dir, name)
+        const file = name === null ? null : path.join(dir, name)
+        if (!file || isAside(file)) return
         clearTimeout(waiting.get(file))
         waiting.set(file, setTimeout(() => {
           waiting.delete(file)
@@ -83,7 +87,7 @@ export function watch(root, seen, { besides } = {}) {
       forget()
       looks = AGAIN.map((after) => setTimeout(lookAgain, after))
     } catch {}
-    if (!recursive) for (const name of namesIn(dir)) if (!isAside(name) && stampOf(path.join(dir, name)) === 'folder') open(path.join(dir, name))
+    if (!recursive) for (const file of namesIn(dir).map((name) => path.join(dir, name))) if (!isAside(file) && stampOf(file) === 'folder') open(file)
   }
   /** Lets go of a folder with all that is in it. */
   const close = (dir) => {
@@ -104,6 +108,34 @@ export function watch(root, seen, { besides } = {}) {
       close(root)
     },
   }
+}
+
+/** Where those who put packages into a project write down what they have done: npm, pnpm, and Yarn in the one and the other of its kinds. The folder itself is another one with each package that comes right into it. */
+const NOTED = ['', '.package-lock.json', '.modules.yaml', '.yarn-integrity', '.yarn-state.yml']
+/** So often it is looked whether there are others. */
+const OFTEN = 2000
+/**
+ * Tells once other packages have been put into a project. There are too many of them to be watched one by one.
+ * @param {string} root
+ * @param {() => void} seen
+ * @returns {{ close(): void }}
+ */
+export function watchPackages(root, seen) {
+  const homes = []
+  // Those of a large repository lie at its top.
+  for (let dir = root; homes.at(-1) !== dir; dir = path.dirname(dir)) homes.push(dir)
+  const stampNow = () => homes.flatMap((home) => NOTED.map((name) => fs.statSync(path.join(home, 'node_modules', name), { throwIfNoEntry: false })?.mtimeMs)).join()
+  let last = stampNow()
+  let isMoving = false
+  const timer = setInterval(() => {
+    const was = last
+    last = stampNow()
+    if (last === was && isMoving) seen()
+    // Whoever does that may still be at it.
+    isMoving = last !== was
+  }, OFTEN)
+  timer.unref()
+  return { close: () => clearInterval(timer) }
 }
 
 function namesIn(dir) {

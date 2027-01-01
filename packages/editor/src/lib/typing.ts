@@ -3,6 +3,7 @@ import { piecesOf } from 'tasweer/slots'
 
 import { painted } from './corners'
 import { isMirrored, mirrorOf } from './flutter'
+import { isLetter } from './letters'
 import { isOnText, seenAt, textAt } from './seen'
 import { line } from './tree'
 
@@ -31,6 +32,7 @@ function below(d: Document, x: number, y: number): Text | null {
 /** The words at a point, or the nearest ones. A field gives its hint while there is nothing else in it. */
 export function wordsAt(d: Document, x: number, y: number): Words | null {
   const at = seenAt(d, x, y)
+  if (isLetter(at)) return null
   const own = at && textAt(at, x, y)
   if (own) return own
   if (at?.matches('input, textarea') && (at as Field).placeholder && !(at as Field).value) return at as Field

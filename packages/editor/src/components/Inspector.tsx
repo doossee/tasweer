@@ -223,7 +223,7 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
   const look = Object.fromEntries(groups.map(([g]) => [g, String(el.props[g] ?? instance!.cva!.defaults[g])]))
   const wearer = wearerOf(model, el, dom)
   const slot = slotOf(model, el, dom)
-  const settled = settledIn(icon?.icon, el, Boolean(slot))
+  const settled = settledIn(icon?.icon, el, Boolean(slot), Boolean(model.theme.native && own))
   const painted = paintsIn(model, el)
   const told = toldFor(model, el)
   const props = propsOf(told, instance?.props ?? el.settings).filter((p) => !(p.name in look) && !told.dynamic.includes(p.name) && !settled.includes(p.name) && !painted.includes(p.name))
@@ -241,13 +241,16 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
   const shownBy = worn && acting(worn.slot.classes, ["display"], worn.width, worn.theme)
   const show = () => {
     const { condition } = shownBy!
-    const changes = { [`${condition}/display`]: laidAgain(model.edits, own ? { id: own.el.id } : { target: slot!.target }, condition, style) }
+    // On a phone everything is a row or a column by itself.
+    const isPhone = own !== null && model.theme.native
+    const changes = { [`${condition}/display`]: isPhone ? null : laidAgain(model.edits, own ? { id: own.el.id } : { target: slot!.target }, condition, style) }
     return own ? onOwn.give(changes) : void stage({ type: "class", target: slot!.target, changes })
   }
   /** The words of a button or a row in an app are blocks of their own, and are changed here too. */
   const texts = [el, ...Object.values(model.elements).filter((one) => one.grip === id)].flatMap((one) => one.texts.map((t) => ({ ...t, id: one.id })))
   const isOwn = !instance || free || hasOwnLook(model, el)
-  const isAlone = !canDetach(model, home?.key)
+  // A component that takes a style can be given one right in its tag.
+  const isAlone = !canDetach(model, home?.key) && !own?.isCopy
   const wraps = block.moves && !isAfloat(dom) && !isInChart(model, block)
 
   return (

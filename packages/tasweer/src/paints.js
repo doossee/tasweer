@@ -4,7 +4,7 @@ import { dialectOf } from './dialect.js'
 import { EditError } from './errors.js'
 import { holdsPaint, isPaint } from './hues.js'
 import { madeAround, references, valuesOf } from './names.js'
-import { bare, children } from './nodes.js'
+import { bare, children, isMember, keyOf } from './nodes.js'
 import { finder, homeOf } from './settings.js'
 import { carriers, pointsAt } from './skin.js'
 
@@ -20,10 +20,7 @@ const DEEP = 8
 
 const nameOf = (node) => node?.name?.name ?? node?.name ?? node?.value ?? null
 export const isFunction = (node) => /Function/.test(node?.type)
-export const isMember = (node) => /^(Optional)?MemberExpression$/.test(node?.type)
 export const stringOf = (node) => (node?.type === 'StringLiteral' ? node.value : node?.type === 'TemplateLiteral' && !node.expressions.length ? node.quasis[0].value.cooked : null)
-/** `colors.green`, `colors['green']` and `colors[0]` name a part, and `colors[i]` does not. */
-export const keyOf = ({ computed, property }) => (!computed ? property.name : /^(String|Numeric)Literal$/.test(property.type) ? String(property.value) : null)
 
 /** What a function gives back, in the order of the code. */
 export function givenBy(fn) {

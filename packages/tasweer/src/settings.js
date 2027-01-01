@@ -188,6 +188,10 @@ export function reader(find) {
     }
     if (node.type === 'TSLiteralType') return ['string', 'number'].includes(typeof node.literal.value) ? [node.literal.value] : null
     if (node.type === 'TSUnionType') return all(node.types.filter((t) => !/^TS(Undefined|Null)Keyword$/.test(t.type)))
+    if (node.type === 'TSIntersectionType') {
+      const [first, ...rest] = await Promise.all(node.types.map((node) => valuesOf({ node, home, binds }, deep + 1)))
+      return first && rest.every(Boolean) ? first.filter((value) => rest.every((one) => one.includes(value))) : null
+    }
     if (node.type === 'TSParenthesizedType') return all([node.typeAnnotation])
     if (node.operator === 'keyof') {
       const value = await valueOf({ ...type, node: node.typeAnnotation })
@@ -206,8 +210,13 @@ export function reader(find) {
   /** What stands in the code behind `typeof LIST`. Null for any other type. */
   async function valueOf({ node, home }) {
     if (node.type === 'TSParenthesizedType') return valueOf({ node: node.typeAnnotation, home })
-    const found = node.type === 'TSTypeQuery' && (await find('values', nameOf(node.exprName), home))
-    return found?.node ? bare(found.node) : null
+    const inside = async (name) => {
+      if (name?.type !== 'TSQualifiedName') { const found = await find('values', nameOf(name), home); return found?.node ? bare(found.node) : null }
+      const of = await inside(name.left)
+      const own = of?.type === 'ObjectExpression' && of.properties.find((p) => p.type === 'ObjectProperty' && !p.computed && nameOf(p.key) === nameOf(name.right))
+      return own ? bare(own.value) : null
+    }
+    return node.type === 'TSTypeQuery' ? inside(node.exprName) : null
   }
   return { open, membersOf, memberOf, elementOf, valuesOf, valueOf }
 }

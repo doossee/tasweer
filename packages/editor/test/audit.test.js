@@ -7,7 +7,7 @@ const look = ({ look }) => ({ objectFit: 'fill', backgroundImage: 'none', ...loo
 globalThis.location = { origin: SITE.slice(0, -1), href: SITE }
 globalThis.window = { getComputedStyle: look }
 const { audit } = await import('../src/lib/audit.ts')
-const { bentTo, seenUrl } = await import('../src/lib/photos.ts')
+const { bentTo, seenUrl, unbentIn } = await import('../src/lib/photos.ts')
 
 const ownerDocument = { baseURI: SITE, defaultView: { getComputedStyle: look } }
 const FAR = 'https://example.com'
@@ -17,7 +17,7 @@ const img = (src, width, height, { alt = 'Слова', css, set } = {}) => ({
   getAttribute: (name) => (name === 'src' ? src : null), hasAttribute: (name) => name === 'srcset' && Boolean(set), matches: () => alt !== null,
   getBoundingClientRect: () => ({ width, height }), querySelectorAll: () => [],
 })
-const page = (blocks) => {
+const page = (blocks, theme = {}) => {
   const [elements, byDom, byId] = [{}, new Map(), new Map()]
   for (const [id, doms] of Object.entries(blocks)) {
     elements[id] = { id, tag: 'img', owner: null, props: {} }
@@ -25,11 +25,11 @@ const page = (blocks) => {
     byId.get(id).forEach((node) => byDom.set(node.doms[0], node))
   }
   const all = [...byId.values()].flat()
-  return [{ elements, components: {}, edits: [] }, { doc: { body: { querySelectorAll: () => all.flatMap(({ doms }) => doms) } }, tree: { roots: all, all, byDom, byId } }]
+  return [{ elements, components: {}, edits: [], theme }, { doc: { body: { querySelectorAll: () => all.flatMap(({ doms }) => doms) } }, tree: { roots: all, all, byDom, byId } }]
 }
 
 /** Looks until all the pictures have come. */
-async function flawsOf(blocks) {
+async function flawsOf(blocks, theme) {
   let [again, asked] = [() => {}, []]
   globalThis.fetch = async (url, { body }) => {
     const { all } = JSON.parse(body)
@@ -44,7 +44,7 @@ async function flawsOf(blocks) {
       setTimeout(() => (width ? (Object.assign(this, { naturalWidth: width, naturalHeight: height }), this.onload()) : this.onerror()))
     }
   }
-  const [model, at] = page(blocks)
+  const [model, at] = page(blocks, theme)
   for (;;) {
     const settled = new Promise((resolve) => (again = resolve))
     const found = await audit(model, at, () => again())
@@ -82,6 +82,36 @@ test('a picture is out of shape only when that is seen', () => {
   // One that fills its place, or keeps its shape in it, is as it should be, and a drawing always is.
   assert.deepEqual(['cover', 'contain'].map((objectFit) => isBent(400, 400, { css: { objectFit } })), [false, false])
   assert.equal(isBent(400, 400, {}, '/a.svg'), false)
+})
+
+/** What a page has of a picture of React Native: a box with it behind, and the same one over that, unseen. Each tag in between was told the sign of the one in the code. */
+function boxed(id, src, told, { size = 'cover', width = 200, height = 60, inside } = {}) {
+  const tag = { memoizedProps: { 'data-tsv': id, source: src, ...told }, return: inside ? { memoizedProps: { 'data-tsv': inside, source: src, alt: 'Не о ней' }, return: null } : null }
+  const view = { memoizedProps: { 'data-tsv': id, children: [] }, return: tag }
+  const box = { localName: 'div', textContent: '', ownerDocument, look: { backgroundImage: `url("${SITE.slice(0, -1)}${src}")`, backgroundSize: size }, offsetWidth: width, offsetHeight: height, '__reactFiber$1': { memoizedProps: {}, return: view } }
+  Object.assign(box, { matches: () => false, closest: () => null, hasAttribute: () => false, getAttribute: () => null, querySelector: () => null, querySelectorAll: () => [], getBoundingClientRect: () => ({ width, height }) })
+  box.nextElementSibling = { localName: 'img', src: SITE.slice(0, -1) + src, look: { opacity: '0' }, ownerDocument, previousElementSibling: box }
+  return box
+}
+
+test('an app on React Native has no words for a picture when its code has none, whatever the page says', async () => {
+  const hidden = Object.assign(boxed('hidden', '/anna.jpg', {}), { closest: () => ({}) })
+  const { flaws } = await flawsOf({
+    bare: [boxed('bare', '/anna.jpg', {})], inner: [boxed('inner', '/anna.jpg', { alt: null }, { inside: 'avatar' })],
+    alt: [boxed('alt', '/anna.jpg', { alt: 'Анна' })], label: [boxed('label', '/anna.jpg', { accessibilityLabel: 'Анна' })], empty: [boxed('empty', '/anna.jpg', { alt: '' })],
+    quiet: [boxed('quiet', '/anna.jpg', { accessible: false })], behind: [boxed('behind', '/anna.jpg', { children: ['Слова'] })], hidden: [hidden],
+  }, { native: true })
+  assert.deepEqual(flaws.silent.map(({ key }) => key), ['bare', 'inner'])
+})
+
+test('a picture that an app on React Native pulls to its frame is told to fill it', async () => {
+  const pulled = { pulled: [boxed('pulled', '/anna.jpg', {}, { size: '100% 100%' })], filled: [boxed('filled', '/anna.jpg', {})], own: [boxed('own', '/anna.jpg', {}, { size: '100% 100%' })] }
+  const { flaws } = await flawsOf(pulled, { native: true })
+  assert.deepEqual(flaws.bent.map(({ key, shown }) => [key, shown]), [['pulled', { width: 200, height: 60 }], ['own', { width: 200, height: 60 }]])
+  const [model, { tree }] = page(pulled)
+  model.elements.pulled.props = { resizeMode: 'stretch' }
+  const edits = ['pulled', 'own'].map((id) => unbentIn(model, tree, pulled[id][0]))
+  assert.deepEqual(edits, [{ type: 'prop', id: 'pulled', name: 'resizeMode', value: 'cover' }, null], 'where the code says it in another way, Claude is asked')
 })
 
 test('a file that gets another picture is not mistaken for the one that has been seen', () => {

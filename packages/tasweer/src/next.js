@@ -160,7 +160,7 @@ export async function openNext(root, { bundler, port: wanted = FIRST, isOnly = f
   let stage = null
   let watcher = null
 
-  const front = frontOf({ base: () => `${config?.basePath ?? ''}/` })
+  const front = frontOf({ base: () => `${config?.basePath ?? ''}/`, hasSamples: false })
   /** The last time that a request on the server was answered as a state of the page asks. */
   let caughtAt = 0
   /** The last time that something of the site has become another. */

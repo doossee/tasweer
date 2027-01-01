@@ -1,4 +1,4 @@
-import { useContext, useState } from "react"
+import { useContext, useMemo, useState } from "react"
 import { ArrowLeft, ChevronDown, Palette, SwatchBook } from "lucide-react"
 
 import { ColorPicker } from "@/components/ColorPicker"
@@ -10,7 +10,7 @@ import { Swatch } from "@/components/ui/swatch"
 import { CALLED } from "@/lib/called"
 import { hexOf, paint, rgbOf, type Rgb } from "@/lib/colors"
 import { isApp } from "@/lib/flutter"
-import { colorWords, inCode, namesake } from "@/lib/names"
+import { colorWords, inCode, namesake, wordsAmong } from "@/lib/names"
 import { SkinContext } from "@/lib/skin"
 import { cn } from "@/lib/utils"
 import { colorName, isToken } from "tasweer/classes"
@@ -57,6 +57,7 @@ export function ColorField({ label, title, look = "field", ink = false, value, n
   const [mixing, setMixing] = useState(false)
   const token = colorName(value)
   const known = colors.includes(token)
+  const wordsOf = useMemo(() => wordsAmong(colors), [colors])
   // What it has from the blocks around goes by the name of its token too.
   const seen = !value && now ? paint(now) : NOTHING
   const same = seen === NOTHING ? undefined : namesake(colors.filter((c) => paint(resolveColor(c)) === seen), ink)
@@ -64,7 +65,7 @@ export function ColorField({ label, title, look = "field", ink = false, value, n
   const color = (known ? "" : now) || resolveColor(token) || "transparent"
   const [red, green, blue, alpha] = rgbOf(color)
   /** `Colors.teal` is a colour of Flutter, and no app can make another one of it. */
-  const whole = chosen && /^(Cupertino)?Colors\./.test(chosen) ? undefined : chosen
+  const whole = isApp && chosen && /^(Cupertino)?Colors\./.test(chosen) ? undefined : chosen
   const isDrawn = /gradient\(/.test(value || now || "")
   const taken = isDrawn || same ? colorWords(same ?? (value || now!)) : seen === NOTHING ? "нет" : colors.length && !isFree ? "не из дизайн-системы" : hexOf([red, green, blue, alpha])
   return (
@@ -75,9 +76,9 @@ export function ColorField({ label, title, look = "field", ink = false, value, n
             {value || seen !== NOTHING ? <Swatch color={color} /> : <Palette />}
           </Button>
         ) : (
-          <RowButton aria-label={label} title={inCode(value ? colorWords(value) : taken, value || same || taken)} className={cn("justify-between border bg-input px-2.5 text-foreground", value && colors.length > 0 && !isFree && !isDrawn && !isToken(value, colors) && "border-custom")}>
+          <RowButton aria-label={label} title={inCode(value ? wordsOf(value) : taken, value || same || taken)} className={cn("justify-between border bg-input px-2.5 text-foreground", value && colors.length > 0 && !isFree && !isDrawn && !isToken(value, colors) && "border-custom")}>
             <Swatch color={color} />
-            <span className={cn("flex-1 truncate", !value && "text-muted-foreground")}>{value ? colorWords(value) : shown || taken}</span>
+            <span className={cn("flex-1 truncate", !value && "text-muted-foreground")}>{value ? wordsOf(value) : shown || taken}</span>
             <ChevronDown className="text-muted-foreground" />
           </RowButton>
         )}
@@ -96,9 +97,9 @@ export function ColorField({ label, title, look = "field", ink = false, value, n
         )}
         {!turning && !mixing && colors.map((c) => (
           <PopoverClose asChild key={c}>
-            <RowButton aria-selected={c === token} title={inCode(colorWords(c), c)} onPointerEnter={() => onPreview?.(c)} onFocus={() => onPreview?.(c)} onClick={() => onChange(c)}>
+            <RowButton aria-selected={c === token} title={inCode(wordsOf(c), c)} onPointerEnter={() => onPreview?.(c)} onFocus={() => onPreview?.(c)} onClick={() => onChange(c)}>
               <Swatch color={resolveColor(c)} />
-              <span className="truncate">{colorWords(c)}</span>
+              <span className="truncate">{wordsOf(c)}</span>
             </RowButton>
           </PopoverClose>
         ))}
@@ -132,7 +133,7 @@ export function ColorField({ label, title, look = "field", ink = false, value, n
             <PopoverClose asChild>
               <RowButton title={whole && `Изменить «${colorWords(whole)}» сразу везде`} onFocus={() => onPreview?.(null)} onClick={() => openSkin(whole)}>
                 <SwatchBook className="text-muted-foreground" />
-                {whole ? `Изменить ${isApp ? "во всём приложении" : "на всём сайте"}` : `Цвета всего ${CALLED.of}`}
+                {whole ? `Изменить ${CALLED.all}` : `Цвета всего ${CALLED.of}`}
               </RowButton>
             </PopoverClose>
           </div>

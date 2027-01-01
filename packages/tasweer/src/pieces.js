@@ -8,6 +8,7 @@ import { EditError } from './errors.js'
 import { holdersOf } from './holders.js'
 import { libraryEdit, libraryOf } from './library.js'
 import { everyClass } from './looks.js'
+import { lookEdit, targetOf } from './native/looks.js'
 import { isSfc } from './nodes.js'
 import { apply } from './render.js'
 import { alikeIn, hasStyles, isBound, placeFor, roomIn, ruleAt, ruleFor, rulesIn, sheetsIn, takesFrom, toldIn, tells, wordsIn } from './sheets.js'
@@ -90,11 +91,11 @@ const isSameRule = (e, { file, sheet, selector, at = [], nth = 0 }) => e.type ==
 const isSameToken = (e, { file, component, token }) => e.type === 'library' && e.file === file && e.component === component && e.token === token
 
 /** One more change behind all others. What they have said of the same lines since the last one of its kind counts. */
-function withChange(before = {}, key, { css, util, isTurned, isImportant }) {
+function withChange(before = {}, key, { css, util, ...more }) {
   const { [key]: last, ...others } = before
   const keys = Object.keys(before)
   const since = last ? keys.slice(keys.indexOf(key) + 1).flatMap((one) => Object.keys(before[one].css)) : []
-  return { ...others, [key]: { css: { ...Object.fromEntries(Object.entries(last?.css ?? {}).filter(([name]) => !since.includes(name))), ...css }, util, ...(isTurned && { isTurned }), ...(isImportant && { isImportant }) } }
+  return { ...others, [key]: { css: { ...Object.fromEntries(Object.entries(last?.css ?? {}).filter(([name]) => !since.includes(name))), ...css }, util, ...Object.fromEntries(Object.entries(more).filter(([, value]) => value)) } }
 }
 /** Whether some stylesheet of the project takes its lines from the rules about these classes. */
 function isTaken(project, selector) {
@@ -102,6 +103,11 @@ function isTaken(project, selector) {
   const files = names.length ? [...new Set([...project.filesLike(STYLES), ...project.files().map((file) => project.rel(file)).filter(isSfc)])] : []
   return files.some((file) => sheetsIn(file, project.current(file)).some((one) => takesFrom(one, names)))
 }
+
+/** Whether an edit changes what a tag says itself, and not what it goes by. */
+const isInTag = ({ type, prop, born }) => type === 'inline' || (type === 'look' && prop !== undefined && !born?.entry)
+/** Edits that leave a block the one that it was. */
+const CALM = ['text', 'prop', 'phrase', 'class', 'variant', 'picture', 'icon', 'inline', 'look', 'rule', 'dub', 'library', 'wrap', 'move']
 
 /**
  * Another look for a piece. Each part of it goes to the first of its places that has words for it.
@@ -117,11 +123,13 @@ export async function stagePiece(project, { name, piece, id, changes }, together
   const sources = new Map()
   const homeIn = ({ file, sheet = 0 }) => `${file} ${sheet}`
   for (const home of homes) if (!sources.has(homeIn(home))) sources.set(homeIn(home), await sourceOf(project, live, home.file, home.sheet))
+  await project.meetPaints()
   const before = project.edits
   const colors = project.colors()
   const told = { name, piece, ...(id && { id }) }
-  /** The edit goes on with the one before it about the same thing, unless something has been written over that since. */
-  const continued = (isSame) => before.findLast((e, i) => isSame(e) && !before.slice(i).some((one) => one.file === e.file && one.type === 'patch')) ?? null
+  /** The edit goes on with the one before it about the same thing, unless something has been written over that since. What stands in a tag has gone into every copy of it. */
+  const isPast = (e) => (one) => one.file === e.file && (one.type === 'patch' || (isInTag(e) && (['insert', 'duplicate'].includes(one.type) || (one.id === e.id && !CALM.includes(one.type)))))
+  const continued = (isSame) => before.findLast((e, i) => isSame(e) && !before.slice(i).some(isPast(e))) ?? null
   const wanted = []
   const add = (isSame, make) => {
     const there = wanted.find(({ edit }) => isSame(edit))
@@ -153,9 +161,21 @@ export async function stagePiece(project, { name, piece, id, changes }, together
     if (color !== undefined && paint === null) throw new EditError('Такого цвета на сайте нет.')
     const lines = Object.fromEntries(Object.entries(css).map(([line, value]) => [line, value === '' && paint !== null ? paint : value]))
     const isGone = Object.values(lines).every((value) => value === null)
+    const looks = new Map()
+    for (const way of ways) if (way.to === 'look') looks.set(way, await lookEdit(project, way, lines, wanted.map(({ edit }) => edit), color))
     const done = ways.some((given) => {
       const way = given.to === 'own' ? ownPlace(given) : given
       if (!way) return false
+      if (way.to === 'look') {
+        const { names, exact, hidden, taken, needs, hooks, ...put } = looks.get(way) ?? {}
+        const wish = { css: lines, util, isTurned, names, exact, hidden, taken, needs, hooks }
+        const isSame = (e) => e.type === 'look' && targetOf(e) === targetOf(put)
+        const mod = put.file && project.isModule(put.file) ? project.live(project.read(put.file)) : null
+        if (!mod || !fits(mod, { type: 'look', ...put, changes: withChange({}, key, wish) })) return false
+        // One that was new stays new, and one whose last line has gone is still the same. The tag that it stands in may be another one than the block.
+        add(isSame, (last) => ({ type: 'look', ...told, ...(last ? { ...last, ...told, ...(last.prop && { id: last.id }), ...(last.born && put.born && { born: { ...last.born, ...put.born } }) } : put), changes: withChange(last?.changes, key, wish) }))
+        return true
+      }
       if (way.to === 'style') {
         const { live, element } = project.find(id)
         const change = { type: 'inline', id, changes: { [key]: { css: lines, util, isTurned } } }

@@ -25,7 +25,7 @@ function valueOf(name, value, isReact) {
 
 /**
  * One line of the look: `own` is how the code writes it, with the value in the places of `at`, `lead` what stands before it, and `remark` what is said of it behind the comma.
- * @typedef {{ name: string, value: string | null, own: string, at: [number, number], lead: string, remark: string, isNumber?: boolean, isDashed?: boolean }} Line `value` is null where only the running page knows it
+ * @typedef {{ name: string, value: string | null, own: string, at: [number, number], lead: string, remark: string, isNumber?: boolean, isDashed?: boolean, isShort?: boolean }} Line `value` is null where only the running page knows it, and with `isShort` one word is the name as well as the value
  * @typedef {{ lines: Line[], isEnded: boolean, rest: string, start: number, end: number, sign: ',' | ';', isReact?: boolean, isInTag: boolean, quote: string, isDashed?: boolean, attr: object }} Style
  *   `isEnded` when the last line has its comma too, `rest` is what stands after that, `isInTag` when all of it stands between the quotes of an attribute, and `quote` stands around words in it
  */
@@ -61,22 +61,32 @@ function linesIn(text, sign, places) {
   return { lines, rest: next(text.slice(from)), isEnded }
 }
 
-/** `{ gap: 8, ...more }` in the code. @returns {Style} */
-function ofObject(mod, attr, object) {
-  const { code } = mod
-  const isReact = langOf(mod) === 'jsx'
-  const [around, from] = [code[attr.value.start], object.start + 1]
+/** The lines of an object of the code. `about` tells what else there is to know of one, by its name and its value. */
+export function ofLines(code, object, about) {
+  const from = object.start + 1
   const places = object.properties.map((one) => {
     const at = { start: one.start - from, end: one.end - from }
     const key = one.type === 'ObjectProperty' && !one.computed ? String(one.key.name ?? one.key.value) : null
     // Nobody knows what `...more` says.
     if (key === null) return { ...at, name: '', value: null }
-    const [name, said] = [asCss(key), bare(one.value)]
-    return { ...at, name, value: valueOf(name, said, isReact), at: [said.start - one.start, said.end - one.start], isNumber: said.type !== 'StringLiteral', isDashed: key.includes('-') && !key.startsWith('--') }
+    const said = bare(one.value)
+    return { ...at, at: [said.start - one.start, said.end - one.start], ...(one.shorthand && { isShort: true }), ...about(key, said) }
   })
-  const text = code.slice(from, object.end - 1)
+  return { ...linesIn(code.slice(from, object.end - 1), ',', places), start: from, end: object.end - 1, sign: ',' }
+}
+
+/** `{ gap: 8, ...more }` in the code. @returns {Style} */
+function ofObject(mod, attr, object) {
+  const { code } = mod
+  const isReact = langOf(mod) === 'jsx'
+  const around = code[attr.value.start]
+  const style = ofLines(code, object, (key, said) => {
+    const name = asCss(key)
+    return { name, value: valueOf(name, said, isReact), isNumber: said.type !== 'StringLiteral', isDashed: key.includes('-') && !key.startsWith('--') }
+  })
+  const text = code.slice(style.start, style.end)
   const quote = { '"': "'", "'": '"' }[around] ?? text.match(/["']/)?.[0] ?? quoteOf(mod)
-  return { ...linesIn(text, ',', places), start: from, end: object.end - 1, sign: ',', isReact, isInTag: /["']/.test(around), quote, isDashed: places.length ? places.some((one) => one.isDashed) : langOf(mod) === 'angular', attr }
+  return { ...style, isReact, isInTag: /["']/.test(around), quote, isDashed: style.lines.length ? style.lines.some((one) => one.isDashed) : langOf(mod) === 'angular', attr }
 }
 
 /** `gap: 8px; color: red` between the quotes of a tag. @returns {Style | null} */
@@ -125,21 +135,23 @@ function put({ isReact, isInTag, quote, sign, lines }, name, value, was) {
   return `${quote}${words.replace(/\\/g, '\\\\').replaceAll(quote, `\\${quote}`)}${quote}`
 }
 
-/** The same style with other lines, or nothing when it says nothing any more. */
-function changed(style, { puts, gone, more }) {
-  const { lines, isEnded, rest, sign, quote, isDashed } = style
+/** The same style with other lines, or nothing when it says nothing any more. Any of `more` may come with a line to stand behind. One that `isReady` has names and values as they go into the code. */
+export function changed(style, { puts, gone, more }) {
+  const { lines, isEnded, rest, sign, quote, isDashed, isReady } = style
   const [first] = lines
   const last = lines.at(-1)
   const blank = (lead) => lead.match(/\s*$/)[0]
   const gap = (lines.length > 1 ? blank(last.lead) : first && /\n/.test(first.lead) ? blank(first.lead) : '') || ' '
-  const keyOf = (name) => (sign === ';' ? name : isDashed || name.startsWith('--') ? `${quote}${name}${quote}` : asKey(name))
-  const fresh = more.map(([name, value]) => ({ lead: gap, own: `${keyOf(name)}: ${put(style, name, value)}`, remark: '' }))
+  const keyOf = (name) => (sign === ';' || isReady ? name : isDashed || name.startsWith('--') ? `${quote}${name}${quote}` : asKey(name))
+  const textOf = (name, value, was) => (isReady ? value : put(style, name, value, was))
+  const made = ([name, value]) => ({ lead: gap, own: `${keyOf(name)}: ${textOf(name, value)}`, remark: '' })
   // What takes the place of something else stands there too.
   const place = lines.findLast((one) => gone.has(one))
+  const fresh = more.filter(([, , after]) => !after || gone.has(after)).map(made)
   const kept = lines.flatMap((one) => {
     if (one === place && fresh.length) return [{ ...fresh[0], lead: one.lead }, ...fresh.slice(1)]
     if (gone.has(one)) return []
-    return puts.has(one) ? { ...one, own: one.own.slice(0, one.at[0]) + put(style, one.name, puts.get(one), one) + one.own.slice(one.at[1]) } : one
+    return [puts.has(one) ? { ...one, own: one.own.slice(0, one.at[one.isShort ? 1 : 0]) + (one.isShort ? ': ' : '') + textOf(one.name, puts.get(one), one) + one.own.slice(one.at[1]) } : one, ...more.filter(([, , after]) => after === one).map(made)]
   })
   if (!place) kept.push(...fresh)
   if (!kept.length) return null

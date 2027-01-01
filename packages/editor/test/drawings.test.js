@@ -15,7 +15,7 @@ const written = [
   ['cup', 'Page', { tag: 'Coffee', icon: 'lucide-react' }], ['art', 'Page', { tag: 'svg', drawing: true }],
   ['chart', 'Page', { component: 'Chart' }], ['chart-svg', 'Chart', { tag: 'svg' }],
 ].map(([id, owner, more]) => ({ id, owner, tag: more?.component ?? 'div', parent: null, component: null, props: {}, ...more }))
-const model = { components, elements: Object.fromEntries(written.map((el) => [el.id, el])) }
+const model = { theme: {}, components, elements: Object.fromEntries(written.map((el) => [el.id, el])) }
 
 const tree = { byDom: new Map() }
 /** Blocks one in the other, which all show nothing but this one thing of the page. */
@@ -39,6 +39,8 @@ test('a drawing of the code can be replaced where a person works with it', () =>
   for (const ids of [['logo', 'logo-svg'], ['brand', 'brand-logo', 'logo-svg'], ['cup'], ['art']]) assert.equal(can(put(ids)), true, ids[0])
   // The code makes a chart of its numbers.
   assert.equal(can(put(['chart', 'chart-svg'], 400)), false)
+  // A phone knows no tags of a page.
+  assert.equal(canReplace({ ...model, theme: { native: true } }, tree, put(['art']), null), false)
 })
 
 test('a small drawing in a closed component belongs to the component, and a large one is a picture', () => {

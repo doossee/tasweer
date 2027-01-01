@@ -2,6 +2,7 @@
 import { addressOf, type ElementInfo, type Model, type Place } from './api'
 import { hasFrame } from './colors'
 import { isFlutter, isTile, mirrorRoot, placedLook, smallName, widgetsAt } from './flutter'
+import { isLetter, readable } from './letters'
 import { beyond, isDoorway, markedFiberOf, markedRoot, reactIn } from './marks'
 import { vueFiberOf, vueRoots } from './vue'
 
@@ -107,10 +108,10 @@ export function readTree(doc: Document, model?: Model): Tree {
     else tree.byId.set(node.id, [node])
     return node
   }
-  /** The block that a component starts with, when it hands all that it is told on to that one and that one is a component too. */
+  /** The block that a component starts with, when it hands all that it is told on to that one and that one is a component too. In an app on React Native every tag is one. */
   const startOf = (id: string) => {
     const start = model?.elements[model.components[model.elements[id]?.component ?? '']?.hands ?? '']
-    return start?.component ? start.id : undefined
+    return start?.component || model?.theme?.native ? start?.id : undefined
   }
   const standing = new Map<Fiber | Remote, TreeNode>()
   /**
@@ -216,7 +217,7 @@ export const lookOf = (dom: Element) => placedLook(dom, (dom.ownerDocument.defau
 /** It takes a place on the page. What only holds others, with `display: contents`, has none of its own. */
 export const isThere = (dom: Element) => dom.getClientRects().length > 0 || lookOf(dom).display === 'contents'
 /** Words straight in the element, not in the blocks that it holds. */
-export const speaks = (dom: Element) => [...dom.childNodes].some((node) => node.nodeType === 3 && Boolean(node.nodeValue!.trim()))
+export const speaks = (dom: Element) => !isLetter(dom) && [...dom.childNodes].some((node) => node.nodeType === 3 && Boolean(node.nodeValue!.trim()))
 /** How words look there. */
 export function typeOf(dom: Element) {
   const { fontSize, fontWeight, color } = lookOf(dom)
@@ -261,7 +262,7 @@ export function isOpen(model: Model, owner: string | null, entered: string | nul
 }
 
 const isIcon = ({ doms }: TreeNode) =>
-  doms.length > 0 && doms.every((d) => d.localName === 'svg' || (d.childElementCount === 1 && d.firstElementChild!.localName === 'svg' && !d.textContent!.trim()))
+  doms.length > 0 && doms.every((d) => d.localName === 'svg' || isLetter(d) || (d.childElementCount === 1 && (d.firstElementChild!.localName === 'svg' || isLetter(d.firstElementChild)) && !readable(d.textContent).trim()))
 
 /** Whether nothing in the code says where this component stands: neither it nor the one it is the inside of is ever written as a tag. */
 function passedAsValue(model: Model, owner: string | null): boolean {
@@ -588,7 +589,17 @@ export function pulledBy(model: Model, node: TreeNode): TreeNode {
  * its own, and a component used once stands where its root does: without them only a piece of the block would go.
  */
 export function wholeOf(model: Model, tree: Tree | undefined, id: string, entered: string | null): string {
-  let whole = bearerOf(model, id)
+  const whole = spreadOut(model, tree, unitOf(model, bearerOf(model, id)), entered)
+  const unit = unitOf(model, whole)
+  return unit === whole ? whole : wholeOf(model, tree, unit, entered)
+}
+/** What cannot be without this very block goes with it. */
+function unitOf(model: Model, id: string): string {
+  const { parent, alone, list } = model.elements[id] ?? {}
+  return parent && list && !alone && model.elements[parent]?.single ? unitOf(model, parent) : id
+}
+function spreadOut(model: Model, tree: Tree | undefined, id: string, entered: string | null): string {
+  let whole = id
   const node = tree?.byId.get(whole)?.[0]
   if (!node?.doms.length) return whole
   for (let n = node.parent; n && fills(n, node) && !model.elements[whole].page; n = n.parent) {
@@ -628,7 +639,7 @@ export const hasSpot = (model: Model, node: TreeNode, what: string | null) => Bo
 export function* textsOf({ doms }: Pick<TreeNode, 'doms'>) {
   for (const dom of doms) {
     const walker = dom.ownerDocument.createTreeWalker(dom, NodeFilter.SHOW_TEXT)
-    while (walker.nextNode()) yield walker.currentNode as Text
+    while (walker.nextNode()) if (!isLetter(walker.currentNode.parentElement)) yield walker.currentNode as Text
   }
 }
 export function firstWords(node: Pick<TreeNode, 'doms'>): string {
@@ -673,7 +684,7 @@ export function shownBy(model: Model, tree: Tree, node: TreeNode, entered: strin
   const found = node.doms.flatMap((dom) => {
     const walker = dom.ownerDocument.createTreeWalker(dom, NodeFilter.SHOW_TEXT)
     const texts: Node[] = []
-    while (walker.nextNode()) if (mine(walker.currentNode.parentNode)) texts.push(walker.currentNode)
+    while (walker.nextNode()) if (mine(walker.currentNode.parentNode) && !isLetter(walker.currentNode.parentElement)) texts.push(walker.currentNode)
     const say = (texts: Node[]) => texts.map((text) => text.nodeValue ?? '')
     const spoken = [dom, ...dom.querySelectorAll(SPOKEN.map((a) => `[${a}]`).join())].filter((d) => d === dom || mine(d))
     return [...say(texts.filter((text) => !isProse(model, tree, text))), say(texts).join(''), ...spoken.flatMap((d) => SPOKEN.map((a) => d.getAttribute(a) ?? ''))]

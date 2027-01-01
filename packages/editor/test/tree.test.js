@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import './alias.js'
 
-const { around, aroundAll, besides, chainOf, homesOf, isAsleep, isFrame, isProse, linesOf, meant, partAt, reachable, readTree, sameTree, sentFrom, toldAt } = await import('../src/lib/tree.ts')
+const { around, aroundAll, besides, chainOf, homesOf, isAsleep, isFrame, isProse, linesOf, meant, partAt, reachable, readTree, sameTree, sentFrom, toldAt, wholeOf } = await import('../src/lib/tree.ts')
 const { insidesOf, layerRows } = await import('../src/lib/layers.ts')
 const { partOf, spreadSaid, timesSeen } = await import('../src/lib/words.ts')
 
@@ -331,6 +331,23 @@ test('a component that hands all it is told on to another one stands on the page
   assert.deepEqual([...readTree(notesOf(page(Button, 'button')), { ...site, components: { Send: {}, Button: {} } }).byId.keys()], ['page', 'send'])
 })
 
+test('a component of an app on React Native starts with a tag that is a block of its own', () => {
+  const [Label, Text] = [() => {}, () => {}]
+  const el = (id, tag, owner, component = null) => [id, { id, tag, owner, component, props: {}, dynamic: [] }]
+  const app = {
+    theme: { native: true }, components: { Page: { kind: 'single', usages: [] }, Label: { kind: 'reused', usages: ['label'], hands: 'text' } },
+    elements: Object.fromEntries([el('page', 'View', 'Page'), el('label', 'Label', 'Page', 'Label'), el('text', 'Text', 'Label')]),
+  }
+  // `<Label />` and its `<Text {...props}>`. What that one makes knows nothing of the code.
+  const page = notesOf(['page', 'div', 'page', null, ['one', Label, 'label', null, ['two', Text, 'label', 'one', ['words', 'div', undefined, 'two']]]])
+  const { byId, byDom } = readTree(page, app)
+  const [[label], [text]] = [byId.get('label'), byId.get('text')]
+  assert.deepEqual([text.parent, text.as, byDom.get(label.doms[0]), label.doms], [label, 'label', text, text.doms])
+  // A press is about it only while its component is open.
+  assert.deepEqual([null, 'Label'].map((open) => reachable(app, text, open).id), ['label', 'text'])
+  assert.deepEqual([...readTree(page, { ...app, theme: {} }).byId.keys()], ['page', 'label'], 'a site has tags for that')
+})
+
 test('a part that is given all that its component is told is a block of that component as well', () => {
   const [Field, Picker, Row, Slot] = [() => {}, () => {}, () => {}, () => {}]
   const el = (id, tag, owner, component = null, props = {}, dynamic = []) => [id, { id, tag, owner, component, props, dynamic }]
@@ -450,4 +467,14 @@ test('a block that the data repeats comes with all of its lines, its own first',
   // Another place that shows the same one is no line of the list.
   assert.ok(!linesOf(first).includes(drawn))
   assert.deepEqual(linesOf(foot), [])
+})
+
+test('what cannot be without a block goes with it', () => {
+  const el = (id, parent, more) => [id, { id, tag: id, owner: 'Page', parent, list: parent, units: 2, component: null, props: {}, ...more }]
+  const app = { components: {}, elements: Object.fromEntries([el('page', null), el('link', 'page', { single: true }), el('button', 'link'), el('words', 'button'), el('touch', 'page', { single: true }), el('inner', 'touch', { single: true }), el('box', 'inner'), el('free', 'page'), el('one', 'free')]) }
+  const whole = (id) => wholeOf(app, undefined, id, null)
+  assert.deepEqual(['button', 'words', 'box', 'inner', 'one'].map(whole), ['link', 'words', 'touch', 'touch', 'one'])
+  // One that the code shows only sometimes, or in the place of another, can go by itself.
+  app.elements.button.alone = true
+  assert.equal(whole('button'), 'button')
 })

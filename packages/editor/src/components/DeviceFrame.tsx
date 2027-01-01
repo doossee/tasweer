@@ -16,11 +16,11 @@ import { RowButton } from "@/components/ui/row-button"
 import { addressOf, findWords, type EditInput, type Git, type Model, type Place } from "@/lib/api"
 import { CALLED } from "@/lib/called"
 import { isClear } from "@/lib/colors"
-import { COMPLAINING, complaintIn, FAULT, faultIn, isPosed } from "@/lib/complaints"
+import { COMPLAINING, complaintIn, FAULT, faultIn, isPosed, isStale } from "@/lib/complaints"
 import { openingAt, partOf, seenPart, type Seen } from "@/lib/cuts"
 import { groundIn, isMade, lineOf, ownAt, standsOut, wears, type Design } from "@/lib/design"
 import { distances } from "@/lib/distances"
-import { type Condition, isApp, mirrorOf } from "@/lib/flutter"
+import { type Condition, isApp, mirrorOf, WELL } from "@/lib/flutter"
 import { canReplace, isDrawing } from "@/lib/drawings"
 import { addressIn, pageOf, useReturn } from "@/lib/frame"
 import { useCut } from "@/lib/framing"
@@ -30,7 +30,7 @@ import { drawingAround, iconIn } from "@/lib/icons"
 import { isDeep, isRight, PRESS } from "@/lib/keys"
 import { isStaged } from "@/lib/kinds"
 import { propName } from "@/lib/names"
-import { holderOf, isImage, pictureAt, seenOf, sourceOf, spotOf, type Question, type Spot } from "@/lib/photos"
+import { holderOf, isImage, isShown, pictureAt, seenOf, sourceOf, spotOf, type Question, type Spot } from "@/lib/photos"
 import { hear } from "@/lib/pictures"
 import { cornersOf, hasFrame, pathTo, pieceAt, pieceBy, type Piece } from "@/lib/pieces"
 import { usePointed } from "@/lib/pointed"
@@ -388,7 +388,7 @@ export function DeviceFrame(props: Props) {
       if (isPosed(d) && !complaint?.built) return latest.current.onHealth(!caught && (complaint?.message || empty) ? message : null, true)
       const mirror = mirrorOf(d)
       setComing(isComing())
-      latest.current.onHealth(complaint?.message || mirror?.problem || (caught || empty ? message : null), false, mirror && { unbuilt: mirror.isUnbuilt, behind: mirror.behind, start: isComing() ? null : mirror.start })
+      latest.current.onHealth(complaint?.message || mirror?.problem || (caught || empty ? message : null), false, mirror ? { unbuilt: mirror.isUnbuilt, behind: mirror.behind, start: isComing() ? null : mirror.start } : { ...WELL, unbuilt: isStale(d) })
     }
     const failed = (message: unknown, caught: boolean) => {
       fault.current = { message: String(message || 'неизвестная ошибка'), at: performance.now(), caught }
@@ -500,7 +500,8 @@ export function DeviceFrame(props: Props) {
       if (said && said.nodeType === 3 && isOn(said, x, y)) latest.current.onWish(() => (wished.current = said))
     })
     hear(d.defaultView, (e) => latest.current.onHanded(e))
-    d.defaultView.addEventListener('error', (e) => failed(e.error?.message ?? e.message, false))
+    // One that the page tells of stands until the page takes it back.
+    d.defaultView.addEventListener('error', (e) => faultIn(d) === undefined && failed(e.error?.message ?? e.message, false))
     // React tells of the errors that a boundary has caught only here.
     const { console: log } = d.defaultView as unknown as { console: Console }
     const { error } = log
@@ -950,7 +951,8 @@ export function DeviceFrame(props: Props) {
   }
   /** The icon at a point, when the project has a set to take another one from. */
   const iconAt = ({ x, y }: { x: number; y: number }) => {
-    const svg = model.icons.length ? seenAt(doc()!, x, y)?.closest("svg") : null
+    const seen = model.icons.length ? seenAt(doc()!, x, y) : null
+    const svg = seen && drawingAround(seen)
     return svg ? iconIn([svg]) : null
   }
   /** What a double click is for: to write the words at a point, to take another picture or icon, or to open the component there. */
@@ -1276,10 +1278,10 @@ export function DeviceFrame(props: Props) {
                 )}
                 {photo && (
                   <MenuItem keys={words ? undefined : "двойной щелчок"} onSelect={() => props.onSwap(photo)}>
-                    {isImage(photo.dom) ? "Заменить картинку…" : isDrawing(photo.dom) ? "Заменить рисунок…" : "Заменить фон…"}
+                    {isShown(model, photo) ? "Заменить картинку…" : isDrawing(photo.dom) ? "Заменить рисунок…" : "Заменить фон…"}
                   </MenuItem>
                 )}
-                {photo && cut && <MenuItem onSelect={() => props.onMovePicture(photo.dom)}>{isImage(photo.dom) ? "Сдвинуть картинку" : "Сдвинуть фон"}</MenuItem>}
+                {photo && cut && <MenuItem onSelect={() => props.onMovePicture(photo.dom)}>{isShown(model, photo) ? "Сдвинуть картинку" : "Сдвинуть фон"}</MenuItem>}
                 {photo?.beside && textAround(model, tree!, photo.dom) && <MenuItem onSelect={() => props.onRemovePicture(photo)}>Убрать картинку</MenuItem>}
                 {icon && <MenuItem keys="двойной щелчок" onSelect={() => props.onIcon(icon, tree!)}>Сменить иконку…</MenuItem>}
                 {button && (

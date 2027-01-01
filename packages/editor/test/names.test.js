@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import './alias.js'
-const { colorWords, isInk, namesake, paintName, propName, propWords, valueName, valueOf } = await import('../src/lib/names.ts')
+const { colorWords, isInk, namesake, paintName, propName, propWords, valueName, valueOf, wordsAmong } = await import('../src/lib/names.ts')
 
 test('settings of a component are called by words, and what nobody but its developers knows keeps its name', () => {
   assert.deepEqual(['title', 'isLoading', 'isNew', 'emptyMessage', 'pageSize'].map(propName), ['Заголовок', 'Загрузка', 'Новое', 'Текст, когда пусто', 'Строк на странице'])
@@ -10,6 +10,13 @@ test('settings of a component are called by words, and what nobody but its devel
   assert.equal(propWords('tenantId'), null)
   // What a widget of Flutter is told.
   assert.deepEqual(['onPressed', 'hintText', 'runSpacing', 'crossAxisAlignment'].map(propName), ['Что делает нажатие', 'Подсказка в поле', 'Промежуток между рядами', 'crossAxisAlignment'])
+})
+
+test('what the tags of an app on React Native are told goes by words as well', () => {
+  assert.deepEqual(['themeColor', 'numberOfLines', 'secureTextEntry', 'keyboardType', 'onChangeText'].map(propName), ['Цвет из темы', 'Строк не больше', 'Скрывать буквы', 'Клавиатура', 'Что делает ввод'])
+  assert.deepEqual([valueOf('email-address', 'keyboardType'), valueOf('number-pad', 'keyboardType'), valueOf('url', 'keyboardType'), valueOf('fill', 'contentFit')], ['Для почты', 'Для чисел', 'Для адресов', 'Растянуто'])
+  // On a site the same words may mean something else.
+  assert.deepEqual([valueOf('url', 'from'), valueOf('fill', 'variant'), propName('source')], ['url', 'fill', 'Источник'])
 })
 
 test('a switch that puts something in says so', () => {
@@ -67,6 +74,26 @@ test('a part of the theme of an app says what it is, and where it has the colour
 
 test('a colour that a file has without any class goes by the same words', () => {
   assert.deepEqual(['kPrimaryColor', 'kBackgroundColor', 'kTextColor', 'kDefaultPadding', 'kitchen'].map(colorWords), ['Главный', 'Фон страницы', 'Текст', 'kDefaultPadding', 'kitchen'])
+})
+
+test('the colours of an app on React Native go by the same words, however its code writes them', () => {
+  const said = {
+    'theme.textSecondary': 'Текст, второстепенный', 'theme.backgroundElement': 'Фон блоков', 'Colors.tabIconSelected': 'Иконка открытой вкладки', tintColorLight: 'Акцентный, светлый', 'theme.colors.onPrimary': 'Текст на главном',
+    'COLORS.lightGray': 'Светло-серый', 'colors.light-gray': 'Светло-серый', dark_blue: 'Тёмно-синий', 'COLORS.gray.900': 'Серый 900', 'colors.palette.neutral.100': 'Нейтральный 100', PRIMARY_COLOR: 'Главный', DANGER: 'Опасность', 'colors.textDim': 'Текст, приглушённый',
+  }
+  assert.deepEqual(Object.fromEntries(Object.keys(said).map((name) => [name, colorWords(name)])), said)
+  assert.deepEqual(Object.keys(said).filter(isInk), ['theme.textSecondary', 'theme.colors.onPrimary', 'colors.textDim'])
+})
+
+test('two colours of one project never go by the same words', () => {
+  const said = (names) => names.map(wordsAmong(names))
+  assert.deepEqual(said(['primary', 'primary-color', 'text', 'text-color', 'line']), ['Главный', 'Главный (primary-color)', 'Текст', 'Текст (text-color)', 'Линии'])
+  // One of them alone needs no more than the words.
+  assert.deepEqual(said(['primary-color', 'card']), ['Главный', 'Карточка'])
+  // The theme of an app, and a class or an object of the project itself.
+  assert.deepEqual(said(['surface', 'AppColors.surface']), ['Поверхность', 'Поверхность (AppColors)'])
+  assert.deepEqual(said(['theme.primary', 'Colors.primary', 'Colors.primaryColor']), ['Главный (theme)', 'Главный (Colors.primary)', 'Главный (Colors.primaryColor)'])
+  assert.equal(wordsAmong(['primary', 'primary-color'])('primary/90'), 'Главный 90%')
 })
 
 test('of colours that look the same the name is one that fits what it is for', () => {

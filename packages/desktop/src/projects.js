@@ -15,6 +15,7 @@ const plainText = (text) => text.replace(/\x1b\[[\d;?]*[a-zA-Z]/g, '')
 /** What cannot be found and where to get it, for tools that a person installs themselves. */
 const MISSING = {
   npm: ['node', 'На компьютере не найден Node.js. Без него зависимости не установить.'],
+  npx: ['node', 'На компьютере не найден Node.js. Без него зависимости не установить.'],
   flutter: ['flutter', 'На компьютере не найден Flutter. Без него проект не открыть.'],
   dart: ['flutter', 'На компьютере не найден Flutter. Без него проект не открыть.'],
 }
@@ -23,6 +24,7 @@ const MISSING = {
 const HELP = {
   install: ['Ставятся зависимости', 'Зависимости не установились.'],
   generate: ['Делается код, которого не хватает', 'Код сделать не получилось.'],
+  web: ['Ставятся пакеты для браузера', 'Пакеты не установились.'],
 }
 
 /** The command that brings what a project needs, and the folder it is run from. For a package manager that is above the app in a monorepo. */
@@ -110,7 +112,7 @@ export class Projects {
     }
   }
 
-  /** @param {'install' | 'generate'} [what] what the start has asked for, see StartError */
+  /** @param {'install' | 'generate' | 'web'} [what] what the start has asked for, see StartError */
   async install(root, what = 'install') {
     const project = this.map.get(root)
     if (!project || project.status === 'installing') return

@@ -85,3 +85,27 @@ test('зависимости приложения на Flutter ставит ег
   await working
   assert.deepEqual([projects.map.get(root).needs, projects.map.get(root).error, asked()], ['generate', 'Код сделать не получилось.', 'run build_runner build --delete-conflicting-outputs\n'])
 })
+
+test('приложению на React Native пакеты для браузера ставит сам Expo, и только те, которых нет', async () => {
+  const root = temp()
+  fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ name: 'phone', dependencies: { expo: '58.0.0', react: '19.3.0', 'react-dom': '19.3.0', 'react-native': '0.88.0' } }))
+  fs.writeFileSync(path.join(root, 'app.json'), '{ "expo": { "name": "phone", "slug": "phone" } }')
+  for (const name of ['expo', 'react', 'react-dom']) {
+    fs.mkdirSync(path.join(root, 'node_modules', name), { recursive: true })
+    fs.writeFileSync(path.join(root, 'node_modules', name, 'package.json'), JSON.stringify({ name, version: '58.0.0' }))
+  }
+  register({ name: 'phone', root, url: 'http://127.0.0.1:1/' })
+  const env = { PATH: '/nowhere' }
+  const projects = new Projects({ env: Promise.resolve(env), changed() {} })
+  await projects.install(root, 'web')
+  assert.equal(projects.map.get(root).needs, 'node')
+
+  const tools = temp()
+  fs.writeFileSync(path.join(tools, 'npx'), '#!/bin/sh\necho "$@" > asked.txt\nexit 1\n', { mode: 0o755 })
+  env.PATH = tools
+  const working = projects.install(root, 'web')
+  await Promise.resolve()
+  assert.equal(projects.map.get(root).step, 'Ставятся пакеты для браузера')
+  await working
+  assert.deepEqual([projects.map.get(root).needs, projects.map.get(root).error, fs.readFileSync(path.join(root, 'asked.txt'), 'utf8')], ['web', 'Пакеты не установились.', 'expo install react-native-web\n'])
+})
