@@ -15,7 +15,7 @@ const newId = () => randomBytes(4).toString('hex')
 
 /**
  * @typedef {{ file: string, sheet?: number, line: number, selector: string, at: string[], nth: number, says: [name: string, value: string, important?: true][], applies: string }} SheetRule
- * @typedef {{ to: 'rule', file: string, selector: string, at?: string[], nth?: number } | { to: 'new', selector: string, after?: string, file?: string, sheet?: number } | { to: 'library', component: string, token: string, px?: number, text?: string | number } | { to: 'own', selector: string, after?: string, file: string, sheet?: number } | { to: 'style' }} Way
+ * @typedef {{ to: 'rule', file: string, selector: string, at?: string[], nth?: number } | { to: 'new', selector: string, at?: string[], after?: string, before?: string, file?: string, sheet?: number } | { to: 'library', component: string, token: string, px?: number, text?: string | number } | { to: 'own', selector: string, at?: string[], after?: string, file: string, sheet?: number } | { to: 'style' }} Way
  *   `own` is a rule for the block alone, which gets a class for that: the sign `&` in its selector, `h1&`, stands for this class. `style` is the attribute of its tag
  * @typedef {{ css: Record<string, string | null>, util?: string | null, color?: string, ways: Way[] }} Wish `css` has the lines, and `color` is the name of a colour of the site that stands in them
  */
@@ -71,6 +71,8 @@ function fits(live, edit) {
     return false
   }
 }
+/** Which rule a new one stands after or before. */
+const beside = (...given) => { const { after, before } = given.find((one) => one?.after ?? one?.before) ?? {}; return after ? { after } : before ? { before } : {} }
 const isAbout = (selector, name) => new RegExp(`\\.${name}(?![\\w-])`).test(selector)
 const isSameRule = (e, { file, sheet, selector, at = [], nth = 0 }) => e.type === 'rule' && e.file === file && e.sheet === sheet && e.selector === selector && String(e.at ?? []) === String(at) && (e.nth ?? 0) === nth
 const isSameToken = (e, { file, component, token }) => e.type === 'library' && e.file === file && e.component === component && e.token === token
@@ -109,7 +111,7 @@ export async function stagePiece(project, { name, piece, id, changes }, together
     worn ??= live && classFor(project, id, { file: way.file, sheet: way.sheet ?? room?.sheet, source: sources.get(way.file), together })
     if (!worn) return null
     const { file, sheet } = worn
-    return { to: 'new', selector: way.selector.replaceAll('&', `.${worn.name}`), file, ...(sheet !== undefined && { sheet }), ...(way.after && file === way.file && { after: way.after }) }
+    return { to: 'new', selector: way.selector.replaceAll('&', `.${worn.name}`), ...(way.at && { at: way.at }), file, ...(sheet !== undefined && { sheet }), ...(way.after && file === way.file && { after: way.after }) }
   }
   for (const [key, { css, util = null, color, ways }] of Object.entries(changes)) {
     const paint = color === undefined ? null : cssColor(colors, color)
@@ -149,7 +151,7 @@ export async function stagePiece(project, { name, piece, id, changes }, together
       // One that goes by its lines has no braces for a new rule.
       if (isNew && (way.after || !isSfc(file) || roomIn(file, code)) && sheets[place.sheet ?? 0]?.isLined) return false
       if (!isNew) place.nth = alikeIn(rules, place).indexOf(rule)
-      add((e) => isSameRule(e, place), (last) => ({ type: 'rule', ...told, ...place, ...((isNew || last?.made) && { made: true, ...((way.after ?? last?.after) && { after: way.after ?? last.after }) }), changes: { ...last?.changes, [key]: { css: { ...last?.changes[key]?.css, ...lines }, util } } }))
+      add((e) => isSameRule(e, place), (last) => ({ type: 'rule', ...told, ...place, ...((isNew || last?.made) && { made: true, ...beside(way, last) }), changes: { ...last?.changes, [key]: { css: { ...last?.changes[key]?.css, ...lines }, util } } }))
       return true
     })
     if (!done) throw new EditError('В коде нет места, где это задать. Поручите это Claude.')

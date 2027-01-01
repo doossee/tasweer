@@ -1,4 +1,5 @@
 import type { Changes, Edit, ElementInfo, Model, Session, SkinPlace } from "@/lib/api"
+import { roundOf, windowsIn } from "@/lib/cascade"
 import { chartName, settingsOfPart } from "@/lib/charts"
 import { isFlutter, mean, readyName, widgetName } from "@/lib/flutter"
 import { isLarge } from "@/lib/icons"
@@ -234,6 +235,14 @@ export function linesOf(model: Model, e: Edit): { text: string; back?: Changes; 
   return all.length ? all.map(({ key, value, back }) => ({ text: describeChange(key, value, model.theme), back })) : [{ text: describe(model, e) }]
 }
 
+/** For which windows a rule is, where its conditions say nothing but that. */
+function windowsLabel(at: string[] = []): string {
+  const all = at.flatMap((one) => windowsIn(one) ?? [])
+  if (!all.length || all.length < at.length) return ""
+  const [from, to] = [Math.max(...all.map(({ from }) => from ?? 0)), Math.min(...all.map(({ to }) => to ?? Infinity))]
+  return ` (экраны ${[from && `от ${from}`, to < Infinity && `до ${roundOf({ to, from: Math.floor(to) + 1 })}`].filter(Boolean).join(" ")} px)`
+}
+
 /** Plain blocks, the way they stand in a sentence. */
 const BLOCKS: Record<string, string> = { heading: "заголовок", text: "абзац", row: "ряд", column: "колонка" }
 
@@ -309,7 +318,7 @@ function describe(model: Model, e: Edit): string {
     case "inline":
       return changesOf(Object.fromEntries(Object.entries(e.changes).map(([key, { util, css }]) => [key, util ?? linesLabel(css)])))
         .map(([key, value]) => (e.changes[key].util || !value ? describeChange(key, value, model.theme) : `${propertyLabel(key, model.theme)}: ${value}`))
-        .join(", ")
+        .join(", ") + (e.type === "rule" ? windowsLabel(e.at) : "")
     case "library":
       return describeChange(e.key, e.util, model.theme)
     case "variant":

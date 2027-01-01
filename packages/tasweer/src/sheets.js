@@ -548,22 +548,39 @@ function newStyles(file, code, rule, says) {
   return [{ start: place, end: code.length, text: `${place ? '\n\n' : ''}<style${isVue ? ' scoped' : ''}>\n${written(rule, says, unit).replace(/^/gm, lead)}\n</style>\n` }]
 }
 
-/** A rule that the sheet does not have yet. It stands after the one that it is like, so that it wins over it. */
-function newRule(file, sheets, code, rules, { selector, at = [], after, sheet: which, changes }) {
+/** The block of a sheet that has rules for some windows, `@media (max-width: 600px) { … }`, and nothing else around them: the last one that comes after a place. */
+const blockFor = (code, rules, at, sheet, from) => rules.findLast(({ at: its, top }) => String(its) === String(at) && isIn(sheet, top.end) && top.start >= from && code.slice(top.start, top.end).replace(/\s+/g, ' ').startsWith(at[0]))?.top
+
+/** Where something begins with the remarks that stand right above it. */
+const withRemarks = (code, from, start) => start - (code.slice(from, start).match(/(?:^[ \t]*(?:\/\*(?:(?!\*\/)[^])*\*\/[ \t]*|\/\/[^\n]*)\r?\n)+[ \t]*(?![^])/m)?.[0].trimStart().length ?? 0)
+
+/** A rule that the sheet does not have yet. It stands after the one that it is like, so that it wins over it, or before the one that is to win over it. */
+function newRule(file, sheets, code, rules, { selector, at = [], after, before, sheet: which, changes }) {
   const { more } = tell({ says: [] }, new Map(Object.values(changes).flatMap(({ css }) => Object.entries(css).filter(([, value]) => value !== null))))
   if (!more.length) return []
-  const like = rules.findLast((rule) => selectorOf(rule) === after && [undefined, rule.sheet].includes(which))?.top
+  const isThere = (rule) => [undefined, rule.sheet].includes(which)
+  const next = before === undefined ? null : rules.find((rule) => selectorOf(rule) === before && isThere(rule))?.top
+  const like = rules.findLast((rule) => isThere(rule) && (next ? rule.top.end <= next.start : selectorOf(rule) === after))?.top
   // Styles whose classes have other names on the page are no place for one that the code calls by its own.
   if (!after && isSfc(file) && !roomIn(file, code)) return newStyles(file, code, { selector, at }, more)
-  const sheet = which === undefined ? sheets.findLast((one) => !like || isIn(one, like.end)) : sheets[which]
+  const sheet = which === undefined ? sheets.findLast((one) => !(like ?? next) || isIn(one, (like ?? next).end)) : sheets[which]
   if (!sheet) throw new EditError('Этого места в файле стилей больше нет.')
   const isEmpty = !sheet.css.trim()
-  const place = like?.end ?? sheet.start + sheet.css.trimEnd().length
-  const near = like ?? rules.findLast(({ top }) => isIn(sheet, top.end))?.top
+  const last = rules.findLast(({ top }) => isIn(sheet, top.end))?.top
+  const place = like?.end ?? (next && withRemarks(code, sheet.start, next.start)) ?? sheet.start + sheet.css.trimEnd().length
+  const near = like ?? next ?? last
   // In the file of a component all of its styles may stand further to the right.
   const lead = near ? (leadAt(code, near.start) ?? '') : ''
   const step = unitOf(code)
   const unit = lead && step.startsWith(lead) && step !== lead ? step.slice(lead.length) : step
+  // At the end means behind all that the sheet has, and not in a block with the same condition further up.
+  const block = at.length === 1 && !next ? blockFor(code, rules, at, sheet, like?.end ?? last?.start) : null
+  if (block) {
+    const end = code.slice(0, block.end - 1).trimEnd().length
+    const [isFlat, inner] = [!code.slice(end, block.end - 1).includes('\n'), (leadAt(code, block.start) ?? '') + unit]
+    return [{ start: end, end, text: isFlat ? ` ${written({ selector, at: [] }, more, '').replace(/\n/g, ' ')}` : `\n\n${written({ selector, at: [] }, more, unit).replace(/^/gm, inner)}` }]
+  }
+  if (next && !like) return [{ start: place, end: place, text: `${written({ selector, at }, more, unit).replace(/^/gm, lead).slice(lead.length)}\n\n${lead}` }]
   return [{ start: place, end: place, text: `${isEmpty ? (sheet.start ? '\n' : '') : '\n\n'}${written({ selector, at }, more, unit).replace(/^/gm, lead)}${/^\r?\n/.test(code.slice(place)) ? '' : '\n'}` }]
 }
 
@@ -577,9 +594,9 @@ function quoted(put, sheets) {
 
 /**
  * What to write where for another look of what a rule is about.
- * @param {{ selector: string, at?: string[], nth?: number, made?: boolean, after?: string, sheet?: number, changes: Record<string, { css: Record<string, string | null>, util?: string | null }> }} edit
+ * @param {{ selector: string, at?: string[], nth?: number, made?: boolean, after?: string, before?: string, sheet?: number, changes: Record<string, { css: Record<string, string | null>, util?: string | null }> }} edit
  *   `changes` go by the properties of the editor, `/radius`: each says what it is in CSS, and the class that Tailwind has for it. With `made` the rule may have to be written first,
- *   behind the one that `after` names. In a file with several sheets `sheet` tells which of them, and `nth` counts in that one
+ *   behind the one that `after` names, or right before the first one that `before` does. In a file with several sheets `sheet` tells which of them, and `nth` counts in that one
  * @returns {Put[]}
  */
 export function putsFor(file, code, edit) {

@@ -15,7 +15,7 @@ import type { CommandId } from "@/lib/keys"
 import { hasOwnLook, onlyInAll, slotOf, usualOf } from "@/lib/kinds"
 import { inCode, propName, valueName } from "@/lib/names"
 import type { OwnLooks } from "@/lib/own"
-import { WHENS, WIDE } from "@/lib/pieces"
+import { WHENS } from "@/lib/pieces"
 import type { Look } from "@/lib/preview"
 import { useStyle } from "@/lib/style"
 import { variantEdit } from "@/lib/variants"
@@ -117,7 +117,7 @@ export function SelectionInspector({ model, picks, blocks, count, dom, width, ow
       {slots.length > 0 && (
         <PanelSection>
           {own ? (
-            <StyleFields {...common} key={own.ids.join()} title="Вид" width={WIDE} whens={WHENS} usual={own.usual} only={own.only} isBlock onPreview={onOwn.preview} onChange={(given) => onOwn.give(given.map(({ changes }) => changes))} onAsk={onOwn.ask} />
+            <StyleFields {...common} key={own.ids.join()} title="Вид" theme={own.theme} width={own.width} whens={WHENS} usual={own.usual} only={own.only} isBlock onPreview={onOwn.preview} onChange={(given) => onOwn.give(given.map(({ changes }) => changes))} onAsk={onOwn.ask} />
           ) : (
             <StyleFields
               {...common}

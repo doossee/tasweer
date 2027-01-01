@@ -3,13 +3,13 @@ import { useMemo, useState } from "react"
 import { classKey, propertyOf, splitClass, tokens } from "tasweer/classes"
 
 import type { Changes, EditInput, ElementInfo, Model, SheetRule, Way, Wish } from "@/lib/api"
-import { isStronger, posed, saidIn, split, STATES, stepsOf, weigh, type But, type PageRule, type Said, type Step } from "@/lib/cascade"
+import { isStronger, posed, roundOf, saidIn, split, STATES, stepsOf, weigh, windowsIn, type But, type PageRule, type Said, type Step, type Turn, type Windows } from "@/lib/cascade"
 import { inWords, useHeld, useHeldAll, wordsIn } from "@/lib/design"
 import { quickOf, usualOf, wearerOf } from "@/lib/kinds"
 import { gathered, isMeantHere, LAID, linesOn, linesTo, type Lines } from "@/lib/lines"
 import { readPiece } from "@/lib/pieces"
 import { without, type Look } from "@/lib/preview"
-import { chainTo, given, splitKey } from "@/lib/properties"
+import { chainTo, COMPUTER, given, splitKey } from "@/lib/properties"
 import { restated, sidesOf } from "@/lib/sides"
 import { lookOf, type Tree, type TreeNode } from "@/lib/tree"
 import { nameOf, timesSeen } from "@/lib/words"
@@ -135,8 +135,23 @@ function readCode({ elements, components }: Pick<Model, "elements" | "components
 const MARK = "[data-v]"
 /** Tailwind has such names for one thing each, and a site may write some of them by hand: `text-center`. */
 const isWord = (name: string) => Boolean(propertyOf(splitClass(name).util))
-/** A rule that says one thing of everybody with its only class. */
-const isSmall = ({ selector, says }: SheetRule) => says.length === 1 && /^\.(?:\\.|[\w-]|[^\x00-\x7f])+$/u.test(selector)
+const ONE_CLASS = /^\.(?:\\.|[\w-]|[^\x00-\x7f])+$/u
+/** What a selector goes by that can be said twice, which means the same and weighs more. */
+const AGAIN = /[.#](?:\\.|[\w-]|[^\x00-\x7f])+/gu
+
+/** Phones are hardly narrower. What a site says of smaller windows alone does not reach all of them. */
+const PHONE = 479
+/** Where narrow screens end for a site that says nothing of them: phones, and then tablets. */
+const USUAL: Turn[] = [{ to: 767, from: 768 }, { to: 1023, from: 1024 }]
+/** Up to which width a change goes that is made on a screen narrower than a computer: these blocks look different from there on, or the site does. Null on a computer. */
+function limitOn({ cascade, doc, turns }: Written, doms: Element[]): Turn | null {
+  const width = doc.defaultView!.innerWidth
+  if (width >= COMPUTER) return null
+  const next = (some: Turn[]) => some.filter(({ to }) => to >= Math.max(width, PHONE) && to <= COMPUTER).sort((a, b) => a.to - b.to)[0]
+  return next(doms.flatMap((dom) => cascade.turnsOf(dom))) ?? next(turns) ?? next(USUAL)
+}
+/** What narrow screens alone have is a class for this one here, `max-narrow:p-4`. */
+const NARROW = "narrow"
 
 /** A block of the code as it stands on this page: `dom` is the copy that is looked at, and `doms` are all of them. */
 export type Block = { el: ElementInfo; dom: HTMLElement; doms: Element[] }
@@ -148,7 +163,11 @@ export type Own = ReturnType<typeof ownOn>
 export function ownOn(written: Written, model: Model, block: Block, together: Block[] = [block]) {
   const { el, dom, doms } = block
   const { cascade, sourceOf, isSigned, takes, rooms } = written
+  /** A rule that says one thing of everybody with its only class, and for other screens nothing else either. */
+  const isSmall = (source: SheetRule) => ONE_CLASS.test(source.selector) && written.saysOf(source).size === 1
   const code = codeOf(model)
+  const width = written.doc.defaultView!.innerWidth
+  const limit = limitOn(written, together.map(({ dom }) => dom))
   const copies = new Set(together.flatMap(({ doms }) => doms))
   const ids = new Set(together.map(({ el }) => el.id))
   /** Whom a rule of the project may be about. Null for one about everything of a kind on all of the site, `h1`, which is no look of single blocks. */
@@ -217,8 +236,10 @@ export function ownOn(written: Written, model: Model, block: Block, together: Bl
     const isOnly = (key: string) => code.wearers(key).every(({ id }) => ids.has(id))
     const plain = (tokens(el.className?.classes ?? "") as string[]).filter((name) => !isWord(name) && !/^js-/.test(name) && [...written.doc.querySelectorAll(`.${CSS.escape(name)}`)].every((one) => copies.has(one)))
     const own = [...plain.map((name) => ({ name, key: name, file: null as string | null })), ...(el.byName ?? []).filter((one) => !/[*?]$/.test(one)).map((key) => ({ name: key.slice(key.indexOf("#") + 1), key, file: key.slice(0, key.indexOf("#")) }))].filter(({ key }) => isOnly(key))
-    const about = (one: (typeof own)[number]) => written.rules.filter(({ file, selector }) => (one.file === null ? !isByName(file) : file === one.file) && classesIn(selector).includes(one.name))
-    return own.map((one) => ({ ...one, last: about(one).at(-1) ?? null })).toSorted((a, b) => Number(b.last !== null) - Number(a.last !== null))
+    // Styles that this page does not have change nothing here.
+    const about = (one: (typeof own)[number]) => written.rules.filter(({ file, selector }) => (one.file === null ? !isByName(file) : file === one.file) && classesIn(selector).includes(one.name) && written.endOf(file) >= 0)
+    const orderOf = (rule: SheetRule) => written.placeAfter(rule)?.order ?? -1
+    return own.map((one) => ({ ...one, last: about(one).toSorted((a, b) => orderOf(a) - orderOf(b)).at(-1) ?? null })).toSorted((a, b) => Number(b.last !== null) - Number(a.last !== null))
   })()
 
   /** Where a rule about the block alone may go, the best place first. */
@@ -243,8 +264,14 @@ export function ownOn(written: Written, model: Model, block: Block, together: Bl
   }
 
   /** Words for a rule about a class, the simplest first. `rival` is what it has to win over, and what that names around the block may help. */
-  function* wordings(base: string, { file }: Place, rival: Said | null) {
+  function* wordings(base: string, { file }: Place, rival: Said | null, isAll: boolean) {
     yield base
+    if (isAll) {
+      // Everybody that goes by it has to go by the new one too.
+      const last = [...base.matchAll(AGAIN)].at(-1)
+      if (last) for (const times of [2, 3, 4, 5]) yield base.slice(0, last.index) + last[0].repeat(times) + base.slice(last.index + last[0].length)
+      return
+    }
     yield dom.localName + base
     yield base + base
     const source = rival && sourceOf(rival.rule)
@@ -256,61 +283,115 @@ export function ownOn(written: Written, model: Model, block: Block, together: Bl
     for (const times of [3, 4, 5]) yield base.repeat(times)
   }
 
+  /** Lines that are to be another, for a state and for all who go by the same rules or for the block alone. */
+  type About = { names: string[]; state: string; but: But; /** On a narrow screen: where such ones end. */ limit: Turn | null }
+  /** Whether a line that is as strong as `one` changes nothing in a window of another width, or only what it changes here too. */
+  const isStill = (one: Said, { names, state, but, limit }: About, at: number) =>
+    (one.rule !== null && !cascade.isOnAt(one.rule, at)) ||
+    names.every((name) => {
+      const there = cascade.saidOn(dom, name, state, but, at)
+      if (there && there.rule !== one.rule && !isStronger({ ...one, name }, there)) return true
+      return !(limit && at >= limit.from) && there?.rule === cascade.saidOn(dom, name, state, but)?.rule
+    })
+  /** Other widths at which it is not. */
+  const lostAt = (one: Said, about: About) => {
+    const turns = [...cascade.turnsOf(dom, about.state), ...(about.limit ? [about.limit] : [])]
+    return { below: turns.filter(({ to }) => to < width && !isStill(one, about, to)), above: turns.filter(({ from }) => from > width && !isStill(one, about, from)) }
+  }
+  /** Whether it may be said for all windows that the rule is for which has it. */
+  const isApt = (one: Said, about: About) => { const { below, above } = lostAt(one, about); return !below.length && !above.length }
+  /** The windows around this one that it may be for. */
+  const windowsFor = (one: Said, about: About): Windows => {
+    const { below, above } = lostAt(one, about)
+    return { from: below.length ? Math.max(...below.map(({ from }) => from)) : null, to: above.length ? Math.min(...above.map(({ to }) => to)) : null }
+  }
+
   /** What a rule weighs that is still to be written, and how far down the page it will be. */
   const weights = new WeakMap<Way, { weight: number; order: number }>()
   /** A line as it is once it stands in such a place. */
   const lineAt = (way: Way, name: string): Said | null => {
     const its = weights.get(way)
     const [rule, by] = (way.to === "rule" && cascade.about(dom).find(([one]) => { const source = kinds.get(one)?.source; return source?.file === way.file && source.selector === way.selector && source.nth === (way.nth ?? 0) && String(source.at) === String(way.at ?? []) })) || []
-    return rule ? { dom, rule, by: by!, name, value: "", important: false } : its ? { dom, rule: { file: way.to === "new" ? way.file! : "", order: its.order, layer: [] as number[] } as PageRule, by: { text: "", weight: its.weight }, name, value: "", important: false } : null
+    return rule ? { dom, rule, by: by!, name, value: "", important: false } : its ? { ...written.coming(dom, { ...way, order: its.order }, its.weight), name } : null
   }
   /**
    * The places for another look, the best one first. With `isAll` it is one of all that go by the same rule, and otherwise of this block alone.
    * `over` are lines that come with it, and that a look for a state has to win over as well.
+   * On a narrow screen it is only for such ones, and nowhere is anything taken away that windows of other widths have by rules of their own.
    */
-  const waysTo = (isAll: boolean, { names: lines, state, want, isInStates, over = [] }: Pick<Parameters<Written["waysTo"]>[0], "names" | "state" | "want"> & { isInStates?: boolean; over?: (Said | null)[] }): Way[] => {
+  const waysTo = (isAll: boolean, { names: lines, state, want, isWide = false, isInStates, over = [] }: Pick<Parameters<Written["waysTo"]>[0], "names" | "state" | "want" | "isWide"> & { isInStates?: boolean; over?: (Said | null)[] }): Way[] => {
     const but = isAll ? apart : []
+    const about: About = { names: lines, state, but, limit: isWide || state ? null : limit }
     const isIts = (rule: PageRule | null | undefined) => Boolean(rule && kinds.get(rule)?.isMine === !isAll)
     const rival = strongest([...lines.map((name) => cascade.saidOn(dom, name, state, but)), ...over])
     // What stands in the tag itself wins over everything, but it says nothing of states.
-    if (rival && !rival.rule) return !state && lines.every((name) => !saidIn(dom.style, name) || saysItself(name)) ? [{ to: "style" }] : []
-    const now = rival && isIts(rival.rule) && isForState(rival, state) ? sourceOf(rival.rule) : null
+    if (rival && !rival.rule) return !state && !about.limit && lines.every((name) => !saidIn(dom.style, name) || saysItself(name)) ? [{ to: "style" }] : []
+    const now = rival && isIts(rival.rule) && isForState(rival, state) && isApt(rival, about) ? sourceOf(rival.rule) : null
     if (want && "gone" in want) return now ? [place(now)] : []
     if (rival?.important && !now) return []
     const like = cascade.about(dom, state).flatMap(([rule, by]) => {
       const kind = kinds.get(rule)
       const line = { dom, rule, by, name: lines[0], value: "", important: false }
-      return kind && kind.source !== now && isIts(rule) && !rule.at.length && isForState(line, state) && (!rival || isStronger(line, rival)) ? [kind] : []
+      if (!kind || kind.source === now || !isIts(rule) || !rule.at.every(windowsIn) || !isForState(line, state) || (rival && !isStronger(line, rival)) || !isApt(line, about)) return []
+      // It is there in all windows that the look is to be for.
+      const { from, to } = windowsFor({ ...line, rule: { ...rule, widths: [] } }, about)
+      return cascade.isOnAt(rule, from ?? 0) && cascade.isOnAt(rule, to ?? 1e5) ? [kind] : []
     })
-    const wins = (weight: number, order: number) => !rival?.rule || rival.rule.layer.length > 1 || weight > rival.by.weight || (weight === rival.by.weight && order >= rival.rule.order)
     const end = state && `:${state}`
-    const fresh = (base: string, at: Place): string | null => {
-      for (const one of wordings(base, at, rival)) if (wins(weigh(marked(at, one.replaceAll("&", ".a") + end)), at.order)) return one + end
+    const weightOf = (selector: string, at: Place) => Math.min(...split(selector).map((one) => weigh(marked(at, one.replaceAll("&", ".a")))))
+    /** All of a list in the same way. */
+    const fresh = (bases: string[], at: Place): string | null => {
+      const [some, ...others] = bases.map((base) => [...wordings(base, at, rival, isAll)])
+      for (const [i, one] of some.entries()) {
+        const all = [one, ...others.flatMap((list) => list[i] ?? [])].map((one) => one + end)
+        if (all.length === bases.length && written.wins(written.coming(dom, at, weightOf(all.join(), at)), rival)) return all.join(", ")
+      }
       return null
     }
     const behind = (rule: SheetRule): Place => written.placeAfter(rule) ?? { file: rule.file, ...(rule.sheet && { sheet: rule.sheet }), after: rule.selector, order: written.endOf(rule.file) }
-    const made = (base: string, some: Place[]): Way[] =>
+    const made = (bases: string[], some: Place[]): Way[] =>
       some.flatMap((at) => {
-        const selector = fresh(base, at)
+        const selector = fresh(bases, at)
         const { order, mark, ...where } = at
         if (!selector) return []
-        const way: Way = { to: "new", selector, ...where }
-        weights.set(way, { weight: weigh(marked(at, selector.replaceAll("&", ".a"))), order })
-        return [way]
+        const weight = weightOf(selector, at)
+        const room = { to: "new" as const, selector, ...where }
+        const put = (way: Way, order: number) => (weights.set(way, { weight, order }), [way])
+        const line = (order: number) => written.coming(dom, { ...where, order }, weight)
+        const late = windowsFor(line(order), about)
+        const asks = ({ from, to }: Windows) => Number(from !== null) + Number(to !== null)
+        if (!asks(late)) return put(room, order)
+        // What the file says of it for other windows stands behind what it says for all of them.
+        const first = Math.min(...cascade.all.flatMap((rule) => { const its = sourceOf(rule); return its && its.file === where.file && (its.sheet ?? 0) === (where.sheet ?? 0) && its.selector === selector ? [rule.order] : [] })) - 1
+        const early = Number.isFinite(first) && written.wins(line(first), rival) ? windowsFor(line(first), about) : null
+        if (early && asks(early) < asks(late)) {
+          const { after, ...rest } = room
+          return put({ ...rest, ...(asks(early) && { at: [written.conditionFor(where.file, early)] }), before: selector }, first)
+        }
+        // Where the file has such a condition already, the rule goes there, and that may be further down.
+        return put({ ...room, at: [written.conditionFor(where.file, windowsFor(line(Infinity), about))] }, order)
       })
-    const known = [...(now ? [place(now)] : []), ...ranked(like).slice(0, 1).map(({ source }) => place(source))]
-    if (isAll) return [...known, ...(main ? made(split(main.source.selector)[0], [behind(main.source)]) : [])]
+    const inFull = (source: SheetRule) => made(split(source.selector).filter((one, i, all) => all.length === 1 || !/::|:(before|after)\b/.test(one)), [behind(source)])
+    // What a rule says for all windows is said once more in the same words for some of them.
+    const again = !now && !state && isIts(rival?.rule) ? sourceOf(rival!.rule) : null
+    const known = [...(now ? [place(now)] : []), ...ranked(like).slice(0, 1).map(({ source }) => place(source)), ...(again ? inFull(again) : [])]
+    const others = (some: Way[]) => some.filter((one) => !known.some((other) => JSON.stringify(other) === JSON.stringify(one)))
+    if (isAll) return [...known, ...others(main ? inFull(main.source) : [])]
     const rooms = homes()
-    const called = names.flatMap(({ name, file, last }) => made(`.${CSS.escape(name)}`, last ? [behind(last)] : file ? rooms.filter((at) => at.file === file) : rooms.filter((at) => !isByName(at.file!))))
-    const own = made("&", rooms).flatMap((one): Way[] => {
+    const called = names.flatMap(({ name, file, last }) => {
+      const base = [`.${CSS.escape(name)}`]
+      const near = last ? made(base, [behind(last)]) : []
+      return near.length ? near : made(base, file ? rooms.filter((at) => at.file === file) : rooms.filter((at) => !isByName(at.file!)))
+    })
+    const own = made(["&"], rooms).flatMap((one): Way[] => {
       if (one.to !== "new") return []
-      const way: Way = { to: "own", selector: one.selector, file: one.file!, ...(one.sheet && { sheet: one.sheet }) }
+      const way: Way = { to: "own", selector: one.selector, ...(one.at && { at: one.at }), file: one.file!, ...(one.sheet && { sheet: one.sheet }) }
       weights.set(way, weights.get(one)!)
       return [way]
     })
     // Where the code dresses it in its tag alone, the rest goes there too. What it says wins over all that is said for a state.
-    const tag: Way[] = inTag && !state && !isInStates && !mine.length && !names.some(({ last }) => last) ? [{ to: "style" }] : []
-    return [...tag, ...known, ...called.slice(0, 2), ...own.slice(0, 3)]
+    const tag: Way[] = inTag && !state && !isInStates && !mine.length && !names.some(({ last }) => last) && isApt(written.coming(dom, { order: Infinity }, Infinity), about) ? [{ to: "style" }] : []
+    return [...tag, ...known, ...others(called).slice(0, 2), ...own.slice(0, 3)]
   }
 
   /** All on the page that go by a rule. */
@@ -339,7 +420,8 @@ export function ownOn(written: Written, model: Model, block: Block, together: Bl
       return [...new Set([...(doms as HTMLElement[]), ...(isIts(now) ? [now!] : mains).flatMap((rule) => goingBy(rule).filter((one) => isGiven(one, rule)))])]
     }
     const its: Written = { ...written, saidBy, waysTo: (goal) => waysTo(isAll, goal), isCommon: () => isAll }
-    return readPiece([dom], its, { theme: model.theme, colorValues: model.colorValues, reach: { tops: doms, isOwn: () => true }, but, alikeBy, isBlock: true, isShared: together.length > 1 })
+    const isOnly = (names: string[]) => { const line = strongest(names.map((name) => cascade.saidOn(dom, name, "", but))); return line !== null && isApt(line, { names, state: "", but, limit }) }
+    return readPiece([dom], its, { theme: model.theme, colorValues: model.colorValues, reach: { tops: doms, isOwn: () => true }, but, alikeBy, isBlock: true, isShared: together.length > 1, narrow: limit && { name: `max-${NARROW}`, isOnly } })
   }
   /** Everything that it looks like, whoever says that or nobody does, in the words of classes. */
   const words = (): string => {
@@ -359,7 +441,7 @@ export function ownOn(written: Written, model: Model, block: Block, together: Bl
       const line = cascade.saidOn(dom, name, state)
       const beneath = line && cascade.saidOn(dom, name, state, [line.rule])
       const said = line?.rule ? (kinds.get(line.rule)?.source.says.map(([one]) => one) ?? []) : Object.keys(el.inline ?? {})
-      return isIts(line, state) && canGo(said, name) && !(beneath && isForState(beneath, state))
+      return isIts(line, state) && canGo(said, name) && !(beneath && isForState(beneath, state)) && isApt(line!, { names: [name], state, but: [], limit: state ? null : limit })
     }
     const comesAs = (lines: Record<string, string>) =>
       together.every(({ dom }) => {
@@ -392,7 +474,11 @@ export function ownOn(written: Written, model: Model, block: Block, together: Bl
     return { changes, missed }
   }
   return {
-    doms, read, words, takeOn,
+    doms, read, words, takeOn, width,
+    /** Up to which width a change goes. Null for one that is for all screens. */
+    limit,
+    /** The classes of its look are for narrow screens alone where they say so. */
+    theme: limit ? { ...model.theme, max: true, screens: { [NARROW]: Math.max(limit.to + 0.01, roundOf(limit)) } } : model.theme,
     lines: () => linesOn(cascade, dom),
     /** What else on the page looks the same by the same rule. */
     alike: () => [...new Set(mains.flatMap(goingBy))].filter((one) => !copies.has(one)),
@@ -447,7 +533,9 @@ export function useOwn({ model, tree, chosen, written, isOn }: Asked) {
   const keysOf = (classes: string) => (tokens(classes) as string[]).map((cls) => classKey(cls)!)
   const takenOff = (classes: string): Changes => Object.fromEntries(keysOf(classes).map((key) => [key, null]))
   return {
-    el, dom, doms: own.doms, label, slot, hold, isAll, alike, only: look.only,
+    el, dom, doms: own.doms, label, slot, hold, isAll, alike, only: look.only, theme: own.theme, width: own.width,
+    /** Why the code has no place for a change, where that is no common reason. */
+    refused: own.limit ? "Этот вид задан в самом блоке сразу для всех экранов. Измените его на компьютере" : undefined,
     /** In how many places of the site others look the same. None where nothing else does. */
     places: own.places,
     /** What is said of this block alone, while others look the same by a rule with it. */
@@ -463,7 +551,7 @@ export function useOwn({ model, tree, chosen, written, isOn }: Asked) {
     /** The same for this block alone, and how to have it look like the others again. */
     editHere: (changes: Changes): EditInput | null => without(() => own.read(false).editOf(changes, about)),
     likeOthers: (): EditInput | null => without(() => { const its = own.read(false); return its.editOf(takenOff(its.slot.classes), about) }),
-    inWords: (changes: Changes) => inWords(changes, model),
+    inWords: (changes: Changes) => inWords(changes, own),
   }
 }
 
@@ -482,7 +570,7 @@ export function useOwnAll({ model, tree, picks, written, isOn }: Omit<Asked, "ch
   if (!first) return null
   const only = looks[0].only.filter((property) => looks.every((look) => look.only.includes(property)))
   return {
-    slots, hold, only,
+    slots, hold, only, theme: first.theme, width: first.width,
     ids: owns.map(({ el }) => el.id),
     usual: usualOf(asDressed(first.el, first.dom, slots[0].classes), first.dom, false).filter((property) => only.includes(property)),
     tryOn: (shown: Look) => ({ doms: owns.flatMap(({ doms }) => doms as HTMLElement[]), look: looks[0].tryOn(shown, null).look, keeps: () => false }),
@@ -492,7 +580,7 @@ export function useOwnAll({ model, tree, picks, written, isOn }: Omit<Asked, "ch
         const all = given.map((changes, i) => looks[i].editOf(changes, { name: nameOf(model, owns[i].el), piece: "", id: owns[i].el.id }))
         return { edit: togetherOf(all.flatMap((one) => (one?.type === "piece" ? one : []))), left: all.filter((one, i) => !one && Object.values(given[i]).some(Boolean)).length }
       }),
-    inWords: (changes: Changes) => inWords(changes, model),
+    inWords: (changes: Changes) => inWords(changes, first),
   }
 }
 /** Other looks for some blocks as one edit. */

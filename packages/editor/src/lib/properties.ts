@@ -365,7 +365,7 @@ export function worksOn(condition: string, width: number, theme: Theme) {
 export function conditionLabel(condition: string, theme: Theme): string | null {
   if (!condition) return ""
   const at = widthsOf(condition, theme)
-  return at ? [at.from && `от ${at.from}`, at.to < Infinity && `до ${at.to}`].filter(Boolean).join(" ") + " px" : (CONDITIONS[condition] ?? null)
+  return at ? [at.from && `от ${at.from}`, at.to < Infinity && `до ${Math.round(at.to)}`].filter(Boolean).join(" ") + " px" : (CONDITIONS[condition] ?? null)
 }
 
 /** What a property is called, and for which screens or states: "Скругление от 768 px". */
@@ -419,7 +419,7 @@ export function acting(classes: string, properties: string[], width: number, the
 }
 
 /** The look on a computer is the base, and what is changed on a narrower screen stays on such screens: up to this width, where the look may change next. */
-const COMPUTER = 1024
+export const COMPUTER = 1024
 export const limitOf = (width: number, theme: Theme) => (theme.max && width < COMPUTER && sizes(theme.screens).find(([, from]) => from > width)) || null
 
 /** The condition that a change made on a screen of this width is written for. */

@@ -79,7 +79,7 @@ import { fileName, holderOf, pictureIn, sourceOf, spotOf, usePhotos, type Goal, 
 import { askClipboard, canAsk, isOpen as isClipboardOpen, SVG } from "@/lib/pasted"
 import { keep, usePictures } from "@/lib/pictures"
 import { useOwn, useOwnAll } from "@/lib/own"
-import { fullName, groundOf, pathTo, pieceAt, WIDE } from "@/lib/pieces"
+import { fullName, groundOf, pathTo, pieceAt, WHENS } from "@/lib/pieces"
 import { isShown, openersFor, press, startsOf } from "@/lib/openers"
 import { useOutcomes } from "@/lib/outcomes"
 import { usePaints } from "@/lib/paints"
@@ -1069,15 +1069,15 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     preview(doms, look, keeps)
   }
   /** Another look goes where the code says how it is now. Returns what came of it, or nothing when it was refused. */
-  const dress = async ({ label, editOf, hold, inWords }: Pick<Design, "label" | "editOf" | "hold" | "inWords">, changes: Changes, within = ""): Promise<Model | null> => {
+  const dress = async ({ label, editOf, hold, inWords, refused = "Этот вид задан в коде самого блока, и стилями его не изменить" }: Pick<Design, "label" | "editOf" | "hold" | "inWords"> & { refused?: string }, changes: Changes, within = ""): Promise<Model | null> => {
     const edit = editOf(changes)
     const claude = { label: "Поручить Claude", run: () => askClaude(`Измени вид: ${label}${within}. ${inWords(changes)}`) }
     if (!edit) {
       preview([], null)
-      say("Этот вид задан в коде самого блока, и стилями его не изменить", false, claude)
+      say(refused, false, claude)
       return null
     }
-    const isNow = Object.keys(changes).some((key) => key.startsWith("/"))
+    const isNow = Object.keys(changes).some((key) => !WHENS.includes(splitKey(key).condition))
     hold(changes)
     // What a part looks like only under the mouse is not on the page now.
     if (!isNow) preview([], null)
@@ -2254,7 +2254,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                     alike={own && !model.showOriginal ? own.alike : NOBODY}
                     handles={
                       own && !thing?.inner && !thing?.outer && !choosingNow && !staged && !model.showOriginal && device.id === barOn
-                        ? (view) => <Handles key={`${current} ${copy} ${own.isAll}`} view={view} slot={own.slot} theme={model.theme} width={WIDE} only={own.only.filter((property) => !own.slot.own?.[property])} onPreview={onOwn.preview} onChange={onOwn.give} />
+                        ? (view) => <Handles key={`${current} ${copy} ${own.isAll}`} view={view} slot={own.slot} theme={own.theme} width={own.width} only={own.only.filter((property) => !own.slot.own?.[property])} onPreview={onOwn.preview} onChange={onOwn.give} />
                         : slot && !staged && !model.showOriginal && device.id === barOn
                         ? (view) => <Handles key={`${current} ${copy}`} view={view} slot={slot} theme={model.theme} width={device.width} only={(slot.can ?? onlyIn(slot, isComponent(model, target!)))?.filter((property) => !slot.own?.[property]) ?? null} onPreview={actions.preview} onChange={(changes) => actions.stage({ type: "class", target: slot.target, picked: slot.picked, changes })} />
                         : undefined

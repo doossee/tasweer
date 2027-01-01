@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import './alias.js'
 import { dom, pageOf } from './page.js'
 
-const { cascadeOn, hasRules, nested, posed, split, variablesIn, weigh } = await import('../src/lib/cascade.ts')
+const { cascadeOn, hasRules, nested, posed, roundOf, split, turnsIn, variablesIn, weigh, windowsIn } = await import('../src/lib/cascade.ts')
 const { variableOf, writtenOn } = await import('../src/lib/written.ts')
 
 test('a selector weighs as much as in the browser', () => {
@@ -50,6 +50,30 @@ test('the line that wins is found the way the browser finds it', () => {
   for (const one of [bare, title]) one.parentElement = list
   assert.deepEqual([value(bare, 'color'), value(title, 'color'), value(title, 'font-size'), said(bare, '--gap')?.value], [undefined, 'gray', undefined, '4px'])
   assert.deepEqual(trail({ dom: off, rule: null, by: { text: '', weight: 0 }, name: 'gap', value: 'var(--gap)', important: false }).map(({ name, said }) => [name, said.value]), [['--gap', '4px']])
+})
+
+test('a condition tells at which widths it turns, in whatever words it is said', () => {
+  const all = {
+    '@media (max-width: 767px)': [[[767, 768]], [null, 767]], '@media screen and (min-width: 48em)': [[[767, 768]], [768, null]], '@media (width < 600px)': [[[599, 600]], [null, 599]], '@media (1000px > width)': [[[999, 1000]], [null, 999]],
+    '@media (400px <= width <= 900px)': [[[399, 400], [900, 901]], [400, 900]], '@media only screen and (min-width: 640px) and (max-width: 1023.98px)': [[[639, 640], [1023.98, 1024]], [640, 1023.98]],
+    // What asks for something else as well is about no windows alone.
+    '@media (min-width: 600px) and (orientation: landscape)': [[[599, 600]], null], '@media (max-width: 600px), print': [[[600, 601]], null], '@media (prefers-color-scheme: dark)': [[], null], '@media print': [[], null],
+  }
+  const told = (one) => { const windows = windowsIn(one); return [turnsIn(one).map(({ to, from }) => [to, from]), windows && [windows.from, windows.to]] }
+  assert.deepEqual(Object.fromEntries(Object.keys(all).map((one) => [one, told(one)])), all)
+  // People say the round one of the two.
+  assert.deepEqual([roundOf({ to: 767, from: 768 }), roundOf({ to: 1024, from: 1025 }), roundOf({ to: 1023.98, from: 1024 })], [768, 1024, 1024])
+})
+
+test('a line is known for windows of other widths as well', () => {
+  const title = dom('h1.title')
+  const css = '.title { font-size: 32px } @media (max-width: 600px) { .title { font-size: 20px } } @media screen { @media (min-width: 1600px) { .title { font-size: 48px } } } @media (min-width: 1700px) { .row { gap: 2px } }'
+  const { all, rules, isOnAt, saidOn, turnsOf } = cascadeOn(pageOf(dom('body', [title]), { 'a.css': css }))
+  assert.deepEqual([undefined, 390, 600, 601, 1599, 1600].map((width) => saidOn(title, 'font-size', '', [], width).value), ['32px', '20px', '20px', '32px', '32px', '48px'])
+  // What is for other windows is no rule of this one.
+  assert.deepEqual([all.length, rules.length], [4, 1])
+  assert.deepEqual([390, 1200, 1650].map((width) => all.map((one) => Number(isOnAt(one, width))).join('')), ['1100', '1000', '1010'])
+  assert.deepEqual(turnsOf(title), [{ to: 600, from: 601 }, { to: 1599, from: 1600 }], 'the others say nothing of it')
 })
 
 const rule = (selector, more = {}) => ({ file: 'src/tabs.css', selector, at: [], nth: 0, says: [], applies: '', ...more })
@@ -255,6 +279,19 @@ test('a sheet of the page also holds those that its file takes in', () => {
   assert.deepEqual(from({ 'http://localhost/page.css': `.title { color: gray } .x { --tasweer-file: ""; } .title { color: black } ${sign('src/main.scss')}` }, [main, a]), ['src/a.css 0', 'src/main.scss 0'])
   // Somebody else's rule in the same words is none of them, as long as the page has theirs.
   assert.deepEqual(from({ '/app/src/main.scss': '.title { color: gray }', '': '.title { margin: 0 }' }, [a]), ['src/a.css 0', null])
+})
+
+test('a condition is said in the words that the sheet has for it', () => {
+  const root = dom('body', [dom('h1.title'), dom('p.lead')])
+  const at = '@media (max-width: $phone)'
+  const [title, narrow, lead] = [rule('.title', { file: 'src/a.scss', says: [['opacity', '1']] }), rule('.title', { file: 'src/a.scss', at: [at], says: [['gap', '2px']] }), rule('.lead', { file: 'src/a.scss', says: [['gap', '4px']] })]
+  const { cascade, conditionFor, saysOf, sourceOf, turns } = writtenOn(pageOf(root, { '/app/src/a.scss': '.title { opacity: 1 } @media (max-width: 600px) { .title { gap: 2px } } .lead { gap: 4px }' }), { rules: [title, narrow, lead], library: null })
+  // Nobody here knows what `$phone` is, but the page does.
+  assert.deepEqual(cascade.all.map(sourceOf), [title, narrow, lead])
+  assert.deepEqual([conditionFor('src/a.scss', { from: null, to: 600 }), conditionFor('src/a.scss', { from: null, to: 700 }), conditionFor('src/b.css', { from: 601, to: 700 })], [at, '@media (max-width: 700px)', '@media (min-width: 601px) and (max-width: 700px)'])
+  assert.deepEqual(turns, [{ to: 600, from: 601 }])
+  // What a class says for some windows is a part of what it says.
+  assert.deepEqual([title, narrow, lead].map((one) => [...saysOf(one)].join()), ['opacity,gap', 'opacity,gap', 'gap'])
 })
 
 test('nothing new comes into a CSS module, where every name is another one on the page', () => {

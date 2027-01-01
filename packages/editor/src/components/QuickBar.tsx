@@ -26,7 +26,6 @@ import { inCode, propName, propWords, valueName } from "@/lib/names"
 import { outcomeEdit, reachOf, type Chosen } from "@/lib/outcomes"
 import type { OwnLook } from "@/lib/own"
 import type { Shown } from "@/lib/paints"
-import { WIDE } from "@/lib/pieces"
 import type { Look } from "@/lib/preview"
 import { acting, chainTo, conditionFor, conditionLabel, PROPERTIES, shownNow, themeFor } from "@/lib/properties"
 import { decides, restated, sideChanges, sidesOf } from "@/lib/sides"
@@ -144,7 +143,7 @@ type FieldsProps = {
   style: CSSStyleDeclaration | null
   /** Width of the screen it is changed on. */
   width: number
-  model: Model
+  model: Pick<Model, "theme" | "colors">
   resolveColor(token: string): string
   onPreview(look: Look | null): void
   onChange(changes: Changes): void
@@ -356,7 +355,7 @@ export function QuickBar({ model, id, dom, copies, width, match, made, own: worn
           {worn && (
             <>
               <OwnReach own={worn} />
-              <QuickFields properties={worn.quick.filter((property) => !(thing?.outer && property === "align"))} slot={worn.slot} style={style} width={WIDE} model={model} resolveColor={onOwn.resolveColor} onPreview={onOwn.preview} onChange={onOwn.give} />
+              <QuickFields properties={worn.quick.filter((property) => !(thing?.outer && property === "align"))} slot={worn.slot} style={style} width={worn.width} model={{ theme: worn.theme, colors: model.colors }} resolveColor={onOwn.resolveColor} onPreview={onOwn.preview} onChange={onOwn.give} />
             </>
           )}
           {slot && (

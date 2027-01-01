@@ -344,10 +344,12 @@ type Site = {
   isBlock?: boolean
   /** Others get the same line with it, and their letters may be of another size. */
   isShared?: boolean
+  /** On a narrow screen: the condition for such ones, and whether what is said of some lines there is for them alone. */
+  narrow?: { name: string; isOnly(names: string[]): boolean } | null
 }
 /** The look of a part, in the same words as that of any block, and how to write another one. */
 export function readPiece(piece: Piece, written: Written, site: Site) {
-  const { theme, colorValues, reach, copy = null, but: apart = [], isBlock = false, isShared = false } = site
+  const { theme, colorValues, reach, copy = null, but: apart = [], isBlock = false, isShared = false, narrow = null } = site
   const can = isBlock ? [...CAN, ...MORE] : CAN
   const looks = new Map(piece.map((dom) => [dom, lookOf(dom)]))
   const styleOf = (dom: HTMLElement) => looks.get(dom)!
@@ -425,17 +427,22 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
     const step = stepsOf(property, theme).find((step) => step.css === plain || (property === "shadow" && shadowIn(SHADOWS[step.util] ?? "") === shadowIn(plain)) || shareOf(step.css) === plain)
     return step?.util ?? (isLaid && /^[\d.]+(%|[a-z]+)$/.test(said) ? `${WORDS[property] ?? property}-[${said}]` : utilFor(property, said))
   }
+  /** The same for any condition: what narrow screens alone have is told apart there. */
+  const utilAt = (property: string, condition: string): string | null => {
+    if (!narrow || WHENS.includes(condition)) return utilOf(property, condition)
+    return narrow.isOnly(lines(property).map(([, name]) => name)) === (condition === narrow.name) ? utilOf(property, "") : null
+  }
   const classes: string[] = []
   const put = (util: string | null, state: string) => util && classes.push(state ? `${state}:${util}` : util)
-  for (const state of ["", ...WHENS]) {
+  for (const state of ["", ...(narrow ? [narrow.name] : []), ...WHENS]) {
     for (const property of [...TEXT, "bg", "radius", "borderColor", "borderStyle", "shadow", ...(row || isBlock ? ["direction", "items", "justify", "wrap"] : []), "opacity", "w", "h", "minW", "maxW", ...(isBlock ? ["minH", "maxH", ...MORE] : [])]) {
       // One line says all three of them: how it grows, how it gives way, and from what size. And how high a block is at least is told by that name.
-      if ((!/^(grow|shrink)$/.test(property) || !utilOf("stretch", state)) && !(property === "h" && isBlock && isAtLeast)) put(utilOf(property, state), state)
+      if ((!/^(grow|shrink)$/.test(property) || !utilAt("stretch", state)) && !(property === "h" && isBlock && isAtLeast)) put(utilAt(property, state), state)
     }
     // Sides that are the same are said together, as anyone would say it.
     for (const whole of ["p", "m", "borderWidth", ...(row ? ["gap"] : [])]) {
       const parts = whole === "borderWidth" ? ["borderT", "borderR", "borderB", "borderL"] : whole === "gap" ? ["gapY", "gapX"] : ["t", "r", "b", "l"].map((side) => whole + side)
-      const utils = parts.map((part) => utilOf(part, state))
+      const utils = parts.map((part) => utilAt(part, state))
       /** What stands behind the name of a side: "-4" of `pl-4`, and with the sign before it for `-ml-4`. */
       const values = utils.map((util) => util && util.replace(/^(-?)(?:[pm][trbl]|gap-[xy]|border-[trbl])(?=-|$)/, "$1|"))
       const said = (name: string, value: string | null) => value !== null && put(value.replace("|", name), state)
@@ -491,11 +498,13 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
   const wantOf = (property: string, css: string | null): Want => (PROPERTIES[property].color ? { color: true } : css === null ? null : /^-?[\d.]+px$/.test(css) ? { px: Number.parseFloat(css) } : { text: css })
   /** The edit for a change that was made in these words. Null when a line of it has no place in the code. */
   const editOf = (changes: Changes, about: { name: string; piece: string; id?: string }): EditInput | null => {
-    const wishes = Object.entries(wanted(changes)).map(([key, { property, state, names, util }]): [string, Wish] => {
+    const wishes = Object.entries(wanted(changes)).map(([key, { property, state: condition, names, util }]): [string, Wish] => {
+      const isNarrow = condition === narrow?.name
+      const state = isNarrow ? "" : condition
       const color = util && PROPERTIES[property].color ? util.slice(PROPERTIES[property].color.length + 1) : undefined
       const css = util && color === undefined ? cssOf(property, util, theme) : null
       const dom = whose(property)
-      const ways: Way[] = written.waysTo({ ...reach, dom, names, state, want: util === null ? { gone: true } : wantOf(property, css), but })
+      const ways: Way[] = written.waysTo({ ...reach, dom, names, state, want: util === null ? { gone: true } : wantOf(property, css), but, ...(narrow && !isNarrow && { isWide: true }) })
       const line: Record<string, string> = property.startsWith("border") && util && /^border(Width|[TRBL])$/.test(property) && css !== "0px" && styleOf(box).borderTopStyle === "none" ? { "border-style": "solid" } : {}
       const inWords = (name: string) => (css === null ? "" : (shareOf(css) ?? inUnits(dom, name, state, css)))
       /** A line that the code has no words for by itself is said to be as if nobody spoke of it. */
@@ -504,7 +513,7 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
         const said = line && (line.rule ? written.sourceOf(line.rule)?.says.map(([one]) => one) : dom.getAttribute("style")?.split(";").map((one) => one.split(":")[0].trim()))
         return said && !canGo(said, name) ? "revert" : null
       }
-      return [key, { css: { ...Object.fromEntries(names.map((name) => [name, util === null ? without(name) : inWords(name)])), ...line }, util: util && (state ? `${state}:${util}` : util), ...(color !== undefined && { color }), ways }]
+      return [`${state}/${splitKey(key).property}`, { css: { ...Object.fromEntries(names.map((name) => [name, util === null ? without(name) : inWords(name)])), ...line }, util: util && (state ? `${state}:${util}` : util), ...(color !== undefined && { color }), ways }]
     })
     // What nobody says does not have to go.
     const real = wishes.filter(([, { util, ways }]) => util !== null || ways.length)

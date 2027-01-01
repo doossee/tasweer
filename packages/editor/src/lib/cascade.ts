@@ -13,6 +13,10 @@ export type PageRule = {
   isExact?: boolean
   /** On which screens and where else it works, the outer condition first. */
   at: string[]
+  /** Those of its conditions that ask how wide the window is, also when they stand beside a whole sheet. */
+  widths: string[]
+  /** It only works in windows of another width than this one. */
+  isOff?: boolean
   layer: number[]
   order: number
 }
@@ -135,6 +139,37 @@ export function nested(selector: string, parent: string): string {
   return split(selector).map((one) => (/&/.test(one) ? one.replaceAll("&", around) : `${around} ${one}`)).join(", ")
 }
 
+/** A width of the window at which a look may change: there is one up to `to`, and another from `from` on. */
+export type Turn = { to: number; from: number }
+/** Windows from one width to another. Null where there is no end. */
+export type Windows = { from: number | null; to: number | null }
+type Limit = { by: string; n: number }
+const LENGTH = String.raw`(-?[\d.]+)(px|r?em)`
+/** What a condition asks of the width, in all the ways that it can be said: `(min-width: 48em)`, `(width <= 600px)`, `(400px < width < 900px)`. */
+const ABOUT_WIDTH = new RegExp(String.raw`\(\s*(?:(min-|max-)?width\s*:\s*${LENGTH}|(?:${LENGTH}\s*([<>]=?)\s*)?width(?:\s*([<>]=?)\s*${LENGTH})?)\s*\)`, "gi")
+export const hasWidth = (condition: string) => /\bwidth\b/i.test(condition)
+function limitsIn([, side, plain, plainUnit, first, firstUnit, before, after, last, lastUnit]: (string | undefined)[]): Limit[] {
+  // A browser counts sixteen pixels in each of them here, whatever the letters of the page are.
+  const sized = (n: string, unit: string) => Number(n) * (unit.toLowerCase() === "px" ? 1 : 16)
+  if (plain) return (side === "min-" ? [">="] : side === "max-" ? ["<="] : [">=", "<="]).map((by) => ({ by, n: sized(plain, plainUnit!) }))
+  return [...(before ? [{ by: before.replace(/[<>]/, (sign) => (sign === "<" ? ">" : "<")), n: sized(first!, firstUnit!) }] : []), ...(after ? [{ by: after, n: sized(last!, lastUnit!) }] : [])]
+}
+/** Of the two numbers the one that people say: 1024 for `(max-width: 1024px)`, and 768 for `(max-width: 767px)`. */
+export const roundOf = ({ to, from }: Turn) => (to % 2 ? from : to)
+/** The widths at which a condition turns. */
+export const turnsIn = (condition: string): Turn[] =>
+  [...condition.matchAll(ABOUT_WIDTH)].flatMap((one) => limitsIn(one)).map(({ by, n }) => (/^(<=|>)$/.test(by) ? { to: n, from: Math.floor(n) + 1 } : { to: Math.ceil(n) - 1, from: n }))
+/** The windows that a condition is about, where it asks for nothing else. Null for any other. */
+export function windowsIn(condition: string): Windows | null {
+  if (condition.replace(ABOUT_WIDTH, "").replace(/^\s*(@media\b)?|\b(only\s+)?screen\b|\band\b/g, "").trim()) return null
+  const limits = [...condition.matchAll(ABOUT_WIDTH)].flatMap((one) => limitsIn(one))
+  const [froms, tos] = [limits.flatMap(({ by, n }) => (by === ">=" ? n : by === ">" ? Math.floor(n) + 1 : [])), limits.flatMap(({ by, n }) => (by === "<=" ? n : by === "<" ? Math.ceil(n) - 1 : []))]
+  return limits.length ? { from: froms.length ? Math.max(...froms) : null, to: tos.length ? Math.min(...tos) : null } : null
+}
+const isWithin = (width: number, { by, n }: Limit) => (by === "<" ? width < n : by === "<=" ? width <= n : by === ">" ? width > n : width >= n)
+/** Whether a condition is met in a window of such a width that is the same as this one in all the rest. */
+const isMetAt = (win: Window, condition: string, width: number) => win.matchMedia(condition.replace(ABOUT_WIDTH, (...one) => `(min-width: ${limitsIn(one).every((limit) => isWithin(width, limit)) ? 0 : 1_000_000}px)`)).matches
+
 type AnyRule = CSSRule & { selectorText?: string; style?: CSSStyleDeclaration; cssRules?: CSSRuleList; conditionText?: string; name?: string; nameList?: readonly string[]; styleSheet?: CSSStyleSheet | null; layerName?: string | null; media?: MediaList }
 
 /**
@@ -143,8 +178,10 @@ type AnyRule = CSSRule & { selectorText?: string; style?: CSSStyleDeclaration; c
  */
 const SIGN = "--tasweer-file"
 
-/** All rules of the page that work on this screen, in the order that the page has them. */
-export function rulesOn(doc: Document): PageRule[] {
+/** The rules of the page that work on this screen, in the order that the page has them. */
+export const rulesOn = (doc: Document) => allOn(doc).filter(({ isOff }) => !isOff)
+/** The same together with those that would work if the window was wider or narrower. */
+function allOn(doc: Document): PageRule[] {
   const win = doc.defaultView!
   const found: PageRule[] = []
   /** Layers go by the order in which they are named for the first time. */
@@ -164,7 +201,14 @@ export function rulesOn(doc: Document): PageRule[] {
   /** The first of those that nobody has said the file of. */
   let first = 0
   const paths = new Map<PageRule, string>()
-  const read = (rules: CSSRuleList, file: string, parent: string, at: string[], layer: string) => {
+  type Around = { parent: string; at: string[]; layer: string; widths: string[]; isOff: boolean }
+  /** What stands in a condition, or null where the width of the window is not what keeps it from being met. */
+  const under = (condition: string, around: Around): Around | null => {
+    const [isMet, isWide] = [win.matchMedia(condition).matches, hasWidth(condition)]
+    return isMet || isWide ? { ...around, widths: isWide ? [...around.widths, condition] : around.widths, isOff: around.isOff || !isMet } : null
+  }
+  const read = (rules: CSSRuleList, file: string, around: Around) => {
+    const { parent, at, layer, widths, isOff } = around
     for (const rule of [...rules] as AnyRule[]) {
       const kind = rule.constructor.name
       const sign = rule.style?.length === 1 ? rule.style.getPropertyValue(SIGN).trim() : ""
@@ -174,30 +218,38 @@ export function rulesOn(doc: Document): PageRule[] {
       } else if (kind === "CSSStyleRule" || kind === "CSSNestedDeclarations") {
         const selector = rule.selectorText === undefined ? parent : nested(rule.selectorText, parent)
         if (rule.style!.length) {
-          const one: PageRule = { selector, each: split(selector).map((text) => ({ text, weight: weigh(text) })), style: rule.style!, file, at, layer: [], order: found.length }
+          const one: PageRule = { selector, each: split(selector).map((text) => ({ text, weight: weigh(text) })), style: rule.style!, file, at, widths, ...(isOff && { isOff }), layer: [], order: found.length }
           paths.set(one, layer)
           found.push(one)
         }
-        if (rule.cssRules?.length) read(rule.cssRules, file, selector, at, layer)
-      } else if (kind === "CSSMediaRule") win.matchMedia(rule.conditionText!).matches && read(rule.cssRules!, file, parent, [...at, `@media ${rule.conditionText}`], layer)
-      else if (kind === "CSSSupportsRule") (win as unknown as { CSS: typeof CSS }).CSS.supports(rule.conditionText!) && read(rule.cssRules!, file, parent, [...at, `@supports ${rule.conditionText}`], layer)
+        if (rule.cssRules?.length) read(rule.cssRules, file, { ...around, parent: selector })
+      } else if (kind === "CSSMediaRule") {
+        const within = under(rule.conditionText!, around)
+        if (within) read(rule.cssRules!, file, { ...within, at: [...at, `@media ${rule.conditionText}`] })
+      } else if (kind === "CSSSupportsRule") (win as unknown as { CSS: typeof CSS }).CSS.supports(rule.conditionText!) && read(rule.cssRules!, file, { ...around, at: [...at, `@supports ${rule.conditionText}`] })
+      // A layer that only another window has is not there yet, and does not come before others.
+      else if (isOff && /^CSS(Layer|Import)/.test(kind)) continue
       else if (kind === "CSSLayerStatementRule") rule.nameList!.forEach((name) => layerAt(layer, name))
-      else if (kind === "CSSLayerBlockRule") read(rule.cssRules!, file, parent, at, layerAt(layer, rule.name || `(${nameless++})`))
-      else if (kind === "CSSScopeRule") read(rule.cssRules!, file, parent, at, layer)
-      else if (kind === "CSSImportRule" && rule.styleSheet && (!rule.media?.mediaText || win.matchMedia(rule.media.mediaText).matches)) {
-        const within = rule.layerName === null || rule.layerName === undefined ? layer : layerAt(layer, rule.layerName || `(${nameless++})`)
+      else if (kind === "CSSLayerBlockRule") read(rule.cssRules!, file, { ...around, layer: layerAt(layer, rule.name || `(${nameless++})`) })
+      else if (kind === "CSSScopeRule") read(rule.cssRules!, file, around)
+      else if (kind === "CSSImportRule" && rule.styleSheet) {
+        const within = rule.media?.mediaText ? under(rule.media.mediaText, around) : around
+        if (!within || (within.isOff && typeof rule.layerName === "string")) continue
+        const layered = rule.layerName === null || rule.layerName === undefined ? layer : layerAt(layer, rule.layerName || `(${nameless++})`)
         try {
-          read(rule.styleSheet.cssRules, file, parent, at, within)
+          read(rule.styleSheet.cssRules, file, { ...within, layer: layered })
         } catch {} // It comes from another site.
       }
     }
   }
   for (const sheet of [...doc.styleSheets, ...(doc.adoptedStyleSheets ?? [])]) {
-    if (sheet.disabled || (sheet.media.mediaText && !win.matchMedia(sheet.media.mediaText).matches)) continue
+    const top: Around = { parent: "", at: [], layer: "", widths: [], isOff: false }
+    const around = sheet.disabled ? null : sheet.media.mediaText ? under(sheet.media.mediaText, top) : top
+    if (!around) continue
     const from = sheet.ownerNode as Element | null
     first = found.length
     try {
-      read(sheet.cssRules, from?.getAttribute?.("data-vite-dev-id") ?? sheet.href ?? "", "", [], "")
+      read(sheet.cssRules, from?.getAttribute?.("data-vite-dev-id") ?? sheet.href ?? "", around)
     } catch {} // It comes from another site.
   }
   for (const [rule, path] of paths) rule.layer = placeOf(path)
@@ -287,7 +339,9 @@ export const variablesIn = (value: string) => [...new Set([...value.matchAll(/va
 export type Cascade = ReturnType<typeof cascadeOn>
 /** Reads the page as it is now. Once it has changed, it has to be read anew. */
 export function cascadeOn(doc: Document) {
-  const rules = rulesOn(doc)
+  const win = doc.defaultView!
+  const all = allOn(doc)
+  const [rules, off] = [all.filter(({ isOff }) => !isOff), all.filter(({ isOff }) => isOff)]
   const known = new Map<string, Map<Element, [PageRule, Selector][]>>()
   const texts = new Map<string, string>()
   const isMet = (dom: Element, { text }: Selector, state: string) => {
@@ -301,23 +355,35 @@ export function cascadeOn(doc: Document) {
   }
   /** Those that a state has any say in. */
   const lively = new Set(rules.filter(({ selector }) => /:(hover|active|focus|disabled)/.test(selector)))
-  /** The rules that are about an element, each with the heaviest of its selectors that is. */
-  const about = (dom: Element, state = ""): [PageRule, Selector][] => {
-    if (!known.has(state)) known.set(state, new Map())
-    const kept = known.get(state)!
-    const meet = (some: Iterable<PageRule>) =>
-      [...some].flatMap((rule) => {
-        const [by] = rule.each.filter((one) => isMet(dom, one, state)).sort((a, b) => b.weight - a.weight)
-        return by ? [[rule, by] as [PageRule, Selector]] : []
-      })
-    if (!kept.has(dom)) kept.set(dom, state ? [...about(dom).filter(([rule]) => !lively.has(rule)), ...meet(lively)] : meet(rules))
-    return kept.get(dom)!
+  const met = (some: Iterable<PageRule>, dom: Element, state: string) =>
+    [...some].flatMap((rule) => {
+      const [by] = rule.each.filter((one) => isMet(dom, one, state)).sort((a, b) => b.weight - a.weight)
+      return by ? [[rule, by] as [PageRule, Selector]] : []
+    })
+  const kept = (key: string, dom: Element, find: () => [PageRule, Selector][]) => {
+    if (!known.has(key)) known.set(key, new Map())
+    if (!known.get(key)!.has(dom)) known.get(key)!.set(dom, find())
+    return known.get(key)!.get(dom)!
   }
-  /** The line that wins about the element itself, also when that only sends on to the one around it. The rules in `but` are not asked. */
-  const saidOn = (dom: Element, name: string, state = "", but: But = []): Said | null => {
+  /** The rules that are about an element, each with the heaviest of its selectors that is. */
+  const about = (dom: Element, state = ""): [PageRule, Selector][] => kept(state, dom, () => (state ? [...about(dom).filter(([rule]) => !lively.has(rule)), ...met(lively, dom, state)] : met(rules, dom, state)))
+  const holds = new Map<string, boolean>()
+  /** Whether a rule works in a window of some width. */
+  const isOnAt = ({ widths }: PageRule, width: number) =>
+    widths.every((condition) => {
+      const key = `${width} ${condition}`
+      if (!holds.has(key)) holds.set(key, isMetAt(win, condition, width))
+      return holds.get(key)!
+    })
+  /** The same with those that are about it in windows of any other width. */
+  const aboutAnywhere = (dom: Element, state = "") => [...about(dom, state), ...kept(`off ${state}`, dom, () => met(off, dom, state))]
+  /** The widths at which the rules about an element come and go. */
+  const turnsOf = (dom: Element, state = "") => aboutAnywhere(dom, state).flatMap(([{ widths }]) => widths.flatMap(turnsIn))
+  /** The line that wins about the element itself, also when that only sends on to the one around it. The rules in `but` are not asked, and with `width` it is the one that wins in such a window. */
+  const saidOn = (dom: Element, name: string, state = "", but: But = [], width?: number): Said | null => {
     const own = "style" in dom && !but.includes(null) ? saidIn((dom as HTMLElement).style, name) : null
     let best: Said | null = own && { dom, rule: null, by: { text: "", weight: Infinity }, ...own }
-    for (const [rule, by] of about(dom, state)) {
+    for (const [rule, by] of width === undefined ? about(dom, state) : aboutAnywhere(dom, state).filter(([rule]) => isOnAt(rule, width))) {
       const line = but.includes(rule) ? null : saidIn(rule.style, name)
       const one = line && { dom, rule, by, ...line }
       if (one && (!best || isStronger(one, best))) best = one
@@ -350,5 +416,5 @@ export function cascadeOn(doc: Document) {
       )
     return [...found].map(([name, said]) => ({ name, said }))
   }
-  return { rules, about, saidOn, said, trail }
+  return { rules, all, about, saidOn, said, trail, isOnAt, turnsOf }
 }

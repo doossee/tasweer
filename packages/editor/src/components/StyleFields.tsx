@@ -57,7 +57,7 @@ type Props = {
   usual: string[]
   /** Limits the list, e.g. to placement for a copy of a component. */
   only?: string[]
-  /** The states that it can have another look in, where it does not ask about screens. */
+  /** The states that it can have another look in, where that is all to choose from. */
   whens?: string[]
   /** What it has of its own is that of a block among others like it, and not of a copy of a component. */
   isBlock?: boolean
@@ -105,7 +105,7 @@ export function StyleFields({ title, slots, theme, colors, resolveColor, width, 
   const others = new Map<string, number>()
   for (const cls of slots.flatMap((slot) => tokens(slot.classes) as string[])) {
     const { mod, util } = splitClass(cls)
-    if (mod && propertyOf(util) && conditionLabel(mod, theme) !== null) others.set(mod, (others.get(mod) ?? 0) + 1)
+    if (mod && propertyOf(util) && (whens ? whens.includes(mod) : conditionLabel(mod, theme) !== null)) others.set(mod, (others.get(mod) ?? 0) + 1)
   }
 
   const isBusy = (property: string) => slots.some((slot) => slot.busy?.includes(property))
@@ -208,7 +208,7 @@ export function StyleFields({ title, slots, theme, colors, resolveColor, width, 
     <>
       <div className="flex items-center justify-between gap-2">
         <PanelTitle>{title}</PanelTitle>
-        {!theme.plain && <WhenSelect theme={theme} value={when} whens={whens} usual={whens && "обычный вид"} others={others} onChange={look} />}
+        {!theme.plain && <WhenSelect theme={theme} value={when} whens={whens} usual={whens && !limitOf(width, theme) ? "обычный вид" : undefined} others={others} onChange={look} />}
       </div>
       {when === null && hidden.length > 0 && (
         <p className="-mt-1 text-xs text-pretty text-muted-foreground">
@@ -229,7 +229,7 @@ export function StyleFields({ title, slots, theme, colors, resolveColor, width, 
         </PanelNote>
       )}
       <OwnNote own={own} slot={slots[0]} isBlock={isBlock} className="-mt-1" onReset={onReset} />
-      {limit && <PanelNote className="-mt-1">Правки коснутся только экранов до {limit[1]} px.</PanelNote>}
+      {limit && <PanelNote className="-mt-1">Правки коснутся только экранов до {Math.round(limit[1])} px.</PanelNote>}
       <div className="flex flex-col gap-1.5">{parts.filter(shows).map(group)}</div>
       {rest.length > 0 && (
         <div className="flex flex-wrap gap-1.5">

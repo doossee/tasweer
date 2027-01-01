@@ -192,6 +192,8 @@ const SHARE = 6
 function useWritten(doc: Document | undefined, scope: TreeNode | null, model: Model, on: boolean): Written | null {
   const [sheets, setSheets] = useState<Sheets | null>(null)
   const [beat, again] = useReducer((n: number) => n + 1, 0)
+  /** On a screen of another width other rules are on. */
+  const [turn, turned] = useReducer((n: number) => n + 1, 0)
   const told = useRef("")
   const took = useRef(0)
   // The server goes through all stylesheets for an answer. So it is asked again once it has given the one before, and that one is used too: a page that moves all the time would never get any.
@@ -220,14 +222,19 @@ function useWritten(doc: Document | undefined, scope: TreeNode | null, model: Mo
   const top = (first && samplesAround(first)) ?? first
   useEffect(() => {
     if (!on || !doc) return
-    let timer = 0
+    let [timer, turning] = [0, 0]
     const watch = new MutationObserver(() => (timer ||= window.setTimeout(() => ((timer = 0), again()), Math.max(SOON, took.current * SHARE))))
     watch.observe(doc.head, { subtree: true, childList: true, characterData: true })
     // The page may dress its parts by other classes.
     if (top) watch.observe(top, { subtree: true, attributes: true, attributeFilter: ["class"] })
+    const win = doc.defaultView
+    const onResize = () => void (turning ||= window.setTimeout(() => ((turning = 0), turned()), took.current * SHARE))
+    win?.addEventListener("resize", onResize)
     return () => {
       watch.disconnect()
+      win?.removeEventListener("resize", onResize)
       clearTimeout(timer)
+      clearTimeout(turning)
     }
   }, [on, doc, top])
   return useMemo(() => {
@@ -236,7 +243,7 @@ function useWritten(doc: Document | undefined, scope: TreeNode | null, model: Mo
     const written = without(() => writtenOn(doc, sheets))
     took.current = performance.now() - from
     return written
-  }, [on, doc, sheets, beat])
+  }, [on, doc, sheets, beat, turn])
 }
 
 /** So many blocks of a component are looked through for its parts. */

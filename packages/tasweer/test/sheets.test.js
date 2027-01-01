@@ -211,6 +211,38 @@ test('a new rule comes after the one that it is like', () => {
   assert.throws(() => setRule('a.css', first, { ...made, made: false }), /больше нет/)
 })
 
+test('a new rule for some screens goes to the others that are for them', () => {
+  const phone = '@media (max-width: 600px)'
+  const add = (code, more) => setRule('a.css', code, { made: true, selector: '.a', at: [phone], changes: { '/gap': { css: { gap: '8px' } } }, ...more })
+  const block = `${phone} {\n  .a {\n    gap: 8px;\n  }\n}\n`
+  const wide = `.a { gap: 0 }\n\n${phone} {\n  .b { gap: 1px }\n}\n`
+  assert.equal(add(wide, { after: '.a' }), wide.replace('1px }\n', '1px }\n\n  .a {\n    gap: 8px;\n  }\n'))
+  assert.equal(add(`.a { gap: 0 }\n${phone} { .b { gap: 1px } }\n`, { after: '.a' }), `.a { gap: 0 }\n${phone} { .b { gap: 1px } .a { gap: 8px; } }\n`)
+  // Further up it would lose against the rule that it is to win over, and at the end against all that stands behind it.
+  assert.equal(add(`${phone} { .b { gap: 1px } }\n.a { gap: 0 }\n`, { after: '.a' }), `${phone} { .b { gap: 1px } }\n.a { gap: 0 }\n\n${block}`)
+  assert.equal(add(`${phone} { .b { gap: 1px } }\n.c { gap: 0 }\n`), `${phone} { .b { gap: 1px } }\n.c { gap: 0 }\n\n${block}`)
+  assert.equal(add(`.c { gap: 0 }\n${phone} { .b { gap: 1px } }\n`), `.c { gap: 0 }\n${phone} { .b { gap: 1px } .a { gap: 8px; } }\n`)
+  // One with another condition around it is another place.
+  const printed = `@media print { ${phone} { .b { gap: 1px } } }\n`
+  assert.equal(add(printed), `${printed}\n${block}`)
+})
+
+test('a rule that another one is to win over goes right before that', () => {
+  const phone = '@media (max-width: 600px) {\n  .a { gap: 1px }\n}\n'
+  const add = (file, code, more) => setRule(file, code, { made: true, selector: '.a', before: '.a', changes: { '/gap': { css: { gap: '8px' } } }, ...more })
+  const made = '.a {\n  gap: 8px;\n}\n\n'
+  assert.equal(add('a.css', `.b { gap: 0 }\n\n${phone}`), `.b { gap: 0 }\n\n${made}${phone}`)
+  assert.equal(add('a.css', `.b { gap: 0 }\n\n${phone}`, { at: ['@media print'] }), `.b { gap: 0 }\n\n@media print {\n  .a {\n    gap: 8px;\n  }\n}\n\n${phone}`)
+  // Where nothing stands before it, its remark still belongs to it, and what is taken in comes first.
+  const start = '@import url(http://tea.test/a.css);\n'
+  assert.equal(add('a.css', `${start}${phone}`), `${start}${made}${phone}`)
+  assert.equal(add('a.scss', `${start}\n/* Phones\n   and such */\n// all of them\n${phone}`), `${start}\n${made}/* Phones\n   and such */\n// all of them\n${phone}`)
+  const set = (text) => text.replace(/^(?=.)/gm, '  ')
+  assert.equal(add('a.vue', `<p/>\n\n<style>\n${set(`/* Phones */\n${phone}`)}</style>\n`), `<p/>\n\n<style>\n${set(`${made}/* Phones */\n${phone}`)}</style>\n`)
+  // Once that one is gone there is nothing left to go before.
+  assert.equal(add('a.css', '.b { gap: 0 }\n'), '.b { gap: 0 }\n\n.a {\n  gap: 8px;\n}\n')
+})
+
 const NOTE = (styles) => `import { Component } from '@angular/core';
 
 @Component({

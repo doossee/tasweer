@@ -26,8 +26,8 @@ const block = (id, tag, { cls = '', ...more } = {}) => ({
   id, tag, file: APP, owner: `${APP}#App`, parent: null, component: null, props: {}, dynamic: [], className: { target: id, classes: cls }, hasClassName: Boolean(cls), ...more,
 })
 /** A site without Tailwind: what stands on its page, what its code has for that, and its stylesheets. All that they say is what the browser shows. */
-function siteOf(root, sheets, blocks, { onPage = sheets, ...more } = {}) {
-  const page = pageOf(root, Object.fromEntries(Object.entries(onPage).map(([file, css]) => [`/app/${file}`, css])))
+function siteOf(root, sheets, blocks, { onPage = sheets, width, ...more } = {}) {
+  const page = pageOf(root, Object.fromEntries(Object.entries(onPage).map(([file, css]) => [`/app/${file}`, css])), width)
   const cascade = cascadeOn(page)
   page.defaultView.getComputedStyle = (one) => {
     const get = (name) => {
@@ -52,11 +52,11 @@ function siteOf(root, sheets, blocks, { onPage = sheets, ...more } = {}) {
 }
 const about = { name: 'Блок', piece: '', id: 'one' }
 /** The places for a change, in short, the best one first. */
-const inShort = (ways) => ways.map(({ to, selector, file, after }) => [to, selector, file && file !== 'src/app.css' && `in ${file}`, after && `after ${after}`].filter(Boolean).join(' '))
+const inShort = (ways) => ways.map(({ to, selector, file, after, before, at }) => [to, selector, file && file !== 'src/app.css' && `in ${file}`, after && `after ${after}`, before && `before ${before}`, at?.length && `at ${at.join(' ').replace('@media ', '')}`].filter(Boolean).join(' '))
 /** The same for one class that a block is to have, or for one that is taken off: `-bg`. Null where there is no place for it. */
 const placesOf = (look, said) => {
-  const [, state, util] = said.match(/^(?:(hover|active):)?(.*)$/)
-  const [property, given] = util.startsWith('-') ? [util.slice(1), null] : [{ rounded: 'radius', text: 'color', bg: 'bg', p: 'p' }[util.match(/^[a-z]+/)[0]], said]
+  const [, state, util] = said.match(/^(?:(hover|active|max-narrow):)?(.*)$/)
+  const [property, given] = util.startsWith('-') ? [util.slice(1), null] : [/^text-\[\d/.test(util) ? 'fontSize' : { rounded: 'radius', text: 'color', bg: 'bg', p: 'p' }[util.match(/^[a-z]+/)[0]], said]
   const edit = look.editOf({ [`${state ?? ''}/${property}`]: given }, about)
   return edit && inShort(Object.values(edit.changes)[0].ways)
 }
@@ -87,8 +87,8 @@ test('a block that looks like others is changed with all of them, or alone', () 
   assert.deepEqual([all.slot.classes, here.slot.classes], ['text-[#ffffff] bg-[#3366ff] p-2 hover:bg-[#142878]', ''])
   assert.deepEqual(placesOf(all, 'rounded-lg'), ['rule .btn', 'new .btn after .btn'])
   assert.deepEqual(placesOf(all, 'text-[#ff0000]'), ['rule .btn', 'new .btn after .btn'])
-  // The one for the state stands behind it, and a new rule has to win over that.
-  assert.deepEqual(placesOf(all, 'hover:bg-[#ff0000]'), ['rule .btn:hover', 'new a.btn:hover after .btn'])
+  // The one for the state stands behind it, and a new rule has to win over that, on whatever tag the class is.
+  assert.deepEqual(placesOf(all, 'hover:bg-[#ff0000]'), ['rule .btn:hover', 'new .btn.btn:hover after .btn'])
   assert.deepEqual(placesOf(all, '-bg'), ['rule .btn'])
 
   assert.deepEqual([placesOf(here, 'rounded-lg'), placesOf(here, 'hover:bg-[#ff0000]')], [['own &'], ['own &:hover']])
@@ -243,4 +243,112 @@ test('the colour that a block has under the mouse is shown, in whatever words th
   assert.equal(shown('rgba(1, 2, 3, 0.5)'), 'text-[#000000] hover:text-[#01020380]')
   assert.equal(shown('var(--ink)', '--ink: #142878;'), 'text-[#000000] hover:text-[#142878]')
   for (const none of ['currentcolor', 'var(--none)', 'nonsense']) assert.equal(shown(none), 'text-[#000000]', none)
+})
+
+/** One block with such a look, in a window of some width. */
+const single = (css, { width = 390, what = 'h1.title', sheets = {}, onPage, ...more } = {}) => {
+  const one = dom(what)
+  const all = { 'src/app.css': css, ...sheets }
+  const own = siteOf(dom('body', [dom('div.top', [one])]), all, [block('top', 'div', { cls: 'top' }), block('one', one.localName, { cls: one.className, parent: 'top' })], { width, onPage: onPage ? { ...all, ...onPage } : all, ...more })
+  return own(['one', one])
+}
+
+test('another look that is given on a phone is for narrow screens alone', () => {
+  const at = (css, width) => {
+    const its = single(css, { width })
+    const look = its.read(false)
+    return [its.limit.to, ...['max-narrow:text-[30px]', 'max-narrow:bg-[#ff0000]'].map((said) => placesOf(look, said)[0])]
+  }
+  const fresh = (until) => `new .title after .title at ${until}`
+  assert.deepEqual(at('.title { font-size: 32px }'), [767, fresh('(max-width: 767px)'), fresh('(max-width: 767px)')])
+  // The site has its own idea of what is narrow, and says it in its own words.
+  assert.deepEqual(at('.title { font-size: 32px } .row { gap: 8px } @media (width < 800px) { .row { gap: 4px } }'), [799, fresh('(width < 800px)'), fresh('(width < 800px)')])
+  // What the block has for phones already is the place for more of that.
+  assert.deepEqual(at('.title { font-size: 32px } @media (max-width: 600px) { .title { opacity: 0.5 } }'), [600, 'rule .title at (max-width: 600px)', 'rule .title at (max-width: 600px)'])
+  // Where the wide look is the one that is said apart, a line that it has too is changed where it stands, and any other one is not.
+  assert.deepEqual(at('.title { font-size: 20px } @media (min-width: 900px) { .title { font-size: 40px } }'), [899, 'rule .title', fresh('(max-width: 899px)')])
+  // However much weighs what says it now, the same words weigh as much.
+  assert.deepEqual(at('.top h1.title { font-size: 32px; background-color: rgb(1, 1, 1) } .title { opacity: 0.5 }'), [767, ...Array(2).fill('new .top h1.title after .top h1.title at (max-width: 767px)')])
+  // On a tablet the look of phones stays as it is, if it has one.
+  assert.deepEqual(at('.title { font-size: 32px } @media (max-width: 600px) { .title { font-size: 20px } }', 768), [1023, fresh('(min-width: 601px) and (max-width: 1023px)'), fresh('(max-width: 1023px)')])
+})
+
+test('another look that is given on a computer leaves alone what phones have for themselves', () => {
+  const at = (css, said = 'text-[30px]') => {
+    const its = single(css, { width: 1280 })
+    assert.equal(its.limit, null)
+    return placesOf(its.read(false), said)
+  }
+  assert.equal(at('.title { font-size: 32px } @media (max-width: 600px) { .title { font-size: 20px } }')[0], 'rule .title')
+  // A new rule goes right before the one for phones, as people write it.
+  assert.deepEqual(at('.row { gap: 8px } @media (max-width: 600px) { .title { font-size: 20px } }'), ['new .title before .title', 'own & at (min-width: 601px)'])
+  assert.equal(at('@media (max-width: 600px) { .title { font-size: 20px } }', 'bg-[#ff0000]')[0], 'new .title after .title')
+  // One that weighs more wins there, wherever the other stands.
+  assert.equal(at('.title { opacity: 1 } @media (max-width: 600px) { h1.title { font-size: 20px } }')[0], 'rule .title')
+  assert.equal(at('.title { color: rgb(1, 1, 1) } @media (min-width: 900px) { .title { font-size: 40px } }')[0], 'rule .title at (min-width: 900px)')
+})
+
+test('the look on a phone is shown as one of this screen only where nobody else has it', () => {
+  const shown = (css, width) => single(css, { width }).read(false).slot.classes
+  const css = '.title { font-size: 32px; opacity: 0.5 } @media (max-width: 600px) { .title { font-size: 20px } }'
+  assert.deepEqual([shown(css, 390), shown(css, 768), shown(css, 1280)], ['opacity-50 max-narrow:text-xl', 'text-[32px] opacity-50', 'text-[32px] opacity-50'])
+  // The edit knows nothing of the word for that.
+  const edit = single(css).read(false).editOf({ 'max-narrow/fontSize': 'max-narrow:text-[30px]' }, about)
+  assert.deepEqual(Object.entries(edit.changes).map(([key, { css, util }]) => [key, css, util]), [['/fontSize', { 'font-size': '30px' }, 'text-[30px]']])
+})
+
+test('a state looks the same on all screens, and a tag has one look for all of them', () => {
+  const css = '.title { opacity: 0.5 }'
+  assert.equal(placesOf(single(css).read(false), 'hover:bg-[#ff0000]')[0], 'new .title:hover after .title')
+  const one = dom('div', [], 'color: rgb(255, 0, 0)')
+  one.ownerDocument = null
+  const own = siteOf(dom('body', [one]), { 'src/app.css': css }, [block('one', 'div', { inline: { color: 'rgb(255, 0, 0)' } })], { width: 390 })
+  one.ownerDocument.createElement = () => dom('div')
+  const look = own(['one', one]).read(false)
+  assert.equal(placesOf(look, 'max-narrow:text-[#00ff00]'), null)
+  assert.deepEqual(placesOf(look, 'max-narrow:rounded-lg'), ['own & at (max-width: 767px)'])
+})
+
+test('all that go by a rule get another look on a phone together, and the next one comes to the same place', () => {
+  const look = (css) => {
+    const doms = { one: dom('a.go'), two: dom('b.act') }
+    const own = siteOf(dom('body', Object.values(doms)), { 'src/app.css': css }, Object.entries(doms).map(([id, { localName, className }]) => block(id, localName, { cls: className })), { width: 390 })
+    return own(['one', doms.one]).read(true)
+  }
+  const both = '.go, .act { opacity: 0.5; color: rgb(1, 1, 1) }'
+  assert.deepEqual(placesOf(look(both), 'max-narrow:text-[30px]'), ['new .go, .act after .go, .act at (max-width: 767px)'])
+  // A rule with one line is a class for just that, unless the same words say more elsewhere.
+  assert.equal(placesOf(look(`${both} @media (max-width: 767px) { .go, .act { font-size: 30px } }`), 'max-narrow:bg-[#ff0000]')[0], 'rule .go, .act at (max-width: 767px)')
+  // What is said of it by now is said in the same words, and in others all of the list has to weigh enough, each part in the same way.
+  assert.deepEqual(placesOf(look(`${both} b.act, a.go { font-size: 10px }`), 'max-narrow:text-[30px]'), ['new b.act, a.go after b.act, a.go at (max-width: 767px)', 'new .go.go, .act.act after .go, .act at (max-width: 767px)'])
+})
+
+test('a look that is given to a block on a phone goes to phones only', () => {
+  const [from, to] = [dom('a.go'), dom('h1.title')]
+  const own = siteOf(dom('body', [from, to]), { 'src/app.css': '.go { font-size: 20px; opacity: 0.5 } .title { font-size: 32px; color: rgb(1, 1, 1) } @media (max-width: 600px) { .title { color: rgb(2, 2, 2) } }' }, [block('from', 'a', { cls: 'go' }), block('one', 'h1', { cls: 'title' })], { width: 390 })
+  const source = own(['from', from])
+  const { changes, missed } = own(['one', to]).takeOn(source.lines(), source.words())
+  assert.deepEqual(missed, [])
+  assert.deepEqual(Object.fromEntries(Object.entries(changes).map(([key, { css, ways }]) => [key, [Object.entries(css).map((line) => line.join(': ')).join('; '), inShort(ways)[0]]])), {
+    '/fontSize': ['font-size: 20px', 'rule .title at (max-width: 600px)'],
+    '/opacity': ['opacity: 0.5', 'rule .title at (max-width: 600px)'],
+    '/color': ['color: #000000', 'rule .title at (max-width: 600px)'],
+  })
+})
+
+test('a sheet that is brought into a layer, or for some screens, is so for what comes there later', () => {
+  const [quote, more] = ['.title { padding-top: 8px; padding-right: 8px; padding-bottom: 8px; padding-left: 8px; opacity: 0.5 }', '.title { opacity: 0.7; color: rgb(1, 1, 1) }']
+  // `@import "quote.css" layer(quotes)`, and that one takes in another sheet before all that it says itself. Nothing that comes into this one wins over it.
+  const sheets = { 'src/quote.css': quote, 'src/more.css': more }
+  const layered = single('', { sheets, parts: { 'src/app.css': ['src/more.css', 'src/quote.css'] }, onPage: { 'src/app.css': `@layer quotes { ${more} ${quote} }`, 'src/quote.css': '', 'src/more.css': '' }, homes: [] })
+  assert.deepEqual(placesOf(layered.read(false), 'max-narrow:p-4'), ['new .title in src/quote.css after .title at (max-width: 767px)', 'own & in src/quote.css at (max-width: 767px)', 'own h1& in src/more.css at (max-width: 767px)'])
+  // What is in no layer wins over both of them, however little it weighs.
+  const outside = single('.title { opacity: 0.5 }', { width: 1280, sheets: { 'src/quote.css': quote.replace('.title', 'h1.title.title') }, onPage: { 'src/quote.css': `@layer quotes { ${quote.replace('.title', 'h1.title.title')} }` }, homes: ['src/app.css'] })
+  assert.deepEqual(placesOf(outside.read(false), 'p-4'), ['rule h1.title.title in src/quote.css', 'rule .title', 'new .title.title.title in src/quote.css after h1.title.title', 'own &'])
+  // A sheet for phones has nothing to say to a computer.
+  const phones = { sheets: { 'src/phone.css': '.title { opacity: 0.5 }' }, parts: { 'src/app.css': ['src/phone.css'] }, onPage: { 'src/app.css': '@media (max-width: 600px) { .title { opacity: 0.5 } }', 'src/phone.css': '' } }
+  assert.deepEqual(placesOf(single('', { width: 1280, ...phones }).read(false), 'p-4'), ['new .title', 'own &'])
+  assert.deepEqual(placesOf(single('', phones).read(false), 'max-narrow:p-4'), ['rule .title in src/phone.css', 'new .title in src/phone.css after .title', 'own & in src/phone.css', 'own & at (max-width: 600px)'])
+  // One that this page does not have has nothing to say at all.
+  assert.deepEqual(placesOf(single('', { width: 1280, sheets: phones.sheets, onPage: { 'src/phone.css': '' }, homes: ['src/app.css'] }).read(false), 'p-4'), ['new .title', 'own &'])
 })

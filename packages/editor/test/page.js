@@ -106,9 +106,18 @@ export function dom(what, children = [], style = '') {
   return one
 }
 
+const MEETS = { '<': (a, b) => a < b, '<=': (a, b) => a <= b, '>': (a, b) => a > b, '>=': (a, b) => a >= b }
+/** Whether a window of some width meets a condition, `(min-width: 600px) and (width < 900px)`. All that is no width is met. */
+const isMetBy = (query, width) =>
+  [...query.matchAll(/\(([^()]*)\)/g)].every(([, said]) => {
+    const [, side, limit] = said.match(/^(min|max)-width: ([\d.]+)px$/) ?? []
+    const [, sign, n] = said.match(/^width ([<>]=?) ([\d.]+)px$/) ?? []
+    return side ? MEETS[side === 'min' ? '>=' : '<='](width, Number(limit)) : !sign || MEETS[sign](width, Number(n))
+  })
+
 /** The page with these sheets, each with the file that it comes from. */
 export function pageOf(root, sheets, width = 1200) {
-  const defaultView = { matchMedia: (query) => ({ matches: (query.match(/min-width: (\d+)px/)?.[1] ?? 0) <= width }), CSS: { supports: () => true } }
+  const defaultView = { innerWidth: width, matchMedia: (query) => ({ matches: isMetBy(query, width) }), CSS: { supports: () => true } }
   const styleSheets = Object.entries(sheets).map(([file, text]) => {
     const sheet = { disabled: false, media: { mediaText: '' }, ownerNode: { getAttribute: () => file } }
     return Object.assign(sheet, { cssRules: rulesIn(text, sheet) })

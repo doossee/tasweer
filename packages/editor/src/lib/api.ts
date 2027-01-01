@@ -377,10 +377,10 @@ export type EditInput =
 /** A place that says how a part of a component looks, or could say it. `px` and `text` are for a name of a theme, which may count in another way than the page does. */
 export type Way =
   | { to: 'rule'; file: string; selector: string; at?: string[]; nth?: number }
-  | { to: 'new'; selector: string; /** The rule that it goes behind. */ after?: string; file?: string; /** Which sheet of that file, where it has several. */ sheet?: number }
+  | { to: 'new'; selector: string; /** The conditions that it stands in, where it is not for all screens. */ at?: string[]; /** The rule that it goes behind. */ after?: string; /** Or the one that it goes right before, which is to win over it. */ before?: string; file?: string; /** Which sheet of that file, where it has several. */ sheet?: number }
   | { to: 'library'; component: string; token: string; px?: number; text?: string | number }
   /** A rule for a block of the code alone. It gets a class for that, and the sign `&` in the selector stands for this class. */
-  | { to: 'own'; selector: string; file: string; sheet?: number }
+  | { to: 'own'; selector: string; at?: string[]; file: string; sheet?: number }
   /** The tag of the block itself: `style="gap: 8px"`. */
   | { to: 'style' }
 /** What a property is to be: `css` has the lines for it, `util` is the class that means the same, and `color` a colour of the site that goes into the lines. The first of the places that has words for it gets it. */

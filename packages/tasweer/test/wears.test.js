@@ -72,6 +72,27 @@ test('блок без класса получает его вместе с пр�
   assert.equal(project.stale().size, 0)
 })
 
+test('вид для телефона записывается в правило для узких экранов, а вид для компьютера встаёт перед ним', async () => {
+  const { project, idOf, stage } = await projectWith(SITE)
+  const id = idOf('src/App.tsx', 'h1')
+  const at = ['@media (max-width: 767px)']
+  await stage(id, size(24, own('src/App.css', '&', { at })))
+  await stage(id, red(own('src/App.css', '&', { at })))
+  const phone = '@media (max-width: 767px) {\n  .hero-title {\n    font-size: 24px;\n    color: #ff0000;\n  }\n}\n'
+  assert.equal(project.current('src/App.css'), `${CSS}\n${phone}`)
+  const ahead = { to: 'new', file: 'src/App.css', selector: '.hero-title', before: '.hero-title' }
+  await stage(id, size(40, ahead))
+  await stage(id, { '/align': { css: { 'text-align': 'center' }, util: 'text-center', ways: [ahead] } })
+  const wide = '.hero-title {\n  font-size: 40px;\n  text-align: center;\n}\n'
+  assert.equal(project.current('src/App.css'), `${CSS}\n${wide}\n${phone}`)
+  // Ещё одному блоку место в том же блоке для узких экранов.
+  await stage(idOf('src/App.tsx', 'p'), size(14, { to: 'new', file: 'src/App.css', selector: '.lead', after: '.lead', at }))
+  assert.equal(project.current('src/App.css'), `${CSS}\n${wide}\n${phone.replace(/\}\n$/, '\n  .lead {\n    font-size: 14px;\n  }\n}\n')}`)
+  assert.equal(project.stale().size, 0)
+  for (const { uid } of project.edits.toReversed()) project.unstage(uid)
+  assert.deepEqual([project.current('src/App.css'), project.current('src/App.tsx')], [CSS, APP])
+})
+
 test('несколько похожих блоков, которые меняют вместе, получают один класс на всех', async () => {
   const cards = APP.replace('      <p className="lead">Каждый день</p>\n', '      <p className="lead">Эспрессо</p>\n      <p className="lead">Латте</p>\n      <p>Раф</p>\n      <a>Мокко</a>\n')
   const { project, idOf } = await projectWith({ ...SITE, 'src/App.tsx': cards, 'src/More.tsx': "export const More = () => <p>Ещё</p>\n" })

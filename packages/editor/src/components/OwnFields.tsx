@@ -7,7 +7,7 @@ import { Tooltip } from "@/components/ui/tooltip"
 import type { Changes, Model } from "@/lib/api"
 import type { Within } from "@/lib/grips"
 import type { OwnLook } from "@/lib/own"
-import { WHENS, WIDE } from "@/lib/pieces"
+import { WHENS } from "@/lib/pieces"
 import type { Look } from "@/lib/preview"
 import { useStyle } from "@/lib/style"
 import { lowered, places } from "@/lib/words"
@@ -43,10 +43,10 @@ export function OwnFields({ own, model, doing }: Props) {
         key={`${own.el.id} ${own.isAll}`}
         title="Вид"
         slots={[own.slot]}
-        theme={model.theme}
+        theme={own.theme}
         colors={model.colors}
         resolveColor={doing.resolveColor}
-        width={WIDE}
+        width={own.width}
         whens={WHENS}
         style={style}
         usual={own.usual}
