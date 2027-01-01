@@ -96,7 +96,7 @@ export function kindOf(el: ElementInfo, dom: Element | undefined) {
     // What comes from code may be words as well as blocks, and only the page knows.
     text: isField(el, dom) || el.texts.length > 0 || el.phrases.length > 0 || Boolean(dom && (speaks(dom) || (isWords && !grid && !flex && dom.textContent!.trim()))),
     // The component of a framework that shows a picture: `Image` of Next.
-    picture: ["img", "video", "canvas"].includes(el.tag) || (!el.component && dom?.localName === "img"),
+    picture: Boolean(el.picture) || ["img", "video", "canvas"].includes(el.tag) || (!el.component && dom?.localName === "img"),
     box: ["button", "a", "input"].includes(el.tag) || has("bg", "borderWidth", "shadow", "radius"),
     has,
   }

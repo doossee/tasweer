@@ -1,11 +1,12 @@
 // Expo itself, in a process of its own. Metro makes the code of the pages for it, and asks us for every file of the project before it makes anything
 // of it: it gets the file with our marks, and with the drafts. Nothing of that is written into the project.
+import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import http from 'node:http'
 import net from 'node:net'
 import path from 'node:path'
-import { resolver } from '../resolve.js'
 import { ENDS } from '../native/files.js'
+import { resolver } from '../resolve.js'
 import { tellAll } from './news.js'
 
 const { root, port } = JSON.parse(process.env.TASWEER_SITE)
@@ -48,9 +49,24 @@ const codeOf = (file) => new Promise((done) => {
   say({ wants: { id: count, file } })
 })
 
-/** Files that only the drafts have, and pictures that take the place of others, each with the place that it lies at. */
+/** Files that only the drafts have, and pictures of the drafts, each with the place that it lies at. */
 let born = new Set()
 let drawn = new Map()
+/** Where a file lies that Metro may not have heard of yet. Null for any other, and for a picture that is not there any more. */
+const placeOf = (file) => (born.has(file) ? file : drawn.has(file) && fs.existsSync(path.join(root, drawn.get(file))) ? drawn.get(file) : null)
+const PICTURE = /\.(png|jpe?g|gif|webp|avif|svg|ico|bmp)$/i
+/** Which files ask for a picture, by its name. */
+const askers = new Map()
+/** What the drafts add has changed. Metro never looks again for what it has found once: whoever asks for a picture that lies elsewhere now has to be read anew. Returns those. */
+function take(added) {
+  const was = drawn
+  born = new Set(added.born)
+  drawn = new Map(added.drawn)
+  // One that has been written lies in the project, and Metro hears of that a moment later.
+  for (const file of was.keys()) if (!drawn.has(file) && fs.existsSync(path.join(root, file))) drawn.set(file, file)
+  const moved = [...new Set([...was.keys(), ...drawn.keys()])].filter((file) => was.get(file) !== drawn.get(file))
+  return moved.flatMap((file) => [...(askers.get(file) ?? [])])
+}
 /** The maps of all files that Metro works with. */
 const graphs = new Set()
 /** The editor writes its notes into a folder of the project at each edit, and those are no news for the app. */
@@ -69,7 +85,7 @@ function join(graph) {
 /** Tells Metro that these files are others now, as the system does when somebody has saved them. */
 function tell(files) {
   const stat = { isSymlink: false, modifiedTime: Date.now(), size: 0, type: 'f' }
-  const own = files.map((file) => file.split('/').join(path.sep))
+  const own = [...new Set(files.flatMap((file) => [file, drawn.get(file) ?? file]))].map((file) => file.split('/').join(path.sep))
   const news = {
     logger: null, rootDir: root, timestamp: Date.now(),
     changes: { addedFiles: new Map(), modifiedFiles: new Map(own.map((file) => [file, stat])), removedFiles: new Map() },
@@ -78,36 +94,43 @@ function tell(files) {
   }
   for (const graph of graphs) graph.getWatcher().emit('change', news)
 }
-process.on('message', ({ code, changed, added }) => {
+process.on('message', ({ code, changed = [], added }) => {
   if (code) {
     asked.get(code.id)?.(code.text)
     asked.delete(code.id)
   }
-  if (added) [born, drawn] = [new Set(added.born), new Map(added.drawn)]
-  if (changed) tell(changed)
+  const all = [...changed, ...(added ? take(added) : [])]
+  if (all.length) tell(all)
 })
 
+/** A picture of the drafts is asked for at once, before Metro has heard that its file is there. Given the file it does not look for it. */
+const pictureAt = (full) => ([...drawn.values()].includes(posix(path.relative(root, full))) ? tryTo(() => fs.readFileSync(full)) : null)
 const Bundler = partOf('Bundler.js')
 const { transformFile } = Bundler.prototype
 Bundler.prototype.transformFile = async function (full, options, given) {
   join(this._depGraph)
-  const file = given || options.type === 'asset' ? null : nameOf(full)
-  const text = file && (await codeOf(file))
-  return transformFile.call(this, full, options, typeof text === 'string' ? Buffer.from(text) : given)
+  if (given) return transformFile.call(this, full, options, given)
+  const isAsset = options.type === 'asset'
+  const file = isAsset ? null : nameOf(full)
+  const text = isAsset ? pictureAt(full) : file && (await codeOf(file))
+  return transformFile.call(this, full, options, typeof text === 'string' ? Buffer.from(text) : (text ?? undefined))
 }
 
-const resolve = resolver(root, { isThere: (file) => born.has(posix(path.relative(root, file))), ends: ENDS })
+const resolve = resolver(root, { isThere: (full) => [born, drawn].some((all) => all.has(posix(path.relative(root, full)))), ends: ENDS })
 const Graph = partOf('node-haste/DependencyGraph.js')
 const { resolveDependency } = Graph.prototype
 Graph.prototype.resolveDependency = function (from, dependency, ...rest) {
   join(this)
   // In older ones it was the name alone.
   const name = dependency?.name ?? dependency
-  const to = (born.size || drawn.size) && nameOf(from) !== null && /^(\.|@|~|#|[\w-]+\/)/.test(name) ? resolve(name, from) : null
+  const by = nameOf(from)
+  const to = (born.size || drawn.size) && by !== null && /^(\.|@|~|#|[\w-]+\/)/.test(name) ? resolve(name, from) : null
   const file = to && nameOf(to)
-  if (file && drawn.has(file)) return { type: 'assetFiles', filePaths: [path.join(root, drawn.get(file))] }
-  if (file && born.has(file)) return { type: 'sourceFile', filePath: to }
-  return resolveDependency.call(this, from, dependency, ...rest)
+  const place = file && placeOf(file)
+  const found = place ? { type: 'sourceFile', filePath: path.join(root, place) } : resolveDependency.call(this, from, dependency, ...rest)
+  const picture = by !== null && PICTURE.test(name) ? (place ? file : nameOf(found.filePath)) : null
+  if (picture) askers.set(picture, (askers.get(picture) ?? new Set()).add(by))
+  return found
 }
 
 tellAll(partOf('HmrServer.js'), partOf('IncrementalBundler.js'))

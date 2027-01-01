@@ -350,13 +350,15 @@ type Site = {
   room?: HTMLElement
   /** On a phone words are blocks of their own: only those have letters, and they put nothing into rows. */
   isText?: boolean
+  /** It shows nothing but a picture, which leaves no room around it and has nothing to lay out. */
+  isPicture?: boolean
   /** On a narrow screen: the condition for such ones, and whether what is said of some lines there is for them alone. */
   narrow?: { name: string; isOnly(names: string[]): boolean } | null
 }
 /** The look of a part, in the same words as that of any block, and how to write another one. */
 export function readPiece(piece: Piece, written: Written, site: Site) {
-  const { theme, colorValues, reach, copy = null, but: apart = [], isBlock = false, isShared = false, isText, room, narrow = null } = site
-  const can = (isBlock ? [...CAN, ...MORE] : CAN).filter((property) => (PROPERTIES[property].isIn?.(theme) ?? true) && (isText === undefined || !(isText ? INSIDE : TEXT).includes(property)))
+  const { theme, colorValues, reach, copy = null, but: apart = [], isBlock = false, isShared = false, isText, isPicture, room, narrow = null } = site
+  const can = (isBlock ? [...CAN, ...MORE] : CAN).filter((property) => (PROPERTIES[property].isIn?.(theme) ?? true) && (isText === undefined || !(isText ? INSIDE : TEXT).includes(property)) && !(isPicture && (INSIDE.includes(property) || codesOf("p").includes(property))))
   const looks = new Map(piece.map((dom) => [dom, lookOf(dom)]))
   const styleOf = (dom: HTMLElement) => looks.get(dom)!
   const [outer, inner] = [piece[0], piece.at(-1)!]

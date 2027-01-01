@@ -41,13 +41,15 @@ export const addressesIn = (text) => {
 /** `import.meta.env.BASE_URL`, the address that the whole site stands at. */
 export const isBase = (node) => node?.type === 'MemberExpression' && node.property.name === 'BASE_URL' && node.object.type === 'MemberExpression' && node.object.object.type === 'MetaProperty'
 const isUrl = (node) => node?.type === 'NewExpression' && node.callee.name === 'URL'
+/** `require('./tea.png')`: an import that stands right where the picture is meant, the way that apps on React Native have it. */
+export const isAsked = (node) => node?.type === 'CallExpression' && node.callee.name === 'require' && node.arguments[0]?.type === 'StringLiteral' && isPicture(node.arguments[0].value)
 const isSum = (node) => node.type === 'BinaryExpression' && node.operator === '+'
 
 /**
  * The places of an expression that may say which picture it shows, in the order of the code: strings, templates, sums of
  * them, and names: `photo` and `photos.hero`. `near` is set for `new URL('./a.png', import.meta.url)`, which looks from the
- * file and not from the page, and `given` for what a function gets: `asset('/a.png')`.
- * @returns {{ node: object, near: boolean, given: boolean }[]}
+ * file and not from the page, and `given` for what a function gets: `asset('/a.png')`. In `{ uri: '/a.png' }` the address has a `holder`, which an app on React Native has in the place of a picture.
+ * @returns {{ node: object, near: boolean, given: boolean, holder?: object }[]}
  */
 export function placesOf(node, out = [], near = false, given = false) {
   const each = (list, isGiven = given) => {
@@ -78,11 +80,19 @@ export function placesOf(node, out = [], near = false, given = false) {
     case 'NewExpression':
       return isUrl(node) ? placesOf(node.arguments[0], out, node.arguments.length > 1) : out
     case 'CallExpression': case 'OptionalCallExpression':
+      if (isAsked(node)) {
+        add()
+        return out
+      }
       return isUrl(node.callee.object) ? placesOf(node.callee.object, out) : each(node.arguments, true)
     case 'ArrayExpression':
       return each(node.elements, false)
-    case 'ObjectExpression':
-      return each(node.properties.map((p) => p.value), false)
+    case 'ObjectExpression': {
+      const from = out.length
+      each(node.properties.map((p) => p.value), false)
+      if (node.properties.some((p) => nameOf(p.key) === 'uri')) for (const one of out.slice(from)) one.holder = node
+      return out
+    }
   }
   return out
 }
@@ -110,7 +120,8 @@ export function* placesIn(ast) {
   function* visit(node, on) {
     if (/^(Import|ExportAll)/.test(node.type) || (node.type === 'ExportNamedDeclaration' && node.source)) return
     if (/^TS/.test(node.type) && !/(Expression|Assertion)$/.test(node.type)) return
-    if (['StringLiteral', 'TemplateLiteral', 'Identifier'].includes(node.type) || isSum(node)) yield { node, ...on }
+    if (['StringLiteral', 'TemplateLiteral', 'Identifier'].includes(node.type) || isSum(node) || isAsked(node)) yield { node, ...on }
+    if (isAsked(node)) return
     if (node.type === 'ArrayExpression') {
       for (const [at, one] of node.elements.entries()) if (one) yield* visit(one, { ...on, lists: [...on.lists, { at, size: node.elements.length }] })
       return

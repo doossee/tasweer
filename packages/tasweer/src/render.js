@@ -261,7 +261,8 @@ const change = {
     if (edit.drawn) return changeDrawing(s, mod, edit)
     const element = need(mod.elements, edit.id)
     const { value } = attrNode(element, edit.name) ?? {}
-    const node = placesOf(value)[edit.at]?.node
+    const place = placesOf(value)[edit.at]
+    const node = edit.whole ? place?.holder : place?.node
     if (!node || sourceOf(mod, node) !== edit.was) throw new EditError('Картинка в коде уже другая.')
     const code = renamed(edit.code, addImports(s, mod, edit.needs, { after: edit.id }))
     const dialect = dialectOf(mod)

@@ -1934,6 +1934,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const latestUnbend = useRef<(doms: Element[]) => void>(() => {})
   const photos = usePhotos({
     tree: frame?.tree,
+    isNative: Boolean(model.theme.native),
     say,
     stage: actions.stage,
     onLighten: (pictures) => send("picture-lighten", { pictures, title: here("картинка"), page: onSite(path) }),

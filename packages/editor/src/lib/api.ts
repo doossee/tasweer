@@ -130,6 +130,8 @@ export type ElementInfo = {
   icon?: string
   /** It draws something that a file can take the place of. */
   drawing?: true
+  /** It shows a picture and has no room for anything else: `Image` of React Native. */
+  picture?: true
   /** A library draws it: a chart, or a part of one, where classes do nothing. */
   chart?: 'whole' | 'part'
   /** Whether other blocks are put into it, where its tag does not tell that. */

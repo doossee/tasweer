@@ -9,7 +9,7 @@ const TAKERS = [
   [/^react-native-safe-area-context$/, /^SafeAreaView$/],
   [/^react-native-gesture-handler$/, /^(ScrollView|FlatList|Pressable|TextInput|Switch|Text|Touchable(Opacity|Highlight)|\w*Button|GestureHandlerRootView)$/],
   [/^react-native-keyboard-(controller|aware-scroll-view)$/, /^(KeyboardAwareScrollView|KeyboardAwareFlatList|KeyboardAvoidingView|KeyboardStickyView)$/],
-  [/^react-native-(svg|webview|maps|fast-image)$/, /^(default|Svg|WebView|MapView|FastImage)$/],
+  [/^(@d11\/)?react-native-(svg|webview|maps|fast-image)$/, /^(default|Svg|WebView|MapView|FastImage)$/],
   [/^@shopify\/flash-list$/, /^FlashList$/],
   [/^expo-router$/, /^Link$/],
   [/^expo-(image|blur|linear-gradient|glass-effect|symbols|video|camera|checkbox)$/, /^(default|Image(Background)?|BlurView|LinearGradient|GlassView|GlassContainer|SymbolView|VideoView|CameraView|Checkbox)$/],
@@ -29,6 +29,9 @@ export function calledThere({ imports }, tag) {
   const from = imports.find(({ local }) => local === root)
   return { from, name: rest.at(-1) ?? from?.imported }
 }
+/** Tags that show a picture and hold nothing else. */
+const PHOTOS = [[/^(react-native(-web|-reanimated)?|expo-image)$/, /^Image$/], [/^(@d11\/)?react-native-fast-image$/, /./]]
+export const isPhoto = (mod, tag) => { const { from, name } = calledThere(mod, tag); return PHOTOS.some(([source, names]) => source.test(from?.source) && names.test(name)) }
 /** Whether a tag keeps what is in it away from the edges of the screen: it adds to the room that its style says. */
 export const isSafe = (mod, tag) => { const { from, name } = calledThere(mod, tag); return name === 'SafeAreaView' && /^react-native(-safe-area-context)?$/.test(from?.source) }
 

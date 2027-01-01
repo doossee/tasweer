@@ -265,7 +265,7 @@ export function nativeOn(written: Written, model: Model, block: Block, domsOf: D
   const butFor = (isAll: boolean): But => piece.flatMap((one) => { const { layers, given } = stateOf(one); return [...given, ...(isAll ? layers.flatMap(({ place, rule }) => (place && isMine(place) ? [rule] : [])) : [])] })
   /** Words have letters there, and nothing else has: what stands around them does not pass any on. */
   const isText = /\bcss-text/.test(dom.getAttribute("class") ?? "")
-  const site = { isText, theme: model.theme, colorValues: model.colorValues, reach: { tops: doms, isOwn: () => true }, isBlock: true, ...(content && { room: content }) }
+  const site = { isText, isPicture: el.picture, theme: model.theme, colorValues: model.colorValues, reach: { tops: doms, isOwn: () => true }, isBlock: true, ...(content && { room: content }) }
   const without: Written["without"] = (one, names, but) => names.map((name) => saidOn(one, name, "", but)?.value ?? USUAL.find(([test]) => test.test(name))?.[1] ?? "")
   const read = (isAll: boolean): PieceLook => {
     const saidBy: Written["saidBy"] = (one, name, _tops, state = "", but) => { const line = saidOn(one, name, state, but); return isOnly(one, line, isAll) ? { line: line!, source: null, theme: null } : null }

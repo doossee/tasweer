@@ -30,7 +30,7 @@ import { drawingAround, iconIn } from "@/lib/icons"
 import { isDeep, isRight, PRESS } from "@/lib/keys"
 import { isStaged } from "@/lib/kinds"
 import { propName } from "@/lib/names"
-import { holderOf, isImage, pictureAt, seenOf, sourceOf, spotOf, type Question, type Spot } from "@/lib/photos"
+import { holderOf, isImage, isShown, pictureAt, seenOf, sourceOf, spotOf, type Question, type Spot } from "@/lib/photos"
 import { hear } from "@/lib/pictures"
 import { cornersOf, hasFrame, pathTo, pieceAt, pieceBy, type Piece } from "@/lib/pieces"
 import { usePointed } from "@/lib/pointed"
@@ -1276,10 +1276,10 @@ export function DeviceFrame(props: Props) {
                 )}
                 {photo && (
                   <MenuItem keys={words ? undefined : "двойной щелчок"} onSelect={() => props.onSwap(photo)}>
-                    {isImage(photo.dom) ? "Заменить картинку…" : isDrawing(photo.dom) ? "Заменить рисунок…" : "Заменить фон…"}
+                    {isShown(model, photo) ? "Заменить картинку…" : isDrawing(photo.dom) ? "Заменить рисунок…" : "Заменить фон…"}
                   </MenuItem>
                 )}
-                {photo && cut && <MenuItem onSelect={() => props.onMovePicture(photo.dom)}>{isImage(photo.dom) ? "Сдвинуть картинку" : "Сдвинуть фон"}</MenuItem>}
+                {photo && cut && <MenuItem onSelect={() => props.onMovePicture(photo.dom)}>{isShown(model, photo) ? "Сдвинуть картинку" : "Сдвинуть фон"}</MenuItem>}
                 {photo?.beside && textAround(model, tree!, photo.dom) && <MenuItem onSelect={() => props.onRemovePicture(photo)}>Убрать картинку</MenuItem>}
                 {icon && <MenuItem keys="двойной щелчок" onSelect={() => props.onIcon(icon, tree!)}>Сменить иконку…</MenuItem>}
                 {button && (

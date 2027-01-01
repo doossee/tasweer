@@ -16,6 +16,7 @@ import { pagesIn } from './expo/pages.js'
 import { frontOf, launcher, scriptsOf } from './front.js'
 import { IconBook } from './iconbook.js'
 import { ENDS } from './native/files.js'
+import { unscaled } from './native/pictures.js'
 import { signLooks } from './native/places.js'
 import { srcOf } from './platforms/expo.js'
 import { listen } from './ports.js'
@@ -30,6 +31,8 @@ import { watch } from './watch.js'
 const RUN = fileURLToPath(new URL('./expo/run.js', import.meta.url))
 const BASE = '/'
 const FIRST = 8081
+/** Here Metro gives out the pictures of an app. */
+const ASSETS = '/assets/'
 /** Settings are often saved several times in a row. */
 const SETTLED = 300
 /** What has failed to start gets another try only after a while. */
@@ -131,12 +134,19 @@ export async function openExpo(root, { port: given = FIRST, isOnly = false, env 
     return { born: edited.filter((file) => !isPicture(file) && !project.exists(file)), drawn: drawn.map((file) => [file, addedAt(file)]) }
   }
 
-  /** The file that an address of the app stands for: `/assets/?unstable_path=./assets/images/logo.png`. */
-  const behind = (address) => {
+  /** Metro has the place of a picture behind a question mark, `/assets/?unstable_path=./assets/images/logo.png`, and we have it in the path. */
+  const plain = (address) => {
     const { pathname, searchParams } = new URL(address, 'http://localhost')
-    if (!pathname.startsWith('/assets/')) return decoded(pathname).replace(/^\//, '')
-    const at = path.posix.normalize(searchParams.get('unstable_path') ?? decoded(pathname.slice('/assets/'.length)))
-    return at.startsWith(addedAt('')) ? at.slice(addedAt('').length) : at
+    const at = pathname === ASSETS && searchParams.get('unstable_path')
+    return at ? ASSETS + encodeURI(path.posix.normalize(at)) : address
+  }
+  /** The file that an address of the app stands for. */
+  const behind = (address) => {
+    const at = decoded(new URL(plain(address), 'http://localhost').pathname)
+    if (!at.startsWith(ASSETS)) return at.slice(1)
+    const place = at.slice(ASSETS.length)
+    const file = place.startsWith(addedAt('')) ? place.slice(addedAt('').length) : place
+    return desk.page.holds(unscaled(file)) ? unscaled(file) : file
   }
   const icons = new IconBook((source) => path.join(root, desk.page.iconsIn(source) ?? 'package.json'))
 
@@ -148,16 +158,17 @@ export async function openExpo(root, { port: given = FIRST, isOnly = false, env 
       base: BASE,
       publicDir: path.join(root, 'public'),
       src: srcOf(root),
-      known: { loose: true, native: true, made: () => MADE, behind, ...(config.routes && { pages: () => pagesIn(filesNow(), config.routes) }) },
+      known: { loose: true, native: true, made: () => MADE, plain, behind, ...(config.routes && { pages: () => pagesIn(filesNow(), config.routes) }) },
       logger: { info: console.log, error: console.error },
       listening,
       resolve: async (source, importer) => resolve(source, importer),
       async refresh(files) {
         running?.say({ added: addedNow(), changed: files })
         lines.send('changes', ++changes)
-        // What the app gives out as it is goes by no news.
-        if (files.some((file) => file.startsWith('public/'))) reload()
+        // What the app gives out as it is goes by no news, and a picture under the name of another one has the same address.
+        if (files.some((file) => file.startsWith('public/') || (isPicture(file) && desk.page.exists(file)))) reload()
       },
+      wrote: () => running?.say({ added: addedNow() }),
       reload,
       send: lines.send,
       modules: () => [],

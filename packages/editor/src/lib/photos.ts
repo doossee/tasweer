@@ -19,7 +19,11 @@ export type Spot = Shown & { dom: Element }
 const ADDRESS = /url\("((?:[^"\\]|\\.)*)"\)/
 /** The picture behind what a box holds. */
 const behind = (dom: Element) => lookOf(dom).backgroundImage.match(ADDRESS)?.[1].replace(/\\(.)/g, "$1") ?? null
-export const isImage = (dom: Element) => dom.localName === "img"
+/** React Native draws a picture behind a box of its own, and lays the same one over it, unseen, for the menu of the browser. */
+const isShadow = (dom: HTMLImageElement) => lookOf(dom).opacity === "0" && dom.previousElementSibling !== null && behind(dom.previousElementSibling) === dom.src
+export const isImage = (dom: Element) => dom.localName === "img" && !isShadow(dom as HTMLImageElement)
+/** Whether a picture is what its block shows, and not only what lies behind something else there. */
+export const isShown = (model: Model, { dom, ids }: Spot) => isImage(dom) || Boolean(model.elements[ids[0]]?.picture)
 /** Whoever points at words, or at a field, does not mean the picture behind them. */
 const speaks = (dom: Element) => dom.matches("input, textarea, select") || [...dom.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.nodeValue!.trim())
 /** Words that are seen. A drawing may have its name in it for those who cannot see it. */
@@ -228,24 +232,27 @@ const roomIn = (box: Element) => {
 const LOW = 16
 /** In a row a picture takes no more than a part of it. */
 const PART = 0.5
+/** What a picture gets of a row: a part of how wide it is, and no more than it is high already. */
+const inRow = (box: Element): PlaceLook => {
+  const { height } = box.getBoundingClientRect()
+  return { room: Math.round(roomIn(box) * PART), ...(height > LOW && { side: Math.round(height) }) }
+}
 /** The same for an app, which keeps a picture within its place, but in a row knows no end to that. */
 function standsAt(box: Element, photos: Photo[]): PlaceLook | undefined {
   const { display, flexDirection, alignItems } = lookOf(box)
   if (display.includes("grid")) return { fills: true }
   if (!display.includes("flex")) return undefined
+  if (flexDirection.startsWith("row")) return inRow(box)
   const room = Math.round(roomIn(box))
-  if (flexDirection.startsWith("row")) {
-    const { height } = box.getBoundingClientRect()
-    return { room: Math.round(room * PART), ...(height > LOW && { side: Math.round(height) }) }
-  }
   return /^(normal|stretch)$/.test(alignItems) && photos.some((p) => p.width < room) ? { stretch: true, room } : undefined
 }
 
-/** What the page does to a picture that is put at a place. */
-export function lookAt(tree: Tree, place: Place, photos: Photo[]): PlaceLook | undefined {
+/** What the page does to a picture that is put at a place. An app on React Native (`isNative`) is told how large each of them is. */
+export function lookAt(tree: Tree, place: Place, photos: Photo[], isNative = false): PlaceLook | undefined {
   const box = boxAt(tree, place)
   if (!box) return undefined
   if (isMirrored(box)) return standsAt(box, photos)
+  if (isNative) return lookOf(box).flexDirection.startsWith("row") ? inRow(box) : undefined
   const probe = box.ownerDocument.createElement("img")
   box.append(probe)
   const fluid = lookOf(probe).maxWidth !== "none"
@@ -254,9 +261,9 @@ export function lookAt(tree: Tree, place: Place, photos: Photo[]): PlaceLook | u
   const room = roomIn(box)
   const stretches = display.includes("flex") && /^(normal|stretch)$/.test(alignItems)
   // An icon that goes before the words of a button is as large as they are.
-  const inRow = "into" in place && place.first && photos.every((p) => p.icon)
+  const isIcon = "into" in place && place.first && photos.every((p) => p.icon)
   // One that is wider than the column anyway takes all of it.
-  return { fluid, stretch: stretches && (flexDirection.startsWith("row") || photos.some((p) => p.width < room)), ...(inRow && { side: sideBeside(box) }) }
+  return { fluid, stretch: stretches && (flexDirection.startsWith("row") || photos.some((p) => p.width < room)), ...(isIcon && { side: sideBeside(box) }) }
 }
 
 /** The dialog would have nobody to answer to if the field were gone by then. */
@@ -284,6 +291,7 @@ type Aside = { near: Element; src?: string; drawn?: boolean }
 
 type Options = {
   tree: Tree | undefined
+  isNative: boolean
   say: Say
   stage(edit: EditInput): Promise<Model | null>
   /** Puts lighter files in the place of pictures of the site. */
@@ -323,7 +331,7 @@ export function seenUrl({ edits }: Model, src: string): string {
 const AT_ONCE = 4
 
 /** Puts pictures of the person on the site. */
-export function usePhotos({ tree, say, stage, onLighten, onTake, onCarry, onUnbend, onStuck }: Options) {
+export function usePhotos({ tree, isNative, say, stage, onLighten, onTake, onCarry, onUnbend, onStuck }: Options) {
   /** They are on their way. */
   const [busy, setBusy] = useState(false)
   const [question, setQuestion] = useState<Question | null>(null)
@@ -347,7 +355,7 @@ export function usePhotos({ tree, say, stage, onLighten, onTake, onCarry, onUnbe
   }
   const editOf = async (goal: Goal, photos: Photo[], files: File[]): Promise<EditInput | null> => {
     if (goal.seam) return { type: "insert", seam: goal.seam, pictures: photos }
-    if (!goal.over) return { type: "insert", place: goal.place, pictures: photos, look: tree && lookAt(tree, goal.place, photos) }
+    if (!goal.over) return { type: "insert", place: goal.place, pictures: photos, look: tree && lookAt(tree, goal.place, photos, isNative) }
     if (goal.over.lines !== undefined) {
       const { dom, ids, lines } = goal.over
       const edit = { type: "picture" as const, ids, lines, ...photos[0], drawn: standingOf(dom) }

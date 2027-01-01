@@ -43,7 +43,7 @@ const PROPS: Record<string, string> = {
   spacing: "Промежуток", runSpacing: "Промежуток между рядами", flex: "Доля места", fit: "Картинка в рамке", crossAxisCount: "Колонок", leading: "В начале", trailing: "В конце", actions: "Кнопки", hintText: "Подсказка в поле", labelText: "Подпись", prefixText: "Перед значением", suffixText: "После значения",
   // Tags of an app on React Native are told these.
   themeColor: "Цвет из темы", lightColor: "Цвет в светлой теме", darkColor: "Цвет в тёмной теме", tintColor: "Цвет значков", placeholderTextColor: "Цвет подсказки", underlayColor: "Фон при нажатии", activeOpacity: "Непрозрачность при нажатии",
-  numberOfLines: "Строк не больше", ellipsizeMode: "Где обрезать", adjustsFontSizeToFit: "Уменьшать, чтобы поместилось", selectable: "Можно выделить", resizeMode: "Картинка в рамке", contentFit: "Картинка в рамке", numColumns: "Колонок",
+  source: "Адрес картинки", numberOfLines: "Строк не больше", ellipsizeMode: "Где обрезать", adjustsFontSizeToFit: "Уменьшать, чтобы поместилось", selectable: "Можно выделить", resizeMode: "Картинка в рамке", contentFit: "Картинка в рамке", numColumns: "Колонок",
   multiline: "В несколько строк", secureTextEntry: "Скрывать буквы", keyboardType: "Клавиатура", returnKeyType: "Клавиша ввода", autoCapitalize: "Заглавные сами", autoCorrect: "Исправлять ошибки", accessibilityLabel: "Имя для чтения вслух", accessibilityHint: "Пояснение для чтения вслух",
   onPress: "Что делает нажатие", onChangeText: "Что делает ввод", onSubmitEditing: "Что делает отправка", onValueChange: "Что делает изменение",
 }
@@ -67,7 +67,8 @@ const VALUES: Record<string, string> = {
   xs: "Очень маленький", sm: "Маленький", md: "Средний", lg: "Большой", xl: "Очень большой", icon: "Под иконку",
   left: "Слева", right: "Справа", top: "Сверху", bottom: "Снизу", start: "В начале", center: "По центру", end: "В конце", horizontal: "В ряд", vertical: "В колонку", none: "Нет", auto: "Авто",
   small: "Маленький", medium: "Средний", large: "Большой", compact: "Компактный", full: "Целиком", short: "Короткий", long: "Длинный", dark: "Тёмный", light: "Светлый", plain: "Простой", subtle: "Едва заметный", text: "Текст", button: "Кнопка", switch: "Переключатель", underline: "Подчёркнутый", filled: "С заливкой", outlined: "Контурный", tonal: "Мягкий", elevated: "С тенью", alwaysShow: "Всегда", alwaysHide: "Никогда", onlyShowSelected: "У выбранного",
-  rounded: "Скруглённый", square: "Квадратный", circle: "Круглый", pill: "Капсула", row: "В ряд", column: "В колонку", inline: "В строке", stacked: "Друг под другом", between: "По краям", stretch: "Растянуто", cover: "Заполняет", contain: "Помещается целиком", iconOnly: "Только иконка",
+  rounded: "Скруглённый", square: "Квадратный", circle: "Круглый", pill: "Капсула", row: "В ряд", column: "В колонку", inline: "В строке", stacked: "Друг под другом", between: "По краям", stretch: "Растянуто", cover: "Заполняет", contain: "Помещается целиком", fill: "Растянуто", iconOnly: "Только иконка",
+  "email-address": "Для почты", "number-pad": "Для чисел", "decimal-pad": "Для чисел с запятой", "phone-pad": "Для номера телефона", url: "Для адресов",
   asc: "По возрастанию", desc: "По убыванию", always: "Всегда", never: "Никогда", hover: "Под мышкой", click: "По щелчку", single: "Один", multiple: "Несколько", warn: "Внимание", good: "Хорошо", bad: "Плохо", positive: "Хорошо", negative: "Плохо", added: "Добавлено", removed: "Убрано", moved: "Перенесено", create: "Создание", edit: "Правка", view: "Просмотр", active: "Активный", inactive: "Неактивный", loading: "Загрузка", empty: "Пусто",
 }
 

@@ -39,6 +39,8 @@ import { alongWith, checkGuards, doesAnswer, functionOf, handsOwn, hooksIn, lost
 import { freeNames, madeBy, topNames } from './names.js'
 import { boxFor, plainBlock, wordsInTexts } from './native/blocks.js'
 import { isOnPhones, plainly } from './native/files.js'
+import { settingsFor } from './native/settings.js'
+import { isPhoto } from './native/tags.js'
 import { openersOf } from './openers.js'
 import { outcomesOf } from './outcomes.js'
 import { calledAs, namesTogether } from './ownnames.js'
@@ -1252,6 +1254,10 @@ export class Project {
     info.chart = chartOf(mod, el.tag)
     // A drawing that another one can take the place of.
     info.drawing = ['code', 'file'].includes(kindOf(mod, el)) || undefined
+    if (this.known.native) {
+      if (isPhoto(mod, el.tag)) info.picture = true
+      info.settings = settingsFor(mod, el.tag)
+    }
     info.owner = el.owner ? `${mod.file}#${el.owner}` : null
     info.className = className && plainSlot(className)
     const asks = classesAsked(mod).blocks.get(el.id)

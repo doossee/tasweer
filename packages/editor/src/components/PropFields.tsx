@@ -108,6 +108,8 @@ const word = (name: string): Prop => ({ name, kind: "text", optional: true, fall
 const sign = (name: string): Prop => ({ name, kind: "flag", optional: true, fallback: null })
 /** What a picture shows, for those who cannot see it. One that says nothing of that is asked about it. */
 const WANTED = word("alt")
+/** Apps on React Native had this before, and it counts more there. */
+const SAID = "accessibilityLabel"
 /** The same for plain tags, where no type tells what there is to say. */
 const TAGS: Record<string, Prop[]> = {
   img: [WANTED, word("src")],
@@ -132,7 +134,7 @@ const DRAWN = /^(xmlns|viewBox|preserveAspectRatio|focusable|aria-hidden|d|point
 
 export function propsOf(el: ElementInfo, known: Prop[] | undefined): Prop[] {
   if (el.chart) return settingsOfPart(el)
-  const list = known ?? TAGS[el.tag] ?? []
+  const list = (known ?? TAGS[el.tag] ?? []).flatMap((p) => (!el.picture || p.name !== WANTED.name ? p : SAID in el.props ? [] : WANTED))
   const isWord = (name: string) => !HIDDEN.includes(name) && !list.some((p) => p.name === name)
   const others = Object.entries(el.props).filter(([name, value]) => typeof value === "string" && isWord(name) && !(DRAWN.test(`${name} ${value}`) && !known))
   return [...list.filter((p) => !p.isLook), ...others.map(([name]) => ({ ...word(name), optional: false }))]
