@@ -112,6 +112,19 @@ ThemeData themeOf(bool isDark) {
   }
 })
 
+test('две темы, которые функция даёт вместе, находятся обе', async () => {
+  const [light, dark] = ['ThemeData(scaffoldBackgroundColor: const Color(0xFFFAFAFA))', 'ThemeData(scaffoldBackgroundColor: const Color(0xFF101010))']
+  const cases = [
+    [`({ThemeData light, ThemeData dark}) themes() {\n  final light = ${light};\n  return (light: light, dark: ${dark});\n}`, 'themes().light', 'themes().dark'],
+    [`final both = (${light}, ${dark});`, 'both.$1', 'both.$2'],
+    [`typedef Themes = ({ThemeData light, ThemeData dark});\nThemes get themes => (light: ${light}, dark: ${dark});`, 'themes.light', 'themes.dark'],
+  ]
+  for (const [before, one, other] of cases) {
+    const lab = await opened(app(`theme: ${one}, darkTheme: ${other}`, `\n${before}\n`))
+    assert.deepEqual(['light', 'dark'].map((name) => lab.of('scaffoldBackgroundColor', name)?.split(',')[0]), ['#fafafa', '#101010'], before)
+  }
+})
+
 test('код, который ведёт сам к себе, открывается', async () => {
   const bodies = [
     'var color = Colors.teal;\n  if (isDark) color = color.shade700;\n  return ThemeData(primaryColor: color);',

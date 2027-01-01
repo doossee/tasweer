@@ -173,8 +173,17 @@ export class Eye {
     return this.behind(from, mode).flatMap((one) => {
       if (one.node.type === 'Class') return this.inClass({ ...one, own: NOTHING, way: [...one.way, one.node] }, name)
       const made = this.madeOf(one, mode)
-      return made ? this.inClass(made, name) : []
+      return made ? this.inClass(made, name) : this.inRecord(one, name, mode)
     })
+  }
+  /** One of several things that a function gives at once: `(light: …, dark: …)`, or by its number, `themes.$1`. */
+  inRecord(spot, name, mode, deep = 0) {
+    const e = bare(spot.node)
+    if (!e || deep > DEEP) return []
+    const at = { ...spot, node: e }
+    if (e.type !== 'Record') return (this.leads(at, mode) ?? []).flatMap((one) => this.inRecord(one, name, mode, deep + 1))
+    const arg = name[0] === '$' ? e.list.filter((one) => !one.name)[name.slice(1) - 1] : e.list.find((one) => one.name === name)
+    return arg ? [this.part(at, arg.value)] : []
   }
   /**
    * Where the code goes on from there to what it gives: through names, choices and functions of the project. Null for what makes something itself.
