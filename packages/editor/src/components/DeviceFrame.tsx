@@ -1149,7 +1149,7 @@ export function DeviceFrame(props: Props) {
         // The block and the part of it that has the same id are one thing. The samples of a component are not: each of them looks different.
         if (n !== one && (n.of || n === one?.of || (one && tree.samples))) return null
         // One around all lines of a piece of a text would hold its neighbours too.
-        const lines = known(id) && isPiece(model.elements[id]) ? n.doms.flatMap((dom) => linesIn(dom).map((line) => seenPart(line, openingAt(dom, openings)))) : [partOf([n], openings)]
+        const lines = known(id) && isPiece(model, model.elements[id]) ? n.doms.flatMap((dom) => linesIn(dom).map((line) => seenPart(line, openingAt(dom, openings)))) : [partOf([n], openings)]
         return lines.map((r, j) => r && <Outline key={`${kind}${id}${i}-${j}`} kind={one && one !== n ? "twin" : kind} tone={toneOf(model, id)} style={{ ...place(r), borderRadius: round(n) }} label={!j && (one ? one === n : i === 0) ? label : undefined} inside={onCanvas(r).top < 20} />)
       })
 

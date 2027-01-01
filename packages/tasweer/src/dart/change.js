@@ -116,14 +116,13 @@ function madeOf(node) {
 }
 /**
  * Tells whether a block is what a place asks for, and whether it is a piece of a text.
- * @param {object[]} way what stands around the block
- * @param {(name: string) => import('./libraries.js').Thing | null} [abroad] finds what the file does not know yet
+ * @param {import('./narrow.js').At} at what stands around the block
  * @returns {Pick<Block, 'isFit' | 'isPiece'>}
  */
-function fits(mod, node, way, abroad = () => null) {
+function fits(node, at) {
   const all = madeOf(node).map((call) => {
     const { name, prefix } = madeIn(call) ?? {}
-    return { call, thing: name ? (librariesNow().libraries.find(mod.unit, name, prefix) ?? abroad(name)) : thingIn(call, placeIn(mod, way)) }
+    return { call, thing: name ? at.libraries.find(at.scope, name, prefix) : thingIn(call, at) }
   })
   return { isFit: (place) => all.every(({ call, thing }) => place.isFit(call, thing)), isPiece: all.some(({ thing }) => isSpan(thing)) }
 }
@@ -190,7 +189,7 @@ export function blockOf(mod, element, { mod: there, place }, names = new Map(), 
     note: row ? noteOf(mod, row, whole) : '',
     name: madeIn(whole)?.name ?? null,
     isMany: isMany(whole),
-    ...fits(mod, whole, at.way),
+    ...fits(whole, at),
     isSliver: all.some(isSliver),
     gap: gapAt(mod, whole, way),
     kinds: [whole, whole].map(kindOfBlock),
@@ -234,7 +233,7 @@ function newBlock(mod, code, names, { needs = [], isOurs = false, way = [] } = {
     },
     name: madeIn(node)?.name ?? null,
     isMany: isMany(node),
-    ...fits(mod, node, way, brought),
+    ...fits(node, { ...at, way }),
     isSliver: /^Sliver/.test(madeIn(node)?.name),
     gap: gapAt(mod, node, [], brought),
     kinds: [node, node].map(kindOfBlock),

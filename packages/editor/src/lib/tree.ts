@@ -471,7 +471,7 @@ function blocksOf(model: Model, tree: Tree, list: string, holder: TreeNode | nul
   return [...units].flatMap(([unit, nodes]) => {
     const rect = rectOf(nodes)
     const [{ id, doms: [dom] }] = nodes
-    return rect ? [{ id, unit, rect, ...(isPiece(model.elements[id]) && { lines: nodes.flatMap((n) => n.doms.flatMap(linesIn)) }), dom, node: nodes[0] }] : []
+    return rect ? [{ id, unit, rect, ...(isPiece(model, model.elements[id]) && { lines: nodes.flatMap((n) => n.doms.flatMap(linesIn)) }), dom, node: nodes[0] }] : []
   })
 }
 
@@ -780,9 +780,11 @@ export function findDrops(model: Model, tree: Tree, entered: string | null, node
     const bar = size && model.elements[n.id].spots && rectOf([n])
     return Boolean(bar) && size!.bottom - size!.top > bar!.bottom - bar!.top
   }
-  const hasPieces = (n: TreeNode) => n.children.some(({ id }) => model.elements[id]?.parent === n.id && isPiece(model.elements[id]))
+  // One that is the whole of a text, `isNew ? TextSpan(…) : TextSpan(…)`, has no room beside it.
+  const hasPieces = (n: TreeNode) => n.children.some(({ id }) => model.elements[id]?.list && !model.elements[id].alone && isPiece(model, model.elements[id]))
+  const isWords = isPiece(model, el ?? fresh ?? {})
   // A piece of a text goes among those of any text, and nowhere else. An icon still finds another place in its own button.
-  const boxes = path.filter((n) => n !== own && (isPiece(el ?? fresh ?? {}) ? hasPieces(n) : n.id === el?.parent || hasSpot(model, n, what) || (isBox(model, n) && !isTooTall(n))))
+  const boxes = path.filter((n) => n !== own && (isWords ? hasPieces(n) : n.id === el?.parent || hasSpot(model, n, what) || (isBox(model, n) && !isTooTall(n))))
   const gap = ({ rect, lines = [rect] }: { rect: Rect; lines?: Rect[] }) => Math.min(...lines.map((r) => gapTo(r, x, y)))
   // An empty box between two blocks is no block to stand beside, only the room there.
   const seen = (row: Sibling[]) => (el?.gap ? row : row.filter(({ id }) => !model.elements[id].gap))
@@ -808,7 +810,7 @@ export function findDrops(model: Model, tree: Tree, entered: string | null, node
   const least = Math.min(...rows.flat().map(gap))
   const closest = rows.flat().filter((s) => gap(s) === least)
   // One that is empty takes the block, unless the pointer is at something in its header.
-  if (!closest.length || (holder && least > 0 && !rows.flat().some((s) => model.elements[s.id].parent))) {
+  if (!closest.length || (holder && least > 0 && !isWords && !rows.flat().some((s) => model.elements[s.id].parent))) {
     const rect = holder && rectOf([holder])
     return holder && rect ? [{ place: { into: holder.id, ...(hasSpot(model, holder, what) && { first: true }) }, line: rect, into: true }] : []
   }

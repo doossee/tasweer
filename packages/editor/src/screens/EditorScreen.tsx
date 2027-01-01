@@ -1172,7 +1172,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   /** On another page it would go where nobody sees it, and beside the title of a page it would be on all of them: then its place is asked for. */
   const place = target && frame?.tree.byId.has(target.id) && (entered || !isInFrame(model, frame.tree, frame.tree.byId.get(target.id)![0])) ? placeBy(target) : null
   /** Beside a piece of a text there is room only for words, and everything else goes beside the whole text. */
-  const placeOfBlock = place && isPiece(target!) ? placeBy(model.elements[target!.grip!]) : place
+  const placeOfBlock = place && isPiece(model, target!) ? (target!.grip ? placeBy(model.elements[target!.grip]) : null) : place
   const insert = (piece: Piece, isPulled = false) => {
     if (isPulled) {
       hold(nameOfPiece(model, piece))

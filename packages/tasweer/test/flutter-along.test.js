@@ -213,6 +213,21 @@ test('из файла, который сам часть другого, блок
   assert.equal(lab.code('lib/pages.dart'), files['lib/pages.dart'])
 })
 
+test('где может стоять только один вид виджета, встаёт лишь та функция другого файла, что даёт его', async () => {
+  const steps = `import 'package:flutter/material.dart';\n\n${widget('Mark', `Text('м')`)}\nclass Steps extends StatelessWidget {\n  const Steps({super.key, required this.list});\n  final List<Mark> list;\n\n  @override\n  Widget build(BuildContext context) => Column(children: list);\n}\n`
+  const other = file(widget('Other', `Steps(list: [Mark()])`)).replace("material.dart';\n", "material.dart';\nimport 'steps.dart';\n")
+  const moved = async (act, type, made) => {
+    const page = file(widget('Trial', `Column(children: [row(), Text('б')])`), `${type} row() => ${made};\n`).replace("material.dart';\n", "material.dart';\nimport 'steps.dart';\n")
+    const lab = await edited(page, [], { files: { [OTHER]: other, 'lib/steps.dart': steps } })
+    await act(made.match(/^\w+/)[0], 0, (lab) => ({ after: lab.at(OTHER, 'Mark') }))(lab)
+    return lab.code(OTHER).match(/list: .*(?=\))/)[0]
+  }
+  for (const act of [carry, paste]) {
+    await assert.rejects(moved(act, 'Widget', `Row(children: [Text('а')])`), { message: 'Здесь в коде может стоять только Mark.' })
+    assert.equal(await moved(act, 'Mark', `Mark()`), 'list: [Mark(), row()]')
+  }
+})
+
 test('блок, которому нужно расширение без имени или только своего файла, остаётся в нём', async () => {
   const message = 'Часть этого блока есть только на прежнем месте, поэтому сам он не переносится.'
   const page = (name, block) => file(widget('Trial', `Column(children: [Card(child: ${block}), Text('б')])`), `extension ${name}on Text {\n  Text get loud => this;\n}\n`)
