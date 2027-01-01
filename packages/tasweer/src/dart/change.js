@@ -404,6 +404,8 @@ function nameEmpty(s, mod, { way, listNode, thing, node }) {
   const own = librariesNow().libraries.sortOf(thing) === 'widget' ? 'Widget' : prefix ? `${prefix}.${name}` : name
   s.appendLeft(listNode.open, `<${/^\w+$/.test(asked) ? asked : own}>`)
 }
+/** What stands where there has to be something, and nobody sees it. In a page that scrolls that is a part of one as well. */
+const emptyFor = (element) => (isSliver(element) || element.slot?.attr.name === 'sliver' ? 'SliverToBoxAdapter()' : NOTHING)
 /** Leaves its place in the code. What has to hold something gets something that nobody sees. */
 function takeOut(s, mod, element, isNear = false, as = undefined) {
   const { whole, listNode, slot, way } = element
@@ -415,14 +417,13 @@ function takeOut(s, mod, element, isNear = false, as = undefined) {
   if (listNode) {
     const node = placedIn(element)
     checkGone(s, mod, way, node)
-    return void s.overwrite(node === whole ? startOf(mod, whole) : node.start, node.end, (fixedBy(above(way, node)) ? '' : 'const ') + NOTHING)
+    return void s.overwrite(node === whole ? startOf(mod, whole) : node.start, node.end, (fixedBy(above(way, node)) ? '' : 'const ') + emptyFor(element))
   }
   const { attr, holder } = slot
   const needs = holder.told.find((t) => t.name === attr.name)?.required || isFilling(holder) || (attr.name === 'child' && isForeign(holder))
   if (attr.name && !needs) return remove(s, mod, rowOf(holder.node.args), attr)
   checkGone(s, mod, way, attr.value)
-  const word = fixedBy(above(way, attr)) ? '' : 'const '
-  s.overwrite(attr.value.start, attr.value.end, word + (attr.name === 'sliver' ? 'SliverToBoxAdapter()' : NOTHING))
+  s.overwrite(attr.value.start, attr.value.end, (fixedBy(above(way, attr)) ? '' : 'const ') + emptyFor(element))
 }
 
 /**
@@ -511,7 +512,7 @@ function takeWay(s, mod, element, node) {
     }
   }
   checkGone(s, mod, way, node)
-  s.overwrite(node.start, node.end, (fixedBy(above(way, node)) ? '' : 'const ') + NOTHING)
+  s.overwrite(node.start, node.end, (fixedBy(above(way, node)) ? '' : 'const ') + emptyFor(element))
 }
 
 /** Neighbours from the first to the last. */
