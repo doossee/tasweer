@@ -364,6 +364,7 @@ export class Pen {
   /** Takes away a widget that is around another one. What somebody has noted there stays. */
   unwrap(outer, call) {
     const { s, mod } = this
+    this.letIn(outer, '')
     const indent = indentAt(mod.code, outer.start)
     const notes = mod.notes.filter(({ s: start, e }) => start > outer.start && e < outer.end && (e <= call.start || start >= call.end)).map(({ s: start, e }) => `${mod.code.slice(start, e)}\n${indent}`)
     const isConst = outer.word === 'const' && !call.word && (call.type === 'Call' || call.type === 'List')

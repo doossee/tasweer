@@ -56,6 +56,21 @@ export function outdented(text, indent) {
   const fixed = fixedLines(text)
   return text.split('\n').map((line, i) => (i && !fixed.has(i) && line.startsWith(indent) ? line.slice(indent.length) : line)).join('\n')
 }
+/** Takes off what stands around a piece of code. Its lines go to the left as far as that has brought them to the right. */
+export function bared(s, { code }, outer, inner) {
+  s.remove(outer.start, inner.start)
+  s.remove(inner.end, outer.end)
+  const extra = indentAt(code, inner.start).length - indentAt(code, outer.start).length
+  const text = code.slice(inner.start, inner.end)
+  if (extra <= 0 || !text.includes('\n')) return
+  const fixed = fixedLines(text)
+  let at = inner.start
+  for (const [i, line] of text.split('\n').entries()) {
+    const has = i && !fixed.has(i) ? Math.min(extra, /^[ \t]*/.exec(line)[0].length) : 0
+    if (has) s.remove(at, at + has)
+    at += line.length + 1
+  }
+}
 /** Source of a node with its own first line at the margin. */
 export const cut = ({ code }, node, start = node.start) => outdented(code.slice(start, node.end), indentAt(code, start))
 

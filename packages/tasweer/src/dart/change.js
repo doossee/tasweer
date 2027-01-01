@@ -30,7 +30,7 @@ import { repicture } from './pictures.js'
 import { reach, wayToPlace } from './reach.js'
 import { KIND, kindsOf, tellWithin, turn, withinOf } from './ready.js'
 import { mainOf, sideBy, siteOf } from './room.js'
-import { insert, isTall, indented, noteOf, remove, rowOf, startOf } from './rows.js'
+import { bared, insert, isTall, indented, noteOf, remove, rowOf, startOf } from './rows.js'
 import { isLoose } from './spacing.js'
 import { isPiece, isSpan } from './spans.js'
 import { spotFor } from './spots.js'
@@ -134,10 +134,9 @@ function sayConst(s, mod, node, wasFixed, isFixed, move = (at) => at) {
 }
 
 /** Takes away what says how some widgets stand among others. @returns {{ from: number, to: number, isConst: boolean }[]} where that was, and whether it was made once for the whole app together with the widget */
-function strip(s, elements) {
+function strip(s, mod, elements) {
   return elements.map(({ around, cover }) => {
-    s.remove(around[0].start, cover.start)
-    s.remove(cover.end, around[0].end)
+    bared(s, mod, around[0], cover)
     return { from: around[0].start, to: cover.start, isConst: around.some(saysConst) && !saysConst(cover) }
   })
 }
@@ -150,7 +149,7 @@ export const linesWith = (mod, along, { apart }) => broughtBy(mod, along, (s) =>
   const all = apart.map((id) => mod.elements.get(id))
   // `Positioned _footer() => …` gives something else then.
   for (const { way, look, around: [outer] } of all) new Pen(s, mod, way, look ?? { needs: new Set(), at: placeIn(mod, way) }).letIn(outer, '')
-  for (const { to, isConst } of strip(s, all)) if (isConst) s.appendRight(to, 'const ')
+  for (const { to, isConst } of strip(s, mod, all)) if (isConst) s.appendRight(to, 'const ')
 })
 /**
  * A block of a file, ready for another place.
@@ -180,7 +179,7 @@ export function blockOf(mod, element, { mod: there, place }, names = new Map(), 
     code(isFixed, form) {
       const s = new MagicString(mod.code)
       for (const { start: from, end, text, name } of renames(whole, names)) s.overwrite(from, end, open.has(name) && /^\s*[.[]/.test(mod.code.slice(end)) ? `${text}!` : text)
-      const heads = strip(s, stripped)
+      const heads = strip(s, mod, stripped)
       sayConst(s, mod, whole, wasFixed, isFixed, (at) => heads.find(({ from, to }) => at >= from && at < to)?.to ?? at)
       if (!isFixed) for (const { to, isConst } of heads) if (isConst) s.appendRight(to, 'const ')
       if (form) inForm(s, whole, form, { ...at, isFixed })
@@ -199,9 +198,7 @@ export function blockOf(mod, element, { mod: there, place }, names = new Map(), 
 /** Takes away what says how a widget stands in a row, where a function gives both of them: `Widget _left() => Expanded(child: …)`. */
 function unshare(s, mod, ids) {
   for (const { way, look, around: [outer], cover } of ids.map((id) => need(mod, id))) {
-    const pen = new Pen(s, mod, way, look)
-    pen.letIn(outer, '')
-    pen.unwrap(outer, cover)
+    new Pen(s, mod, way, look).unwrap(outer, cover)
   }
 }
 
@@ -823,9 +820,7 @@ const change = {
       }
       if (isWide && parent !== kind) {
         for (const { around: [first], cover, stand } of own) {
-          if (!first || stand) continue
-          code.remove(first.start, cover.start)
-          code.remove(cover.end, first.end)
+          if (first && !stand) bared(code, mod, first, cover)
         }
       }
       // The note of the last one stays at the end of its line, behind all of them.

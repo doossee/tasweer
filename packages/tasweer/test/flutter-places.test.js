@@ -88,6 +88,12 @@ test('функция, которая обещает колонку, после �
   assert.equal(await put(page('AnimatedBuilder(animation: hand, builder: (context, child) => _top(context))', "Text _top(BuildContext context) {\n    return Text('а');\n  }"), wrap('Text', 0, 'row')), boxed(page('AnimatedBuilder(animation: hand, builder: (context, child) => _top(context))', "Widget _top(BuildContext context) {\n    return Row(mainAxisSize: MainAxisSize.min, spacing: AppSpacing.md, children: [Text('а')]);\n  }")))
   assert.equal(await put(page('AnimatedBuilder(animation: hand, builder: _top)', "Text _top(BuildContext context, Widget? child) => Text('а');"), wrap('Text', 0, 'row')), boxed(page('AnimatedBuilder(animation: hand, builder: _top)', "Widget _top(BuildContext context, Widget? child) => Row(mainAxisSize: MainAxisSize.min, spacing: AppSpacing.md, children: [Text('а')]);")))
   assert.equal(await put(page('Center(child: _top)', "Text? get _top => Text('а');"), wrap('Text', 0, 'row')), boxed(page('Center(child: _top)', "Widget? get _top => Row(mainAxisSize: MainAxisSize.min, spacing: AppSpacing.md, children: [Text('а')]);")))
+  // A share of the row may be what is promised, and then it goes or becomes another one.
+  const shared = (one) => page("Row(children: [_top(), Text('б')])", one)
+  const share = shared("Expanded _top() => Expanded(child: Text('а'));")
+  assert.equal(await put(share, dress('Text', { '/stretch': null }, 1)), shared("Widget _top() => Text('а');"))
+  assert.equal(await put(share, dress('Text', { '/stretch': 'flex-auto' }, 1)), shared("Widget _top() => Flexible(child: Text('а'));"))
+  assert.equal(await put(share, dress('Text', { '/stretch': 'flex-2' }, 1)), shared("Expanded _top() => Expanded(flex: 2, child: Text('а'));"))
   const inside = (type, value) => page('_top()', `Widget _top() {\n    ${type} line() => ${value};\n    return Center(child: line());\n  }`)
   assert.equal(await put(inside('Column', 'Column()'), turn()), inside('Widget', 'Row()'))
   // Whoever takes it may count on what it is, and what others can ask for is asked for in other files too.
