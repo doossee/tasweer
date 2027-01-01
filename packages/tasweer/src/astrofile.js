@@ -3,6 +3,7 @@
 // Astro has no reader of its own that all its versions share, and this one keeps the place of every node in the file.
 import { parse, parseExpression } from '@babel/parser'
 import { decodeHTML, decodeHTMLAttribute } from 'entities'
+import { Places } from './places.js'
 import { alone, attrName, hidden, pascal } from './sfc.js'
 
 export const isAstro = (file) => /\.astro$/i.test(file ?? '')
@@ -47,10 +48,10 @@ function fencesOf(code) {
   return close ? { start, end: start + close.index, from: open[0].length - 3, to: start + close.index + close[0].length } : null
 }
 
-class Markup {
+class Markup extends Places {
   /** @param {Set<string>} [theirs] names of components that React makes */
   constructor(code, from, theirs = new Set()) {
-    this.code = code
+    super(code)
     this.theirs = theirs
     /** The place that has been read up to. */
     this.now = from
@@ -58,20 +59,8 @@ class Markup {
     this.open = []
     /** In the head nothing is on the page. */
     this.isAside = false
-    this.lines = [0]
-    for (let at = code.indexOf('\n'); at >= 0; at = code.indexOf('\n', at + 1)) this.lines.push(at + 1)
   }
 
-  place(index) {
-    let [low, high] = [0, this.lines.length - 1]
-    while (low < high) {
-      const middle = (low + high + 1) >> 1
-      if (this.lines[middle] <= index) low = middle
-      else high = middle - 1
-    }
-    return { line: low + 1, column: index - this.lines[low], index }
-  }
-  at = (start, end) => ({ start, end, loc: { start: this.place(start), end: this.place(end) } })
   error(words, index) {
     const loc = this.place(index)
     return Object.assign(new SyntaxError(`${words} (${loc.line}:${loc.column + 1})`), { loc, line: loc.line })

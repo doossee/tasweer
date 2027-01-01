@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import { createTwoFilesPatch } from 'diff'
 import MagicString from 'magic-string'
 import { digest } from '../src/assets.js'
-import { addedAt, changedAt, changedFor, changedIn, Copies, revOf } from '../src/next/copies.js'
+import { addedAt, changedAt, changedFor, changedIn, Copies, revOf } from '../src/copies.js'
 import { forPage } from '../src/next/marks.js'
 import { Media, withoutService } from '../src/next/media.js'
 import { askElsewhere } from '../src/next/moved.js'
@@ -117,7 +117,11 @@ test('Next получает файлы с метками редактора, с 
 
   const four = await forPage(loader('src/app/globals.css'), '@import "tailwindcss";\n')
   assert.match(four.code, /^@import "tailwindcss";\n\n@source ".*\/\.tasweer\/styles\/classes\.txt";\n@import "\.\.\/\.\.\/\.tasweer\/styles\/touch\.css";\n$/)
-  assert.deepEqual(await forPage(loader('src/plain.css'), 'a { color: red }'), { code: 'a { color: red }' })
+  // The page has them all in one sheet, together with those of the packages, and each of them says which one it was.
+  const sign = (name, dot = '') => `${dot}tasweer-${name ? 'sheet' : 'others'} { --tasweer-file: "${name}"; }`
+  assert.deepEqual(await forPage(loader('src/plain.css'), 'a { color: red }'), { code: `${sign('')} a { color: red }\n${sign('src/plain.css')}\n` })
+  assert.deepEqual(await forPage(loader('src/a.module.scss'), '.a { gap: 0 }\n'), { code: `${sign('', '.')} .a { gap: 0 }\n\n${sign('src/a.module.scss', '.')}\n` })
+  assert.equal((await forPage(loader('src/app/site.css'), '@import "tailwindcss";\n@theme { --a: 1px }\n')).code.indexOf('@source') > 0, true)
 })
 
 test('сервер и браузер: какой файл где может работать', () => {

@@ -5,7 +5,7 @@ import path from 'node:path'
 import test from 'node:test'
 import { nameFor, sameColor } from '../src/hues.js'
 import { Project } from '../src/project.js'
-import { changeOf, readSkin, valuesIn } from '../src/skin.js'
+import { changeOf, colorsNamed, readSkin, valuesIn } from '../src/skin.js'
 import { temp } from './site.js'
 
 const CSS = `@import "tailwindcss";
@@ -87,6 +87,12 @@ test('цвета, записанные одними числами, и адре�
   const css = '.a { background: url("data:image/svg+xml;utf8,<svg>{}</svg>") } :root { --card: 210 40% 98%; --line: 0 0 0 }'
   const { colors } = readSkin({ card: 'hsl(var(--card))', line: 'rgb(var(--line) / 0.2)' }, { files: ['a.css'], text: () => css })
   assert.deepEqual(colors.map(({ name, within, values }) => [name, within, values[''].color]), [['card', 'hsl', '210 40% 98%'], ['line', 'rgb', '0 0 0']])
+})
+
+test('примечание над цветами им не мешает, и в Sass оно может начинаться с двух косых черт', () => {
+  const named = (file, css) => valuesIn(file, css).all.map(({ way }) => way.join(' '))
+  assert.deepEqual(named('a.scss', "// Colours of the site\n:root {\n  --card: #fff; // it's white\n  --text: #000;\n}\n"), [':root --card', ':root --text'])
+  assert.deepEqual(named('a.css', ':root {\n  --logo: url(//x.test/a.png);\n  --text: #000; /* { */\n}\n'), [':root --logo', ':root --text'])
 })
 
 test('цвета сайта читаются из кода: темы называют цвета палитры по именам', async () => {
@@ -174,6 +180,84 @@ test('правка цвета, которого в коде больше нет,
   assert.equal(project.stale().size, 1)
   assert.equal(project.text('src/index.css'), changed)
   await assert.rejects(project.stage({ type: 'token', file: 'src/index.css', way: [':root', '--nothing'], value: '#f00', name: 'nothing' }), /больше нет/)
+})
+
+test('где нет Tailwind, цвета сайта берутся из его собственных имён', () => {
+  const FILES = {
+    'a.css': `:root {
+  --vt-white: #ffffff;
+  --vt-black: hsl(0 0% 9%);
+  --color-text: var(--vt-black);
+  --text: teal;
+  --accent: light-dark(#a3f, rgb(from #c8f r g b / 50%));
+  --code-bg: color-mix(in srgb, var(--accent) 10%, transparent);
+  --shadow: rgb(0 0 0 / 10%) 0 10px 15px, rgb(0 0 0 / 5%);
+  --font: system-ui; --gap: 8px; --mode: auto; --rgb: 136, 58, 234; --base: #111; --left: red; --link: var(--nowhere);
+}
+@media (prefers-color-scheme: dark) { :root { --color-text: var(--vt-white); --only-dark: #222 } }
+.card, .note { --local: #333 }
+html, [data-theme="light"] { --page: Linen }
+:host { --own: #444 }
+`,
+    'App.vue': '<template><p>Hi</p></template>\n<style>\n:root { --brand: #42b883 }\n.card { --near: #555 }\n</style>\n<style scoped>\n:root { --mine: #666 }\n</style>\n',
+    'Page.svelte': '<p>Hi</p>\n<style>\n:root { --ink: #111827 }\n:global(html) { --paper: ivory }\nhtml { --unused: #777 }\n</style>\n',
+  }
+  const named = (...files) => colorsNamed(files, (file) => FILES[file])
+  // То, на что ссылаются другие цвета, само по себе говорит меньше и стоит в конце.
+  assert.deepEqual(named('a.css'), {
+    'color-text': 'var(--color-text)', text: 'var(--text)', 'code-bg': 'var(--code-bg)', page: 'var(--page)', 'vt-white': 'var(--vt-white)', 'vt-black': 'var(--vt-black)', accent: 'var(--accent)',
+  })
+  assert.deepEqual(named('App.vue', 'Page.svelte'), { brand: 'var(--brand)', ink: 'var(--ink)', paper: 'var(--paper)' }, 'то, что компонент говорит о себе, другим не видно')
+})
+
+test('цвет, который назван в стилях компонента, меняется там для всего сайта', async () => {
+  const app = '<script setup>\nconst a = 1\n</script>\n\n<template>\n  <h1>Кофе</h1>\n</template>\n\n<style>\n:root {\n  --brand: #42b883;\n  --ink: var(--brand);\n}\n@media (prefers-color-scheme: dark) {\n  :root {\n    --brand: #64d8a3;\n  }\n}\n.card {\n  --brand: red;\n}\n</style>\n'
+  const { project, colorOf, textOf, paint } = await projectWith({ 'src/App.vue': app, 'src/look.module.css': ':root { --brand: blue }\n' })
+  assert.deepEqual([project.theme().mute, project.colors()], [true, { ink: 'var(--ink)', brand: 'var(--brand)' }])
+  assert.deepEqual(project.skin().themes.map(({ id }) => id), ['', 'dark'])
+  assert.deepEqual(colorOf('brand').values.dark, { color: '#64d8a3', at: [{ file: 'src/App.vue', way: ['@media (prefers-color-scheme: dark)', ':root', '--brand'], value: '#64d8a3' }] })
+  await paint('brand', 'dark', '#0f0')
+  await paint('brand', '', '#00f')
+  assert.equal(textOf('src/App.vue'), app.replace('--brand: #64d8a3', '--brand: #0f0').replace('--brand: #42b883', '--brand: #00f'))
+  // Блок получает цвет по имени.
+  const id = Object.keys((await project.model()).elements)[0]
+  await project.stage({ type: 'piece', name: 'Заголовок', piece: '', id, changes: { '/color': { css: { color: '' }, color: 'brand/50', ways: [{ to: 'own', selector: '&', file: 'src/App.vue' }] } } })
+  assert.match(textOf('src/App.vue'), /\{\n {2}color: color-mix\(in srgb, var\(--brand\) 50%, transparent\);\n\}/)
+})
+
+test('то, что блок говорит о себе для тёмного экрана, не тёмная тема', () => {
+  const css = ':root { --back: #fff; --ink: #000 }\n.card { --back: #eee }\n@media (prefers-color-scheme: dark) { :root { --back: #000; --ink: #fff } .card { --back: #222 } }\n'
+  const skin = readSkin({ back: 'var(--back)', ink: 'var(--ink)' }, { files: ['a.css'], text: () => css })
+  assert.deepEqual([skin.themes.map(({ id }) => id), skin.colors[0].values.dark.at.map(({ value }) => value)], [['', 'dark'], ['#000']])
+  const flat = readSkin({ back: 'var(--back)', ink: 'var(--ink)' }, { files: ['a.css'], text: () => ':root { --back: #fff; --ink: #000 }\n.dark { --back: #000; --ink: #fff }\n.dark .card { --back: #222 }\n' })
+  assert.deepEqual(flat.colors[0].values.dark.at.map(({ value }) => value), ['#000'])
+})
+
+test('цвета сайта могут стоять на классе или на #app, и тёмные от светлых отличаются и там', () => {
+  const names = ['back', 'ink', 'accent']
+  const say = (value) => names.map((name) => `--${name}: ${value}`).join('; ')
+  const themesOf = (css) => {
+    const skin = readSkin(Object.fromEntries(names.map((name) => [name, `var(--${name})`])), { files: ['a.css'], text: () => css })
+    return Object.fromEntries(skin.themes.map(({ id }) => [id, skin.colors[0].values[id].at.map(({ value }) => value)]))
+  }
+  const [light, dark] = [say('#fff'), say('#000')]
+  for (const scope of ['.shell', '#app', 'body.shell']) {
+    const id = scope.replace('body.', 'body ').replace(/[.#]/, '')
+    assert.deepEqual(themesOf(`${scope} { ${light} }\n@media (prefers-color-scheme: dark) { ${scope} { ${dark} } }`), { [id]: ['#fff'], dark: ['#000'] }, scope)
+    assert.deepEqual(themesOf(`${scope} { ${light}; &.dark { ${dark} } }`), { [id]: ['#fff'], dark: ['#000'] }, scope)
+  }
+  assert.deepEqual(themesOf(`:root { ${light} }\n@media (prefers-color-scheme: dark) { .shell { ${dark} } }`), { '': ['#fff'], dark: ['#000'] })
+  // A part of the site with colours of its own has them for the dark too.
+  assert.deepEqual(themesOf(`:root { ${light} }\n.dark { ${dark} }\n.promo { ${say('#fee')} }\n.dark .promo { ${say('#200')} }`), { '': ['#fff'], dark: ['#000'], promo: ['#fee'], 'promo dark': ['#200'] })
+})
+
+test('слово, в котором только есть буквы темы, не тема', () => {
+  const app = '<template><p class="highlight">Hi</p></template>\n<style>\n:root { --back: #fff; --ink: #000; --pale: #eee }\n.highlight { --back: #ff0 }\n.lightbox { --back: #111 }\n.app-light { --pale: #ddd }\n.appDark { --back: #000 }\n</style>\n'
+  assert.deepEqual(valuesIn('App.vue', app).all.map(({ way }) => way[0]), [':root', ':root', ':root', '.app-light', '.appDark'])
+  const names = { back: 'var(--back)', ink: 'var(--ink)', pale: 'var(--pale)' }
+  const themesOf = (css) => readSkin(names, { files: ['a.css'], text: () => css }).themes.map(({ id }) => id)
+  assert.deepEqual(themesOf(':root { --back: #fff; --ink: #000; --pale: #eee }\n.highlight { --back: #ff0 }\n.darken { --back: #111 }'), [''])
+  assert.deepEqual(themesOf(':root { --back: #fff; --ink: #000; --pale: #eee }\nhtml.darkmode { --back: #000 }'), ['', 'dark'])
 })
 
 test('новое имя в палитре пишется так, как пишут остальные', () => {

@@ -1,6 +1,6 @@
 // Finds out which things of one version of a file are which of another, wherever they have gone meanwhile.
 import { holdersOf, unitsOf } from './outline.js'
-import { isNamed } from './tree.js'
+import { isNamed, linesIn } from './tree.js'
 
 /** What may be found in quite another place. A title or a width says too little by itself. */
 const TRAVELS = new Set(['element', 'line', 'item', 'value'])
@@ -25,7 +25,8 @@ const bags = new WeakMap()
 function bagOf(unit) {
   let bag = bags.get(unit)
   if (bag) return bag
-  bag = new Map([[nameOf(unit), 1]])
+  bag = new Map()
+  for (const piece of linesIn(unit) ?? [nameOf(unit)]) bag.set(piece, (bag.get(piece) ?? 0) + 1)
   for (const row of unit.rows) for (const u of row.units) for (const [piece, n] of u.kind === 'class' ? [[u.own, 1]] : bagOf(u)) bag.set(piece, (bag.get(piece) ?? 0) + n)
   bags.set(unit, bag)
   return bag

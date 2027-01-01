@@ -33,13 +33,15 @@ export const isStaged = (model: Model, key: string | null | undefined) => !isFlu
 /** The block that dresses an element. A component that is used once is a block like any other for whoever looks at the page, and what it looks like stands in the one that it starts with. */
 export function wearerOf(model: Model, el: ElementInfo, dom: Element | undefined): ElementInfo {
   const component = el.component ? model.components[el.component] : null
-  if (isFlutter(model) || component?.kind !== "single" || component.takesClass) return el
+  // Where classes do nothing, there is no point in handing it some.
+  if (isFlutter(model) || component?.kind !== "single" || (component.takesClass && !model.theme.mute)) return el
   const starts = Object.values(model.elements).filter((one) => one.owner === el.component && !one.parent)
   const start = starts.length > 1 ? starts.find((one) => one.id === (dom as HTMLElement | undefined)?.dataset.tsv) : starts[0]
   return start ? wearerOf(model, start, dom) : el
 }
-/** Where the classes of an element are, or can be. Nothing when all of them come from somewhere else. */
+/** Where the classes of an element are, or can be. Nothing when all of them come from somewhere else, and when classes do nothing on the site. */
 export function slotOf(model: Model, of: ElementInfo, dom: Element | undefined): Slot | null {
+  if (model.theme.mute) return null
   const el = wearerOf(model, of, dom)
   if (el.className) {
     const taken = isFlutter(model) && dom && lookOf(dom).getPropertyValue("--taken")
@@ -63,11 +65,12 @@ export const isWorded = (slot: Slot | null | undefined) => Boolean(slot && (slot
 /** The file of the component has classes that say how it looks. */
 export const hasClasses = ({ slot, cva }: ComponentInfo) => isWorded(slot) || Boolean(cva?.base || Object.values(cva?.groups ?? {}).some((values) => Object.values(values).some(Boolean)))
 
-/** The file of the component has no classes to change its look by, and where that comes from is only seen on a page. `why` says so to the person, and `ask` is the beginning of a request to Claude. */
+/** The file of the component has no classes to change its look by, or they do nothing on the site, and where that comes from is only seen on a page. `why` says so to the person, and `ask` is the beginning of a request to Claude. */
 export function fixedLook(model: Model, component: ComponentInfo): { why: string; ask: string } | null {
   const { name, system, usages } = component
-  if (isFlutter(model) || !system || hasClasses(component)) return null
-  return { why: usages.length ? `Вид ${name} меняется прямо на странице, где он стоит.` : `${name} пока нигде не стоит. Поставьте его на страницу, и там меняется любая его часть.`, ask: `Измени вид ${name}: ` }
+  const ask = `Измени вид ${name}: `
+  if (isFlutter(model) || (!model.theme.mute && (!system || hasClasses(component)))) return null
+  return { why: usages.length ? `Вид ${name} меняется прямо на странице, где он стоит.` : `${name} пока нигде не стоит. Поставьте его на страницу, и там меняется любая его часть.`, ask }
 }
 
 /** What says how words look. */

@@ -67,8 +67,14 @@ export const samples = (c: ComponentInfo): Cell[] => everyLook(c).map((look) => 
 
 /** An island of Astro is only around its component. One that only a browser could make says so itself when that has failed too. */
 const isAround = (el: Element) => /^astro-(island|slot)$/.test(el.localName) && (el.childElementCount > 0 || el.getAttribute('client') !== 'only')
+/** The tag of a component of Angular has nothing of its own as a rule: all that is seen is the one block in it. */
+function isBare(el: Element) {
+  if (!el.localName.includes('-') || el.childElementCount !== 1 || [...el.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && node.nodeValue!.trim())) return false
+  const { backgroundColor, borderTopWidth, paddingLeft } = lookOf(el)
+  return rgba(backgroundColor)[3] < 0.05 && !parseFloat(borderTopWidth) && !parseFloat(paddingLeft)
+}
 /** What can be seen of a sample: its component and then the caption, if it has one. */
-export const drawnIn = (cell: Element): Element[] => [...cell.children].flatMap((one) => (/^(script|style|link|template)$/.test(one.localName) ? [] : isAround(one) ? drawnIn(one) : [one]))
+export const drawnIn = (cell: Element): Element[] => [...cell.children].flatMap((one) => (/^(script|style|link|template)$/.test(one.localName) ? [] : isAround(one) || isBare(one) ? drawnIn(one) : [one]))
 
 /** Best look of `component` for this element, measured against samples rendered in the lab frame. */
 export function bestMatch(el: Element, component: ComponentInfo, lab: Document): Match | null {

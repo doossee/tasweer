@@ -233,3 +233,10 @@ import text from './help.md?raw'
   await words('Чай')
   assert.deepEqual(await load(), ['true'], 'данные прежние')
 })
+
+test('рисунок становится иконкой из набора, а когда он виден, решает по-прежнему шаблон', () => {
+  const code = PAGE.replace('<p v-else>', '<svg v-else class="size-4" viewBox="0 0 24 24"><path d="M5 5h5" /></svg>\n    <p>')
+  const next = edited(code, { type: 'icon', id: 'svg', was: null, name: 'Leaf', source: 'lucide-vue-next', props: { size: 16 } })
+  assert.match(next, /<Leaf :size="16" v-else class="size-4" \/>/)
+  assert.match(next, /import \{ Leaf \} from 'lucide-vue-next'/)
+})

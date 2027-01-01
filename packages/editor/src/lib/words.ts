@@ -1,11 +1,13 @@
 import type { Changes, Edit, ElementInfo, Model, Session, SkinPlace } from "@/lib/api"
+import { roundOf, windowsIn } from "@/lib/cascade"
 import { chartName, settingsOfPart } from "@/lib/charts"
 import { isFlutter, mean, readyName, widgetName } from "@/lib/flutter"
 import { isLarge } from "@/lib/icons"
 import { colorWords, cornerName, paintName, propName, rawName, valueName, valueOf } from "@/lib/names"
-import { changedBy, describeChange } from "@/lib/properties"
+import { wordForTag } from "@/lib/pieces"
+import { changedBy, describeChange, propertyLabel } from "@/lib/properties"
 import { TONGUES } from "@/lib/tongues"
-import { blockOf as blockAt, chainOf, firstWords, homesOf, isInFrame, type Tree, type TreeNode } from "@/lib/tree"
+import { blockOf as blockAt, chainOf, firstWords, homesOf, isInFrame, spreadOf, type Tree, type TreeNode } from "@/lib/tree"
 import { called } from "tasweer/called"
 import { tokens } from "tasweer/classes"
 
@@ -50,7 +52,7 @@ export function nameOf(model: Model, el: ElementInfo): string {
   if (tag === "svg") return dom && isLarge(dom) ? "Рисунок" : TAGS.svg
   if (/icon$/i.test(tag) || dom?.localName === "svg") return TAGS[tag] ?? TAGS.svg
   const made = more.length || dom?.localName === "span" ? "" : (dom?.localName ?? "")
-  return TAGS[tag] ?? TAGS[made] ?? el.tag
+  return TAGS[tag] ?? TAGS[made] ?? wordForTag(tag) ?? el.tag
 }
 
 /** What the parts of a design system are called by those who do not write code: they are looked for by these words too. */
@@ -139,7 +141,12 @@ export function timesSeen(model: Model, key: string | null): number {
   return known.get(key!)!
 }
 
-export const EVERYWHERE = "на всех страницах"
+const SPREAD = { all: "на всех страницах", some: "и на других страницах" }
+/** On which other pages a block is seen, or one that is put beside it. */
+export function spreadSaid(model: Model, tree: Tree, node: TreeNode): string | null {
+  const spread = spreadOf(model, tree, node)
+  return spread && SPREAD[spread]
+}
 /** The component that a block belongs to, where it stands on this page, and where else a change of the block is seen. */
 export type Part = { name: string; place: TreeNode; reach: string }
 export function partOf(model: Model, tree: Tree, node: TreeNode): Part | null {
@@ -147,7 +154,7 @@ export function partOf(model: Model, tree: Tree, node: TreeNode): Part | null {
   if (!homes.length) return null
   const [{ home, place }] = homes
   const times = timesSeen(model, home)
-  const reach = isInFrame(model, tree, node) ? EVERYWHERE : times > 1 ? `в ${places(times)}` : null
+  const reach = isInFrame(model, tree, node) ? SPREAD.all : times > 1 ? `в ${places(times)}` : null
   return reach ? { name: model.components[home].name, place, reach } : null
 }
 
@@ -165,6 +172,15 @@ const changesOf = (changes: Changes) => {
   const box = (key: string) => key.match(/^(.*\/[pm])[xytrbl]?$/)?.[1]
   const set = new Set(Object.keys(changes).filter((key) => changes[key]).map(box))
   return Object.entries(changes).filter(([key, value]) => value || !box(key) || !set.has(box(key)))
+}
+
+/** What lines of CSS say that no class stands for. Null when they are only taken away. */
+function linesLabel(css: Record<string, string | null> = {}): string | null {
+  const [first, ...others] = Object.entries(css).flatMap(([name, value]) => (value === null ? [] : [{ name, value }]))
+  if (!first) return null
+  if ([first, ...others].some(({ value }) => /gradient\(/.test(value))) return "градиент"
+  const [value] = first.name === "font-family" ? first.value.split(",").map((one) => one.trim().replace(/^["']|["']$/g, "")) : [first.value]
+  return value.length > 32 ? `${value.slice(0, 32)}…` : value
 }
 
 /** The edits as the person sees them: one phrase in several languages is one, and what the server has added to another is none. */
@@ -200,9 +216,14 @@ export function seenAt(model: Model, e: Edit): { id?: string; key?: string; look
   return { id: ids.find((id) => id && model.elements[id]) ?? undefined }
 }
 
-/** Another look for a part that no tag of the code shows: it is known by its name in the component that holds it. */
-export type PieceEdit = Extract<Edit, { type: "rule" | "library" }>
-export const isPieceEdit = (e: Edit): e is PieceEdit => e.type === "rule" || e.type === "library"
+/** Another look that no class of the code says. */
+type RuleEdit = Extract<Edit, { type: "rule" | "library" | "inline" }>
+const isRuleEdit = (e: Edit): e is RuleEdit => e.type === "rule" || e.type === "library" || e.type === "inline"
+/** One for a part that no tag of the code shows: it is known by its name in the component that holds it. */
+export type PieceEdit = RuleEdit & { piece: string }
+export const isPieceEdit = (e: Edit): e is PieceEdit => isRuleEdit(e) && e.piece !== ""
+/** What a block was called when its look was changed: the rule is still there when the block is not. */
+export const calledIn = (e: Edit) => (isRuleEdit(e) && !e.piece ? e.name : "")
 /** The component that it is a part of. Null for a block of a library that stands on a page by itself. */
 export const homeOfPiece = (model: Model, { id, name }: PieceEdit): string | null => {
   const el = model.elements[id ?? ""]
@@ -220,11 +241,20 @@ export function linesOf(model: Model, e: Edit): { text: string; back?: Changes; 
   return all.length ? all.map(({ key, value, back }) => ({ text: describeChange(key, value, model.theme), back })) : [{ text: describe(model, e) }]
 }
 
+/** For which windows a rule is, where its conditions say nothing but that. */
+function windowsLabel(at: string[] = []): string {
+  const all = at.flatMap((one) => windowsIn(one) ?? [])
+  if (!all.length || all.length < at.length) return ""
+  const [from, to] = [Math.max(...all.map(({ from }) => from ?? 0)), Math.min(...all.map(({ to }) => to ?? Infinity))]
+  return ` (экраны ${[from && `от ${from}`, to < Infinity && `до ${roundOf({ to, from: Math.floor(to) + 1 })}`].filter(Boolean).join(" ")} px)`
+}
+
 /** Plain blocks, the way they stand in a sentence. */
 const BLOCKS: Record<string, string> = { heading: "заголовок", text: "абзац", row: "ряд", column: "колонка" }
 
 function describe(model: Model, e: Edit): string {
   const name = (id: string) => (model.elements[id] ? nameOf(model, model.elements[id]) : "элемент")
+  const part = (key?: string) => (key ? (model.components[key]?.name ?? key.split("#")[1]) : null)
   const [shown, ...others] = [e.picture?.file ?? e.picture?.files ?? e.picture?.name ?? []].flat().map((file) => file.split("/").at(-1)!)
   const added = others.length ? `Новые картинки: ${others.length + 1}` : `Новая картинка: ${shown}`
   const far = (way: string, file: string) => {
@@ -266,11 +296,11 @@ function describe(model: Model, e: Edit): string {
       if (e.from) return `${e.of ? "Копия" : "Перенос"}${far("из", e.from)}: ${e.name}`
       if (shown) return added
       if ("icon" in e) return `Новая иконка: ${e.icon.name}`
-      return `Вставка: ${e.componentKey?.split("#")[1] ?? BLOCKS[e.block!] ?? readyName(e.block!).toLowerCase()}`
+      return `Вставка: ${part(e.componentKey) ?? BLOCKS[e.block!] ?? readyName(e.block!).toLowerCase()}`
     case "class":
       return changesOf(e.changes).map(([key, value]) => describeChange(key, value, model.theme)).join(", ")
     case "replace":
-      return `Самописный элемент заменён на ${e.componentKey.split("#")[1]}`
+      return `Самописный элемент заменён на ${part(e.componentKey)}`
     case "literal":
       return `Текст: ${quote(e.value)}`
     case "paint":
@@ -296,8 +326,15 @@ function describe(model: Model, e: Edit): string {
       return `Claude: ${quote(e.name ?? "")}`
     case "piece":
       return `Вид ${e.name}`
+    case "pieces":
+      return `Вид: ${plural(e.of.length, "блок", "блока", "блоков")}`
+    case "dub":
+      return `Свой вид: ${name(e.id)}`
     case "rule":
-      return changesOf(Object.fromEntries(Object.entries(e.changes).map(([key, { util = null }]) => [key, util]))).map(([key, value]) => describeChange(key, value, model.theme)).join(", ")
+    case "inline":
+      return changesOf(Object.fromEntries(Object.entries(e.changes).map(([key, { util, css }]) => [key, util ?? linesLabel(css)])))
+        .map(([key, value]) => (e.changes[key].util || !value ? describeChange(key, value, model.theme) : `${propertyLabel(key, model.theme)}: ${value}`))
+        .join(", ") + (e.type === "rule" ? windowsLabel(e.at) : "")
     case "library":
       return describeChange(e.key, e.util, model.theme)
     case "variant":
