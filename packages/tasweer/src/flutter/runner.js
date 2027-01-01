@@ -20,6 +20,9 @@ const NOISE = /^(Woah! You appear|We strongly recommend running the flutter|\/$|
 /** The tool answers in one line and says what is wrong in another, and the last of that may come a moment later. */
 const AFTER = 50
 
+/** What it says of a file that the app took along and that is gone now. It stumbles over each of them only once. */
+const LOST = /^Flutter failed to copy .+ due to source location error/
+
 /** A phrase that cannot be read, `[app_ru.arb:title] ICU Lexing Error: …`: the app goes on with the words that it had. */
 const PHRASE = /^\[(\S+\.arb):(\S+)\] (?:ICU )?(.+)$/gm
 
@@ -163,7 +166,7 @@ export class Runner {
     this.busy = this.#reload(how).finally(() => (this.busy = null))
     return this.busy
   }
-  async #reload({ isFull = false }) {
+  async #reload({ isFull = false, isAgain = false }) {
     if (!this.isOpen) return null
     this.said = []
     if (isFull) {
@@ -172,6 +175,7 @@ export class Runner {
     }
     const { result, error } = await this.#ask('app.restart', { appId: this.app, fullRestart: isFull, pause: false, reason: 'save' })
     if (!error && result?.code === 0) return this.phraseProblem
+    if (LOST.test(error) && !isAgain) return this.#reload({ isFull, isAgain: true })
     await sleep(AFTER)
     // Nothing is wrong with the code when the tool itself has gone.
     if (!this.isOpen) return null

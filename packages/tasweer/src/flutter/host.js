@@ -15,11 +15,13 @@ import { unmarked } from '../ids.js'
 import { portsFor } from '../registry.js'
 import { isPicture } from '../sources.js'
 import { watch } from '../watch.js'
-import { assetsIn, isTaken } from './assets.js'
+import { assetsIn, isTaken, PUBSPEC } from './assets.js'
+import { isTerms } from './google.js'
 import { FlutterIcons } from './icons.js'
 import { keep } from './keeper.js'
 import { Letters, LIST } from './letters.js'
 import { holdLine, LINE } from './lines.js'
+import { FILES } from './manifest.js'
 import { goOut, OUT } from './outside.js'
 import { codeIn, Gone, isMadeOf, onceInData } from './once.js'
 import { shelfOf } from './packages.js'
@@ -182,7 +184,7 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   }
   const isThere = (project, file) => project.exists(file) || project.created().includes(file)
   /** What the app is made of, and the data that it takes along. Pictures it asks for one by one. */
-  const isPart = (file) => file.startsWith('lib/') || isWords(file) || (isText(file) && !isPicture(file) && isTaken(assetsIn(desk.page.pubspec()), file))
+  const isPart = (file) => file.startsWith('lib/') || isWords(file) || (isText(file) && !isPicture(file) && !isTerms(file) && isTaken(assetsIn(desk.page.pubspec()), file))
   /** A file as the app has it. Null for one that is new. */
   const hadOf = (project, file) => (shadow.texts.has(file) ? shadow.texts.get(file) : isDart(file) && shadow.has(file) ? project.disk(file) : null)
   /** Words of the code that stand for a picture: `honey`, when the app shows `assets/$name.png`. They are remembered, because an edit of one may be taken back. */
@@ -234,7 +236,11 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     if (!problem) {
       isDue = isFrail = false
       tell('ran', { version })
-    } else if (shadow.stands.learn(problem, { isOpen: true })) return run(version, make(version) || isFull)
+      return problem
+    }
+    if (shadow.stands.learn(problem, { isOpen: true })) return run(version, make(version) || isFull)
+    // What the app is to begin anew for is still to come, whatever makes it whole again.
+    isDue ||= isFull
     return problem
   }
   /** What the files had for each other when the page has been told of the widgets in all of them. */
@@ -303,12 +309,21 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     places = { version, files: { ...places.files, ...told }, wears: { ...places.wears, ...wears } }
     return run(version, changes.some((change) => isOther(project, ...change)) || isBegun)
   }
+  /** The page takes letters in that an edit has brought, before there are words in them. A library of fonts looks for its own once, when the app begins. */
+  const bringLetters = async (files) => {
+    if (!files.includes(PUBSPEC)) return
+    await allHere()
+    tell('letters')
+    if (desk.project.letters().files.length) isDue = true
+  }
   /** Refuses an edit that the app cannot be made with: it would stand among the others and never be seen. */
   const compile = async (changed) => {
     const { project } = desk
     const files = changed.filter(isPart)
     // Code that was wrong before says nothing about this edit.
     if (lost !== null || !runner.isOpen || project.showOriginal || project.problem) return
+    const wasDue = isDue
+    await bringLetters(changed)
     const before = new Map(files.map((file) => [file, hadOf(project, file)]))
     const marks = new Map(shadow.marks)
     const [{ files: at, wears }, had] = [places, gone]
@@ -317,6 +332,7 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     shadow.put(before, marks)
     places = { ...places, files: at, wears }
     gone = had
+    isDue = wasDue
     const as = (known, none) => Object.fromEntries(files.filter(isDart).map((file) => [file.slice(4), known[file.slice(4)] ?? none]))
     tell('places', { version: places.version, files: as(at, []), wears: as(wears, {}), gone: gone.told((pattern) => shadow.like(pattern)) })
     const [first] = problemsIn(problem)
@@ -366,9 +382,9 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   }
   /**
    * Gives the app what somebody has brought for it since it runs: other packages, letters, files that it takes along.
-   * @param {{ hasPackages?: boolean, isFull?: boolean, beside?: string[] }} what `beside` are files of packages that stand beside the project
+   * @param {{ hasPackages?: boolean, hasLetters?: boolean, isFull?: boolean, gone?: string[], beside?: string[] }} what `beside` are files of packages that stand beside the project, and `gone` families of letters that are there no more
    */
-  const supply = ({ hasPackages = false, isFull = false, beside = [] }) => inTurn(async () => {
+  const supply = ({ hasPackages = false, hasLetters = false, isFull = false, gone: lacking = [], beside = [] }) => inTurn(async () => {
     if (lost === null && !runner.isOpen) return
     const { page: project } = desk
     const { stands: had } = shadow
@@ -380,11 +396,11 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     taken.renew()
     watchAll()
     noteData()
-    const isNew = isFull || isOtherwise
+    if (hasLetters) await bringLetters([PUBSPEC])
+    const isNew = isFull || isOtherwise || (lacking.length > 0 && project.fonts().some(({ name }) => lacking.includes(name)))
     const problem = await run(places.version, isNew)
-    if (problem) isDue ||= isNew
     // Scripts of the page itself come only with another page.
-    else if (shadow.stands.tags !== tags) host.reload()
+    if (!problem && shadow.stands.tags !== tags) host.reload()
     host.icons.forget()
     report(problem)
     tellSoon()
@@ -445,6 +461,7 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     async refresh(files) {
       if (lost === null && !runner?.isOpen) return
       report(await inTurn(async () => {
+        await bringLetters(files)
         const said = await show(files)
         await renew(files)
         return said
@@ -461,7 +478,7 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   if (!entry) throw new StartError('в папке lib нет файла main.dart, с которого начинается приложение.')
   const supplies = new Supplies(root)
   shadow = new Shadow({ root, sdk, dir: aside(root, 'flutter'), name: project.name, entry, scripts: [...SCRIPTS.keys()], args: desk.options.args })
-  taken = new Taken({ dir: shadow.dir, name: project.name, packages: () => shadow.stands.packages.dirs })
+  taken = new Taken({ dir: shadow.dir, name: project.name, packages: () => shadow.stands.packages.dirs, letters: () => desk.project.letters() })
   make()
   /** What has changed on the disk. The first build takes minutes, and what somebody writes in the meantime the app gets once it is there. */
   const changed = new Set()
@@ -478,7 +495,7 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   const seen = (_, file) => {
     changed.add(file)
     clearTimeout(timer)
-    if (isUp) timer = setTimeout(takeIn, 60)
+    if (isUp) timer = setTimeout(() => takeIn().catch((error) => logger.error(error.stack)), 60)
   }
   const phrases = () => [...desk.page.phrases().files].filter(isPart)
   const watchers = new Map()
@@ -569,10 +586,11 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   /** What has to be said to the page in another way than the tool says it. */
   const otherWords = (address) => {
     if (NAMES.test(address)) return (said) => said.replaceAll(`${runner.address}/`, '/')
-    return address.split('?')[0] === LIST ? (said) => JSON.stringify(letters.among(taken.among(JSON.parse(said)))) : null
+    const [asked] = address.split('?')
+    return asked === LIST ? (said) => JSON.stringify(letters.among(taken.among(JSON.parse(said)))) : asked === FILES ? (said) => taken.withThose(said) : null
   }
   /** Gives what the tool of Flutter has at an address, or what `otherwise` does when it has nothing there. */
-  const pass = (req, res, address = req.url, otherwise = null) => {
+  const pass = (req, res, address = req.url, otherwise = null, tries = 3) => {
     const reworded = otherWords(address)
     const headers = { ...req.headers, host: `127.0.0.1:${runner.port}`, ...(reworded && { 'accept-encoding': 'identity' }) }
     // What the page has kept of these may be old, though the file of the tool is the same.
@@ -584,10 +602,17 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
         const said = reworded(Buffer.concat(parts).toString())
         const { 'transfer-encoding': _, etag, ...own } = answer.headers
         res.writeHead(200, { ...own, 'cache-control': 'no-store', 'content-length': Buffer.byteLength(said) }).end(said)
-      }, () => res.destroy())
+      }, failed)
     })
-    upstream.on('error', () => (res.headersSent ? res.destroy() : res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' }).end('Приложение сейчас не отвечает.')))
-    req.pipe(upstream)
+    const isPlain = req.method === 'GET'
+    const failed = ({ code }) => {
+      if (res.headersSent) return void res.destroy()
+      // The tool hangs up on whoever asks for a file that it is just writing anew.
+      if (isPlain && code === 'ECONNRESET' && tries) return void setTimeout(pass, 50, req, res, address, otherwise, tries - 1)
+      res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' }).end('Приложение сейчас не отвечает.')
+    }
+    upstream.on('error', failed)
+    isPlain ? upstream.end() : req.pipe(upstream)
   }
   const by = `Dart/${dartIn(sdk)} (dart:io)`
   // An address with a long question in it is no trouble for a phone.

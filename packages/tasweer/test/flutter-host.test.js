@@ -7,8 +7,10 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { readFiles } from '../src/flutter/manifest.js'
 import { visit } from '../src/flutter/socket.js'
 import { shop } from './flutter.js'
+import { standInGoogle } from './google.js'
 
 const at = (name) => fileURLToPath(new URL(name, import.meta.url))
 const HOME = 'lib/pages/home_page.dart'
@@ -55,12 +57,14 @@ async function openShop(t, { files, during, packages = [] } = {}) {
   const { origin } = new URL(await wait(() => address))
   const call = async (name, body) => (await fetch(`${origin}/__tasweer/${name}`, body && { method: 'POST', headers: { 'content-type': 'application/json', origin }, body: JSON.stringify(body) })).json()
   return {
-    put, onDisk, asked, wait, call, origin,
+    root, put, onDisk, asked, wait, call, origin,
     /** What stands at an address of the app. */
     seen: async (address) => (await fetch(`${origin}${address}`, { headers: { accept: 'text/html' } })).text(),
     /** Keeps the tool from making the app once more until it `goes`. */
     holds: () => fs.rmSync(go),
     goes: () => fs.writeFileSync(go, ''),
+    /** Lets the tool hang up on the next one who asks for a file. */
+    hangs: () => fs.writeFileSync(path.join(copy, '.dart_tool', 'hangs.txt'), ''),
     /** Lets the tool end by itself when it is asked the next time. */
     dies: () => fs.writeFileSync(path.join(copy, '.dart_tool', 'dies.txt'), ''),
     /** Changes a file of the project, as somebody does it in another program. */
@@ -334,9 +338,9 @@ test('часть плагина для браузера работает и то
   assert.deepEqual(lab.asked(), ['run', 'restart', 'restart'])
 })
 
-test('шрифт и данные приложение получает, когда начинает сначала, а новые картинки – без этого', async (t) => {
+test('данные приложение получает, когда начинает сначала, а новые картинки и шрифты – без этого', async (t) => {
   const lab = await openShop(t)
-  const { isHere, close } = await lab.page('one')
+  const { isHere, close, told } = await lab.page('one')
   const settings = lab.onDisk('pubspec.yaml')
   const next = async (how, change) => {
     const { length } = lab.asked()
@@ -347,10 +351,15 @@ test('шрифт и данные приложение получает, когд
     await isHere()
   }
   const letters = '  fonts:\n    - family: Menu\n      fonts:\n        - asset: assets/fonts/Menu.ttf\n'
-  await next('restart', () => {
+  await next('reload', () => {
     lab.put('assets/fonts/Menu.ttf', 'letters')
     lab.put('pubspec.yaml', `${settings}${letters}`)
   })
+  assert.equal(told('letters').length, 1)
+  await next('restart', () => lab.put('assets/fonts/Menu.ttf', 'other letters'))
+  lab.put('assets/fonts/Menu.ttf', 'letters')
+  await sleep(1000)
+  await isHere()
   await next('reload', () => {
     lab.put('assets/pictures/tea.png', 'tea')
     lab.put('pubspec.yaml', `${settings}  assets:\n    - assets/pictures/\n${letters}`)
@@ -376,6 +385,96 @@ test('шрифт и данные приложение получает, когд
   await next('reload', () => lab.put('pubspec.yaml', `${settings}  assets:\n    - assets/pictures/\n    - assets/data/\n    - assets/later.txt\n${letters}`))
   await next('restart', () => lab.put('assets/later.txt', 'вода'))
   close()
+})
+
+test('другой шрифт приходит на страницу раньше кода, который им пишет, а в проект – только когда правку применят', async (t) => {
+  await standInGoogle(t)
+  // The app takes the whole folder along, and with it the terms of the font. That is no reason to begin anew.
+  const settings = `${fs.readFileSync(new URL('./flutter/shop/pubspec.yaml', import.meta.url), 'utf8')}  assets:\n    - assets/fonts/\n`
+  const lab = await openShop(t, { files: { 'pubspec.yaml': settings, 'assets/fonts/about.txt': 'Our letters' } })
+  const { isHere, close, news, told } = await lab.page('one')
+  const file = 'assets/fonts/Lobster-Regular.ttf'
+  const given = async (name) => {
+    const res = await fetch(`${lab.origin}/assets/${name}`)
+    return res.status === 200 ? Buffer.from(await res.arrayBuffer()) : null
+  }
+  const families = async () => JSON.parse(await given('FontManifest.json')).map(({ family }) => family)
+  const from = news.length
+  const edit = lab.call('edit', { edit: { type: 'font', was: null, value: 'Lobster' }, title: 'Шрифт', page: '/' })
+  await lab.wait(() => told('ran').length)
+  await isHere()
+  assert.equal((await edit).error, undefined)
+  const heard = news.slice(from).map(([name]) => name)
+  assert.ok(heard.indexOf('letters') >= 0 && heard.indexOf('letters') < heard.indexOf('places'), heard.join())
+  assert.match(lab.shown('lib/main.dart'), /fontFamily: 'Lobster'/)
+  assert.deepEqual(await families(), ['MaterialIcons', 'Lobster'])
+  assert.match((await given(file)).toString('latin1'), /Lobster%20400$/)
+  // Nothing of it is in the folder, and the tool goes by what is there.
+  assert.equal(lab.onDisk('pubspec.yaml'), settings)
+  assert.equal(lab.shown(file), null)
+
+  const applied = await lab.call('apply', {})
+  assert.deepEqual(applied.written.toSorted(), [file, 'assets/fonts/Lobster-OFL.txt', 'lib/main.dart', 'pubspec.yaml'].toSorted())
+  assert.match(lab.onDisk(file), /Lobster%20400$/)
+  assert.match(lab.onDisk('pubspec.yaml'), /- family: Lobster/)
+  await lab.wait(() => told('ran').length > 1)
+  await isHere()
+  assert.deepEqual(await families(), ['MaterialIcons', 'Lobster'])
+
+  // Taken back, it is a draft again, and the page has its letters as before.
+  const back = await lab.call('undo', {})
+  assert.equal(back.edits.filter(({ type }) => type === 'font').length, 2)
+  assert.equal(lab.onDisk('pubspec.yaml'), settings)
+  assert.equal(fs.existsSync(path.join(lab.root, file)), false)
+  await sleep(300)
+  assert.deepEqual(await families(), ['MaterialIcons', 'Lobster'])
+  assert.match((await given(file)).toString('latin1'), /Lobster%20400$/)
+  assert.equal(lab.asked().includes('restart'), false)
+  close()
+})
+
+test('библиотека шрифтов, которой нельзя ничего скачивать, находит новые буквы среди файлов приложения', async (t) => {
+  await standInGoogle(t)
+  const settings = `${fs.readFileSync(new URL('./flutter/shop/pubspec.yaml', import.meta.url), 'utf8')}  assets:\n    - google_fonts/\n`
+  const lab = await openShop(t, { files: {
+    'pubspec.yaml': settings, 'google_fonts/Inter-Regular.ttf': 'a font',
+    'lib/letters.dart': "import 'package:flutter/material.dart';\nimport 'package:google_fonts/google_fonts.dart';\n\nfinal isAlone = GoogleFonts.config.allowRuntimeFetching = false;\nfinal title = GoogleFonts.inter(fontSize: 20);\n",
+  } })
+  const { isHere, close } = await lab.page('one')
+  const listed = async () => [...readFiles(await (await fetch(`${lab.origin}/assets/AssetManifest.bin.json`)).text()).keys()]
+  assert.deepEqual(await listed(), [])
+  const turn = async (was, value) => {
+    const asked = lab.asked().length
+    const edit = lab.call('edit', { edit: { type: 'font', was, value }, title: 'Шрифт', page: '/' })
+    await lab.wait(() => lab.asked().length > asked)
+    await isHere()
+    assert.equal((await edit).error, undefined)
+    return lab.asked().slice(asked)
+  }
+  // It looks for them once, so the app begins anew.
+  assert.deepEqual(await turn('Inter', 'Outfit'), ['restart'])
+  const files = ['Regular', 'Medium', 'SemiBold', 'Bold'].map((one) => `google_fonts/Outfit-${one}.ttf`)
+  assert.deepEqual(await listed(), files)
+  assert.match(await (await fetch(`${lab.origin}/assets/${files[0]}`)).text(), /Outfit%20400$/)
+  // They stay in the list when they are files of the project, also for a Flutter that does not look again.
+  assert.equal((await lab.call('apply', {})).error, undefined)
+  await sleep(300)
+  assert.deepEqual(await listed(), files)
+  await lab.call('undo', {})
+  assert.deepEqual(await listed(), files)
+  await lab.call('undo', {})
+  await sleep(300)
+  assert.deepEqual(await listed(), [])
+  close()
+})
+
+test('Flutter, который бросил трубку, спрашивают ещё раз', async (t) => {
+  const lab = await openShop(t)
+  lab.hangs()
+  const res = await fetch(`${lab.origin}/assets/FontManifest.json`)
+  assert.deepEqual([res.status, (await res.json()).map(({ family }) => family)], [200, ['MaterialIcons']])
+  lab.hangs()
+  assert.equal((await fetch(`${lab.origin}/assets/none.json`)).status, 404)
 })
 
 test('правки в пакете рядом с проектом видны так же, как в нём самом', async (t) => {
@@ -416,6 +515,24 @@ test('начало, которое не удалось, не задержива�
   assert.equal(problems()[1], null)
   assert.ok(Date.now() - from < 2000, 'страница никуда не уходила, и ждать её не нужно')
   assert.deepEqual(lab.asked(), ['run', 'restart', 'restart'])
+  close()
+})
+
+test('приложение, которому пора начать сначала, начинает и тогда, когда его код собрался не сразу', async (t) => {
+  const lab = await openShop(t, { files: { 'lib/prices.dart': 'final prices = [120, 90];\n', 'lib/notes.dart': '// Заметки.\n' } })
+  const { problems, close } = await lab.page('one')
+  // As when a branch is switched: what was made at the beginning is another thing now, and some file is not whole yet.
+  lab.put('lib/notes.dart', '// BROKEN\n')
+  lab.put('lib/prices.dart', 'final prices = [120, 95];\n')
+  await lab.wait(() => problems().length)
+  lab.put('lib/notes.dart', '// Заметки.\n')
+  await lab.wait(() => problems().length > 1)
+  assert.equal(problems()[1], null)
+  assert.deepEqual(lab.asked(), ['run', 'restart', 'restart'])
+  // Once is enough.
+  lab.put('lib/notes.dart', '// Другие заметки.\n')
+  await lab.wait(() => lab.asked().length > 3)
+  assert.equal(lab.asked().at(-1), 'reload')
   close()
 })
 

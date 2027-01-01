@@ -1,5 +1,5 @@
-import { Fragment, useState, type ReactNode } from "react"
-import { ArrowDownToLine, ArrowLeftToLine, ArrowRightToLine, ArrowUpToLine, Maximize2, Minimize2, Plus, UnfoldHorizontal, UnfoldVertical, type LucideIcon } from "lucide-react"
+import { Fragment, useContext, useState, type ReactNode } from "react"
+import { ArrowDownToLine, ArrowLeftToLine, ArrowRightToLine, ArrowUpToLine, Maximize2, Minimize2, Plus, SwatchBook, UnfoldHorizontal, UnfoldVertical, type LucideIcon } from "lucide-react"
 import { propertyOf, splitClass, tokens } from "tasweer/classes"
 
 import { ClassControl, KEPT, OffScale, OWN, OwnNote, WhenSelect } from "@/components/ClassFields"
@@ -11,9 +11,11 @@ import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/compone
 import { RowButton } from "@/components/ui/row-button"
 import type { Changes, Slot, Theme } from "@/lib/api"
 import { isKept, type Own } from "@/lib/copies"
+import { OF_PHONE } from "@/lib/fonts"
 import type { Look } from "@/lib/preview"
 import { acting, chainTo, conditionFor, conditionLabel, given, GROUPS, iconNow, limitOf, listOf, paintNow, PROPERTIES, propertiesOf, shownNow, stepBy, stepFor, stepsOf, themeFor, unitIn, variesNow, worksOn, type Acting, type Group } from "@/lib/properties"
 import { ALL, codesOf, decidesOn, isBox, sideChanges, type Box, type Side } from "@/lib/sides"
+import { FONT, SkinContext } from "@/lib/skin"
 import { cn } from "@/lib/utils"
 import { isElsewhere, variesIn } from "@/lib/ways"
 
@@ -63,6 +65,8 @@ type Props = {
   whens?: string[]
   /** Which corners of the whole app an element with these classes has: see `shapeOf`. */
   shapeOf?(classes: string): string | null
+  /** The font of its words, where they are those of an app. One without a name is that of the phone. */
+  font?: string
   /** What it has of its own is that of a block among others like it, and not of a copy of a component. */
   isBlock?: boolean
   onPreview(look: Look | null): void
@@ -76,7 +80,7 @@ type Props = {
 }
 
 /** The look of an element, property by property, in groups. What is set stands there, and the rest is one press away. */
-export function StyleFields({ title, slots, theme, colors, resolveColor, width, style, styles = [], usual, only, whens, shapeOf, isBlock, onPreview, onChange, onAsk, onCopy, onReset }: Props) {
+export function StyleFields({ title, slots, theme, colors, resolveColor, width, style, styles = [], usual, only, whens, shapeOf, font, isBlock, onPreview, onChange, onAsk, onCopy, onReset }: Props) {
   /** Null is the usual view: what works on this screen. Otherwise only what is given for one condition. */
   const [when, setWhen] = useState<string | null>(null)
   const [adding, setAdding] = useState<string[]>([])
@@ -197,6 +201,7 @@ export function StyleFields({ title, slots, theme, colors, resolveColor, width, 
             </Button>
           )}
       </header>
+      {name === "text" && font !== undefined && <FontField name={font} />}
       {visible.map((p) => (isBox(p) && !elsewhere(p) ? <SpaceFields key={p} box={p} slots={slots} theme={theme} style={when === null ? style : null} styles={when === null ? styles : []} fresh={adding.includes(p)} saidOwn={kept} find={find} placeOf={placeOf} onPreview={onPreview} give={give} onAsk={onAsk} onCopy={onCopy} /> : row(p)))}
     </section>
   )
@@ -245,6 +250,19 @@ export function StyleFields({ title, slots, theme, colors, resolveColor, width, 
         </div>
       )}
     </>
+  )
+}
+
+/** The font of some words belongs to many others too, and is chosen for all of them at once. */
+function FontField({ name }: { name: string }) {
+  const openSkin = useContext(SkinContext)
+  return (
+    <Field label="Название">
+      <button type="button" title="Этот шрифт меняется сразу во всём приложении" className="flex h-8 w-full min-w-0 items-center gap-2 rounded-lg border bg-input px-2.5 text-left text-sm outline-none hover:bg-accent focus-visible:border-ring" onClick={() => openSkin?.(FONT + name)}>
+        <span className="min-w-0 flex-1 truncate">{name || OF_PHONE}</span>
+        <SwatchBook className="size-3.5 shrink-0 text-muted-foreground" />
+      </button>
+    </Field>
   )
 }
 

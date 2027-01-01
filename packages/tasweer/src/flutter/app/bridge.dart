@@ -12,6 +12,7 @@ import 'dart:ui_web' as ui_web;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart' show FontLoader;
 import 'package:flutter/widgets.dart';
 
 import 'place.dart';
@@ -49,6 +50,15 @@ class _App {
   void forget() => _look.forget();
   void turn() => _look.turn();
   String seen() => _look.seen();
+
+  /// Letters that have come since the app began. It asks only then which ones there are.
+  void letters(String family, JSArray<JSArrayBuffer> files) {
+    final FontLoader loader = FontLoader(family);
+    for (final JSArrayBuffer file in files.toDart) {
+      loader.addFont(Future<ByteData>.value(file.toDart.asByteData()));
+    }
+    unawaited(loader.load());
+  }
 }
 
 /// What becomes of a menu when a person goes on beside it.

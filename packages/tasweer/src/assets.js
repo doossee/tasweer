@@ -15,6 +15,9 @@ export const LIMIT = 40 << 20
 /** A picture that was put here a moment ago may not have got to its place yet. */
 const FRESH = 60 * 60_000
 export const KEPT = /^[0-9a-f]{40}\.(png|jpg|gif|webp|avif|svg)$/
+/** What may come along with a font of an app, and is kept in the same way: its letters, and the terms that they go under. */
+const OF_FONT = /^[0-9a-f]{40}\.(ttf|otf|txt)$/
+const isKept = (name) => KEPT.test(name) || OF_FONT.test(name)
 const TYPES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', svg: 'image/svg+xml' }
 export const typeOf = (file) => TYPES[path.extname(file).slice(1).toLowerCase()]
 
@@ -90,11 +93,11 @@ export class Assets {
   }
 
   has(kept) {
-    return KEPT.test(kept) && fs.existsSync(this.file(kept))
+    return isKept(kept) && fs.existsSync(this.file(kept))
   }
 
   read(kept) {
-    if (!this.has(kept)) throw new EditError('Файла картинки уже нет. Выберите её ещё раз.')
+    if (!this.has(kept)) throw new EditError(OF_FONT.test(kept) ? 'Файла шрифта уже нет. Выберите шрифт ещё раз.' : 'Файла картинки уже нет. Выберите её ещё раз.')
     return fs.readFileSync(this.file(kept))
   }
 

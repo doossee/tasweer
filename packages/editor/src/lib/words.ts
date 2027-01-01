@@ -347,6 +347,8 @@ function describe(model: Model, e: Edit): string {
       if (e.name === "image") return "value" in e && e.value ? (e.value === e.was ? "Адрес сайта в ссылке" : "Картинка для ссылки") : "Ссылка без картинки"
       if (e.name === "lang") return `Язык сайта: ${TONGUES[e.value] ?? e.value}`
       return `${{ title: "Название сайта", description: "Описание сайта", linkTitle: "Название в ссылке", linkDescription: "Описание в ссылке" }[e.name]}: ${e.value ? quote(e.value) : "убрано"}`
+    case "font":
+      return e.was === e.value ? `Файлы шрифта ${e.value}` : `Шрифт: ${e.value} вместо ${e.was ?? "системного"}`
     case "style":
       if (e.changes["/radius"]) return `Скругление «${shapeWords(e.name)}»${e.theme ? `, тема «${e.theme}»` : ""}: ${stepBy("radius", e.changes["/radius"], model.theme)?.name}`
       return [`Стиль «${typeWords(e.name)}»${e.theme ? `, тема «${e.theme}»` : ""}`, ...changesOf(e.changes).map(([key, value]) => lowered(describeChange(key, value, model.theme)))].join(", ")

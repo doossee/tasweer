@@ -2,7 +2,7 @@ import { cva } from "class-variance-authority"
 import { useState } from "react"
 import { ChevronRight } from "lucide-react"
 
-import { keptUrl, type FileGone, type FilePatch, type FilePicture } from "@/lib/api"
+import { keptUrl, type FileGone, type FilePatch, type FilePicture, type FileWeight } from "@/lib/api"
 import { weightOf } from "@/lib/words"
 import { cn } from "@/lib/utils"
 
@@ -34,20 +34,22 @@ const lineVariants = cva("flex w-max min-w-full", {
 })
 
 /** A changed file: its name with the size of the change, and under it the code, or the picture. */
-export function DiffFile({ file, folded = false, ...made }: (FilePatch | FilePicture | FileGone) & { folded?: boolean }) {
+export function DiffFile({ file, folded = false, ...made }: (FilePatch | FilePicture | FileGone | FileWeight) & { folded?: boolean }) {
   const [open, setOpen] = useState(!folded)
   const lines = "patch" in made ? parsePatch(made.patch) : []
   const count = (kind: Line["kind"]) => lines.filter((l) => l.kind === kind).length
+  const weight = "picture" in made ? made.picture.bytes : "weight" in made ? made.weight : null
+  const hasMore = "patch" in made || "picture" in made
   return (
     <section data-diff="" className="min-w-0 shrink-0 overflow-hidden rounded-lg border">
-      <button type="button" disabled={"gone" in made} aria-expanded={"gone" in made ? undefined : open} title={file} className="flex h-8 w-full items-center gap-2 px-2.5 text-left font-mono text-xs text-subtle outline-none not-disabled:hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset" onClick={() => setOpen(!open)}>
-        <ChevronRight className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90", "gone" in made && "invisible")} />
+      <button type="button" disabled={!hasMore} aria-expanded={hasMore ? open : undefined} title={file} className="flex h-8 w-full items-center gap-2 px-2.5 text-left font-mono text-xs text-subtle outline-none not-disabled:hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset" onClick={() => setOpen(!open)}>
+        <ChevronRight className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90", !hasMore && "invisible")} />
         {/* The end of a path says more than its beginning. */}
         <span className="min-w-0 flex-1 truncate">{file.split("/").slice(-2).join("/")}</span>
         {"gone" in made ? (
           <span className="text-destructive">удалится</span>
-        ) : "picture" in made ? (
-          <span className="text-muted-foreground tabular-nums">{weightOf(made.picture.bytes)}</span>
+        ) : weight !== null ? (
+          <span className="text-muted-foreground tabular-nums">{weightOf(weight)}</span>
         ) : (
           <>
             <span className="text-success tabular-nums">+{count("added")}</span>

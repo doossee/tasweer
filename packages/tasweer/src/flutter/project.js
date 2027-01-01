@@ -40,7 +40,9 @@ import { hash, newId, Project } from '../project.js'
 import { fileOf } from '../renames.js'
 import { isSameWay } from '../skin.js'
 import { isPicture } from '../sources.js'
-import { assetsIn, isTaken, PUBSPEC, withAssets, withOther } from './assets.js'
+import { assetsIn, familiesIn, isTaken, PUBSPEC, withAssets, withOther } from './assets.js'
+import { fetchFont, findFonts, fontsNow, lettersOf, stageFont, withFiles } from './fonts.js'
+import { families } from './google.js'
 import { FlutterImages } from './images.js'
 import { movedIn, packagesOf } from './packages.js'
 import { sampleOf } from './samples.js'
@@ -110,6 +112,8 @@ export class FlutterProject extends Project {
   constructor(about) {
     super({ ...about, options: { ...about.options, src: 'lib' } })
     this.name = nameOf(this.root)
+    /** Files of fonts that have come from Google, or are on their way. */
+    this.fetched = new Map()
     /** What the files of the project have in them now, with whole files that the drafts have brought. */
     this.lib = { texts: new Map(), packages: null, stamp: '', isOfWords: madeOfWords(this.root) }
     this.libraries = new Libraries({
@@ -378,6 +382,17 @@ export class FlutterProject extends Project {
   images() {
     return new FlutterImages(this)
   }
+  findFonts(asked) {
+    return findFonts(this, asked)
+  }
+  /** Has the files of a font ready for the edit that brings them. */
+  async keepFont({ name }) {
+    await fetchFont(this, name)
+    return {}
+  }
+  letters() {
+    return lettersOf(this)
+  }
   /** What a drawing of lines can be told here. Nothing when the app does not know such ones. */
   drawings() {
     const { libraries } = this
@@ -606,9 +621,16 @@ export class FlutterProject extends Project {
     const last = this.skinned
     if (last?.version !== version || last.mods.length !== mods.length || mods.some((mod, i) => mod !== last.mods[i])) {
       const app = { root: this.root, main: entryOf(this.root, this.options), roles: Object.keys(rolesOf(this.drawn('ColorScheme'))), given: Object.keys(this.constants().given), rare: Object.keys(rareIn(mods)), isByRoles: this.goesByRoles('colors'), text: { roles: Object.keys(this.theme().typo).filter((name) => Object.hasOwn(STYLES, name)), styles: Object.keys(this.constants().styles) }, rounds: Object.keys(this.constants().sizes.radius) }
-      this.skinned = { version, mods, value: skinIn({ mods, libraries: this.libraries, ...app }) }
+      const own = new Set(familiesIn(this.pubspec()).map(({ family }) => family))
+      const { fonts, ...value } = skinIn({ mods, libraries: this.libraries, ...app, families: { has: (name) => own.has(name) || families().has(name) } })
+      this.skinned = { version, mods, value, fonts }
     }
-    return this.skinned.value
+    return { ...this.skinned.value, fonts: fontsNow(this, withFiles(this, this.skinned.fonts)) }
+  }
+  /** Which fonts its words have, with all places of each of them. */
+  fonts() {
+    this.skin()
+    return withFiles(this, this.skinned.fonts)
   }
   /** @override */
   toldAt({ file, way }) {
@@ -654,6 +676,7 @@ export class FlutterProject extends Project {
    * @param {object} input one edit of the page. `also` are other places with the same style
    */
   async stage(input) {
+    if (input.type === 'font') return stageFont(this, input)
     if (input.type !== 'style') return super.stage(input)
     const { type, name, theme, changes, also = [] } = input
     const spots = [input, ...also].map(({ file, way }) => ({ file, way }))
@@ -819,7 +842,9 @@ export class FlutterProject extends Project {
 
   /** A part of an address says nothing of the kind of the file. */
   isNamed(file) {
-    return super.isNamed(file) || this.edits.some((e) => e.piece && e.picture?.file === file)
+    const { pair } = this.asset(file) ?? {}
+    // The terms of a font go along with its letters, and nobody names them.
+    return super.isNamed(file) || this.edits.some((e) => (e.piece && e.picture?.file === file) || (e.type === 'font' && e.pair === pair))
   }
 
   /** Pictures that lighter ones stand for by now. All that lies in the folders of an app goes along with it, so one that nobody asks for any more would only make it heavier. */

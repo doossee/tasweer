@@ -28,7 +28,7 @@ test('the page tells all that a style has, also what its code says nothing of', 
   const { page } = pageWith({ '--type-titleLarge': `italic 700 20px/1.27 ${ROBOTO}`, '--tracking-titleLarge': '0.15px', '--type-AppTypography-body': `400 15px/normal ${ROBOTO}` })
   const theme = { any: true, plain: true, text: {}, weight: {}, leading: {}, tracking: {} }
   const told = toldOn(page.doc, 'titleLarge')
-  assert.deepEqual(told, { fontSize: '20px', fontWeight: '700', lineHeight: '1.27', letterSpacing: '0.15px', fontStyle: 'italic' })
+  assert.deepEqual(told, { fontFamily: ROBOTO, fontSize: '20px', fontWeight: '700', lineHeight: '1.27', letterSpacing: '0.15px', fontStyle: 'italic' })
   assert.deepEqual(['fontSize', 'leading', 'tracking', 'italic'].map((property) => shownBy(property, told, theme)), ['20', '127%', '0.15px', 'Курсив'])
   const own = toldOn(page.doc, 'AppTypography.body')
   assert.deepEqual(['fontSize', 'leading', 'tracking'].map((property) => shownBy(property, own, theme)), ['15', 'Обычная', ''])

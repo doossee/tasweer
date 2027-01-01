@@ -14,11 +14,11 @@ export const utilOf = ({ classes }: Pick<StyleValue, "classes">, property: strin
 const baseOf = ({ classes }: Pick<StyleValue, "classes">) => classes.match(/(?:^|\s)textstyle-(\S+)/)?.[1]
 
 const said = (doc: Document | undefined, kind: "type" | "tracking", name: string) => doc?.documentElement.style.getPropertyValue(`--${kind}-${name.replaceAll(".", "-")}`).trim() ?? ""
-export type Told = Pick<CSSStyleDeclaration, "fontSize" | "fontWeight" | "lineHeight" | "letterSpacing" | "fontStyle">
+export type Told = Pick<CSSStyleDeclaration, "fontSize" | "fontWeight" | "lineHeight" | "letterSpacing" | "fontStyle" | "fontFamily">
 /** What the page of an app tells of a style, with all that it has from Flutter: `500 22px/1.27 "Roboto"`. Nothing of those that only the code has a name for. */
 export function toldOn(doc: Document | undefined, name: string): Told | null {
-  const [, slant, fontWeight, fontSize, lineHeight] = said(doc, "type", name).match(/^(italic )?(\d+) (-?[\d.]+px)\/(\S+)/) ?? []
-  return fontSize ? { fontSize, fontWeight, lineHeight, letterSpacing: said(doc, "tracking", name), fontStyle: slant ? "italic" : "normal" } : null
+  const [, slant, fontWeight, fontSize, lineHeight, fontFamily] = said(doc, "type", name).match(/^(italic )?(\d+) (-?[\d.]+px)\/(\S+) ?(.*)/) ?? []
+  return fontSize ? { fontSize, fontWeight, lineHeight, letterSpacing: said(doc, "tracking", name), fontStyle: slant ? "italic" : "normal", fontFamily } : null
 }
 /** The same for one property, in the words of its field. */
 export const shownBy = (property: string, told: Told | null, theme: Theme) => shownNow(property, told as CSSStyleDeclaration | null, theme)

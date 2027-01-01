@@ -50,7 +50,7 @@ import { settingsOf, toldIn, typesFor } from './settings.js'
 import { shapesOf } from './shapes.js'
 import { fileKey, keyIn, settle } from './settle.js'
 import { besideOld, colorsNamed, isColor, isSameWay, isStyled, rawFor, readSkin, saysColors, saysForAll, valueAt, STYLES } from './skin.js'
-import { isPicture, names } from './sources.js'
+import { isBytes, names } from './sources.js'
 import { hasClasses, plainName, Selectors, takenIn } from './selectors.js'
 import { askedBy, constantsOf, routesIn, writtenOut } from './sitemap.js'
 import { stillness } from './still.js'
@@ -533,7 +533,10 @@ export class Project {
   /** Contents with drafts, for files that are not components. They may be put over what somebody else has made of the file. */
   text(rel, code = this.disk(rel)) {
     if (!this.exists(rel) && !this.edits.some((e) => e.file === rel)) return null
-    return foldText(rel, code, this.showOriginal ? [] : this.edits.filter((e) => e.file === rel)).code
+    // The terms of a font come as a whole, like a picture.
+    const kept = this.asset(rel) && this.drawing(rel)
+    if (kept) return this.assets.read(kept).toString()
+    return foldText(rel, code, this.showOriginal ? [] : this.edits.filter((e) => e.file === rel && e.type !== 'asset')).code
   }
 
   scan() {
@@ -621,7 +624,7 @@ export class Project {
     const unseen = []
     for (const [file, { from, to }] of versions) {
       if (from === to) continue
-      if (isPicture(file)) {
+      if (isBytes(file)) {
         // A picture is one thing: it is the chosen one, or nothing that can be shown.
         if (!to) unseen.push(file)
         else if (!plain.bytes(file)?.equals(Buffer.from(to))) trial.set(file, { kept: this.assets.put(Buffer.from(to), path.extname(file).slice(1)) })
@@ -1059,7 +1062,7 @@ export class Project {
   /** The same for one file. */
   taken(file, { own, under, before, after }, pick, name, { isLook = false, read = parseModule } = {}) {
     const isModule = this.isModule(file)
-    const isDrawing = isPicture(file)
+    const isDrawing = isBytes(file)
     // The file is there on one side only, or both have made it, or it is a drawing: half of one and half of another make none.
     if ((before === null && !under.length) || after === null || isDrawing) {
       const was = isModule && read(file, before ?? '')
@@ -3146,15 +3149,15 @@ export class Project {
   }
 
   /** Where a file is on the disk, if it may be changed: nothing is written outside of the project, or where letters would be spoiled. A picture has none. */
-  writable(file, picture = false) {
+  writable(file, hasBytes = false) {
     const full = path.join(this.root, file)
     if (![this.root, this.src].some((dir) => full.startsWith(dir + path.sep))) throw new EditError(`Файл ${file} не из этого проекта.`)
-    if (!picture && fs.existsSync(full) && !isUtf8(fs.readFileSync(full))) throw new EditError(`Файл ${file} сохранён в старой кодировке. Чтобы не испортить в нём буквы, пересохраните его в UTF-8.`)
+    if (!hasBytes && fs.existsSync(full) && !isUtf8(fs.readFileSync(full))) throw new EditError(`Файл ${file} сохранён в старой кодировке. Чтобы не испортить в нём буквы, пересохраните его в UTF-8.`)
     return full
   }
 
   put(file, code) {
-    const full = this.writable(file, isPicture(file))
+    const full = this.writable(file, isBytes(file))
     let dir = path.dirname(full)
     if (code === null) {
       fs.rmSync(full)

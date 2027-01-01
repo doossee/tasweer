@@ -30,6 +30,7 @@ import { toldFor } from "@/lib/charts"
 import { isKept } from "@/lib/copies"
 import { lookHome, type Design } from "@/lib/design"
 import { isFlutter } from "@/lib/flutter"
+import { fontsOn } from "@/lib/fonts"
 import { useKeyName } from "@/lib/keys"
 import { settledIn } from "@/lib/icons"
 import { fixedLook, hasOwnLook, isAfloat, isDeaf, keysOf, onlyIn, slotOf, usualOf, wearerOf } from "@/lib/kinds"
@@ -402,6 +403,7 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
             usual={instance && !slot.can && !free ? [] : usualOf(wearer, dom, model.theme.pair)}
             only={onlyIn(slot, Boolean(instance) && !free)}
             shapeOf={(classes) => shapeOf(model.skin.shapes, el, classes)}
+            font={style && model.skin.fonts ? [...fontsOn(model.skin.fonts, [style.fontFamily])][0] : undefined}
             onPreview={actions.preview}
             onChange={([given]) => stage({ type: "class", ...given })}
             onAsk={actions.ask}

@@ -52,13 +52,23 @@ export function settingsIn(text) {
   const { top, last, key, end } = listIn(lines)
   return top < 0 ? '' : lines.filter((line, i) => i > top && i < last && !isEmpty(line) && !(key >= 0 && i >= key && i < end)).join('\n')
 }
+/** The line that the letters begin with among those settings, or -1. */
+const lettersAt = (lines) => lines.findIndex((line) => /^\s+fonts:/.test(line) && indentOf(line) === indentOf(lines[0]))
+/** The same settings without the letters. */
+export function lookIn(text) {
+  const lines = settingsIn(text).split('\n')
+  const key = lettersAt(lines)
+  const isOfThem = (line) => indentOf(line) > indentOf(lines[key]) || (indentOf(line) === indentOf(lines[key]) && /^\s*-/.test(line))
+  const end = key < 0 ? -1 : lines.findIndex((line, i) => i > key && !isOfThem(line))
+  return lines.filter((_, i) => key < 0 || i < key || (end >= 0 && i >= end)).join('\n')
+}
 /**
  * The letters that an app brings, as Flutter tells the page of them.
  * @returns {{ family: string, fonts: { asset: string, weight?: number, style?: string }[] }[]}
  */
 export function familiesIn(text) {
   const lines = settingsIn(text).split('\n')
-  const key = lines.findIndex((line) => /^\s+fonts:\s*(#.*)?$/.test(line) && indentOf(line) === indentOf(lines[0]))
+  const key = lettersAt(lines)
   const families = []
   for (const line of key < 0 ? [] : lines.slice(key + 1)) {
     const [, item, name, , value] = line.match(/^\s*(-\s+)?([\w-]+):\s*(["']?)([^"'#]*?)\3\s*(?:#.*)?$/) ?? []
@@ -73,6 +83,65 @@ export function familiesIn(text) {
   }
   return families.map(({ family, fonts }) => ({ family, fonts: fonts.filter(({ asset }) => asset) })).filter(({ family, fonts }) => family && fonts.length)
 }
+/** Words that need no quotes in such a file. */
+const plain = (words) => (/^[A-Za-z][\w ./-]*$/.test(words) ? words : `"${words}"`)
+/**
+ * `pubspec.yaml` with these letters in it. A family that is there already gets only the files that it lacks.
+ * @param {string} text
+ * @param {ReturnType<typeof familiesIn>} families
+ */
+export function withFamilies(text, families) {
+  const end = text.includes('\r\n') ? '\r\n' : '\n'
+  const lines = linesOf(text)
+  for (const { family, fonts } of families) {
+    const there = familiesIn(lines.join('\n'))
+    const had = there.find((one) => one.family === family)
+    const lacking = fonts.filter(({ asset }) => !had?.fonts.some((one) => one.asset === asset))
+    if (!lacking.length) continue
+    const { top, last } = listIn(lines)
+    const first = top < 0 ? -1 : lines.findIndex((line, i) => i > top && !isEmpty(line))
+    const key = first < 0 || first >= last ? -1 : lines.findIndex((line, i) => i >= first && i < last && /^\s+fonts:/.test(line) && indentOf(line) === indentOf(lines[first]))
+    const indent = key < 0 ? (first < 0 || first >= last ? 2 : indentOf(lines[first])) : indentOf(lines[key])
+    // An empty list may say so: `fonts: []`
+    if (key >= 0) lines[key] = lines[key].replace(/fonts:\s*(\[\s*\]|~|null)/, 'fonts:')
+    const stop = key < 0 ? -1 : lines.findIndex((line, i) => i > key && !isEmpty(line) && (indentOf(line) < indent || (indentOf(line) === indent && !/^\s*-/.test(line))))
+    const inList = (at) => at > key && (stop < 0 || at < stop) && !isEmpty(lines[at])
+    const item = key < 0 ? -1 : lines.findIndex((line, i) => inList(i) && /^\s*-/.test(line))
+    const own = item < 0 ? indent + 2 : indentOf(lines[item])
+    /** The lines of the files, as far in as those of the others there. */
+    const filesAt = (from) => {
+      const at = lines.findIndex((line, i) => i >= from && inList(i) && /^\s*-\s+asset:/.test(line))
+      return at < 0 ? own + 4 : indentOf(lines[at])
+    }
+    const written = (far) => lacking.flatMap(({ asset, weight, style }) => [`${' '.repeat(far)}- asset: ${plain(asset)}`, ...Object.entries({ weight, style }).flatMap(([name, value]) => (value ? `${' '.repeat(far + 2)}${name}: ${value}` : []))])
+    /** After the last line of something that goes on for as long as the lines go further in. */
+    const after = (at, far) => {
+      let next = at + 1
+      for (let i = at + 1; i < lines.length && (isEmpty(lines[i]) || indentOf(lines[i]) > far); i++) if (!isEmpty(lines[i])) next = i + 1
+      return next
+    }
+    if (had) {
+      const at = lines.findLastIndex((line, i) => inList(i) && had.fonts.some(({ asset }) => itemOf(line) === asset))
+      const far = indentOf(lines[at])
+      lines.splice(after(at, far), 0, ...written(far))
+    } else if (key >= 0) {
+      const at = lines.findLastIndex((line, i) => inList(i) && /^\s*-/.test(line) && indentOf(line) === own)
+      const isApart = there.length > 1 && /^\s*$/.test(lines[at - 1])
+      lines.splice(at < 0 ? key + 1 : after(at, own), 0, ...(isApart ? [''] : []), `${' '.repeat(own)}- family: ${plain(family)}`, `${' '.repeat(own + 2)}fonts:`, ...written(at < 0 ? own + 4 : filesAt(key)))
+    } else {
+      const said = [`${' '.repeat(indent)}fonts:`, `${' '.repeat(indent + 2)}- family: ${plain(family)}`, `${' '.repeat(indent + 4)}fonts:`, ...written(indent + 6)]
+      if (top >= 0) lines.splice(last, 0, ...said)
+      else {
+        while (lines.length && !lines.at(-1).trim()) lines.pop()
+        lines.push('', 'flutter:', ...said, '')
+      }
+    }
+  }
+  return lines.join(end)
+}
+/** `- asset: assets/fonts/Inter-Bold.ttf` */
+const itemOf = (line) => line.match(/^\s*-\s+asset:\s*(["']?)([^"'#]+?)\1\s*(?:#.*)?$/)?.[2] ?? null
+
 /** The files with them. */
 export const lettersIn = (text) => familiesIn(text).flatMap(({ fonts }) => fonts.map(({ asset }) => asset))
 
@@ -119,4 +188,15 @@ export function withAssets(text, files, isWhole) {
     lines.push('', 'flutter:', '  assets:', ...wanted.map((one) => `    - ${one}`), '')
   }
   return lines.join(end)
+}
+/**
+ * `pubspec.yaml` with what a new font needs there.
+ * @param {string} text
+ * @param {{ brings?: ReturnType<typeof familiesIn>, takes?: string[] }} edit `takes` are files that a library of fonts looks for among the others
+ */
+export function withLetters(text, { brings = [], takes = [] }) {
+  const listed = assetsIn(text)
+  const wanted = takes.filter((file) => !isTaken(listed, file))
+  const next = withFamilies(text, brings)
+  return wanted.length ? withAssets(next, wanted, () => false) : next
 }

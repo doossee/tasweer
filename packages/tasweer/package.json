@@ -17,6 +17,7 @@
     "./registry": "./src/registry.js",
     "./sessions": "./src/sessions.js",
     "./slots": "./src/slots.js",
+    "./slug": "./src/slug.js",
     "./package.json": "./package.json"
   },
   "dependencies": {

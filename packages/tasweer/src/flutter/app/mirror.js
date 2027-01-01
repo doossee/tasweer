@@ -758,16 +758,35 @@
   window.removeEventListener = function (type, run, ...how) {
     return forget.call(this, type, muted.get(run) ?? run, ...how)
   }
+  /** A press in the app gives it the keyboard, and it may take it a moment later. */
+  const AWHILE = 1000
+  let touched = -Infinity
+  listen.call(window, 'pointerdown', () => (touched = Date.now()), true)
+  /** Somebody writes in a field of the editor. An app that starts anew with an edit would take the keyboard from there. */
+  const isElsewhere = () => parent !== window && !document.hasFocus() && Date.now() - touched > AWHILE && Boolean(parent.document.activeElement?.matches('input, textarea, [contenteditable]'))
   // Nor does it take the keyboard back meanwhile.
   const { focus } = HTMLElement.prototype
   HTMLElement.prototype.focus = function (...how) {
-    if (!typed || root.contains(this)) focus.apply(this, how)
+    if (typed ? root.contains(this) : !isElsewhere()) focus.apply(this, how)
   }
 
-  /** The letters of the app, for the same words in the page to be as wide as they are on the canvas. */
-  async function bring() {
+  /** All letters that the page has by now. */
+  const lettered = new Set()
+  /** The letters of the app, for the same words in the page to be as wide as they are on the canvas. An app that runs already gets those that have come since. */
+  async function bring(isLate = false) {
     const found = await fetch('assets/FontManifest.json').then((res) => (res.ok ? res.json() : [])).catch(() => [])
-    for (const { family, fonts } of found) for (const { asset, weight, style } of fonts) document.fonts.add(new FontFace(family, `url("${new URL(`assets/${asset}`, document.baseURI)}")`, { weight: String(weight ?? 400), style: style ?? 'normal' }))
+    await Promise.all(found.map(async ({ family, fonts }) => {
+      const keyOf = ({ asset }) => `${family} ${asset}`
+      const fresh = fonts.filter((font) => !lettered.has(keyOf(font)))
+      const addressOf = ({ asset }) => String(new URL(`assets/${asset}`, document.baseURI))
+      for (const font of fresh) {
+        lettered.add(keyOf(font))
+        document.fonts.add(new FontFace(family, `url("${addressOf(font)}")`, { weight: String(font.weight ?? 400), style: font.style ?? 'normal' }))
+      }
+      if (!isLate || !fresh.length) return
+      const files = await Promise.all(fresh.map((font) => fetch(addressOf(font)).then((res) => (res.ok ? res.arrayBuffer() : null)).catch(() => null)))
+      app?.letters(family, files.filter(Boolean))
+    }))
   }
   /** What a file of letters says of itself: `Inter`, 600. Nothing else tells it of those that the package google_fonts brings. */
   function lettersIn(bytes) {
@@ -802,7 +821,7 @@
       }
     }
   }).observe({ type: 'resource', buffered: true })
-  addEventListener('load', bring)
+  addEventListener('load', () => bring())
 
   // --- What the server and the app tell ----------------------------------------------------------------------------------------------
 
@@ -902,6 +921,7 @@
       app?.forget()
       show(...last)
     },
+    letters: () => bring(true),
     starts() {
       starts++
       tasweerStarts.look()
