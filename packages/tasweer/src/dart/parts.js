@@ -285,6 +285,12 @@ export const radius = (path) => ({
   ...one('radius', 'rounded', path, { read: radiusOf, write: radiusIn, none: 'BorderRadius.zero' }),
   ends: [end(path, radius), end(path, (to) => one('radius', 'rounded', to, corner), '.circular')],
 })
+const PILL = 'StadiumBorder'
+/** Another form, with the line around it that there has been. @param {Written | null} corners @returns {Written} */
+function formWith(name, line, corners, pen) {
+  const told = [line && ['side', { text: textOf(pen.at, line), isConst: canBeConst(line, pen.at) }], corners && ['borderRadius', corners]].filter(Boolean)
+  return { text: `${name}(${told.map(([name, part]) => `${name}: ${pen.worded(part, [])}`).join(', ')})`, isConst: told.every(([, { isConst }]) => isConst) }
+}
 /** The same for what has a form: `shape: RoundedRectangleBorder(borderRadius: …)`. */
 export const shape = (path) => {
   const inner = [...path, 'RoundedRectangleBorder', 'borderRadius']
@@ -294,18 +300,23 @@ export const shape = (path) => {
     ends: [end(path, shape), ...plain.ends, ...lined([...path, 'RoundedRectangleBorder', 'side'])],
     read(d) {
       const { arg } = follow(d.call, path)
-      const form = arg && madeIn(arg.value)?.name
-      return form === 'StadiumBorder' ? { classes: ['rounded-full'], can: ['radius'] } : plain.read(d)
+      return arg && madeIn(arg.value)?.name === PILL ? { classes: ['rounded-full'], can: ['radius'] } : plain.read(d)
     },
     write(pen, d, look) {
       const { arg } = follow(d.call, path)
+      const form = arg && madeIn(arg.value)
       const util = look.get('radius')
-      if (util === 'rounded-full' && !(arg && isMixed(arg.value))) return pen.put(d.call, path, { text: 'StadiumBorder()', isConst: true })
-      if (util && arg && madeIn(arg.value)?.name === 'StadiumBorder') {
-        const { text, isConst } = radiusIn(util.slice(8), d)
-        return pen.put(d.call, path, { text: `RoundedRectangleBorder(borderRadius: ${text})`, isConst })
-      }
-      plain.write(pen, d, look)
+      const line = form && argOf(form.call, 'side')?.value
+      const isOne = !arg || !isMixed(arg.value)
+      if (util === 'rounded-full' && (isOne || form?.name === PILL)) return pen.put(d.call, path, formWith(PILL, line, null, pen))
+      if (form?.name !== PILL) return plain.write(pen, d, look)
+      if (!util && !line) return pen.clear(d.call, path)
+      const corners = util ? radiusIn(util.slice(8), d) : null
+      if (isOne) return pen.put(d.call, path, formWith('RoundedRectangleBorder', line, corners, pen))
+      // Copies are told something of its line, which stays where it is.
+      const { start, end } = pen.classIn(form.call)
+      pen.s.overwrite(start, end, 'RoundedRectangleBorder')
+      if (corners) pen.add(form.call, 'borderRadius', corners)
     },
   }
 }
