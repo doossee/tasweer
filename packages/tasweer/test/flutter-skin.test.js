@@ -83,6 +83,50 @@ test('у светлой и тёмной темы свои цвета, даже �
   assert.equal(lab.project.drafted().length, 1)
 })
 
+test('имя, которое по дороге получает другое значение, берётся с тем, что в нём есть там, где его спрашивают', async () => {
+  const made = (body) => app('theme: themeOf(false), darkTheme: themeOf(true)', `
+ThemeData themeOf(bool isDark) {
+  ${body}
+  return ThemeData(colorScheme: scheme);
+}
+`)
+  const [light, dark] = ['#fafafa', '#101010']
+  const [LIGHT, DARK] = ['const ColorScheme.light(surface: Color(0xFFFAFAFA))', 'const ColorScheme.dark(surface: Color(0xFF101010))']
+  const bodies = [
+    `var scheme = ${LIGHT};\n  if (isDark) scheme = ${DARK};`,
+    `var scheme = ${DARK};\n  if (!isDark) {\n    scheme = ${LIGHT};\n  }`,
+    `ColorScheme scheme;\n  if (isDark) {\n    scheme = ${DARK};\n  } else {\n    scheme = ${LIGHT};\n  }`,
+    `ColorScheme scheme;\n  switch (isDark ? Brightness.dark : Brightness.light) {\n    case Brightness.dark:\n      scheme = ${DARK};\n      break;\n    case Brightness.light:\n      scheme = ${LIGHT};\n  }`,
+    `ColorScheme? scheme;\n  if (isDark) scheme = ${DARK};\n  scheme ??= ${LIGHT};`,
+    // What comes after the theme is made does not count, nor what another name of the same kind has in a block of its own.
+    `var scheme = isDark ? ${DARK} : ${LIGHT};\n  {\n    var scheme = const ColorScheme.light(surface: Color(0xFF0000FF));\n    scheme = const ColorScheme.light(surface: Color(0xFF00FF00));\n  }\n  if (scheme.brightness == Brightness.dark) print(scheme);`,
+    `var scheme = ${LIGHT};\n  scheme = scheme.copyWith(primary: AppColors.brand);\n  if (isDark) return ThemeData(colorScheme: ${DARK});`,
+  ]
+  for (const body of bodies) {
+    const lab = await opened(made(body))
+    for (const [name, color] of [['light', light], ['dark', dark]]) assert.equal(lab.of('surface', name)?.split(',')[0], color, `${name}\n${body}`)
+    // Another colour for the dark one comes to where it is written, and the light one keeps its own.
+    await lab.paint(lab.of('surface', 'dark').split(': ')[1], '#202020')
+    const { values } = (await lab.project.model()).skin.colors.find(({ name }) => name === 'surface')
+    assert.deepEqual([values.light.color, values.dark.color], [light, '#202020'], lab.code(MAIN))
+  }
+})
+
+test('код, который ведёт сам к себе, открывается', async () => {
+  const bodies = [
+    'var color = Colors.teal;\n  if (isDark) color = color.shade700;\n  return ThemeData(primaryColor: color);',
+    'var base = ThemeData.light();\n  base = base.data;\n  return base;',
+    'ThemeData base = ThemeData.light();\n  ThemeData make() => base;\n  base = make().copyWith(primaryColor: AppColors.brand);\n  return make();',
+    'return ThemeData(primaryColor: first);',
+    'return ThemeData(primaryColor: Ring().next.color);',
+  ]
+  const before = 'Color get first => second;\nColor get second => first;\n\nclass Ring {\n  Ring get next => other.next;\n  Ring get other => next.other;\n  Color get color => next.color;\n}\n'
+  for (const body of bodies) {
+    const lab = await opened(app('theme: themeOf(false), darkTheme: themeOf(true)', `\n${before}\nThemeData themeOf(bool isDark) {\n  ${body}\n}\n`))
+    assert.ok(lab.skin.colors.length, body)
+  }
+})
+
 test('цвету, который Flutter делает сам, можно дать свой и вернуть его обратно', async () => {
   const lab = await opened(app('theme: ThemeData(colorSchemeSeed: AppColors.brand)'))
   assert.equal(lab.of('surface'), `Flutter, main.dart: ${THEME} > colorScheme > surface`)

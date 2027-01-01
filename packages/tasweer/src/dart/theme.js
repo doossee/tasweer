@@ -29,7 +29,7 @@ const UNPAINTED = /(^|\.)inputDecorationTheme\.border$/
 function* partsIn(eye, spot, mode, path, deep = 0) {
   const e = bare(spot.node)
   if (deep > 5) return
-  if (e?.type === 'Name') for (const one of eye.behind(spot)) if (one.node.type === 'Call') yield* partsIn(eye, one, mode, path, deep + 1)
+  if (e?.type === 'Name') for (const one of eye.behind(spot, mode)) if (one.node.type === 'Call') yield* partsIn(eye, one, mode, path, deep + 1)
   if (e?.type !== 'Call') return
   for (const arg of e.args.list) {
     const inner = eye.part({ ...spot, node: e }, arg.value)
