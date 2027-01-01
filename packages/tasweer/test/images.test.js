@@ -1197,6 +1197,7 @@ import leaf from './assets/leaf.jpg'
     <img src="/images/tea.jpg" alt="Чашка">
     <img :src="leaf" alt="Лист">
     <video poster="@/assets/tea.jpg" />
+    <div class="bg-[url('/images/tea.jpg')]" />
   </main>
 </template>
 `
@@ -1215,6 +1216,7 @@ import leaf from './assets/leaf.jpg'
   await site.replace('/images/tea.jpg', site.by('img', 2), 'Чашка.png', png(3))
   await site.replace('/src/assets/leaf.jpg', site.by('img', 3), 'Белый.png', png(4))
   await site.replace('/src/assets/tea.jpg', site.by('video'), 'Красный.png', png(5))
+  await site.replace('/images/tea.jpg', site.by('div'), 'Синий.png', png(7))
   await site.add({ after: site.by('video') }, [['Новый.png', png(6)]], { stretch: false, fluid: true })
   assert.deepEqual(await site.changes(), {
     code: `-import leaf from './assets/leaf.jpg'
@@ -1224,13 +1226,15 @@ import leaf from './assets/leaf.jpg'
 -    <img src="/images/tea.jpg" alt="Чашка">
 -    <img :src="leaf" alt="Лист">
 -    <video poster="@/assets/tea.jpg" />
+-    <div class="bg-[url('/images/tea.jpg')]" />
 +    <img src="@/assets/zelenyy.png" alt="Чай">
 +    <img src="./assets/chernyy.png" alt="Тоже чай">
 +    <img src="/images/chashka.png" alt="Чашка">
 +    <img :src="belyy" alt="Лист">
 +    <video poster="@/assets/krasnyy.png" />
-+    <img src="@/assets/novyy.png" alt="" />`,
-    pictures: ['public/images/chashka.png', 'src/assets/belyy.png', 'src/assets/chernyy.png', 'src/assets/krasnyy.png', 'src/assets/novyy.png', 'src/assets/zelenyy.png'],
++    <img src="@/assets/novyy.png" alt="" />
++    <div class="bg-[url('/images/siniy.png')]" />`,
+    pictures: ['public/images/chashka.png', 'public/images/siniy.png', 'src/assets/belyy.png', 'src/assets/chernyy.png', 'src/assets/krasnyy.png', 'src/assets/novyy.png', 'src/assets/zelenyy.png'],
   })
 })
 

@@ -10,7 +10,7 @@ import { Popover, PopoverTrigger } from "@/components/ui/popover"
 import { Segmented, SegmentedItem } from "@/components/ui/segmented"
 import type { Prop, Setting } from "@/lib/api"
 import { inCode, propName } from "@/lib/names"
-import { stepsWith, type Step } from "@/lib/properties"
+import { alignIn, stepsWith, type Step } from "@/lib/properties"
 import { itemOf, nameOfThing, settingsOf, type ThingDoing, type Things } from "@/lib/things"
 import { cn } from "@/lib/utils"
 
@@ -34,7 +34,8 @@ const givenIn = ({ list }: Things, index: number, { name }: Prop) => list.things
 function Side({ p, things, index, doing, look }: One) {
   const item = itemOf(things)
   const given = givenIn(things, index, p)
-  const seen = item && things.index === index ? getComputedStyle(item).textAlign.replace("start", "left").replace("end", "right") : ""
+  const style = item && things.index === index ? getComputedStyle(item) : null
+  const seen = style ? alignIn(style.textAlign, style.direction) : ""
   const faint = given ? undefined : (p.fallback as string | null) ?? seen
   return (
     <Segmented aria-label={propName(p.name)} value={given === undefined ? (faint ?? "") : String(given)} data-faint={faint || undefined} className="data-faint:*:data-[state=on]:bg-transparent" onValueChange={(side) => doing.set(index, p.name, side)}>

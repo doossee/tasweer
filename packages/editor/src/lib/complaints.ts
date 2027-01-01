@@ -22,8 +22,10 @@ export function complaintIn(d: Document): Complaint | null {
   if (el.localName === "vite-error-overlay") {
     // Astro has put its own in the place of that, and tells there of its server too. The title only says something where Astro knows the error.
     const words = said("#message-content") || said("#title")
-    const place = el.shadowRoot?.querySelector<HTMLElement>("#code header h2")?.title ?? ""
-    return { el, message: said(".message-body") || `${words} ${place}`.trim(), built: !words || !RUNNING.test(said("#name")) }
+    const place = el.shadowRoot?.querySelector<HTMLElement>("#code header h2")?.title ?? said(".file").replace(/^unknown file\b.*/, "")
+    const message = said(".message-body") || words
+    // Some errors name the file themselves.
+    return { el, message: message.includes(place.replace(/(:\d+)+$/, "")) ? message : `${message} ${place}`.trim(), built: !words || !RUNNING.test(said("#name")) }
   }
   // It is made in advance, before somebody opens it.
   if (!el.shadowRoot?.querySelector(OPEN)) return { el, message: "", built: false }

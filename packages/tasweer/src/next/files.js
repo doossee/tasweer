@@ -1,7 +1,7 @@
 // Texts that the code of a site reads from the disk itself: articles, data. The process of Next finds their drafts beside the site.
 import fs from 'node:fs'
 import { readThrough } from '../reads.js'
-import { changedIn, revOf } from './copies.js'
+import { changedIn, revOf } from '../copies.js'
 
 /**
  * @param {string} root

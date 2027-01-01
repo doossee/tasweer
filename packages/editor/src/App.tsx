@@ -12,6 +12,7 @@ import { useGlide } from "@/lib/glide"
 import { getModel, lookAtGit, post, watch, type Model } from "@/lib/api"
 import { hear } from "@/lib/live"
 import { drop } from "@/lib/preview"
+import { refuse } from "@/lib/refused"
 import { EditorScreen } from "@/screens/EditorScreen"
 
 /** `act` is offered together with the reason when it cannot be done. */
@@ -65,6 +66,7 @@ export function App() {
       return next
     } catch (error) {
       say((error as Error).message, true, act)
+      refuse()
       return null
     } finally {
       setBusy(false)

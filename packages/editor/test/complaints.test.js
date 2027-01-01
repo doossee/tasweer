@@ -19,6 +19,8 @@ const told = (...args) => {
 test('о поломке говорят окна Vite и Next.js, и видно, сломан ли сам код', () => {
   assert.equal(told(null), null)
   assert.deepEqual(told('vite-error-overlay', { '.message-body': ' Unexpected token ' }), ['Unexpected token', true])
+  assert.deepEqual(told('vite-error-overlay', { '.message-body': 'NG5002: Unexpected closing tag', '.file': '/site/src/app/home.html:4:88' }), ['NG5002: Unexpected closing tag /site/src/app/home.html:4:88', true])
+  assert.deepEqual(told('vite-error-overlay', { '.message-body': '/site/src/App.tsx: Unexpected token (5:3)', '.file': '/site/src/App.tsx:5:3' }), ['/site/src/App.tsx: Unexpected token (5:3)', true], 'файл назван и так')
   assert.deepEqual(told('nextjs-portal', {}), ['', false], 'окно Next.js стоит на странице заранее')
   assert.deepEqual(told('nextjs-portal', { [OPEN]: '', [LABEL]: 'Runtime TypeError', [WORDS]: 'tea is undefined', [PLACE]: '> 6 | tea' }), ['tea is undefined', false])
   assert.deepEqual(told('nextjs-portal', { [OPEN]: '', [LABEL]: 'Build Error', [WORDS]: 'Expected a semicolon', [PLACE]: '> 6 | tea' }), ['Expected a semicolon > 6 | tea', true])

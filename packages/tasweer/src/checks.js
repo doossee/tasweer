@@ -2,6 +2,8 @@
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
+import { siteIn } from './angular/workspace.js'
+import { readConfig } from './config.js'
 import { own } from './packages.js'
 
 const readJson = (file) => {
@@ -57,11 +59,32 @@ export const usesIn = (at) => {
   return (name) => Boolean(dependencies?.[name] ?? devDependencies?.[name])
 }
 
+/** What angular.json says of the site in a folder. */
+const angularIn = (at) => {
+  try {
+    return siteIn(at, readConfig(at).project)
+  } catch {
+    return null
+  }
+}
+
+/** `ng test` goes through the tests and ends only when Vitest runs them without a browser. Karma opens one and stays there. */
+function endsByItself(at, script) {
+  if (!/\bng\s+(test|t)\b/.test(script)) return true
+  const { builder = '', options = {} } = angularIn(at)?.tests ?? {}
+  return /^@angular\/build:unit-test$/.test(builder) && options.runner !== 'karma' && !options.browsers?.length && !options.watch
+}
+
 /** What checks the types where no script does. To `tsc` itself the files of Vue, Svelte and Astro are nothing, and it would call every import of one an error. */
 function typesOf(at) {
   const settings = path.join(at, 'tsconfig.json')
   if (!fs.existsSync(settings)) return null
   const uses = usesIn(at)
+  if (uses('@angular/core')) {
+    // What its templates say is known only to its own compiler.
+    const types = fs.existsSync(path.join(at, 'node_modules/.bin/ngc')) && angularIn(at)?.types
+    return types ? `npx ngc -p ${types} --noEmit` : null
+  }
   // Without that package Astro asks in the terminal whether to install it.
   if (uses('astro')) return own(at, '@astrojs/check') ? 'npx astro check' : null
   const tool = uses('svelte') ? 'svelte-check' : uses('nuxt') || uses('vue') ? 'vue-tsc' : 'tsc'
@@ -117,7 +140,7 @@ export function checksOf(top, folder, listed) {
         if (dir === folder && flutter[kind]) add(kind, label, flutter[kind])
         continue
       }
-      const name = names.find((n) => scripts[n] && !NOT_HERE.test(scripts[n]))
+      const name = names.find((n) => scripts[n] && !NOT_HERE.test(scripts[n]) && endsByItself(path.join(top, dir), scripts[n]))
       if (name) add(kind, label, run(name))
       else if (kind === 'types' && dir === folder) {
         const command = typesOf(path.join(top, dir))

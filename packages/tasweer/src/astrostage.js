@@ -3,8 +3,8 @@
 // so the site is around the components with its styles, its fonts and its theme.
 import fs from 'node:fs'
 import path from 'node:path'
+import { notePage } from './apart.js'
 import { built } from './aside.js'
-import { notePage } from './next/page.js'
 import { shownIn } from './stage.js'
 
 /** Stands before the components in the text of their page. */
