@@ -198,6 +198,8 @@ test('не всякий файл можно записать кодом, и не
   ]) assert.equal(kind(tag), null, tag)
   assert.equal(kind('<svg viewBox="0 0 1 1" fill={color}>{/* круг */}<title>{name}</title><circle r={1} style={{ opacity: 0.5 }} /></svg>'), 'code')
   assert.equal(kind('<svg viewBox="0 0 1 1"><image href={photo} width="1" height="1" /></svg>', `import photo from './a.png'`), 'code')
+  // A name without a value says nothing, and the drawing is read all the same.
+  assert.equal(kind('<svg viewBox="0 0 1 1" stroke><path d="M0 0h1" fill strokeWidth style className /></svg>'), 'code')
   assert.equal(kind('<Logo />', `import Logo from './logo.svg?react'`), 'file')
   assert.equal(kind('<Logo />', `import { ReactComponent as Logo } from './logo.svg'`), 'file')
   assert.equal(kind('<Coffee />', `import { Coffee } from 'lucide-react'`), 'icon')
