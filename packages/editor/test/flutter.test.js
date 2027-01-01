@@ -9,7 +9,7 @@ import { inline } from './page.js'
 const { canWrap, copyAll, moveAll, outermost, wrapAll } = await import('../src/lib/blocks.ts')
 const { copyAround, isAbout, saidBy } = await import('../src/lib/copies.ts')
 const { optionsOf, storyOf, titleOf } = await import('../src/lib/disputes.ts')
-const { isHolder, isPiece, mean, plainTrouble, readyName, smallName } = await import('../src/lib/flutter.ts')
+const { WELL, comingOf, conditionNow, isHolder, isPiece, mean, plainTrouble, readyName, smallName } = await import('../src/lib/flutter.ts')
 const { rowOf } = await import('../src/lib/icons.ts')
 const { hasOwnLook, isDeaf, isStaged, onlyInAll, quickOf, slotOf, usualOf } = await import('../src/lib/kinds.ts')
 const { dropAt, layerRows } = await import('../src/lib/layers.ts')
@@ -452,6 +452,18 @@ test('what two sides have made of a widget is asked about in the words of a pers
   assert.deepEqual(press, [['AppButton: что делает нажатие', null, null, null]])
 })
 
+test('an app is on its way as long as its page comes or its code is being built, and its note changes only with what is new in it', () => {
+  const as = (state) => comingOf({ start: state && { state } })
+  assert.deepEqual(['comes', 'builds', 'failed', 'waits', 'unbuilt', null].map(as), ['comes', 'builds', null, null, null, null])
+  assert.equal(comingOf(null), null)
+  const start = { state: 'unbuilt', problem: 'Ошибок: 2.', isLack: false, files: [], said: [] }
+  const was = conditionNow(WELL, { unbuilt: 'error', behind: null, start })
+  assert.equal(was.start, start)
+  assert.equal(conditionNow(was, { unbuilt: 'error', behind: null, start }), was)
+  assert.equal(conditionNow(was, { unbuilt: 'lack', behind: null, start }).unbuilt, 'lack')
+  assert.equal(conditionNow(was), WELL)
+  assert.equal(conditionNow(WELL), WELL)
+})
 test('what stops an app or breaks its page is told in plain words, where they are known', () => {
   const told = [
     ['Unsupported operation: DefaultFirebaseOptions have not been configured for web - you can reconfigure this by running the FlutterFire CLI again.', 'Firebase в этом проекте настроен только для телефона.'],
