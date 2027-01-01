@@ -38,6 +38,7 @@ import { hasMarkup, isMarkup } from './react.js'
 import { alongWith, checkGuards, doesAnswer, functionOf, handsOwn, hooksIn, lostNames, reach } from './reach.js'
 import { freeNames, madeBy, topNames } from './names.js'
 import { boxFor, plainBlock, wordsInTexts } from './native/blocks.js'
+import { colorsOf } from './native/colors.js'
 import { isOnPhones, plainly } from './native/files.js'
 import { settingsFor } from './native/settings.js'
 import { isPhoto } from './native/tags.js'
@@ -323,6 +324,8 @@ export class Project {
     this.trees = new Map()
     this.toldFar = new WeakMap()
     this.palette = {}
+    /** The colours that the code of an app on React Native has names for. */
+    this.paints = null
     /** Which files of the code may tell the colours of the site. */
     this.looked = new Map()
     /** Which component a tag of a template of Angular stands for. */
@@ -1201,6 +1204,7 @@ export class Project {
       if (el.props.asChild && !cva && !slot && LOOKLESS.test(el.tag)) el.bare = true
     }
     const theme = this.theme()
+    await this.meetPaints(lives)
     const colors = this.colors()
     const stale = this.stale(mods)
     const present = this.present(mods)
@@ -1215,7 +1219,7 @@ export class Project {
       elements, components, broken,
       custom: findHandWritten(elements, components, (file, component) => this.canHold(file, component), (name) => this.kindOf(name)),
       strays: findStrays(elements, components, Object.keys(colors)),
-      colors: Object.keys(colors),
+      colors: this.paints?.offered ?? Object.keys(colors),
       colorValues: colors,
       skin: this.skin(),
       about: aboutOf(this),
@@ -1386,12 +1390,17 @@ export class Project {
     return this.steps.value
   }
 
+  /** Finds the colours that an app on React Native has names for, as its code is now. With Tailwind its styles say them, as those of a site do. */
+  async meetPaints(lives = new Map([...this.scan().mods].map(([file, mod]) => [file, this.tried(mod)]))) {
+    this.paints = this.known.native && this.theme().mute ? await colorsOf(this, lives) : null
+  }
   /** Colour tokens by name, with the value CSS knows them by. */
   colors() {
     if (this.options.colors) return Object.fromEntries(this.options.colors.map((c) => [c, this.palette[c] ?? `var(--${c})`]))
     const css = this.cssFile()
     const found = css ? [...readCss(css).matchAll(/--color-([a-z][\w-]*)\s*:\s*([^;}]+)/g)].map((m) => [m[1], m[2].trim()]) : []
     if (found.length) return Object.fromEntries(found)
+    if (this.paints) return this.paints.values()
     return this.theme().mute ? colorsNamed(this.stylesForAll(), (file) => this.disk(file)) : this.palette
   }
 
@@ -1411,6 +1420,7 @@ export class Project {
 
   /** The colours of the whole site in each of its themes, and where the code says so. */
   skin() {
+    if (this.paints) return this.paints.skin()
     const colors = this.colors()
     const main = this.cssFile()
     const says = saysColors(colors)
@@ -1467,7 +1477,7 @@ export class Project {
     if (input.type === 'list') return this.stageList(input)
     if (input.type === 'paint') return this.stagePaint(input)
     if (input.type === 'icon' && !input.id && !this.isModule(input.file)) return this.stageIcon(input)
-    if (input.type === 'token') return this.stageToken(input)
+    if (input.type === 'token') return this.meetPaints().then(() => this.stageToken(input))
     if (input.type === 'head') return stageAbout(this, input)
     if (input.type === 'piece') return stagePiece(this, input)
     if (input.type === 'pieces') return stagePieces(this, input)
@@ -2715,10 +2725,11 @@ export class Project {
       for (const spot of spots) {
         const was = this.toldAt(spot)
         // A theme that goes by the names of a palette cannot have a colour of its own.
-        const raw = !isStyled(spot.file) && isColor(value) && !isColor(was ?? '') ? rawFor(this.skin().raw, was, value) : null
-        const next = raw?.name ?? value
+        const own = this.paints?.wordFor(spot, value)
+        const raw = !own && !isStyled(spot.file) && isColor(value) && !isColor(was ?? '') ? rawFor(this.skin().raw, was, value) : null
+        const next = raw?.name ?? own?.value ?? value
         if (next === (was ?? '')) continue
-        made.push(put(spot, { value: next, was, name, ...(theme && { theme }), ...(!made.length && last && { uid: last.uid, v: (last.v ?? 0) + 1 }) }))
+        made.push(put(spot, { value: next, ...(own?.isName && { isName: true }), was, name, ...(theme && { theme }), ...(!made.length && last && { uid: last.uid, v: (last.v ?? 0) + 1 }) }))
         if (raw?.beside) made.push(put(raw, { value, beside: raw.beside, name: raw.name, quiet: true }))
       }
       const rest = this.edits.filter((e) => !made.includes(e))

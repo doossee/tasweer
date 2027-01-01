@@ -1,8 +1,8 @@
 // Settings of a block that the code chooses by what the data says: `variant={TONE[status]}`, `tone={isLate ? 'danger' : 'info'}`.
 // Each string that such a setting may come to is written somewhere, and can be another one there.
 import { madeAround } from './names.js'
-import { bare, children } from './nodes.js'
-import { attributeOf, constantsIn, isFunction, isMember, keyOf, partsOf, reachOf, saidBy, stringOf } from './paints.js'
+import { bare, children, isMember, keyOf } from './nodes.js'
+import { attributeOf, constantsIn, isFunction, partsOf, reachOf, saidBy, stringOf } from './paints.js'
 import { finder, homeOf } from './settings.js'
 
 const DEEP = 14

@@ -209,7 +209,10 @@ function read(mod) {
         const own = workedOut(e)
         if (own) return through(isFunction(own) ? returnsOf(own, at) : [{ ...at, node: own }])
         const made = e.callee.type === 'Identifier' ? called(e.callee.name, at) : null
-        return made && isFunction(made.node) ? through(returnsOf(made.node, made)) : isCode
+        if (made && isFunction(made.node)) return through(returnsOf(made.node, made))
+        // `themed($box)`: what becomes of a style there only the code knows, and the page shows whether it is this one.
+        const told = e.arguments.flatMap((one) => (/^(Identifier|MemberExpression|ArrayExpression)$/.test(bare(one).type) ? go(one) : [])).filter((part) => part.key || part.given)
+        return told.length ? [...told, ...isCode] : isCode
       }
       if (!/^(Optional)?MemberExpression$/.test(e.type)) return isCode
       const name = e.computed ? (e.property.type === 'StringLiteral' ? e.property.value : null) : e.property.name

@@ -4,7 +4,9 @@ import { EditError } from '../errors.js'
 import { addImports, quoteOf } from '../imports.js'
 import { changed, ofLines } from '../inline.js'
 import { step } from '../layout.js'
+import { renamed } from '../names.js'
 import { bare, children } from '../nodes.js'
+import { addLines } from './lines.js'
 import { numbered, numberIn, numbersIn, placesIn } from './places.js'
 import { aboutOf, FAMILIES, isShare, sayAll, valueFor } from './styles.js'
 import { isLaidOver } from './tags.js'
@@ -43,12 +45,13 @@ export const saysOf = (mod, object) => Object.fromEntries(saidIn(mod, object).li
 function writerOf(mod) {
   const quote = quoteOf(mod)
   const isHeavy = /\bfontWeight:\s*\d/.test(mod.code)
-  /** @param {[string, number][]} [names] what the project calls its sizes, where the code has one of them here */
+  /** @param {[string, number | string][]} [names] what the project calls its sizes, where the code has one of them here, and its colours */
   return (key, css, names = []) => {
     if (isShare(key, css)) return css.replace(/ ?\/ ?/, ' / ')
     const value = valueFor(key, css)
     if (value === undefined) throw strange(css)
-    if (typeof value === 'number') return names.find(([, size]) => size === value)?.[0] ?? String(value)
+    const name = names.find(([, one]) => one === value || one === css)?.[0]
+    if (name !== undefined || typeof value === 'number') return name ?? String(value)
     if (key === 'fontWeight' && isHeavy && NUMBER.test(value)) return value
     return quote + value.replace(/\\/g, '\\\\').replaceAll(quote, `\\${quote}`) + quote
   }
@@ -231,15 +234,25 @@ function cut(s, { code }, { node: { start, end, properties } }, entry) {
 }
 
 /**
- * @typedef {{ css: Record<string, string | null>, names?: [string, number][], exact?: string[], hidden?: string[] }} Change lines of CSS: `names` are what the project calls its sizes, `exact` the lines that have to be said by a name of their own, and
- *   `hidden` those beside them that must not be, as another style goes before this one there
+ * @typedef {{ css: Record<string, string | null>, names?: [string, number | string][], exact?: string[], hidden?: string[], needs?: object[], hooks?: { name: string, line: string, into: string }[] }} Change lines of CSS: `names` are what the project calls its sizes
+ *   and colours, `exact` the lines that have to be said by a name of their own, and `hidden` those beside them that must not be, as another style goes before this one there. `needs` and `hooks` bring what the names of colours are made of
  * @typedef {{ of?: string, id?: string, prop?: string, nth?: number, born?: { table?: string, entry?: string }, changes: Record<string, Change> }} LookEdit
  *   `of` is a style of the file by its name, `styles.card`, and `nth` one of those in a tag. One that is `born` comes into the tag `id`, as an entry of a table or right there
  */
+/** Brings the names that the colours of an app go by: from other files, and into the component. Another thing may have such a name here already. */
+function bring(s, mod, changes) {
+  const [needs, hooks] = ['needs', 'hooks'].map((what) => Object.values(changes).flatMap((change) => change[what] ?? []))
+  const locals = needs.length ? addImports(s, mod, needs) : new Map()
+  const lines = [...new Map(hooks.map(({ name, line, into }) => [`${into} ${name}`, { name, into, line: renamed(line, locals) }])).values()]
+  for (const into of new Set(lines.map((one) => one.into))) addLines(s, mod, into, lines.filter((one) => one.into === into))
+  const told = ([name, value]) => [typeof value === 'string' ? renamed(name, locals) : name, value]
+  return Object.fromEntries(Object.entries(changes).map(([key, change]) => [key, change.names ? { ...change, names: change.names.map(told) } : change]))
+}
+
 /** @param {import('../render.js').Draft} s */
 export function putLook(s, mod, { of, id, prop = 'style', nth, born, changes }) {
   const { places, tables, dresses } = placesIn(mod)
-  const wanted = wantedIn(changes)
+  const wanted = wantedIn(bring(s, mod, changes))
   const element = id === undefined ? null : mod.elements.get(id)
   if (born) {
     if (!element) throw new EditError('Этого блока в коде больше нет.')

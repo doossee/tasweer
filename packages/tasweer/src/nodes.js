@@ -52,3 +52,20 @@ export function* children(node) {
 
 /** What stands behind its types and brackets. */
 export const bare = (node) => (/^TS(As|Satisfies|NonNull)Expression$|^ParenthesizedExpression$/.test(node?.type) ? bare(node.expression) : node)
+/** `Object.freeze({ … })` is what is in it. */
+export const thawed = (node) => { const e = bare(node); return e?.type === 'CallExpression' && /\bfreeze$/.test(e.callee.property?.name ?? '') && e.arguments[0] ? bare(e.arguments[0]) : e }
+
+export const isMember = (node) => /^(Optional)?MemberExpression$/.test(node?.type)
+/** `colors.green`, `colors['green']` and `colors[0]` name a part, and `colors[i]` does not. */
+export const keyOf = ({ computed, property }) => (!computed ? property.name : /^(String|Numeric)Literal$/.test(property.type) ? String(property.value) : null)
+/** `colors.gray[100]` as the names that lead to it: a name of the file, and those of the parts. Null for what is more than that. */
+export function chainOf(node) {
+  const e = bare(node)
+  if (e?.type === 'Identifier') return [e.name]
+  const key = isMember(e) ? keyOf(e) : null
+  const of = key === null ? null : chainOf(e.object)
+  return of && [...of, key]
+}
+const WORD = /^[A-Za-z_$][\w$]*$/
+/** The same the other way round, in the quotes of the file. */
+export const written = ([name, ...keys], quote = "'") => name + keys.map((key) => (WORD.test(key) ? `.${key}` : `[${/^(0|[1-9]\d*)$/.test(key) ? key : quote + key + quote}]`)).join('')

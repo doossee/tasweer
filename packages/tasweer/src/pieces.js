@@ -118,6 +118,7 @@ export async function stagePiece(project, { name, piece, id, changes }, together
   const sources = new Map()
   const homeIn = ({ file, sheet = 0 }) => `${file} ${sheet}`
   for (const home of homes) if (!sources.has(homeIn(home))) sources.set(homeIn(home), await sourceOf(project, live, home.file, home.sheet))
+  await project.meetPaints()
   const before = project.edits
   const colors = project.colors()
   const told = { name, piece, ...(id && { id }) }
@@ -155,13 +156,13 @@ export async function stagePiece(project, { name, piece, id, changes }, together
     const lines = Object.fromEntries(Object.entries(css).map(([line, value]) => [line, value === '' && paint !== null ? paint : value]))
     const isGone = Object.values(lines).every((value) => value === null)
     const looks = new Map()
-    for (const way of ways) if (way.to === 'look') looks.set(way, await lookEdit(project, way, lines, wanted.map(({ edit }) => edit)))
+    for (const way of ways) if (way.to === 'look') looks.set(way, await lookEdit(project, way, lines, wanted.map(({ edit }) => edit), color))
     const done = ways.some((given) => {
       const way = given.to === 'own' ? ownPlace(given) : given
       if (!way) return false
       if (way.to === 'look') {
-        const { names, exact, hidden, ...put } = looks.get(way) ?? {}
-        const wish = { css: lines, util, isTurned, names, exact, hidden }
+        const { names, exact, hidden, needs, hooks, ...put } = looks.get(way) ?? {}
+        const wish = { css: lines, util, isTurned, names, exact, hidden, needs, hooks }
         const isSame = (e) => e.type === 'look' && targetOf(e) === targetOf(put)
         const mod = put.file && project.isModule(put.file) ? project.live(project.read(put.file)) : null
         if (!mod || !fits(mod, { type: 'look', ...put, changes: withChange({}, key, wish) })) return false

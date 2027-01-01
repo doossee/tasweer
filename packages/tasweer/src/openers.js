@@ -1,8 +1,8 @@
 // What brings a block to the page that is not there: a window opens, a row unfolds, another tab is chosen.
 // The editor makes that press by itself. So only those are told of that do nothing else but say what is open.
 import { namesOf, parts, valuesOf } from './names.js'
-import { bare, children } from './nodes.js'
-import { attributeOf, givenBy, isFunction, isMember, keyOf, saidBy, stringOf } from './paints.js'
+import { bare, children, isMember, keyOf } from './nodes.js'
+import { attributeOf, givenBy, isFunction, saidBy, stringOf } from './paints.js'
 import { finder, homeOf, nameOf } from './settings.js'
 
 const DEEP = 16

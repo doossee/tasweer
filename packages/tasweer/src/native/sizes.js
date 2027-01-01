@@ -1,6 +1,6 @@
 // What a project calls its sizes: `Spacing.four`. Where the code has one of them, another size of the same kind is written by its name too.
 import { called } from '../looks.js'
-import { bare } from '../nodes.js'
+import { bare, thawed } from '../nodes.js'
 import { placesIn } from './places.js'
 import { aboutOf } from './styles.js'
 
@@ -23,11 +23,11 @@ async function objectAt(project, mod, node) {
     const found = await objectAt(project, mod, e.object)
     const name = e.computed ? e.property.value : e.property.name
     const line = found?.properties?.findLast((p) => p.type === 'ObjectProperty' && !p.computed && (p.key.name ?? p.key.value) === name)
-    return line ? plain(line.value) : null
+    return line ? thawed(line.value) : null
   }
   if (e.type !== 'Identifier') return null
   const own = called(e.name, { code: mod.code, way: [mod.ast.program] })
-  if (own) return plain(own.node)
+  if (own) return thawed(own.node)
   const from = mod.imports.find(({ local }) => local === e.name)
   const file = from && (await project.resolveFile(from.source, mod.file))
   if (!file) return null
@@ -37,12 +37,10 @@ async function objectAt(project, mod, node) {
   const [home, name] = [key.slice(0, key.indexOf('#')), key.slice(key.indexOf('#') + 1)]
   const ast = project.treeOf(home, mods)
   const there = ast && called(name, { code: '', way: [exportsOf(ast.program)] })
-  return there ? plain(there.node) : null
+  return there ? thawed(there.node) : null
 }
 /** A file with what it gives away among its own lines. */
 const exportsOf = (program) => ({ type: 'Program', body: program.body.map((line) => (line.type === 'ExportNamedDeclaration' && line.declaration) || line) })
-/** `Object.freeze({ … })` is what is in it. */
-const plain = (node) => { const e = bare(node); return e.type === 'CallExpression' && /\bfreeze$/.test(e.callee.property?.name ?? '') && e.arguments[0] ? bare(e.arguments[0]) : e }
 
 /** The sizes of an object or a list, each as the code would write it. */
 function sizesIn(object, base) {

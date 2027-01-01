@@ -1,9 +1,11 @@
 // How the blocks of an app on React Native look: what the editor is told of that, and where another look of one goes.
 import { attrNode } from '../attrs.js'
 import { entryFor } from '../dubs.js'
+import { nameOf } from '../looks.js'
 import { toldIn } from '../parse.js'
 import { numbersIn, placesIn } from './places.js'
 import { sizesAt } from './sizes.js'
+import { aboutOf } from './styles.js'
 import { dressesOf, isLaidOver, isLost, isSafe } from './tags.js'
 import { saysOf } from './write.js'
 
@@ -12,11 +14,11 @@ const livesOf = (project) => new Map([...project.scan().mods].map(([file, mod]) 
 const addressOf = ({ key, id, prop }, file) => (id === undefined ? { file, of: key.slice(file.length + 1) } : { id, prop, nth: Number(key.slice(key.lastIndexOf('/') + 1)) })
 
 /**
- * @typedef {{ file?: string, of?: string, id?: string, prop?: string, nth?: number, says: Record<string, 0 | 1>, by: string[], isMade?: true }} PlaceTold `says` has the names in a style, each with 0 where the code works the value out, and `by` the blocks that
- *   have this style. `isMade` where it is one of a sheet
+ * @typedef {{ file?: string, of?: string, id?: string, prop?: string, nth?: number, says: Record<string, 0 | 1>, by: string[], isMade?: true, paints?: Record<string, string>, themes?: string[] }} PlaceTold `says` has the names in a style, each with 0 where the
+ *   code works the value out, and `by` the blocks that have this style. `isMade` where it is one of a sheet, `paints` are the colours that the app has names for, and `themes` those that change with its theme and can be said there
  * @typedef {{ over?: string[], under?: string[], isLast?: true, isSwapped?: true }} OutsideTold what becomes of a style that comes from outside: `over` are those that go over it, and `under` those that it goes over. `isLast` where nothing at all
  *   goes over it, and with `isSwapped` nothing else is left once there is one: `style={styles.card} {...rest}`
- * @typedef {{ own: string[], maybe?: string[], of?: string[], isGiven?: true, isCode?: true, isSafe?: true, isOver?: true, isLost?: true } & OutsideTold} DressTold what an attribute of a tag names: styles by their keys, `maybe` those that the code only puts on for a while, tables that it takes any one from, whether something
+ * @typedef {{ own: string[], maybe?: string[], of?: string[], isGiven?: true, isCode?: true, isSafe?: true, isOver?: true, isLost?: true, themes?: string[] } & OutsideTold} DressTold what an attribute of a tag names: styles by their keys, `maybe` those that the code only puts on for a while, tables that it takes any one from, whether something
  *   comes from outside, and whether there is more that only the code knows. A tag that could have a style but has none names nothing. `isOver` is one that stands in the place of the tag around it, `<Link asChild>`, and lays its look over
  *   that of the other, and with `isLost` nothing comes of what it says itself
  * `takes` are the components that put a style which they are given on their own outermost tag, and `homes` the files with a table that new styles go to.
@@ -78,7 +80,33 @@ export async function looksFor(project) {
     }
     for (const component of mod.components?.values() ?? []) for (const id of [component.hands, ...component.passes]) if (tags[id]?.style && isSwapped(component, mod.elements.get(id))) tags[id].style.isSwapped = true
   }
+  await project.meetPaints(lives)
+  if (project.paints) await tellColors(project.paints, lives, all, { places, tags })
   return { places, tags, takes: await takersIn(project, lives, all, tags), homes: [...lives].flatMap(([file, mod]) => (homeOf(mod) ? [file] : [])) }
+}
+
+/** Tells by which names the code says the colours of each style, and where those that change with the theme can be said. */
+async function tellColors(colors, lives, all, { places, tags }) {
+  const themed = (themes) => (themes.length ? { themes } : {})
+  for (const [file, { places: own }] of all) {
+    const live = lives.get(file)
+    for (const { key, node, id } of own.values()) {
+      if (!places[key]) continue
+      const paints = {}
+      for (const line of node.properties) {
+        const name = line.type === 'ObjectProperty' && /color$/.test(aboutOf(String(nameOf(line))).lines[0]) ? await colors.nameAt(file, live, line.value) : null
+        if (name) paints[nameOf(line)] = name
+      }
+      if (Object.keys(paints).length) places[key].paints = paints
+      if (id === undefined) Object.assign(places[key], themed(await colors.themesAt(live, node)))
+    }
+    const byOwner = new Map()
+    for (const { id, owner, node } of colors.groups.length ? (live.elements?.values() ?? []) : []) {
+      if (!tags[id]) continue
+      if (!byOwner.has(owner)) byOwner.set(owner, themed(await colors.themesAt(live, node)))
+      for (const told of Object.values(tags[id])) Object.assign(told, byOwner.get(owner))
+    }
+  }
 }
 
 /** Whether a style that a component is given takes the place of the one that its tag has: it comes with all else that is handed on, behind that. */
@@ -140,8 +168,9 @@ export const targetOf = ({ file, of, id, prop, nth, born }) => `${file} ${of ?? 
  *   and with `isInTag` in the tag itself, where it wins over more on the web
  * @param {Record<string, string | null>} css
  * @param {object[]} [planned] edits that are made together with this one
+ * @param {string} [color] the name that the app has for the colour in these lines
  */
-export async function lookEdit(project, { file, of, id, prop = 'style', nth, isLast, isInTag, exact, hidden }, css, planned = []) {
+export async function lookEdit(project, { file, of, id, prop = 'style', nth, isLast, isInTag, exact, hidden }, css, planned = [], color = undefined) {
   const { live, element } = of === undefined ? project.find(id) : { live: project.isModule(file) ? project.live(project.read(file)) : null }
   if (!live || (of === undefined && !element)) return null
   const { places, dresses } = placesIn(live)
@@ -150,21 +179,32 @@ export async function lookEdit(project, { file, of, id, prop = 'style', nth, isL
   const isRefused = Object.entries(css).some(([line, value]) => value !== null && /^(align-items|justify-content)$/.test(line))
   const wearsIt = (key) => dresses.some((one) => one.prop === 'style' && one.parts.some((part) => part.key === key) && isOfScroll(one.id))
   if (isRefused && (of === undefined ? prop === 'style' && isOfScroll(id) : wearsIt(`${live.file}#${of}`))) return null
-  const sizes = async (node) => { const names = await sizesAt(project, live, node, Object.entries(css).flatMap(([line, value]) => (value === null ? [] : [line]))); return { ...(names.length && { names }), ...(exact?.length && { exact }), ...(hidden?.length && { hidden }) } }
+  /** What the code calls the values there. Null where it has no words for a colour that changes with the theme. */
+  const words = async (node, at) => {
+    const names = await sizesAt(project, live, node, Object.entries(css).flatMap(([line, value]) => (value === null ? [] : [line])))
+    const said = project.paints?.tokens.has(color) ? await project.paints.say(live, at, color) : undefined
+    if (said === null) return null
+    const { text, ...more } = said ?? {}
+    for (const [line, value] of text === undefined ? [] : Object.entries(css)) if (/color$/.test(line) && value !== null) names.push([text, value])
+    return { ...(names.length && { names }), ...(exact?.length && { exact }), ...(hidden?.length && { hidden }), ...more }
+  }
   if (of !== undefined || nth !== undefined) {
     const place = places.get(of === undefined ? `${id}/${prop}/${nth}` : `${live.file}#${of}`)
-    return place?.node ? { file: live.file, ...(of === undefined ? { id, prop, nth } : { of }), ...(await sizes(place.node)) } : null
+    const its = place?.node ? await words(place.node, place.node) : null
+    return its && { file: live.file, ...(of === undefined ? { id, prop, nth } : { of }), ...its }
   }
   const home = homeOf(live)
   const last = isLast && { isLast }
   if (!home || isInTag) {
     // One that has gone from the tag leaves its number free, and the drafts still know it by that.
     const taken = [...numbersIn(live, id, prop).keys(), ...project.edits.flatMap((e) => (e.type === 'look' && e.id === id && e.prop === prop && e.nth !== undefined ? [e.nth] : []))]
-    return { file: live.file, id, prop, nth: 1 + Math.max(-1, ...taken), born: { ...last }, ...(await sizes(null)) }
+    const its = await words(null, element.node)
+    return its && { file: live.file, id, prop, nth: 1 + Math.max(-1, ...taken), born: { ...last }, ...its }
   }
   const names = new Map()
   for (const one of dresses) for (const { key } of one.parts) { const place = places.get(key); if (place?.entry) names.set(one.id, [...(names.get(one.id) ?? []), place.entry]) }
   const isOther = (e) => e.born?.entry && e.file === live.file && e.born.table === home.name && !(e.id === id && e.prop === prop)
   const taken = new Set([...home.node.properties.flatMap((p) => p.key?.name ?? p.key?.value ?? []), ...planned.filter(isOther).map(({ born }) => born.entry)])
-  return { file: live.file, id, prop, born: { table: home.name, entry: entryFor(live, element, taken, ({ id }) => names.get(id) ?? []), ...last }, ...(await sizes(null)) }
+  const its = await words(null, home.node)
+  return its && { file: live.file, id, prop, born: { table: home.name, entry: entryFor(live, element, taken, ({ id }) => names.get(id) ?? []), ...last }, ...its }
 }
