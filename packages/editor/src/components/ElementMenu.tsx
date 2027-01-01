@@ -5,11 +5,12 @@ import type { Doing } from "@/components/Selection"
 import { MenuItem, MenuLine, MenuSub, MenuSubContent, MenuSubTrigger } from "@/components/ui/menu"
 import { openInEditor, type Model } from "@/lib/api"
 import { canWrap, type Block } from "@/lib/blocks"
-import { lookHome } from "@/lib/design"
+import { isForeign, lookHome } from "@/lib/design"
 import { isFlutter } from "@/lib/flutter"
 import { nameKeys } from "@/lib/keys"
 import { nameOfThing, stepsOf, type Thing, type ThingDoing } from "@/lib/things"
 import type { TreeNode } from "@/lib/tree"
+import { ALONE, canDetach, canMark } from "@/lib/twins"
 import { isComponent, labelOf, nameOf } from "@/lib/words"
 
 type Props = {
@@ -167,6 +168,11 @@ export function ElementMenu({ model, blocks, outside, alike, thing, onThing, cli
       instance && (
         <MenuItem key="open" onSelect={() => actions.open(home!.key, { look: home!.look })}>
           Изменить вид {home!.name}
+        </MenuItem>
+      ),
+      (instance ? canDetach(model, home!.key) : one && isForeign(el) && canMark(model, el)) && (
+        <MenuItem key="alone" title={ALONE} onSelect={() => actions.alone(el.id)}>
+          Изменить только здесь
         </MenuItem>
       ),
       one && (

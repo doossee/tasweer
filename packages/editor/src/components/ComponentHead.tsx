@@ -1,9 +1,10 @@
 import type { ReactNode } from "react"
-import { AppWindow, ArrowLeft, LayoutGrid, Plus } from "lucide-react"
+import { AppWindow, ArrowLeft, LayoutGrid, MapPin, Plus } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Segmented, SegmentedItem } from "@/components/ui/segmented"
 import { CALLED, capital } from "@/lib/called"
+import { ALONE } from "@/lib/twins"
 
 type Props = {
   name: string
@@ -15,13 +16,15 @@ type Props = {
   /** The component that this one was opened in. */
   back: string | null
   onBack(): void
+  /** Has only the place that is looked at change, and not all of them. Nothing where there is no other. */
+  onAlone?(): void
   /** Puts one more of it on the page. Nothing for one that is no block by itself. */
   onInsert?(): void
   children?: ReactNode
 }
 
 /** Stands in the middle of the top line while a component is open: what it is, where to see it, and the way back. */
-export function ComponentHead({ name, reach, stage, back, onStage, onBack, onInsert, children }: Props) {
+export function ComponentHead({ name, reach, stage, back, onStage, onBack, onAlone, onInsert, children }: Props) {
   return (
     <div data-head="" className="app-no-drag flex min-w-0 items-center gap-2">
       <Button variant="component" size="sm" onClick={onBack}>
@@ -32,6 +35,12 @@ export function ComponentHead({ name, reach, stage, back, onStage, onBack, onIns
         {name}
         <span className="text-muted-foreground"> · {reach}</span>
       </span>
+      {onAlone && (
+        <Button variant="component" size="sm" aria-label="Изменить только здесь" title={ALONE} onClick={onAlone}>
+          <MapPin />
+          <span className="@max-[860px]:hidden">Только здесь</span>
+        </Button>
+      )}
       {stage !== null && (
         <Segmented aria-label="Как показать компонент" value={stage ? "all" : "site"} onValueChange={(v) => onStage(v === "all")}>
           <SegmentedItem value="site" aria-label="На странице" title="На странице: там, где он стоит, с настоящими данными">
