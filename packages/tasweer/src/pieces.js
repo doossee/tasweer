@@ -104,6 +104,11 @@ function isTaken(project, selector) {
   return files.some((file) => sheetsIn(file, project.current(file)).some((one) => takesFrom(one, names)))
 }
 
+/** Whether an edit changes what a tag says itself, and not what it goes by. */
+const isInTag = ({ type, prop, born }) => type === 'inline' || (type === 'look' && prop !== undefined && !born?.entry)
+/** Edits that leave a block the one that it was. */
+const CALM = ['text', 'prop', 'phrase', 'class', 'variant', 'picture', 'icon', 'inline', 'look', 'rule', 'dub', 'library', 'wrap', 'move']
+
 /**
  * Another look for a piece. Each part of it goes to the first of its places that has words for it.
  * @param {import('./project.js').Project} project
@@ -122,8 +127,9 @@ export async function stagePiece(project, { name, piece, id, changes }, together
   const before = project.edits
   const colors = project.colors()
   const told = { name, piece, ...(id && { id }) }
-  /** The edit goes on with the one before it about the same thing, unless something has been written over that since. */
-  const continued = (isSame) => before.findLast((e, i) => isSame(e) && !before.slice(i).some((one) => one.file === e.file && one.type === 'patch')) ?? null
+  /** The edit goes on with the one before it about the same thing, unless something has been written over that since. What stands in a tag has gone into every copy of it. */
+  const isPast = (e) => (one) => one.file === e.file && (one.type === 'patch' || (isInTag(e) && (['insert', 'duplicate'].includes(one.type) || (one.id === e.id && !CALM.includes(one.type)))))
+  const continued = (isSame) => before.findLast((e, i) => isSame(e) && !before.slice(i).some(isPast(e))) ?? null
   const wanted = []
   const add = (isSame, make) => {
     const there = wanted.find(({ edit }) => isSame(edit))
@@ -161,8 +167,8 @@ export async function stagePiece(project, { name, piece, id, changes }, together
       const way = given.to === 'own' ? ownPlace(given) : given
       if (!way) return false
       if (way.to === 'look') {
-        const { names, exact, hidden, needs, hooks, ...put } = looks.get(way) ?? {}
-        const wish = { css: lines, util, isTurned, names, exact, hidden, needs, hooks }
+        const { names, exact, hidden, taken, needs, hooks, ...put } = looks.get(way) ?? {}
+        const wish = { css: lines, util, isTurned, names, exact, hidden, taken, needs, hooks }
         const isSame = (e) => e.type === 'look' && targetOf(e) === targetOf(put)
         const mod = put.file && project.isModule(put.file) ? project.live(project.read(put.file)) : null
         if (!mod || !fits(mod, { type: 'look', ...put, changes: withChange({}, key, wish) })) return false

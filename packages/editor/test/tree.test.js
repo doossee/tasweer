@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import './alias.js'
 
-const { around, aroundAll, besides, chainOf, homesOf, isAsleep, isFrame, isProse, linesOf, meant, partAt, reachable, readTree, sameTree, sentFrom, toldAt } = await import('../src/lib/tree.ts')
+const { around, aroundAll, besides, chainOf, homesOf, isAsleep, isFrame, isProse, linesOf, meant, partAt, reachable, readTree, sameTree, sentFrom, toldAt, wholeOf } = await import('../src/lib/tree.ts')
 const { insidesOf, layerRows } = await import('../src/lib/layers.ts')
 const { partOf, spreadSaid, timesSeen } = await import('../src/lib/words.ts')
 
@@ -467,4 +467,14 @@ test('a block that the data repeats comes with all of its lines, its own first',
   // Another place that shows the same one is no line of the list.
   assert.ok(!linesOf(first).includes(drawn))
   assert.deepEqual(linesOf(foot), [])
+})
+
+test('what cannot be without a block goes with it', () => {
+  const el = (id, parent, more) => [id, { id, tag: id, owner: 'Page', parent, list: parent, units: 2, component: null, props: {}, ...more }]
+  const app = { components: {}, elements: Object.fromEntries([el('page', null), el('link', 'page', { single: true }), el('button', 'link'), el('words', 'button'), el('touch', 'page', { single: true }), el('inner', 'touch', { single: true }), el('box', 'inner'), el('free', 'page'), el('one', 'free')]) }
+  const whole = (id) => wholeOf(app, undefined, id, null)
+  assert.deepEqual(['button', 'words', 'box', 'inner', 'one'].map(whole), ['link', 'words', 'touch', 'touch', 'one'])
+  // One that the code shows only sometimes, or in the place of another, can go by itself.
+  app.elements.button.alone = true
+  assert.equal(whole('button'), 'button')
 })

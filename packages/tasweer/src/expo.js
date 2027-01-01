@@ -22,7 +22,7 @@ import { frontOf, launcher, scriptsOf } from './front.js'
 import { IconBook } from './iconbook.js'
 import { ENDS } from './native/files.js'
 import { NativeIcons } from './native/letters.js'
-import { unscaled } from './native/pictures.js'
+import { ASSETS, plainAddress, unscaled } from './native/pictures.js'
 import { signLooks } from './native/places.js'
 import { srcOf } from './platforms/expo.js'
 import { listen } from './ports.js'
@@ -37,8 +37,6 @@ import { watch } from './watch.js'
 const [RUN, HOOK] = ['./expo/run.js', './expo/hook.cjs'].map((file) => fileURLToPath(new URL(file, import.meta.url)))
 const BASE = '/'
 const FIRST = 8081
-/** Here Metro gives out the pictures of an app. */
-const ASSETS = '/assets/'
 /** Settings are often saved several times in a row. */
 const SETTLED = 300
 /** What has failed to start gets another try only after a while. */
@@ -165,15 +163,9 @@ export async function openExpo(root, { port: given = FIRST, isOnly = false, env 
     return [sheet].filter(Boolean)
   }
 
-  /** Metro has the place of a picture behind a question mark, `/assets/?unstable_path=./assets/images/logo.png`, and we have it in the path. */
-  const plain = (address) => {
-    const { pathname, searchParams } = new URL(address, 'http://localhost')
-    const at = pathname === ASSETS && searchParams.get('unstable_path')
-    return at ? ASSETS + encodeURI(path.posix.normalize(at)) : address
-  }
   /** The file that an address of the app stands for. */
   const behind = (address) => {
-    const at = decoded(new URL(plain(address), 'http://localhost').pathname)
+    const at = decoded(new URL(plainAddress(address), 'http://localhost').pathname)
     if (!at.startsWith(ASSETS)) return at.slice(1)
     const place = at.slice(ASSETS.length)
     const file = place.startsWith(addedAt('')) ? place.slice(addedAt('').length) : place
@@ -190,7 +182,7 @@ export async function openExpo(root, { port: given = FIRST, isOnly = false, env 
       base: BASE,
       publicDir: path.join(root, 'public'),
       src: srcOf(root),
-      known: { loose: true, native: true, made: () => MADE, plain, behind, ...(config.routes && { pages: () => pagesIn(filesNow(), config.routes) }) },
+      known: { loose: true, native: true, made: () => MADE, plain: plainAddress, behind, ...(config.routes && { pages: () => pagesIn(filesNow(), config.routes) }) },
       logger: { info: console.log, error: console.error },
       listening,
       resolve: async (source, importer) => resolve(source, importer),

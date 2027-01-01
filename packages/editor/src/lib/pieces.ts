@@ -424,7 +424,7 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
   /** Which of the elements a property is about. */
   const whose = (property: string): HTMLElement =>
     TEXT.includes(property) ? tellerOf(property) : FRAME.includes(property) ? box : INSIDE.includes(property) ? (row ?? inner) : /^p[xytrbl]?$/.test(property) ? roomy : property === "h" ? tall : outer
-  /** The colour of a line is asked about where there is one. */
+  /** The colour of a line is asked about where there is one. In an app on React Native all sides have the same kind of it. */
   const drawn = Object.values(EDGE).filter((side) => Number.parseFloat(styleOf(box).getPropertyValue(`border-${side}-width`)) > 0)
   /** A colour takes the place of a gradient, and does not lie beneath it. */
   const isGradient = (state: string): boolean => {
@@ -432,7 +432,7 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
     return line && isForState(line, state) ? /gradient\(/.test(line.value) : gradientIn(styleOf(box)) !== null
   }
   const lines = (property: string, state = ""): Line[] =>
-    property === "bg" && isGradient(state) ? [["bg", "background-image"], ["bg", "background-color"]] : property === "h" && isAtLeast ? [["h", "min-height"]] : /^border(Color|Style)$/.test(property) && drawn.length ? linesOf(property).filter(([, name]) => drawn.some((side) => name.includes(side))) : linesOf(property)
+    property === "bg" && isGradient(state) ? [["bg", "background-image"], ["bg", "background-color"]] : property === "h" && isAtLeast ? [["h", "min-height"]] : /^border(Color|Style)$/.test(property) && drawn.length && !(theme.native && property === "borderStyle") ? linesOf(property).filter(([, name]) => drawn.some((side) => name.includes(side))) : linesOf(property)
 
   /** The classes that decide a property, line by line. Null when something else says one of them. */
   const utilitiesOf = (property: string) => {

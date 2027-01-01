@@ -72,9 +72,11 @@ export const aboutOf = (key) => KEYS.get(key) ?? { lines: [kebab(key)], level: O
 const BARE = /^(opacity|zIndex|flex|flexGrow|flexShrink|fontWeight|aspectRatio|order)$/
 const WEIGHTS = { normal: '400', bold: '700' }
 
-/** What a value of a style comes to in a line of CSS. Null for one that is made while the app runs, such as what moves. */
+/** Names that say a shadow only together. */
+const PARTS = /^((text)?[sS]hadow(Color|Offset|Opacity|Radius)|elevation)$/
+/** What a value of a style comes to in a line of CSS. Null for one that is made while the app runs, such as what moves, and for one that says only a part of the line. */
 export function cssOf(key, value, line = aboutOf(key).lines[0]) {
-  if (typeof value !== 'number' && typeof value !== 'string') return null
+  if ((typeof value !== 'number' && typeof value !== 'string') || PARTS.test(key)) return null
   if (key === 'flex') {
     const n = Number(value)
     const [grow, shrink, basis] = n < 0 ? ['0', '1', 'auto'] : [String(n), '1', '0%']
@@ -106,11 +108,17 @@ const WORDS = [
   [/^alignItems$/, /^(flex-start|flex-end|center|stretch|baseline)$/], [/^alignSelf$/, /^(auto|flex-start|flex-end|center|stretch|baseline)$/], [/^justifyContent$/, /^(flex-start|flex-end|center|space-between|space-around|space-evenly)$/],
   [/^((min|max)?(Width|Height)|width|height|flexBasis|margin.*|inset.*|top|right|bottom|left|start|end)$/i, /^(auto|-?[\d.]+%)$/], [/^(padding.*|.*Radius|.*[gG]ap)$/, /^-?[\d.]+%$/], [/^(fontSize|lineHeight|letterSpacing|border\w*Width|outlineWidth|outlineOffset)$/, /^$/],
 ]
+/** A shadow the way that people write it, `0px 2px 4px 0px rgba(0, 0, 0, 0.2)`, where a browser has the colour first. */
+const shadowFor = (css) =>
+  css.replace(/\brgba?\(\s*(\d+)\s+(\d+)\s+(\d+)\s*(?:\/\s*([\d.]+%?)\s*)?\)/g, (_, r, g, b, a = '1') => `rgba(${r}, ${g}, ${b}, ${/%$/.test(a) ? Number.parseFloat(a) / 100 : a})`)
+    .split(/,\s*(?![^()]*\))/)
+    .map((one) => one.trim().replace(/^(\w+\([^()]*\)|#[\da-f]+|(?!inset)[a-z]+)\s+(.+)$/i, '$2 $1'))
+    .join(', ')
 /** The value that a line of CSS has in a style: a number, or words. Undefined for what phones have no words for. */
 export function valueFor(key, css) {
   const [, digits, unit] = css.match(/^(-?\d*\.?\d+)(px)?$/) ?? []
   if (digits !== undefined && key !== 'fontWeight') return unit || BARE.test(key) || Number(digits) === 0 ? Number(digits) : undefined
-  if (key === 'boxShadow') return css === 'none' ? css : css.replace(/\brgba?\(\s*(\d+)\s+(\d+)\s+(\d+)\s*(?:\/\s*([\d.]+%?)\s*)?\)/g, (_, r, g, b, a = '1') => `rgba(${r}, ${g}, ${b}, ${/%$/.test(a) ? Number.parseFloat(a) / 100 : a})`)
+  if (key === 'boxShadow') return css === 'none' ? css : shadowFor(css)
   if (UNKNOWN.test(css)) return undefined
   const word = /^(align|justify)/.test(key) ? (ENDS[css] ?? css) : css
   return WORDS.every(([keys, all]) => !keys.test(key) || all.test(word)) ? word : undefined

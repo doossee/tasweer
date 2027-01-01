@@ -1,5 +1,5 @@
 // Where an app on React Native says how its blocks look: tables that `StyleSheet.create` makes, objects that have a name, and those that stand in the tags.
-import { called, nameOf, returnsOf, workedOut } from '../looks.js'
+import { called as meantBy, nameOf, returnsOf, takenFrom, workedOut } from '../looks.js'
 import { bare, children } from '../nodes.js'
 import { MARK } from '../parse.js'
 import { isKey } from './styles.js'
@@ -16,10 +16,12 @@ const DEEP = 8
 /**
  * One style of the code. `node` is the object that says it, and null where the code works that out.
  * @typedef {{ key: string, node: import('@babel/types').ObjectExpression | null, table: string | null, entry: string | null, id?: string, prop?: string }} Place
- * @typedef {{ key: string, name: string, node: import('@babel/types').ObjectExpression, whole: import('@babel/types').Node, isMade: boolean, isInside: boolean }} Table `whole` is the code that gives it, `isMade` where a sheet has made it, and `isInside` where a function makes it anew
+ * @typedef {{ key: string, name: string, node: import('@babel/types').ObjectExpression, whole: import('@babel/types').Node, isMade: boolean, isInside: boolean, isOpen: boolean }} Table `whole` is the code that gives it, `isMade` where a sheet has made it, and `isInside` where a function makes it anew.
+ *   One that `isOpen` can have more styles, and all of the file asks for them by its name
  * What a tag is told, in the order that it is told that: a style by its key, one of a table that only the running page knows, one that comes from whoever uses the component, or something that the code works out.
  * @typedef {{ isMaybe?: boolean } & ({ key: string } | { any: string } | { given: string } | { far: { source: string, name: string, entry?: string | null } } | { isCode: true })} Part
  * @typedef {{ id: string, prop: string, attr: object, parts: Part[], given: Set<import('@babel/types').Node> }} Dress `given` are the pieces of the code that stand for what comes from outside
+ * @typedef {{ id: string } & ({ key: string } | { any: string } | { far: { source: string, name: string, entry?: string | null } })} Use a style that the code asks for in another way than as the one of a tag: `{ ...styles.card, margin: 3 }`. `id` is the block that this is for, or the file
  */
 
 const isLook = ({ type, properties }) => type === 'ObjectExpression' && properties.some((p) => p.type === 'ObjectProperty') && properties.every((p) => p.type === 'SpreadElement' || (p.type === 'ObjectProperty' && isKey(nameOf(p))))
@@ -28,6 +30,8 @@ const isTable = ({ type, properties }) =>
   type === 'ObjectExpression' && properties.length > 0 && properties.every((p) => p.type === 'ObjectProperty' && nameOf(p) !== null && bare(p.value).type === 'ObjectExpression' && (isLook(bare(p.value)) || !bare(p.value).properties.length)) && properties.some((p) => isLook(bare(p.value)))
 const isFunction = (node) => /Function/.test(node?.type)
 const isWrap = (node) => /^TS(As|Satisfies|NonNull)Expression$|^ParenthesizedExpression$/.test(node.type)
+/** What this file calls by a name. Other files may know it too: whoever has a style is counted in all of them. */
+const called = (name, at) => meantBy(name, at, true)
 const calleeOf = ({ callee }) => (callee.type === 'MemberExpression' ? callee.property.name : callee.name) ?? ''
 
 /** What the nearest thing around is called that has a name. */
@@ -62,6 +66,15 @@ function isNamed(node, way) {
   return /^(VariableDeclarator|AssignmentExpression|ClassProperty|ExportDefaultDeclaration)$/.test(holder?.type) || (holder?.type === 'CallExpression' && MAKER.test(calleeOf(holder)))
 }
 
+/** Whether a type says already what a sheet has in it: with one more it would be wrong. */
+const isClosed = ({ type, typeAnnotation: said }) => /^TS(As|Satisfies|TypeAssertion)/.test(type) && said?.typeName?.name !== (type === 'TSSatisfiesExpression' ? 'Record' : 'const')
+/** Whether more styles can come into a sheet, and be asked for by its name from any place of the file: `const styles = StyleSheet.create({ … })`. */
+function isOpenSheet(node, way) {
+  const made = way.at(-1)
+  if (made?.type !== 'VariableDeclarator' || made.id.type !== 'Identifier' || made.id.typeAnnotation || node.typeParameters || node.typeArguments || isClosed(node.arguments[0])) return false
+  return way.slice(0, -1).every(({ type, kind }) => /^(Program|ExportNamedDeclaration)$/.test(type) || (type === 'VariableDeclaration' && kind === 'const'))
+}
+
 /** A style in a tag goes by its number there. Among the drafts another one may come before it, or one may go: from then on each has its number with it, as blocks have their addresses, and no file gets that. */
 export const numbered = (n) => ` /* ${MARK}="${n}" */`
 const NUMBER = new RegExp(`^ /\\* ${MARK}="(\\d+)" \\*/`)
@@ -72,7 +85,7 @@ const known = new WeakMap()
 /**
  * All styles of a file, and what its tags are told of them.
  * @param {ReturnType<typeof import('../parse.js').parseModule>} mod
- * @returns {{ places: Map<string, Place>, tables: Map<string, Table>, dresses: Dress[] }}
+ * @returns {{ places: Map<string, Place>, tables: Map<string, Table>, dresses: Dress[], uses: Use[] }}
  */
 export function placesIn(mod) {
   if (!known.has(mod)) known.set(mod, read(mod))
@@ -90,7 +103,8 @@ function read(mod) {
   const places = new Map()
   const tables = new Map()
   const dresses = []
-  if (!ast?.program || mod.sfc || mod.dart) return { places, tables, dresses }
+  const uses = []
+  if (!ast?.program || mod.sfc || mod.dart) return { places, tables, dresses, uses }
   const sourceOf = (name) => imports.find(({ local }) => local === name)
   /** What each object stands for, by the key of a table or of a single style. */
   const byNode = new Map()
@@ -108,7 +122,7 @@ function read(mod) {
   const addTable = (node, whole, way, isMade) => {
     const name = calledIn(way)
     const key = free(name)
-    tables.set(key, { key, name, node, whole, isMade, isInside: way.some(isFunction) })
+    tables.set(key, { key, name, node, whole, isMade, isInside: way.some(isFunction), isOpen: isMade && key === `${file}#${name}` && isOpenSheet(whole, way) })
     byNode.set(node, key)
     for (const p of node.properties) {
       const entry = p.type === 'ObjectProperty' ? nameOf(p) : null
@@ -154,6 +168,9 @@ function read(mod) {
       const far = farOf(e.name)
       return [far && { far }]
     }
+    // `import * as Sheets` has all that the other file gives.
+    const whole = /^(Optional)?MemberExpression$/.test(e.type) && !e.computed && bare(e.object).type === 'Identifier' ? farOf(bare(e.object).name) : null
+    if (whole?.name === '*') return [{ far: { source: whole.source, name: e.property.name } }]
     const own = workedOut(e)
     if (own) return through(isFunction(own) ? returnsOf(own, at) : [{ ...at, node: own }])
     if (e.type === 'ConditionalExpression') return through([e.consequent, e.alternate].map((way) => ({ ...at, node: way })))
@@ -165,6 +182,12 @@ function read(mod) {
     // `const useStyles = makeStyles(…)` gives a function that gives the table.
     return isFunction(made.node) ? through(returnsOf(made.node, made)) : through([made])
   }
+
+  /** Which styles the code means by `styles.card`, or by `styles[name]`, when the name is null. */
+  const asked = (node, name, at) => tablesAt(node, at).flatMap((one) => (!one ? [] : one.far ? [{ far: { ...one.far, entry: name } }] : name === null ? [{ any: one.key }] : [places.has(`${one.key}.${name}`) ? { key: `${one.key}.${name}` } : { isCode: true }]))
+  const entryOf = ({ computed, property }) => (computed ? (property.type === 'StringLiteral' ? property.value : null) : property.name)
+  /** What the styles of the tags have asked for. */
+  const met = new Set()
 
   const read = (dress, at) => {
     let n = 0
@@ -196,7 +219,12 @@ function read(mod) {
         const found = called(e.name, at)
         if (found) return through([found])
         const far = farOf(e.name)
-        return far ? [{ far }] : DRESS.test(e.name) ? given(e, e.name) : isCode
+        if (far) return [{ far }]
+        // `const { card } = styles`
+        const out = takenFrom(e.name, at)
+        const its = out && asked(out.node, out.key, out)
+        if (its?.length) { met.add(out.node); return its.length > 1 ? maybe(its) : its }
+        return DRESS.test(e.name) ? given(e, e.name) : isCode
       }
       if (e.type === 'CallExpression') {
         // What is meant for phones alone is not what the page shows.
@@ -215,11 +243,11 @@ function read(mod) {
         return told.length ? [...told, ...isCode] : isCode
       }
       if (!/^(Optional)?MemberExpression$/.test(e.type)) return isCode
-      const name = e.computed ? (e.property.type === 'StringLiteral' ? e.property.value : null) : e.property.name
-      const found = tablesAt(e.object, at).filter(Boolean)
-      if (!found.length) return name && DRESS.test(name) ? given(e, name) : isCode
-      const parts = found.map((one) => (one.far ? { far: { ...one.far, entry: name } } : name === null ? { any: one.key } : places.has(`${one.key}.${name}`) ? { key: `${one.key}.${name}` } : { isCode: true }))
-      return found.length > 1 || name === null ? maybe(parts) : parts
+      const name = entryOf(e)
+      const parts = asked(e.object, name, at)
+      if (!parts.length) return name && DRESS.test(name) ? given(e, name) : isCode
+      met.add(e)
+      return parts.length > 1 || name === null ? maybe(parts) : parts
     }
     dress.parts = partsOf(dress.attr.value.expression, at)
   }
@@ -228,7 +256,19 @@ function read(mod) {
     read(dress, { code, way })
     dresses.push(dress)
   }
-  return { places, tables, dresses }
+  /** Whoever has a style without wearing it himself. */
+  const seek = (node, way) => {
+    const isAsked = /^(Optional)?MemberExpression$/.test(node.type)
+    const isOut = node.type === 'VariableDeclarator' && node.id.type === 'ObjectPattern' && node.init && !met.has(bare(node.init))
+    const names = isOut ? node.id.properties.map((p) => (p.type === 'ObjectProperty' ? nameOf(p) : null)) : isAsked && !met.has(node) ? [entryOf(node)] : []
+    const found = names.flatMap((name) => asked(isOut ? node.init : node.object, name, { code, way }))
+    const near = found.length ? way.findLast((one) => ids.has(one)) : null
+    for (const one of found) if (!one.isCode) uses.push({ ...one, id: near ? ids.get(near) : file })
+    // `Sheets.main` is a part of `Sheets.main.card`, and says nothing by itself.
+    for (const child of children(node)) if (child !== node.object || !(met.has(node) || found.length)) seek(child, [...way, node])
+  }
+  seek(ast.program, [])
+  return { places, tables, dresses, uses }
 }
 
 const SIGN = '__tsvLook'

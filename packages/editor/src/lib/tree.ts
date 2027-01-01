@@ -589,7 +589,17 @@ export function pulledBy(model: Model, node: TreeNode): TreeNode {
  * its own, and a component used once stands where its root does: without them only a piece of the block would go.
  */
 export function wholeOf(model: Model, tree: Tree | undefined, id: string, entered: string | null): string {
-  let whole = bearerOf(model, id)
+  const whole = spreadOut(model, tree, unitOf(model, bearerOf(model, id)), entered)
+  const unit = unitOf(model, whole)
+  return unit === whole ? whole : wholeOf(model, tree, unit, entered)
+}
+/** What cannot be without this very block goes with it. */
+function unitOf(model: Model, id: string): string {
+  const { parent, alone, list } = model.elements[id] ?? {}
+  return parent && list && !alone && model.elements[parent]?.single ? unitOf(model, parent) : id
+}
+function spreadOut(model: Model, tree: Tree | undefined, id: string, entered: string | null): string {
+  let whole = id
   const node = tree?.byId.get(whole)?.[0]
   if (!node?.doms.length) return whole
   for (let n = node.parent; n && fills(n, node) && !model.elements[whole].page; n = n.parent) {

@@ -1,8 +1,9 @@
 // What a block shows right now, as data: what each of its elements is told and what stands between their tags. Written into the code, it can stand where nobody knows its data.
+import type { Shape, Shapes } from '@/lib/api'
 import { toldFrom, type TreeNode } from '@/lib/tree'
 
-/** A value of the page. A function is an `act`, or a `read` when it only takes something out of a thing, and of `other` nothing can be said. */
-export type Told = string | number | boolean | null | Told[] | { is: 'thing'; of: Record<string, Told> } | { is: 'date' | 'read'; of: string } | { is: 'act' | 'other' } | Seen
+/** A value of the page. A function is an `act`, or a `read` when it only takes something out of a thing, and of `other` nothing can be said. `words` are some that need a text around them, and a `read` may take out such words. */
+export type Told = string | number | boolean | null | Told[] | { is: 'thing'; of: Record<string, Told> } | { is: 'date' | 'words'; of: string } | { is: 'read'; of: string; isWords?: boolean } | { is: 'act' | 'other' } | Seen
 /** An element as it is drawn. `id` is null for a fragment. */
 export type Seen = { is: 'block'; id: string | null; told: Record<string, Told>; kids?: Told }
 
@@ -62,6 +63,19 @@ function readerOf() {
 }
 /** What a component is told, as data. */
 export const toldOf = (props: Record<string, unknown>) => readerOf().allOf(props)
+
+/** The same for an app on React Native. Words that are told where any block may be need a text around them: without that the app fails on a phone. */
+export function toldApp(props: Record<string, unknown>, shapes: Shapes) {
+  const allOf = (told: Record<string, Told>, shapes: Shapes) => Object.fromEntries(Object.entries(told).map(([name, one]) => [name, inText(one, shapes[name])]))
+  const inText = (told: Told, shape: Shape | null | undefined): Told => {
+    if (shape?.is === 'block') return typeof told === 'string' && told ? { is: 'words', of: told } : told
+    if (shape?.is === 'call' && shape.of?.is === 'block' && told && typeof told === 'object' && 'is' in told && told.is === 'read') return { ...told, isWords: true }
+    if (shape?.is === 'list' && Array.isArray(told)) return told.map((one) => inText(one, shape.of))
+    if (shape?.is === 'row' && Array.isArray(told)) return told.map((one, i) => inText(one, shape.of[i]))
+    return (shape?.is === 'thing' || shape?.is === 'record') && told && typeof told === 'object' && 'is' in told && told.is === 'thing' ? { ...told, of: allOf(told.of, shape.of) } : told
+  }
+  return allOf(toldOf(props), shapes)
+}
 
 const known = new WeakMap<TreeNode, Seen | null>()
 /** A block of React as it is drawn. Null for one that shows nothing. While it is dragged it is asked about again and again. */

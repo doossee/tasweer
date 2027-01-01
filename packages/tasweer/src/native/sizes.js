@@ -8,6 +8,9 @@ import { aboutOf } from './styles.js'
 const KINDS = [[/^(padding|margin)|gap$|^(top|right|bottom|left)$/, 'room'], [/radius$/, 'corner'], [/^font-size$/, 'letter'], [/^line-height$/, 'line'], [/^letter-spacing$/, 'between'], [/width$|height$/, 'size']]
 const kindOf = (line = '') => KINDS.find(([test]) => test.test(line))?.[1] ?? null
 const WORD = /^[A-Za-z_$][\w$]*$/
+/** What a name says itself of what it is a size of: `h3`, `radius`, `bodyLineHeight`. */
+const SAYS = [[/line/i, 'line'], [/radi(us|i)|corner|round/i, 'corner'], [/^\W*h[1-6]\b|font|text|title|heading|body|caption|label|letter/i, 'letter'], [/pad|margin|gap|spac|gutter|inset/i, 'room'], [/width|height|icon|avatar|button|input|screen/i, 'size']]
+const saidBy = (name) => SAYS.find(([test]) => test.test(name))?.[1] ?? null
 
 /** What a size is one of: `Spacing` for `Spacing.four`. Null for anything else. */
 function baseOf(value) {
@@ -66,7 +69,7 @@ export async function sizesAt(project, mod, node, lines) {
   const bases = (object, isMeant) => object.properties.flatMap((p) => {
     const about = p.type === 'ObjectProperty' && !p.computed ? aboutOf(p.key.name ?? p.key.value).lines : []
     const base = about.some(isMeant) ? baseOf(p.value) : null
-    return base ? [{ base, text: mod.code.slice(base.start, base.end) }] : about.some(isMeant) && sizeIn(p.value) ? [null] : []
+    return base ? [{ base, text: mod.code.slice(base.start, base.end), whole: mod.code.slice(base.start, bare(p.value).end) }] : about.some(isMeant) && sizeIn(p.value) ? [null] : []
   })
   const ofKind = (line) => kinds.has(kindOf(line))
   const own = node ? bases(node, (line) => lines.includes(line)) : []
@@ -74,7 +77,11 @@ export async function sizesAt(project, mod, node, lines) {
   /** One that says it now goes first. Otherwise it is what the file does most of the time. */
   const named = own.filter(Boolean)[0] ?? (own.length ? null : mostOf(around))
   if (!named) return []
-  return sizesIn(await objectAt(project, mod, named.base), named.text)
+  const all = sizesIn(await objectAt(project, mod, named.base), named.text)
+  // One object may have sizes of everything in it. That two of them are equal by chance makes the letters of a heading no room around a card.
+  const nameOf = ([text]) => text.slice(named.text.length)
+  const used = new Set([...own, ...around].flatMap((one) => one?.whole ?? []))
+  return all.some((one) => saidBy(nameOf(one))) ? all.filter((one) => used.has(one[0]) || kinds.has(saidBy(nameOf(one)))) : all
 }
 function mostOf(all) {
   const counts = new Map()

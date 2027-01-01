@@ -121,7 +121,7 @@ function likeNear(mod, place, tags) {
 }
 
 /** How words are written in a place. */
-async function wordsFor(project, live, mods, place) {
+export async function wordsFor(project, live, mods, place) {
   const text = await textFor(project, live, mods, place)
   const { mute } = project.theme()
   const quote = quoteOf(live)

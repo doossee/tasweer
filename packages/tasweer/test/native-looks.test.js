@@ -95,7 +95,7 @@ export default function Page() {
 const styles = StyleSheet.create({ go: { padding: 8 } })
 ` })
   const { tags, takes } = await looksFor(app.project)
-  assert.deepEqual(tags['App.tsx:7:7'].style, { own: ['App.tsx#styles.go'], isGiven: true, under: ['App.tsx#styles.go'], isLast: true, isOver: true })
+  assert.deepEqual(tags['App.tsx:7:7'].style, { own: ['App.tsx#styles.go'], isGiven: true, from: ['style'], under: ['App.tsx#styles.go'], isLast: true, isOver: true })
   // Стиль, который считает функция, до такого места не доходит: вид там только у ссылки.
   assert.deepEqual([tags['App.tsx:13:5'].style, tags['App.tsx:14:7'].style], [{ own: [] }, { own: [], isLost: true, isOver: true }])
   assert.deepEqual(Object.keys(takes), ['App.tsx#Go'], 'вид снаружи получает тот, кто стоит на месте ссылки')

@@ -34,7 +34,7 @@ const read = new WeakMap()
 export class Names {
   /** @param {Map<string, ReturnType<typeof import('../parse.js').parseModule>>} lives files with their drafts */
   constructor(project, lives) {
-    Object.assign(this, { project, lives })
+    Object.assign(this, { project, lives, reached: new Map() })
     if (!read.has(project)) read.set(project, new Map())
   }
 
@@ -53,6 +53,22 @@ export class Names {
       files.set(file, { code, source })
     }
     return files.get(file).source
+  }
+
+  /** Whether a file asks for another one, by itself or through others. That one cannot ask for it in return: it would get nothing at the start. */
+  async leadsTo(from, to) {
+    const reach = async () => {
+      const all = new Set([from])
+      for (const file of all) {
+        const source = this.sourceOf(file)
+        if (!source?.ast?.program) continue
+        const asked = [...source.imports.flatMap((one) => (one.typeOnly ? [] : [one.source])), ...[...(source.passed?.values() ?? [])].map((one) => one.source), ...(source.stars ?? [])]
+        for (const one of new Set(asked)) { const far = await this.project.resolveFile(one, file); if (far) all.add(far) }
+      }
+      return all
+    }
+    if (!this.reached.has(from)) this.reached.set(from, reach())
+    return (await this.reached.get(from)).has(to)
   }
 
   /** What a file gives away under a name: a constant of its own, or one that it only passes on. All of a file goes by `*`. */

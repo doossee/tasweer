@@ -400,10 +400,14 @@ export class Colors {
   #formOf(table, isMeant = (/** @type {Form} */ _form) => true) {
     const [most] = [...table.forms.values()].filter(isMeant).toSorted((a, b) => b.n - a.n)
     if (most) return most
-    const { exports } = this.names.sourceOf(table.file)
     const [name, ...keys] = table.way
     const beside = [...this.tables.values()].filter(({ file, way, forms }) => file === table.file && way[0] === name && forms.size).flatMap(({ forms, way }) => [...forms.values()].flatMap((form) => (String(form.keys) === String(way.slice(1)) && isMeant(form) ? [{ ...form, keys, n: 0 }] : [])))
-    if (beside.length) return beside[0]
+    return beside[0] ?? this.#formAt(table)
+  }
+  /** The same where nobody has asked for it yet: right from the file that it stands in. */
+  #formAt(table) {
+    const { exports } = this.names.sourceOf(table.file)
+    const [name, ...keys] = table.way
     const imported = name === 'default' ? name : [...exports].find(([, local]) => local === name)?.[0]
     const stem = plainly(table.file).replace(/(\/index)?\.[^/.]+$/, '').split('/').at(-1).replace(/[^\w$]+(\w)/g, (_, letter) => letter.toUpperCase())
     return { file: table.file, imported: imported ?? null, keys, local: imported === 'default' ? (name === 'default' ? stem : name) : (imported ?? name), sources: new Map(), n: 0 }
@@ -433,7 +437,8 @@ export class Colors {
    * How a place in the code says one of the colours. Null where it cannot: a style outside of any component knows nothing of a theme.
    * @param {ReturnType<typeof import('../parse.js').parseModule>} live
    * @param {import('@babel/types').Node} node what it is to stand in
-   * @returns {Promise<{ text: string, needs?: object[], hooks?: { name: string, line: string, into: string }[] } | null>} `needs` are names of other files, and `hooks` lines for the component
+   * @returns {Promise<{ text?: string, needs?: object[], hooks?: { name: string, line: string, into: string }[] } | null>} `needs` are names of other files, and `hooks` lines for the component. Without a `text` the code has no name for it there, and
+   *   it is said as it is
    */
   async say(live, node, name) {
     const token = this.tokens.get(name)
@@ -458,10 +463,13 @@ export class Colors {
     }
     if (table.file === live.file) return table.way[0] !== 'default' && isFree(table.way[0]) ? { text: textOf(table.way) } : null
     // Its own file may be the only one that has asked for it by now.
-    const form = this.#formOf(table, ({ imported }) => imported !== null)
-    if (form.imported === null || !isFree(form.local)) return null
-    const source = await this.#sourceFor(live.file, form.file, [...form.sources].toSorted(([, a], [, b]) => b - a).map(([source]) => source))
-    return { text: textOf([form.local, ...form.keys]), needs: [{ component: form.local, imported: form.imported, importPath: source }] }
+    for (const form of [this.#formOf(table, ({ imported }) => imported !== null), this.#formAt(table)]) {
+      if (form.imported === null || !isFree(form.local) || (await this.names.leadsTo(form.file, live.file))) continue
+      const source = await this.#sourceFor(live.file, form.file, [...form.sources].toSorted(([, a], [, b]) => b - a).map(([source]) => source))
+      return { text: textOf([form.local, ...form.keys]), needs: [{ component: form.local, imported: form.imported, importPath: source }] }
+    }
+    // What has no name there is said as it is.
+    return {}
   }
   /** `PRIMARY`, or `Colors.PRIMARY` where a file has all of them by one name. */
   async #sayLoose(live, way, { key, table, name }, textOf) {
@@ -473,9 +481,10 @@ export class Colors {
       if (i.typeOnly || !['*', imported].includes(i.imported) || !isFree(i.local) || (await this.project.resolveFile(i.source, live.file)) !== table.file) continue
       return { text: i.imported === '*' ? textOf([i.local]) : i.local, needs: [{ component: i.local, imported: i.imported, importPath: i.source }] }
     }
+    if (await this.names.leadsTo(table.file, live.file)) return {}
     const [whole] = name.includes('.') ? [...table.forms.values()] : []
     const local = whole?.local ?? imported
-    return isFree(local) ? { text: whole ? textOf([local]) : local, needs: [{ component: local, imported: whole ? '*' : imported, importPath: await this.#sourceFor(live.file, table.file, [...(whole?.sources.keys() ?? [])]) }] } : null
+    return isFree(local) ? { text: whole ? textOf([local]) : local, needs: [{ component: local, imported: whole ? '*' : imported, importPath: await this.#sourceFor(live.file, table.file, [...(whole?.sources.keys() ?? [])]) }] } : {}
   }
   /** What a file calls another one by: as the others do, or by the way to it. */
   async #sourceFor(file, to, sources) {
@@ -486,8 +495,10 @@ export class Colors {
     const at = way.at(-1)
     const component = [...live.components.values()].find(({ fn, root }) => root && way.includes(fn.body))
     const body = component?.fn.body.type === 'BlockStatement' ? component.fn.body : null
-    /** The lines go with it: what is there now may have come with another draft. */
-    const lineIn = (lines) => lines.map(({ name, line }) => ({ name, line, into: component.root }))
+    const onDisk = this.project.read(live.file).elements
+    /** The lines go with it: what is there now may have come with another draft. So may the block that the component starts with, and it goes by one that has been there all along. */
+    const into = component && ([...live.elements.values()].find(({ id, owner }) => owner === component.name && onDisk.get(id)?.owner === owner)?.id ?? component.root)
+    const lineIn = (lines) => lines.map(({ name, line }) => ({ name, line, into }))
     for (const [base, its] of await this.#meaning(live.file, live)) {
       if (its.group !== group || ![...base.homes].every(([name, home]) => homeOf(way, name) === home)) continue
       // It has to be there by then.
@@ -498,19 +509,29 @@ export class Colors {
     }
     // What a component gives to the ones in it, it does not have itself yet.
     const isAbove = body && holdsProvider(body)
-    if (!body) return null
+    if (!body || (await this.#isCalled(live, component.name))) return null
     const tops = topNames(live.ast)
     /** Nobody has such a name there yet, or it is the same. */
     const fits = (one) => { const home = homeOf(way, one.name); return home === null ? !tops.has(one.name) : home === body && hasLine(live, body, one) === true }
     for (const { text, lines, needs } of [...group.hooks.values()].toSorted((a, b) => b.n - a.n)) {
       if (!lines.every(fits) || (isAbove && lines.some(({ line }) => !/= useColorScheme\(\)/.test(line) && /\buse[A-Z]\w*\(/.test(line)))) continue
-      const taken = await Promise.all(needs.map(async ({ local, imported, source, by }) => {
-        const to = await this.project.resolveFile(source, by)
-        return { component: local, imported, importPath: to ? await this.#sourceFor(live.file, to, [source]) : source }
-      }))
+      const asked = await Promise.all(needs.map(async (one) => ({ ...one, to: await this.project.resolveFile(one.source, one.by) })))
+      // The file that makes a hook has it without asking.
+      const [far, own] = [asked.filter(({ to }) => to !== live.file), asked.filter(({ to }) => to === live.file)]
+      if (own.some(({ local, imported }) => live.exports.get(imported) !== local || !tops.has(local))) continue
+      const taken = await Promise.all(far.map(async ({ local, imported, source, to }) => ({ component: local, imported, importPath: to ? await this.#sourceFor(live.file, to, [source]) : source })))
       return { text: textOf([text]), needs: taken, hooks: lineIn(lines) }
     }
     return null
+  }
+  /** Whether a component is called somewhere like any function. A hook in it ends the app with an error. */
+  async #isCalled({ file }, name) {
+    const meet = async () => {
+      const all = new Set()
+      for (const [, live] of this.names.lives) if (live.ast?.program) for (const one of calledIn(live)) all.add(await this.project.componentKey(one, live, this.names.lives))
+      return all
+    }
+    return (await (this.called ??= meet())).has(`${file}#${name}`)
   }
   /** The themes whose colours a place in the code can say, by their names. */
   async themesAt(live, node) {
@@ -575,6 +596,28 @@ export class Colors {
     if (!named && !isColor(value)) throw new EditError('Такого цвета в приложении нет.')
     return { value: named?.value ?? value }
   }
+}
+
+const MAY_CALL = /\brender\w*\s*[=:]\s*\{?\s*[A-Z]|\.(map|flatMap)\(\s*[A-Z]|(?<![\w$.<])[A-Z][\w$]*\(/
+const calls = new WeakMap()
+/** Components that a file does not put into a tag but calls, or gives to what does: `renderItem={Row}`, `list.map(Row)` and `Row()`. */
+function calledIn({ ast, code }) {
+  if (calls.has(ast)) return calls.get(ast)
+  const all = new Set()
+  const visit = (node) => {
+    const isCall = /^(Optional)?CallExpression$/.test(node.type)
+    const its =
+      isCall && isMember(node.callee) && /^(map|flatMap)$/.test(keyOf(node.callee)) ? node.arguments[0]
+      : isCall ? node.callee
+      : node.type === 'JSXAttribute' && /^render/.test(node.name.name) ? node.value?.expression
+      : node.type === 'ObjectProperty' && /^render/.test(nameOf(node)) ? node.value
+      : null
+    if (its?.type === 'Identifier' && /^[A-Z]/.test(its.name)) all.add(its.name)
+    for (const child of children(node)) visit(child)
+  }
+  if (MAY_CALL.test(code)) visit(ast.program)
+  calls.set(ast, all)
+  return all
 }
 
 const last = new WeakMap()

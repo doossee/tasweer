@@ -1,7 +1,7 @@
 // The look of a block without its place on the page: taken from one, given to others.
 import { classKey, propertyOf, splitClass, tokens } from "tasweer/classes"
 
-import type { Changes, EditInput, ElementInfo, Model } from "@/lib/api"
+import type { Changes, EditInput, ElementInfo, Model, Slot } from "@/lib/api"
 import { slotOf } from "@/lib/kinds"
 import type { Lines } from "@/lib/lines"
 import { propName } from "@/lib/names"
@@ -18,6 +18,8 @@ export type Taken = {
   name: string
   component: string | null
   classes: string
+  /** It is a box that lays out what is in it, in an app on React Native. */
+  lays?: true
   /** Variants of a component. */
   props: Record<string, string | number | null>
   /** What stylesheets say, on a site where no classes do. */
@@ -34,8 +36,8 @@ const INSIDE = inGroups("inside")
 
 const boxOf = (classes: string) => (tokens(classes) as string[]).find((cls) => /^(inline-)?(flex|grid)$/.test(cls))?.replace("inline-", "")
 
-function changesTo(classes: string, from: string): Changes {
-  const list = boxOf(from) && boxOf(from) === boxOf(classes) ? [...OWN, ...INSIDE] : OWN
+function changesTo({ classes, never = [] }: Slot, from: string, isAlike: boolean): Changes {
+  const list = isAlike || (boxOf(from) && boxOf(from) === boxOf(classes)) ? [...OWN, ...INSIDE.filter((property) => !never.includes(property))] : OWN
   const kept = (all: string) => new Map((tokens(all) as string[]).filter((cls) => list.includes(propertyOf(splitClass(cls).util) ?? "")).map((cls) => [classKey(cls)!, cls]))
   const [was, next] = [kept(classes), kept(from)]
   return Object.fromEntries([...[...was.keys()].filter((key) => !next.has(key)).map((key) => [key, null]), ...[...next].filter(([key, cls]) => was.get(key) !== cls)])
@@ -58,7 +60,7 @@ type Site = { tree: Tree | undefined; written: Written | null }
 /** Null for a block that the code dresses in some way of its own. */
 export function takeLook(model: Model, el: ElementInfo, dom: Element | undefined, { tree, written }: Site): Taken | null {
   const component = isComponent(model, el) ? el.component : null
-  const taken = { name: nameOf(model, el), component, classes: slotOf(model, el, dom)?.classes ?? "", props: variantsOf(model, el) }
+  const taken = { name: nameOf(model, el), component, classes: slotOf(model, el, dom)?.classes ?? "", ...(el.lays && { lays: el.lays }), props: variantsOf(model, el) }
   const isNative = Boolean(model.theme.native)
   if (!model.theme.mute || (component && !isNative)) return taken
   const its = written && blockAt(model, tree, written, el.id, dom)
@@ -80,7 +82,7 @@ function giveLook(model: Model, taken: Taken, el: ElementInfo, dom: Element | un
   const cva = component ? model.components[component].cva : null
   const now = variantsOf(model, el)
   const props = Object.entries(taken.props).filter(([name, value]) => name in now && now[name] !== value)
-  const changes = slot ? changesTo(slot.classes, taken.classes) : {}
+  const changes = slot ? changesTo(slot, taken.classes, Boolean(taken.lays && el.lays)) : {}
   return [
     ...props.map(([name, value]) => variantEdit(cva!, el.id, name, String(value))),
     ...(slot && Object.keys(changes).length ? [{ type: "class", target: slot.target, picked: slot.picked, changes } satisfies EditInput] : []),

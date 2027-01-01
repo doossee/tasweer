@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import './alias.js'
 
-const { acting, alignIn, given, laidAgain, letterStep, nearestTo, nextTo, paintNow, spotAt, stepBy, stepFor, stepsOf, stronger, variesNow } = await import('../src/lib/properties.ts')
+const { PROPERTIES, acting, alignIn, given, laidAgain, letterStep, nearestTo, nextTo, paintNow, spotAt, stepBy, stepFor, stepsOf, stronger, variesNow } = await import('../src/lib/properties.ts')
 const { propertyOf } = await import('tasweer/classes')
 
 test('a size of its own is told the closest step, and only when it is close', () => {
@@ -139,4 +139,12 @@ test('what a thing is painted with is told by a side that has a line, and by a g
   const plain = { borderTopWidth: '0px', borderRightWidth: '0px', borderBottomWidth: '0px', borderLeftWidth: '0px', borderTopColor: 'rgb(1, 1, 1)', borderLeftColor: 'rgb(255, 215, 0)', borderColor: 'rgb(1, 1, 1) rgb(1, 1, 1) rgb(1, 1, 1) rgb(255, 215, 0)', backgroundColor: 'rgba(0, 0, 0, 0)', backgroundImage: 'none', backgroundSize: 'auto', backgroundRepeat: 'repeat', backgroundClip: 'border-box' }
   assert.deepEqual([paintNow('borderColor', { ...plain, borderLeftWidth: '3px' }), paintNow('bg', plain)], ['rgb(255, 215, 0)', 'rgba(0, 0, 0, 0)'])
   assert.equal(paintNow('bg', { ...plain, backgroundImage: 'linear-gradient(rgb(1, 1, 1), rgb(2, 2, 2))' }), 'linear-gradient(rgb(1, 1, 1), rgb(2, 2, 2))')
+})
+
+test('an app on a phone is offered what it has words for', () => {
+  const [site, app] = [false, true].map((native) => ({ native, max: true, spacing: { 1: 4 } }))
+  const utils = (property, theme) => stepsOf(property, theme).map(({ util }) => util)
+  assert.deepEqual(utils('long', app), ['line-clamp-1', 'line-clamp-2', 'line-clamp-3'])
+  assert.ok(['truncate', 'text-balance'].every((util) => utils('long', site).includes(util)))
+  assert.deepEqual(['spaceX', 'spaceY', 'gap'].map((property) => [site, app].map((theme) => PROPERTIES[property].isIn?.(theme) ?? true)), [[true, false], [true, false], [true, true]])
 })

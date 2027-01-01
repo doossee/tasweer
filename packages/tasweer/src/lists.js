@@ -281,7 +281,13 @@ export function thingAt(file, code, edit) {
 /** The code of a copy. What the code tells things by is another in it, and so are the keys of its phrases. */
 function copyOf(code, things, { node }, keys) {
   const s = new MagicString(code.slice(node.start, node.end))
-  const own = (thing) => (whole(thing, new Map())?.properties ?? []).filter((p) => p.type === 'ObjectProperty' && !p.computed && ['key', 'id', 'value', 'name'].includes(nameOf(p.key)) && p.value.type === 'StringLiteral')
+  const said = (thing) => (whole(thing, new Map())?.properties ?? []).filter((p) => p.type === 'ObjectProperty' && !p.computed)
+  const own = (thing) => said(thing).filter((p) => ['key', 'id', 'value', 'name'].includes(nameOf(p.key)) && p.value.type === 'StringLiteral')
+  for (const { key, value } of said(node).filter((p) => ['key', 'id'].includes(nameOf(p.key)) && p.value.type === 'NumericLiteral')) {
+    const all = things.flatMap((t) => said(t.node).flatMap((p) => (nameOf(p.key) === nameOf(key) ? p.value.value : [])))
+    // Numbers that repeat tell nothing apart.
+    if (all.every(Number.isInteger) && new Set(all).size === all.length) s.overwrite(value.start - node.start, value.end - node.start, String(Math.max(...all) + 1))
+  }
   for (const { key, value } of own(node)) {
     // Words are what a person reads, and they stay.
     if (!/^[\w./:-]+$/.test(value.value) || /^\p{Lu}/u.test(value.value) || Object.hasOwn(keys, value.value)) continue

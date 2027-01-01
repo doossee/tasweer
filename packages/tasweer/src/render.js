@@ -18,7 +18,7 @@ import { libraryPuts } from './library.js'
 import { changeList } from './lists.js'
 import { classesNow, everyClass, inQuotes, ownOf, redress } from './looks.js'
 import { namesOf, renamed } from './names.js'
-import { putLook } from './native/write.js'
+import { keepRoom, putLook } from './native/write.js'
 import { readMarkup } from './nodes.js'
 import { withOwnNames } from './ownnames.js'
 import { changePaint } from './paints.js'
@@ -264,6 +264,7 @@ const change = {
     const place = placesOf(value)[edit.at]
     const node = edit.whole ? place?.holder : place?.node
     if (!node || sourceOf(mod, node) !== edit.was) throw new EditError('Картинка в коде уже другая.')
+    if (edit.whole) keepRoom(s, mod, element, node)
     const code = renamed(edit.code, addImports(s, mod, edit.needs, { after: edit.id }))
     const dialect = dialectOf(mod)
     const [, quote] = (node === value && edit.was.match(/^\\?(["'])/)) || []

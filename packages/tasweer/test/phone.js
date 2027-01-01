@@ -4,13 +4,12 @@ import path from 'node:path'
 import { readConfig } from '../src/config.js'
 import { addedAt } from '../src/copies.js'
 import { ENDS } from '../src/native/files.js'
+import { ASSETS, plainAddress } from '../src/native/pictures.js'
 import { Project } from '../src/project.js'
 import { resolver } from '../src/resolve.js'
 import { temp } from './site.js'
 
 const PACKAGE = { dependencies: { expo: '~58.0.0', 'expo-image': '~58.0.0', 'expo-router': '~58.0.0', react: '19.3.0', 'react-native': '0.88.0', 'react-native-web': '~0.21.0' } }
-/** Where Metro gives out the pictures of an app. */
-const ASSETS = '/assets/'
 
 /**
  * @param {Record<string, string | Buffer>} files
@@ -24,7 +23,7 @@ export function appWith(files, { dependencies = {} } = {}) {
     fs.writeFileSync(path.join(root, name), text)
   }
   const resolve = resolver(root, { isThere: (file) => project.created().includes(project.rel(file)), ends: ENDS })
-  const behind = (address) => { const at = decodeURI(new URL(address, 'http://localhost').pathname); return at.startsWith(ASSETS) ? at.slice(ASSETS.length).replace(addedAt(''), '') : at.slice(1) }
+  const behind = (address) => { const at = decodeURI(new URL(plainAddress(address), 'http://localhost').pathname); return at.startsWith(ASSETS) ? at.slice(ASSETS.length).replace(addedAt(''), '') : at.slice(1) }
   const project = new Project({ root, resolve: async (source, importer) => resolve(source, importer), options: readConfig(root, {}, '.'), known: { loose: true, native: true, made: () => ['ios', 'android', '.expo'], behind } })
   const diff = (file) => {
     const [was, is] = [project.exists(file) ? project.disk(file) : '', project.current(file)].map((text) => text.split('\n'))

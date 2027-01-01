@@ -70,10 +70,12 @@ export function addLines(s, mod, into, lines) {
   const there = lines.map((line) => hasLine(mod, body, line))
   const strange = lines.find((_, i) => there[i] === null)
   if (strange) throw new EditError(`Здесь именем ${strange.name} названо другое, и блок показал бы не то.`)
-  const last = Math.max(0, ...lines.flatMap(({ name }, i) => (there[i] ? [madeIn(body, name).line.end] : [])))
+  const missing = lines.filter((_, i) => !there[i])
+  // What is told to those that build the app, `'use no memo'`, stays above all.
+  const last = Math.max(body.directives.at(-1)?.end ?? body.start + 1, ...lines.flatMap(({ name }, i) => (there[i] ? [madeIn(body, name).line.end] : [])))
   const [first] = body.body
+  const isOneLine = first && !mod.code.slice(body.start, first.start).includes('\n')
   const indent = first ? indentAt(mod.code, first.start) : `${indentAt(mod.code, body.start)}  `
   const end = /;\s*$/m.test(mod.code) ? ';' : ''
-  const text = lines.filter((_, i) => !there[i]).map(({ line }) => `\n${indent}${line}${end}`).join('')
-  if (text) s.appendLeft(last || body.start + 1, text)
+  if (missing.length) s.appendLeft(last, missing.map(({ line }) => (isOneLine ? ` ${line};` : `\n${indent}${line}${end}`)).join(''))
 }

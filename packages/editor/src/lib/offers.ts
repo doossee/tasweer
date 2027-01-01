@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react"
 
 import { findShapes, type ComponentInfo, type Insertable, type Model, type Shapes } from "@/lib/api"
-import { toldOf, type Seen } from "@/lib/asis"
+import { toldApp, toldOf, type Seen } from "@/lib/asis"
 import { canWrite, madeUpAll } from "@/lib/madeup"
 import { firstSeen } from "@/lib/samples"
 
@@ -40,8 +40,8 @@ export function useOffers(model: Model, isOn: boolean): Offer[] {
 }
 
 const NOTHING = { icon: null, Icon: null, say: null }
-/** Made-up data that a component shows something with. Null when it needs real ones. */
-export async function madeFor(doc: Document, { key, name, takesChildren }: ComponentInfo, shapes: Shapes): Promise<{ told: Seen["told"]; inside?: string } | null> {
+/** Made-up data that a component shows something with. Null when it needs real ones. `isNative` for an app on React Native. */
+export async function madeFor(doc: Document, { key, name, takesChildren }: ComponentInfo, shapes: Shapes, isNative: boolean): Promise<{ told: Seen["told"]; inside?: string } | null> {
   const means = { ...NOTHING, win: doc.defaultView as unknown as typeof globalThis, now: Date.now() }
   const needed = madeUpAll(shapes, means)
   const full = madeUpAll(Object.fromEntries(Object.entries(shapes).filter(([name, { optional: _, ...shape }]) => canWrite({ [name]: shape }))), { ...means, isFull: true })
@@ -50,5 +50,7 @@ export async function madeFor(doc: Document, { key, name, takesChildren }: Compo
   const insides = !takesChildren ? [undefined] : shapes.children?.optional ? [undefined, words] : [words, undefined]
   const trials = [needed, full].flatMap((told) => insides.map((inside) => ({ told, inside })))
   const found = await firstSeen(doc, key, trials)
-  return found === null ? null : { told: toldOf((found ?? trials[0]).told), inside: (found ?? trials[0]).inside }
+  if (found === null) return null
+  const { told, inside } = found ?? trials[0]
+  return { told: isNative ? toldApp(told, shapes) : toldOf(told), inside }
 }

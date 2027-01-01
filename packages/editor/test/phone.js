@@ -28,6 +28,11 @@ const LETTERS = { color: 'rgb(0, 0, 0)', 'font-size': '14px', 'font-weight': '40
 const flat = (style) => (Array.isArray(style) ? style.flatMap(flat) : style && typeof style === 'object' ? [style] : [])
 /** One object of them all: of two that are about the same the last one counts. */
 const flatten = (style) => Object.assign({}, ...flat(style))
+/** An older style says a shadow by four names. What is for the browser says it by one. */
+const shadowed = ({ shadowColor, shadowOffset, shadowOpacity, shadowRadius, elevation, ...style }) =>
+  shadowColor || shadowOffset || shadowOpacity || shadowRadius
+    ? { ...style, boxShadow: `rgba(${[1, 2, 3].map((at) => Number.parseInt((shadowColor ?? '#000')[at].repeat(2), 16)).join(', ')}, ${shadowOpacity ?? 1}) ${shadowOffset?.width ?? 0}px ${shadowOffset?.height ?? 0}px ${shadowRadius ?? 0}px 0px` }
+    : style
 /** What says something of a line in such an object: the narrower name does, `paddingLeft` before `padding`. */
 const linesOf = (style) => new Map(Object.keys(style).filter((key) => style[key] !== undefined && style[key] !== null).sort((a, b) => aboutOf(a).level - aboutOf(b).level).flatMap((key) => aboutOf(key).lines.map((line) => [line, cssOf(key, style[key], line)])))
 
@@ -45,8 +50,10 @@ function drawer(scheme) {
   const View = box('css-view-1')
   const native = {
     StyleSheet: { create: (sheet) => { for (const style of Object.values(sheet)) made.add(style); return sheet }, flatten, compose: (one, other) => (one && other ? [one, other] : one || other), hairlineWidth: 1, absoluteFill: {} },
-    View, Text, Pressable: box('css-view-1'), ScrollView: ({ style, contentContainerStyle, children }) => h(View, { style }, h(View, { style: contentContainerStyle }, children)), TextInput: box('css-textinput-1', 'input'),
+    View, Text, Pressable: ({ style, ...rest }) => h(View, { ...rest, style: typeof style === 'function' ? style({ pressed: false }) : style }), ScrollView: ({ style, contentContainerStyle, children }) => h(View, { style }, h(View, { style: contentContainerStyle }, children)), TextInput: box('css-textinput-1', 'input'),
     Image: ({ style }) => h('div', { cls: 'css-view-1', style: flat(style) }, h('img', { cls: 'css-image-1', style: [] })),
+    ImageBackground: ({ style, children }) => h(View, { style }, h('img', { cls: 'css-image-1', style: [] }), children),
+    FlatList: ({ style, data, renderItem }) => h(View, { style }, h(View, {}, data.map((item, index) => renderItem({ item, index })))),
     Platform: { OS: 'web', select: (all) => all.web ?? all.default },
     useColorScheme: () => scheme,
   }
@@ -98,7 +105,10 @@ function drawer(scheme) {
   const inBrowser = (all) => {
     const known = new Set()
     const [classes, tag] = [{}, {}]
-    for (const style of [...all].reverse()) for (const key of Object.keys(style)) if (style[key] !== undefined && style[key] !== null && !known.has(key)) known.add(key), ((made.has(style) ? classes : tag)[key] = style[key])
+    for (const given of [...all].reverse()) {
+      const style = shadowed(given)
+      for (const key of Object.keys(style)) if (style[key] !== undefined && style[key] !== null && !known.has(key)) known.add(key), ((made.has(given) ? classes : tag)[key] = style[key])
+    }
     return new Map([...linesOf(classes), ...linesOf(tag)])
   }
   const onPhone = (all) => linesOf(flatten(all))

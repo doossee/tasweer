@@ -1215,7 +1215,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     const component = model.components[key]
     if (isPulled) hold(component.name)
     const shapes = await needs
-    const made = frame && shapes && (await madeFor(frame.doc, component, shapes))
+    const made = frame && shapes && (await madeFor(frame.doc, component, shapes, Boolean(model.theme.native)))
     if (isPulled && isLeft.current) return
     if (made) return (isPulled ? setCarried : put)({ componentKey: key, ...made })
     say(`${component.name} сам по себе ничего не показывает: ему нужны настоящие данные или блок вокруг. Скопируйте его там, где он стоит, и вставьте куда нужно`, false, component.usages.length ? { label: "Показать, где он стоит", run: () => void showCopy(key) } : undefined)

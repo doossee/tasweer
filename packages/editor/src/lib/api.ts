@@ -10,7 +10,7 @@ import type { Seen } from './asis'
  * `coded` are the classes on the page that come from elsewhere. Where only some properties can be changed, `can` names them, and `busy` those that the code picks itself.
  * `units` tell what new sizes are counted in there, when that is not pixels.
  */
-export type Slot = { target: string; classes: string; parts?: (string | (string | null)[])[]; picked?: (number | null)[]; coded?: string; can?: string[]; busy?: string[]; /** Sides where something in it keeps the room, `pl`, as an icon at the beginning of a field does. */ taken?: string[]; /** Settings of the component that a property goes by: a copy can say it itself, and has to where that is `busy`. */ asks?: Record<string, string[]>; /** Those that the copy on the page does say. */ own?: Record<string, string[]>; units?: Units }
+export type Slot = { target: string; classes: string; parts?: (string | (string | null)[])[]; picked?: (number | null)[]; coded?: string; can?: string[]; busy?: string[]; /** Properties that have no place there. */ never?: string[]; /** Sides where something in it keeps the room, `pl`, as an icon at the beginning of a field does. */ taken?: string[]; /** Settings of the component that a property goes by: a copy can say it itself, and has to where that is `busy`. */ asks?: Record<string, string[]>; /** Those that the copy on the page does say. */ own?: Record<string, string[]>; units?: Units }
 /** What sizes are counted in, by their kinds: an app may have `16.w`, which grows with the screen. */
 export type Units = Partial<Record<SizeKind, string>>
 
@@ -116,6 +116,8 @@ export type ElementInfo = {
   byName?: string[]
   /** What its tag says of its look itself, by the names of CSS. Null for a value that only the running page knows, or for all of it. */
   inline?: Record<string, string | null> | null
+  /** Lines of CSS that the style of its tag says in an app that goes by classes. On a phone it goes before all of those. */
+  tells?: string[]
   texts: { index: number; value: string }[]
   /** How many things stand in it, with those that only the code knows: `{children}`. */
   units: number
@@ -126,6 +128,8 @@ export type ElementInfo = {
   mark?: string
   /** With `asChild` it is what stands in it, and it gives that no look: the trigger of a window. */
   bare?: true
+  /** It takes exactly one block, and fails without that one or with two: `<Link asChild>`, what only feels a touch in an app. */
+  single?: true
   /** The set of icons that it comes from. */
   icon?: string
   /** It draws something that a file can take the place of. */
@@ -136,6 +140,9 @@ export type ElementInfo = {
   chart?: 'whole' | 'part'
   /** Whether other blocks are put into it, where its tag does not tell that. */
   takes?: boolean
+  /** In an app on React Native a box lays out what is in it without a word of its own. In one that scrolls all that stands in another box, and the classes of its tag say nothing about it. */
+  lays?: true
+  scrolls?: true
   /** It is all that there is room for in its place: `actions={<Button />}`, `render: () => <Badge />`, the child of a widget. */
   alone?: boolean
   /** A router shows it: it is a page of the site, and is not to be taken from there. */
@@ -396,7 +403,7 @@ export type Way =
   /** The tag of the block itself: `style="gap: 8px"`. */
   | { to: 'style' }
   /** A style of an app on React Native: one with a name in a file, `styles.card`, or the n-th one in an attribute of a tag. Without a number it is a new one for that tag. */
-  | { to: 'look'; file?: string; of?: string; id?: string; prop?: string; nth?: number; /** Behind all that the code puts on for a while. */ isLast?: true; /** Right in the tag, where it wins over more on the web. */ isInTag?: true; /** Lines that count only when a name of their own says them. */ exact?: string[]; /** Those beside them that another style goes before, and that would win by such a name. */ hidden?: string[] }
+  | { to: 'look'; file?: string; of?: string; id?: string; prop?: string; nth?: number; /** Behind all that the code puts on for a while. */ isLast?: true; /** Right in the tag, where it wins over more on the web. */ isInTag?: true; /** Lines that count only when a name of their own says them. */ exact?: string[]; /** Those beside them that another style goes before, and that would win by such a name. */ hidden?: string[]; /** Names that the style has from another one, `...base`, and that are to say nothing. */ taken?: string[] }
 /** What a property is to be: `css` has the lines for it, `util` is the class that means the same, and `color` a colour of the site that goes into the lines. The first of the places that has words for it gets it. */
 export type Wish = { css: Record<string, string | null>; util?: string | null; color?: string; /** It is about the left or the right of a text that goes from the right to the left. */ isTurned?: true; ways: Way[] }
 
@@ -405,16 +412,16 @@ export type Wish = { css: Record<string, string | null>; util?: string | null; c
  * and `isMade` stands for one of a sheet. `paints` has what the app calls the colours in it, `plain` those that have no name although the app has some, and `themes` those names for colours, `theme`, that change with its theme and can be said there. `tags` tell what an attribute of a block names: `own` styles, `maybe` those of them that are there only for a while, and tables that it takes any one from. `takes` are the components that put a style on their outermost tag.
  */
 export type NativeLooks = {
-  places: Record<string, { file?: string; of?: string; id?: string; prop?: string; nth?: number; says: Record<string, 0 | 1>; by: string[]; isMade?: true; /** The tag of an icon says this by settings, here by the names of a style for the same: `{ fontSize: "size" }`. */ told?: Record<string, string>; paints?: Record<string, string>; plain?: Record<string, string>; themes?: string[] }>
-  tags: Record<string, Partial<Record<string, { own: string[]; maybe?: string[]; of?: string[]; isGiven?: true; isCode?: true; /** It takes no other style. */ isFull?: true; /** It adds the edges of the screen to the room that its style says. */ isSafe?: true; /** It stands in the place of the tag around it, and lays its look over that of the other. */ isOver?: true; /** Nothing comes of what it says itself there. */ isLost?: true } & Outside>>>
+  places: Record<string, { file?: string; of?: string; id?: string; prop?: string; nth?: number; says: Record<string, 0 | 1>; by: string[]; isMade?: true; /** The tag of an icon says this by settings, here by the names of a style for the same: `{ fontSize: "size" }`. */ told?: Record<string, string>; paints?: Record<string, string>; plain?: Record<string, string>; themes?: string[]; /** Something that scrolls has it, and must not be told how its content is laid out. */ isScroll?: true }>
+  tags: Record<string, Partial<Record<string, { own: string[]; maybe?: string[]; of?: string[]; isGiven?: true; /** What the component calls the styles that come from outside. */ from?: string[]; isCode?: true; /** It takes no other style. */ isFull?: true; /** It adds the edges of the screen to the room that its style says. */ isSafe?: true; /** It stands in the place of the tag around it, and lays its look over that of the other. */ isOver?: true; /** Nothing comes of what it says itself there. */ isLost?: true; /** It scrolls. */ isScroll?: true } & Outside>>>
   takes: Record<string, Outside>
   /** Files with a table that new styles go to. */
   homes: string[]
   /** What the colours that change with the theme begin with in the tags of a component, and for those outside of any by their file. */
   themes?: Record<string, string[]>
 }
-/** What becomes of a style that comes from outside: `over` are styles that go over it, and `under` those that it goes over. `isLast` where nothing at all goes over it, and with `isSwapped` nothing else is left once there is one. */
-type Outside = { over?: string[]; under?: string[]; isLast?: true; isSwapped?: true }
+/** What becomes of a style that comes from outside: `over` are styles that go over it, and `under` those that it goes over. `isLast` where nothing at all goes over it, and with `isSwapped` nothing else is left once there is one. `isScroll` where something that scrolls gets it. */
+type Outside = { over?: string[]; under?: string[]; isLast?: true; isSwapped?: true; isScroll?: true }
 /** A rule in a stylesheet of the project. `nth` tells rules with the same selector apart, and `applies` are the classes that it takes from Tailwind. */
 export type SheetRule = { file: string; /** Which one of them in this file, where that has several. */ sheet?: number; /** Its classes are names for the code alone, in styles that a component of Vue has in its own file. */ isByName?: true; line: number; selector: string; at: string[]; /** Those conditions and the layers, from the outside in, where it is in any layer. */ around?: string[]; nth: number; says: [name: string, value: string, important?: true][]; applies: string }
 /** The theme of a library of components. `global` are its names for all of them, and `said` is what the project says there, with the name of a colour of the site where it goes by those. */

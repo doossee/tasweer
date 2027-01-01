@@ -3,7 +3,7 @@ import { attrNode, setAttr } from '../attrs.js'
 import { EditError } from '../errors.js'
 import { addImports, quoteOf } from '../imports.js'
 import { changed, ofLines } from '../inline.js'
-import { step } from '../layout.js'
+import { brackets, step } from '../layout.js'
 import { renamed } from '../names.js'
 import { bare, children } from '../nodes.js'
 import { addLines } from './lines.js'
@@ -34,6 +34,8 @@ function fixedIn({ imports, ast }) {
   const fixed = new Set([...imports.map(({ local }) => local), ...ast.program.body.flatMap((line) => (line.declaration ?? line).declarations?.map(({ id }) => id.name) ?? [])])
   return (node) => { let root = bare(node); while (root.type === 'MemberExpression') root = bare(root.object); return root.type === 'Identifier' && fixed.has(root.name) }
 }
+/** Words of CSS for how a block shares the room with others. */
+const SHARES = { none: '0 0 auto', auto: '1 1 auto', initial: '0 1 auto' }
 /** Whether the code only writes a value down, and does not work it out. */
 export const isSaid = (mod, value) => isPlain(value, fixedIn(mod))
 
@@ -94,7 +96,7 @@ export function putsFor(said, wanted, write) {
     const there = said.filter(({ key }) => aboutOf(key).lines.includes(line))
     if (line === 'flex') {
       const all = said.filter(({ key }) => /^flex(Grow|Shrink|Basis)?$/.test(key))
-      const [grow, shrink, basis] = value?.split(' ') ?? []
+      const [grow, shrink, basis] = (SHARES[value] ?? value)?.split(' ') ?? []
       const isShared = basis === '0%' && shrink === '1'
       instead(all, value === null ? {} : isShared ? { flex: grow } : { flexGrow: grow, flexShrink: shrink, ...(basis !== 'auto' && { flexBasis: write('flexBasis', basis, names) }) })
     } else if (line === 'box-shadow') {
@@ -113,8 +115,8 @@ export function putsFor(said, wanted, write) {
 /** What all changes of an edit come to, line by line. */
 const wantedIn = (changes) => Object.fromEntries([...Object.values(changes).flatMap(({ hidden = [] }) => hidden.map((line) => [line, { isHidden: true }])), ...Object.values(changes).flatMap(({ css, names, exact }) => Object.entries(css).map(([line, value]) => [line, { value, ...(names && { names }), ...(exact?.includes(line) && { isExact: true }) }]))])
 
-/** A style of the code with other lines in it. Null when nothing is left of it. */
-function restyled(mod, object, wanted) {
+/** A style of the code with other lines in it. Null when nothing is left of it. What it has `taken` from another one, `...base`, is said to be nothing. */
+function restyled(mod, object, wanted, taken = []) {
   const style = { ...saidIn(mod, object), isReady: true, quote: quoteOf(mod) }
   const puts = putsFor(style.lines.filter(({ key }) => key), wanted, writerOf(mod))
   const lineOf = (key) => style.lines.findLast((line) => line.key === key)
@@ -128,6 +130,10 @@ function restyled(mod, object, wanted) {
     else if (line) own.set(line, text)
     else more.push([key, text, nearOf(key)])
   }
+  // `...base` goes before all that is said in front of it.
+  const last = style.lines.findLastIndex(({ key }) => !key)
+  for (const one of more) if (one[2] && style.lines.indexOf(one[2]) < last) one[2] = style.lines[last]
+  for (const key of taken) if (last >= 0 && !own.has(lineOf(key)) && !puts.get(key)) more.push([key, 'undefined', style.lines.at(-1)])
   return { start: style.start, end: style.end, text: changed(style, { puts: own, gone, more }) }
 }
 
@@ -143,8 +149,12 @@ function addTo(s, { code }, { node }, entry, lines) {
   const inner = last.value?.type === 'ObjectExpression' && last.value.properties.length ? code.slice(0, last.value.properties[0].start).match(/\s*$/)[0] : `\n${indent}${step(code)}`
   const isApart = lead.includes('\n') && inner.includes('\n')
   const body = isApart ? `{${lines.map((line) => `${inner}${line},`).join('')}\n${indent}}` : `{ ${lines.join(', ')} }`
-  const [ended] = code.slice(last.end, node.end - 1).match(/^\s*,([ \t]*(\/\/[^\n]*|\/\*[^\n]*?\*\/))?/) ?? []
-  s.appendLeft(last.end + (ended?.length ?? 0), `${ended === undefined ? ',' : ''}${lead}${entry}: ${body}${ended === undefined ? '' : ','}`)
+  const after = code.slice(last.end, node.end - 1)
+  const [comma = ''] = after.match(/^\s*,/) ?? []
+  const [remark] = after.slice(comma.length).match(/^([ \t]*(\/\/[^\r\n]*|\/\*[^\r\n]*?\*\/))?/)
+  // A remark on the same line is about the last one, and stays with it.
+  if (!comma) s.appendLeft(last.end, ',')
+  s.appendLeft(last.end + comma.length + remark.length, `${lead}${entry}: ${body}${comma && ','}`)
 }
 
 /** Several styles made into one: `StyleSheet.flatten([styles.card, styles.wide])`. */
@@ -158,12 +168,12 @@ function keepNumbers(s, mod, { id, prop, nth }) {
   for (const [n, { node }] of numbersIn(mod, id, prop)) if (n !== nth && !numberIn(mod.code, node).length) s.appendRight(node.start + 1, numbered(n))
 }
 
-/** Gives a tag one more style, behind its own and before what the code puts on for a while and what comes from outside. With `isLast` only that stays behind it. */
-function wear(s, mod, element, prop, text, isLast) {
+/** Gives a tag one more style, behind its own and before what the code puts on for a while and what comes from outside. With `isLast` only that stays behind it, and with `isObject` all of them become one. */
+function wear(s, mod, element, prop, text, { isLast, isObject }) {
   const attr = attrNode(element, prop)
   if (!attr) return setAttr(s, mod, element, prop, { code: text })
   if (attr.value?.type !== 'JSXExpressionContainer') throw worked()
-  const around = () => (isLaidOver(mod, element) ? [`${addImports(s, mod, [{ component: 'StyleSheet', importPath: 'react-native' }]).get('StyleSheet')}.flatten([`, '])'] : ['[', ']'])
+  const around = () => (isObject || isLaidOver(mod, element) ? [`${addImports(s, mod, [{ component: 'StyleSheet', importPath: 'react-native' }]).get('StyleSheet')}.flatten([`, '])'] : ['[', ']'])
   const { given } = placesIn(mod).dresses.find((one) => one.attr === attr) ?? { given: new Set() }
   const isLater = (node) => given.has(bare(node)) || (!isLast && /^(Conditional|Logical)Expression$/.test(bare(node).type))
   const put = (node, list) => {
@@ -183,12 +193,28 @@ function wear(s, mod, element, prop, text, isLast) {
     if (!all.length) return s.overwrite(e.start, e.end, `[${text}]`)
     let at = all.length
     while (at && all[at - 1] && isLater(all[at - 1])) at--
+    const [edges, ends] = [0, 1].map((side) => all.map((one) => one && brackets(mod.code, one)[side]))
     // Each of them may stand on a line of its own.
-    const gap = all.length > 1 ? mod.code.slice(all.at(-2).end, all.at(-1).start) : ', '
-    if (at) s.appendLeft(all[at - 1].end, `${/^\s*,\s*$/.test(gap) ? gap : ', '}${text}`)
-    else s.appendLeft(all[0].start, `${text}${/^\s*,\s*$/.test(gap) ? gap : ', '}`)
+    const said = all.length > 1 && all.at(-2) && all.at(-1) ? mod.code.slice(ends.at(-2), edges.at(-1)) : ''
+    const gap = /^\s*,\s*$/.test(said) ? said : ', '
+    if (at) s.appendLeft(ends[at - 1], `${gap}${text}`)
+    else s.appendLeft(edges[0], `${text}${gap}`)
   }
   put(attr.value.expression)
+}
+
+/** A picture from elsewhere may have its size beside the address: `{ uri, width: 20, height: 20 }`. With another one in the place of all that the tag says it itself, if it does not do so already. */
+export function keepRoom(s, mod, element, object) {
+  const { dresses, places } = placesIn(mod)
+  const parts = dresses.find(({ id, prop }) => id === element.id && prop === 'style')?.parts
+  if (object?.type !== 'ObjectExpression' || (attrNode(element, 'style') && !parts?.every(({ key }) => places.get(key)?.node))) return
+  const said = new Set((parts ?? []).flatMap(({ key }) => Object.keys(saysOf(mod, places.get(key).node))))
+  const more = object.properties.filter((p) => p.type === 'ObjectProperty' && /^(width|height)$/.test(p.key.name) && !said.has(p.key.name)).map((p) => [p.key.name, mod.code.slice(p.value.start, p.value.end)])
+  if (!more.length) return
+  const own = parts?.length === 1 ? places.get(parts[0].key) : null
+  if (!own?.id) return wear(s, mod, element, 'style', `{ ${more.map((one) => one.join(': ')).join(', ')} }`, {})
+  const style = { ...saidIn(mod, own.node), isReady: true, quote: quoteOf(mod) }
+  s.overwrite(style.start, style.end, changed(style, { puts: new Map(), gone: new Set(), more }))
 }
 
 /** Which of the styles of a tag one is. Null where the code chooses whether it is put on. */
@@ -201,11 +227,12 @@ function seatOf({ attr }, node) {
 }
 /** Takes a style out of its tag. */
 function shed(s, { code }, { attr, whole, elements, at }) {
+  const [from, to] = [0, 1].map((side) => elements.map((one) => one && brackets(code, one)[side]))
   if (elements.length === 1) s.remove(attr.start - code.slice(0, attr.start).match(/\s*$/)[0].length, attr.end)
   // One that stays needs no list around it.
-  else if (elements.length === 2 && elements[1 - at] && elements[1 - at].type !== 'SpreadElement') s.remove(whole.start, elements[1 - at].start).remove(elements[1 - at].end, whole.end)
-  else if (at) s.remove(elements[at - 1].end, elements[at].end)
-  else s.remove(elements[0].start, elements[1].start)
+  else if (elements.length === 2 && elements[1 - at] && elements[1 - at].type !== 'SpreadElement') s.remove(whole.start, from[1 - at]).remove(to[1 - at], whole.end)
+  else if (at) s.remove(to[at - 1], to[at])
+  else s.remove(from[0], from[1])
 }
 /** The tags of this file that have a style of a table. Null where anything else is done with it, or may be done in another file. */
 function seatsOf(mod, { table, entry }) {
@@ -232,7 +259,7 @@ function seatsOf(mod, { table, entry }) {
 function cut(s, { code }, { node: { start, end, properties } }, entry) {
   if (properties.length === 1) return s.overwrite(start, end, '{}')
   const at = properties.findIndex((p) => String(p.key?.name ?? p.key?.value) === entry)
-  const after = (from) => from + code.slice(from, end - 1).match(/^(\s*,)?([ \t]*(\/\/[^\n]*|\/\*[^\n]*?\*\/)(?=\s*\n))?/)[0].length
+  const after = (from) => from + code.slice(from, end - 1).match(/^(\s*,)?([ \t]*(\/\/[^\r\n]*|\/\*[^\r\n]*?\*\/)(?=\s*\n))?/)[0].length
   const isLast = at === properties.length - 1
   const ends = after(properties[at].end)
   // What stays last has a comma behind it only if this one had.
@@ -241,9 +268,9 @@ function cut(s, { code }, { node: { start, end, properties } }, entry) {
 }
 
 /**
- * @typedef {{ css: Record<string, string | null>, names?: [string, number | string][], exact?: string[], hidden?: string[], needs?: object[], hooks?: { name: string, line: string, into: string }[] }} Change lines of CSS: `names` are what the project calls its sizes
- *   and colours, `exact` the lines that have to be said by a name of their own, and `hidden` those beside them that must not be, as another style goes before this one there. `needs` and `hooks` bring what the names of colours are made of
- * @typedef {{ of?: string, id?: string, prop?: string, nth?: number, born?: { table?: string, entry?: string }, told?: Record<string, string>, changes: Record<string, Change> }} LookEdit
+ * @typedef {{ css: Record<string, string | null>, names?: [string, number | string][], exact?: string[], hidden?: string[], taken?: string[], needs?: object[], hooks?: { name: string, line: string, into: string }[] }} Change lines of CSS: `names` are what the project calls its sizes
+ *   and colours, `exact` the lines that have to be said by a name of their own, and `hidden` those beside them that must not be, as another style goes before this one there. The names in `taken` come from another style, `...base`, and are to say nothing. `needs` and `hooks` bring what the names of colours are made of
+ * @typedef {{ of?: string, id?: string, prop?: string, nth?: number, born?: { table?: string, entry?: string, isLast?: true, isObject?: true }, told?: Record<string, string>, changes: Record<string, Change> }} LookEdit
  *   `of` is a style of the file by its name, `styles.card`, and `nth` one of those in a tag. One that is `born` comes into the tag `id`, as an entry of a table or right there. An icon is `told` its look by these settings of its tag
  */
 /** Brings the names that the colours of an app go by: from other files, and into the component. Another thing may have such a name here already. */
@@ -284,16 +311,16 @@ export function putLook(s, mod, { of, id, prop = 'style', nth, born, told, chang
     if (!lines.length) return
     if (!born.entry) {
       keepNumbers(s, mod, { id, prop, nth })
-      return wear(s, mod, element, prop, `{${numbered(nth)} ${lines.join(', ')} }`, born.isLast)
+      return wear(s, mod, element, prop, `{${numbered(nth)} ${lines.join(', ')} }`, born)
     }
     const table = tables.get(`${mod.file}#${born.table}`)
     if (!table || places.has(`${table.key}.${born.entry}`)) throw new EditError('Таблицы стилей, куда это записать, больше нет.')
     addTo(s, mod, table, born.entry, lines)
-    return wear(s, mod, element, prop, `${table.name}.${born.entry}`, born.isLast)
+    return wear(s, mod, element, prop, `${table.name}.${born.entry}`, born)
   }
   const place = places.get(of === undefined ? `${id}/${prop}/${nth}` : `${mod.file}#${of}`)
   if (!place?.node) throw new EditError('Этого стиля в коде больше нет.')
-  const { start, end, text } = restyled(mod, place.node, wanted)
+  const { start, end, text } = restyled(mod, place.node, wanted, Object.values(changes).flatMap((change) => change.taken ?? []))
   if (text !== null) return start < end ? s.overwrite(start, end, text) : s.appendLeft(start, text)
   // Nothing is left of it, and nobody needs it any more.
   const seats = place.entry !== null ? seatsOf(mod, place) : [dresses.map((dress) => (dress.id === place.id ? seatOf(dress, place.node) : null)).find(Boolean)].filter(Boolean)

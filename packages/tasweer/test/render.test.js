@@ -250,6 +250,20 @@ test('new attributes and imports follow the layout of the file', () => {
   assert.equal(code, 'import { Button } from "@/components/ui/button"\n\nconst A = () => (\n  <Button\n    variant="outline"\n    type="button"\n  >\n    x\n  </Button>\n)\n')
 })
 
+test('a new import leaves the remarks of the others where they are', () => {
+  const added = (head, importPath = '@/components/ui/button') => {
+    const code = `${head}export const A = () => <button>x</button>\n`
+    const mod = parseModule('t.tsx', code)
+    const s = new MagicString(code)
+    addImports(s, mod, [{ component: 'Button', importPath }])
+    return s.toString().slice(0, s.toString().indexOf('\nexport const A'))
+  }
+  assert.equal(added("import a from '@/a' // the first\n\n"), "import a from '@/a' // the first\nimport { Button } from '@/components/ui/button'\n")
+  // What is said of the next line goes on being about that one.
+  assert.equal(added("// eslint-disable-next-line import/order\nimport z from '@/z'\n\n"), "import { Button } from '@/components/ui/button'\n// eslint-disable-next-line import/order\nimport z from '@/z'\n")
+  assert.equal(added("import a from '@/a'\n// @ts-ignore\nimport z from '@/z'\n\n"), "import a from '@/a'\nimport { Button } from '@/components/ui/button'\n// @ts-ignore\nimport z from '@/z'\n")
+})
+
 test('a link is wrapped, also when it moves', () => {
   const code = run(swap(el('Link').id, { wrap: true, uid: 'w' }), { type: 'move', id: 'Page.tsx:+w:0', place: { before: el('button').id } })
   assert.match(code, /<div>\n {8}<Button variant="outline" asChild><Link to="\/x">Open<\/Link><\/Button>\n {8}<button/)
@@ -586,6 +600,37 @@ test('основа компонента в другой файл не уходи
   const of = (tag) => Object.values(elements).find((e) => e.tag === tag).id
   await assert.rejects(stage(p, { type: 'move', id: of('aside'), place: { after: of('h1') } }), /Это основа страницы или компонента, отдельно её не взять/)
   assert.deepEqual(p.edits, [])
+  fs.rmSync(root, { recursive: true })
+})
+
+test('a block in the place that another one gives away goes together with that', async () => {
+  const code = `import { Button } from "@/components/ui/button"
+
+export function Home({ isOn }) {
+  return (
+    <main>
+      <h1>Hello</h1>
+      <Button asChild><a href="/a">Go</a></Button>
+      <Button asChild={false}><i>Plain</i></Button>
+      <Button asChild>{isOn ? <b>One</b> : <s>Two</s>}</Button>
+    </main>
+  )
+}
+`
+  const { root, p } = project({ ...files, 'src/Home.tsx': code })
+  const { elements } = await p.model()
+  const id = (tag, nth = 0) => Object.values(elements).filter((e) => e.tag === tag)[nth].id
+  const tried = async (edit) => { await stage(p, edit); const [{ after }] = await p.output(); p.unstage(p.edits[0].uid); return after.match(/<main>\n([\s\S]*) {4}<\/main>/)[1].split('\n').map((line) => line.trim()).slice(0, -1) }
+  const [hello, go, plain, one] = code.split('\n').slice(5, 9).map((line) => line.trim())
+  assert.deepEqual(await tried({ type: 'duplicate', id: id('a') }), [hello, go, go, plain, one])
+  assert.deepEqual(await tried({ type: 'remove', id: id('a') }), [hello, plain, one])
+  assert.deepEqual(await tried({ type: 'move', id: id('a'), place: { before: id('h1') } }), [go, hello, plain, one])
+  assert.deepEqual(await tried({ type: 'move', id: id('h1'), place: { after: id('a') } }), [go, hello, plain, one])
+  await assert.rejects(stage(p, { type: 'move', id: id('h1'), place: { into: id('Button') } }), /Здесь может стоять только один блок/)
+  await assert.rejects(stage(p, { type: 'remove', id: id('b') }), /который без него работать не может/)
+  // A button that is a button itself holds as much as anyone likes.
+  assert.match((await tried({ type: 'duplicate', id: id('i') })).join(' '), /<Button asChild=\{false\}><i>Plain<\/i> ?<i>Plain<\/i><\/Button>/)
+  assert.deepEqual([0, 1, 2].map((nth) => elements[id('Button', nth)].single), [true, undefined, true])
   fs.rmSync(root, { recursive: true })
 })
 

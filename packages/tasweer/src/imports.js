@@ -122,6 +122,15 @@ const scriptOf = ({ code, sfc }) => (sfc && sfc.lang !== 'angular' ? [sfc.plain,
 export const quoteOf = (mod) => (mod.code.match(/\bfrom\s+(["'])/) ?? scriptOf(mod).match(/(["'])/))?.[1] ?? (mod.sfc ? "'" : '"')
 const endOf = (mod) => ((/\bfrom\s+["']/.test(mod.code) ? /\bfrom\s+["'][^"']+["'];/ : /;[^\S\n]*$/m).test(scriptOf(mod)) ? ';' : '')
 
+/** What is said of a line behind it stays there, and what a remark above says of the next one goes on being about that. */
+const REMARK = /^[^\S\n]*(\/\/[^\r\n]*|\/\*[^\r\n]*\*\/)(?=[^\S\n]*(\n|$))/
+const OF_NEXT = /^(\/\/|\/\*).*(-next-line|@ts-(ignore|expect-error)|prettier-ignore)/
+function startWith(code, at) {
+  const above = lineStart(code, lineStart(code, at) - 1)
+  const line = code.slice(above, lineStart(code, at))
+  return above < lineStart(code, at) && !code.slice(lineStart(code, at), at).trim() && OF_NEXT.test(line.trim()) ? startWith(code, above + line.search(/\S/)) : at
+}
+
 /** Adds to a line of imports, or makes a new one. Returns it when there is no other to put it next to. */
 function addLine(s, mod, { importPath, typeOnly, base, named, sources }) {
   const { code, importNodes: nodes } = mod
@@ -152,8 +161,9 @@ function addLine(s, mod, { importPath, typeOnly, base, named, sources }) {
   })
   const next = best > 0 && group.find((n) => compare(n.source.value, importPath) > 0)
   // The script of a Svelte file stands a step from the margin.
-  if (next) s.appendLeft(next.start, `${line}\n${indentAt(code, next.start)}`)
-  else s.appendRight(group.at(-1).end, `\n${indentAt(code, group.at(-1).start)}${line}`)
+  const last = group.at(-1)
+  if (next) s.appendLeft(startWith(code, next.start), `${line}\n${indentAt(code, next.start)}`)
+  else s.appendRight(last.end + (code.slice(last.end).match(REMARK)?.[0].length ?? 0), `\n${indentAt(code, last.start)}${line}`)
 }
 
 const usedIn = new WeakMap()

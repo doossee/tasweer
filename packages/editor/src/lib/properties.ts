@@ -103,6 +103,10 @@ const offsets = Object.fromEntries(
   })
 )
 
+const LONG = words({ truncate: "Обрезать с точками", "line-clamp-2": "Не больше 2 строк", "line-clamp-3": "Не больше 3 строк", "whitespace-nowrap": "В одну строку", "whitespace-normal": "Переносить", "text-balance": "Ровные строки", "text-pretty": "Без слова в конце" })
+/** All that an app on a phone knows of it is how many lines there may be. */
+const CUTS = words({ "line-clamp-1": "Обрезать с точками", "line-clamp-2": "Не больше 2 строк", "line-clamp-3": "Не больше 3 строк" })
+
 /** Every property offers steps of the design system only. A size that is not among them can be typed. */
 /** React Native has no grids, and a picture there is told by another name how it fills its frame. */
 const onSites = (theme: Theme) => !theme.native
@@ -118,7 +122,7 @@ export const PROPERTIES: Record<string, Property> = {
   italic: { label: "Наклон", group: "text", css: ["fontStyle"], steps: words({ italic: "Курсив", "not-italic": "Прямой" }, { italic: "italic", "not-italic": "normal" }) },
   line: { label: "Черта", group: "text", css: ["textDecorationLine"], steps: words({ underline: "Подчёркнут", "line-through": "Зачёркнут", "no-underline": "Без черты" }, { underline: "underline", "line-through": "line-through", "no-underline": "none" }) },
   letters: { label: "Буквы", group: "text", css: ["textTransform"], steps: words({ uppercase: "ЗАГЛАВНЫЕ", lowercase: "строчные", capitalize: "С Заглавной", "normal-case": "Как написано" }, { uppercase: "uppercase", lowercase: "lowercase", capitalize: "capitalize", "normal-case": "none" }) },
-  long: { label: "Длинный текст", group: "text", steps: words({ truncate: "Обрезать с точками", "line-clamp-2": "Не больше 2 строк", "line-clamp-3": "Не больше 3 строк", "whitespace-nowrap": "В одну строку", "whitespace-normal": "Переносить", "text-balance": "Ровные строки", "text-pretty": "Без слова в конце" }) },
+  long: { label: "Длинный текст", group: "text", steps: (t) => (t.native ? CUTS : LONG)() },
 
   display: { label: "Показ", group: "inside", css: ["display"], steps: words({ block: "Блок", flex: "Ряд или колонка", grid: "Сетка", "inline-block": "Блок в строке", inline: "Как текст", "inline-flex": "Ряд в строке", hidden: "Скрыт" }, { block: "block", flex: "flex", grid: "grid", "inline-block": "inline-block", inline: "inline", "inline-flex": "inline-flex", hidden: "none" }) },
   direction: { label: "Направление", group: "inside", css: ["flexDirection"], icons: { "flex-row": [ArrowRight, "В ряд", "row"], "flex-col": [ArrowDown, "В колонку", "column"] } },
@@ -126,8 +130,8 @@ export const PROPERTIES: Record<string, Property> = {
   gap: { label: "Промежуток", group: "inside", icon: BetweenHorizontalStart, css: ["rowGap", "columnGap"], steps: spacing("gap", PADDING), sized: true },
   gapX: { label: "Промежуток в ряду", group: "inside", css: ["columnGap"], steps: spacing("gap-x", PADDING), sized: true },
   gapY: { label: "Промежуток между рядами", group: "inside", css: ["rowGap"], steps: spacing("gap-y", PADDING), sized: true },
-  spaceX: { label: "Между блоками в ряду", group: "inside", steps: spacing("space-x", PADDING), sized: true },
-  spaceY: { label: "Между блоками по высоте", group: "inside", steps: spacing("space-y", PADDING), sized: true },
+  spaceX: { label: "Между блоками в ряду", group: "inside", isIn: onSites, steps: spacing("space-x", PADDING), sized: true },
+  spaceY: { label: "Между блоками по высоте", group: "inside", isIn: onSites, steps: spacing("space-y", PADDING), sized: true },
   items: {
     label: "Поперёк", group: "inside", css: ["alignItems"],
     icons: { "items-start": [AlignStartHorizontal, "К началу", "flex-start"], "items-center": [AlignCenterHorizontal, "По центру", "center"], "items-end": [AlignEndHorizontal, "К концу", "flex-end"], "items-stretch": [StretchHorizontal, "Растянуть", "stretch"] },

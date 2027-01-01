@@ -6,10 +6,11 @@ import { indentAt, step } from './layout.js'
 import { freeNames } from './names.js'
 import { parseModule, tagName } from './parse.js'
 import { homeIn } from './reach.js'
+import { relativeImport } from './renames.js'
 
 /**
  * What the page tells of a value: plain ones are themselves, `act` is a function, `read` one that only takes something out of a thing, and nothing can be said of `other`.
- * @typedef {string | number | boolean | null | Told[] | { is: 'thing', of: Record<string, Told> } | { is: 'date' | 'read', of: string } | { is: 'act' | 'other' } | Seen} Told
+ * @typedef {string | number | boolean | null | Told[] | { is: 'thing', of: Record<string, Told> } | { is: 'date' | 'file' | 'words', of: string } | { is: 'read', of: string, isWords?: boolean } | { is: 'act' | 'other' } | Seen} Told
  */
 /**
  * An element as it is drawn. `kids` is what stands between its tags: a list when the code has several things there. `id` is null for a fragment.
@@ -31,8 +32,8 @@ const isPlainName = (name) => /^[A-Za-z_$][\w$]*$/.test(name)
 const counts = (child) => (child.type === 'JSXText' ? child.value.trim() !== '' || !/^$|\n/.test(child.value) : child.expression?.type !== 'JSXEmptyExpression')
 const rootOf = (name) => tagName(name).split('.')[0]
 
-/** Writes values into code as this file would have them. `blockOf` gives the code of an element among them. */
-export function writer(mod, blockOf = refuse) {
+/** Writes values into code as this file would have them. `blockOf` gives the code of an element among them, and `textOf` that of a text around what stands between its tags. */
+export function writer(mod, blockOf = refuse, textOf = refuse) {
   const unit = step(mod.code)
   const quote = quoteOf(mod)
   const last = /,\n\s*[\]})]/.test(mod.code) ? ',' : ''
@@ -48,15 +49,18 @@ export function writer(mod, blockOf = refuse) {
     const inner = indent + unit
     return `${open}\n${parts.map((part) => inner + part(inner)).join(',\n')}${last}\n${indent}${close}`
   }
+  const between = (said) => (/[{}<>&\n]/.test(said) || said !== said.trim() ? `{${quoted(said)}}` : said)
   /** What is to be done is left to those who write the site. */
   const value = (told, indent, name = '') => {
     if (typeof told === 'string') return quoted(told)
     if (told === null || typeof told !== 'object') return String(told)
     if (Array.isArray(told)) return list(told.map((one) => (deeper) => value(one, deeper)), '[]', indent)
     if (told.is === 'act' && isAct(name)) return '() => {}'
-    if (told.is === 'read' && isPlainName(told.of)) return `(row) => row.${told.of}`
+    if (told.is === 'read' && isPlainName(told.of)) return `(row) => ${told.isWords ? textOf(`{row.${told.of}}`) : `row.${told.of}`}`
     if (told.is === 'thing') return list(Object.entries(told.of).map(([name, one]) => (deeper) => `${isPlainName(name) ? name : quoted(name)}: ${value(one, deeper, name)}`), '{}', indent, ' ')
     if (told.is === 'date') return `new Date(${quoted(told.of)})`
+    if (told.is === 'file') return `require(${quoted(relativeImport(mod.file, told.of))})`
+    if (told.is === 'words') return textOf(between(told.of))
     if (told.is === 'block') return blockOf(told, indent)
     return refuse()
   }
@@ -67,7 +71,7 @@ export function writer(mod, blockOf = refuse) {
       return `${name}={${value(told, indent, name)}}`
     },
     /** Between tags. */
-    words: (said) => (/[{}<>&\n]/.test(said) || said !== said.trim() ? `{${quoted(said)}}` : said),
+    words: between,
   }
 }
 
@@ -75,9 +79,10 @@ export function writer(mod, blockOf = refuse) {
  * A component that is told all this, as a new block of a file.
  * @param {Record<string, Told>} told
  * @param {string} [inside] words between its tags
+ * @param {(between: string) => string} [textOf] the code of a text with this between its tags
  */
-export function tagTold(mod, name, told, inside) {
-  const { attribute, words } = writer(mod)
+export function tagTold(mod, name, told, inside, textOf) {
+  const { attribute, words } = writer(mod, undefined, textOf)
   const unit = step(mod.code)
   const all = (indent) => Object.entries(told).map(([name, one]) => attribute(name, one, indent))
   const [line, end] = [[name, ...all('')].join(' '), inside ? `</${name}>` : '']

@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import './alias.js'
 
-const { fixedLook, keysOf, quickOf, slotOf, usualOf } = await import('../src/lib/kinds.ts')
-const { giveLooks } = await import('../src/lib/look.ts')
+const { fixedLook, keysOf, onlyIn, onlyInAll, quickOf, slotOf, usualOf } = await import('../src/lib/kinds.ts')
+const { giveLooks, takeLook } = await import('../src/lib/look.ts')
 
 const element = (id, given) => ({ id, owner: null, component: null, phrases: [], className: null, hasClassName: false, props: {}, ...given })
 
@@ -78,4 +78,25 @@ test('what is offered for words is their size and colour, wherever they come fro
   assert.deepEqual(quickOf(given('text-sm'), shown('')), ['bg', 'p', 'radius'], 'there are no words at all')
   assert.deepEqual(quickOf(given('rounded-lg p-4 text-sm'), shown('', 'Sum')), ['bg', 'p', 'radius'], 'a box that also has a size for its words')
   assert.deepEqual(quickOf(given('flex gap-2 text-sm'), shown('', 'Sum')), ['direction', 'gap', 'items', 'radius'])
+})
+
+test('in an app that goes by classes nothing is offered that a phone does not take from them', () => {
+  const el = (id, tag, classes, more) => element(id, { tag, owner: 'Page', className: { target: id, classes }, hasClassName: true, dynamic: [], texts: [], icon: null, ...more })
+  const all = [
+    el('list', 'ScrollView', 'p-4 gap-2', { scrolls: true, takes: true }), el('box', 'View', 'p-2', { lays: true, takes: true, tells: ['padding-top', 'opacity'], dynamic: ['style'] }),
+    el('plain', 'View', 'flex-row gap-2 p-1', { lays: true, takes: true }), el('words', 'Text', 'text-lg', { texts: [{ index: 0, value: 'Hi' }] }),
+  ]
+  const model = { elements: Object.fromEntries(all.map((one) => [one.id, one])), components: {}, custom: [], theme: { on: true, native: true } }
+  const slots = Object.fromEntries(all.map((one) => [one.id, slotOf(model, one, undefined)]))
+  const open = (id, isInstance = false) => onlyIn(slots[id], isInstance)
+  // What scrolls says nothing of what is in it, and the style of a tag goes before all classes.
+  assert.deepEqual(['items', 'justify', 'direction', 'gap', 'p'].map((property) => open('list').includes(property)), [false, false, false, false, true])
+  assert.deepEqual(['opacity', 'pt', 'p', 'py', 'pb', 'items'].map((property) => open('box').includes(property)), [false, false, false, false, true, true])
+  assert.deepEqual([open('plain'), open('words')], [undefined, undefined])
+  assert.ok(!onlyInAll([slots.list, slots.plain], false, false).includes('items'))
+  // A box lays out what is in it without a class for that.
+  assert.deepEqual([usualOf(all[2], undefined, false), usualOf(all[0], undefined, false)].map((usual) => ['direction', 'items', 'gap'].every((property) => usual.includes(property))), [true, false])
+  const given = (from, to) => giveLooks(model, takeLook(model, model.elements[from], undefined, { written: null }), [{ id: to, dom: undefined }], { tree: undefined, written: null }).edits[0].changes
+  assert.deepEqual(given('plain', 'box'), { '/p': 'p-1', '/direction': 'flex-row', '/gap': 'gap-2' })
+  assert.deepEqual(given('plain', 'list'), { '/p': 'p-1' })
 })

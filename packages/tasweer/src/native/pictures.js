@@ -1,4 +1,5 @@
 // Pictures of an app on React Native: files that the code asks for, shown by a tag of a library that has to be told how large they are.
+import { posix } from 'node:path'
 import { asked } from '../packages.js'
 import { calledThere, isPhoto } from './tags.js'
 
@@ -11,6 +12,14 @@ const WIDE = 1000
 /** A size for one that does not say any. */
 const UNKNOWN = 200
 
+/** Where Metro gives out the pictures of an app. */
+export const ASSETS = '/assets/'
+/** Metro has the place of a picture behind a question mark, `/assets/?unstable_path=./assets/images/logo.png`, and we have it in the path. */
+export function plainAddress(address) {
+  const { pathname, searchParams } = new URL(address, 'http://localhost')
+  const at = pathname === ASSETS && searchParams.get('unstable_path')
+  return at ? ASSETS + encodeURI(posix.normalize(at)) : address
+}
 /** `logo@2x.png` is what a sharper screen gets in the place of `logo.png`, and the code speaks only of that one. */
 export const unscaled = (file) => file.replace(/@\d+(\.\d+)?x(?=\.\w+$)/, '')
 /** `{ uri: 'https://…' }`: a picture from elsewhere. @returns {object | null} the code of its address */

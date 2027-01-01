@@ -1137,7 +1137,7 @@ export class Images {
     for (const src of all) {
       const file = this.fileAt(src)
       const bytes = file && this.project.bytes(file)
-      const heavy = Boolean(bytes) && isHeavy(bytes) && isOwn(file)
+      const heavy = Boolean(bytes) && isHeavy(bytes) && isOwn(file) && !this.hasScales(file)
       const itself = heavy && this.project.exists(file) && !(await this.renaming(file, file)).length
       weights.push({ bytes: bytes ? bytes.length : null, ...(bytes && { file }), heavy, ...(itself && { itself }), ...(bytes && isMoving(bytes) && { moves: true }) })
     }
@@ -1181,6 +1181,7 @@ export class Images {
     const { project } = this
     const old = this.fileAt(src)
     if (!old || !project.assets.has(kept ?? '')) throw new EditError(GONE)
+    if (this.hasScales(old)) throw new EditError('Рядом лежат размеры этой картинки для других экранов, и облегчать их нужно вместе. Попросите Claude в чате.')
     const waits = !project.exists(old)
     const file = this.beside(old, path.extname(kept), waits)
     if (waits) {
@@ -1204,6 +1205,11 @@ export class Images {
     project.edits = project.edits.map((e) => (e.pair === pair ? { ...e, picture, ...(e.file !== files[0] && { quiet: true }) } : e))
     project.bring({ file, kept, pair })
     return { files: [...files, file], select: null }
+  }
+
+  /** Whether an app has the same picture for other screens beside it: `logo@2x.png`. */
+  hasScales(file) {
+    return this.isNative && this.inside(dirOf(file), []).some((name) => name !== path.posix.basename(file) && unscaled(name) === path.posix.basename(unscaled(file)))
   }
 
   /** What the same picture is called in another file: `hero.png` and `hero.webp` lie side by side. One that `waits` for the edits gives its name up. */

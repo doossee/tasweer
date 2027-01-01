@@ -36,25 +36,27 @@ import { asked } from './packages.js'
 import { pascal } from './sfc.js'
 import { isSfc, looksIn, looksOf, namedIn, oneMore, ownKeys, parseModule, parseSource, propsType, readExports, toldTo, typesAsked, typeTable } from './parse.js'
 import { hasMarkup, isMarkup } from './react.js'
-import { alongWith, checkGuards, doesAnswer, functionOf, handsOwn, hooksIn, lostNames, reach } from './reach.js'
+import { alongWith, checkGuards, doesAnswer, functionOf, handsOwn, hooksIn, lostNames, reach, sourcesIn } from './reach.js'
 import { freeNames, madeBy, topNames } from './names.js'
-import { boxFor, plainBlock, wordsInTexts } from './native/blocks.js'
+import { boxFor, plainBlock, wordsFor, wordsInTexts } from './native/blocks.js'
 import { colorsOf } from './native/colors.js'
 import { isOnPhones, plainly } from './native/files.js'
 import { familyIn } from './native/letters.js'
+import { linesTold } from './native/looks.js'
 import { settingsFor } from './native/settings.js'
-import { isPhoto } from './native/tags.js'
+import { isHolder, isPhoto, isScroll } from './native/tags.js'
 import { openersOf } from './openers.js'
 import { outcomesOf } from './outcomes.js'
 import { calledAs, namesTogether } from './ownnames.js'
 import { CHANGED, paintsOf } from './paints.js'
 import { outOfQuotes, penFor } from './pen.js'
 import { stagePiece, stagePieces } from './pieces.js'
-import { codeAt, editsAt, fileOf, isCalledSo, moves, otherwise, relativeImport, takenBy } from './renames.js'
+import { codeAt, editsAt, fileOf, isCalledSo, moves, otherwise, rebased, relativeImport, takenBy } from './renames.js'
 import { classesOf, EditError, missing, movable, present, sourceOf, unmarked } from './render.js'
 import { settingsOf, toldIn, typesFor } from './settings.js'
 import { shapesOf } from './shapes.js'
 import { fileKey, keyIn, settle } from './settle.js'
+import { takesOne, withAround } from './single.js'
 import { besideOld, colorsNamed, isColor, isSameWay, isStyled, rawFor, readSkin, saysColors, saysForAll, valueAt, STYLES } from './skin.js'
 import { isPicture, names } from './sources.js'
 import { hasClasses, plainName, Selectors, takenIn } from './selectors.js'
@@ -1260,9 +1262,14 @@ export class Project {
     info.chart = chartOf(mod, el.tag)
     // A drawing that another one can take the place of.
     info.drawing = ['code', 'file'].includes(kindOf(mod, el)) || undefined
+    if (takesOne(mod, el)) info.single = true
     if (this.known.native) {
       if (isPhoto(mod, el.tag)) info.picture = true
+      if (await this.scrolls(el.tag, mod, mods)) info.scrolls = true
+      if (isHolder(mod, el.tag)) Object.assign(info, { takes: true }, !info.scrolls && { lays: true })
       info.settings = settingsFor(mod, el.tag)
+      const tells = this.theme().mute || !el.dynamic.includes('style') ? [] : linesTold(mod, el)
+      if (tells.length) info.tells = tells
     }
     info.owner = el.owner ? `${mod.file}#${el.owner}` : null
     info.className = className && plainSlot(className)
@@ -1272,6 +1279,17 @@ export class Project {
     if (inline !== undefined) info.inline = inline
     info.line = lineOnDisk(el)
     return info
+  }
+
+  /** Whether a tag of an app on React Native scrolls: one of a library, or a component that begins with such a one. */
+  async scrolls(tag, mod, mods, seen = new Set()) {
+    if (isScroll(mod, tag)) return true
+    const key = await this.componentKey(tag, mod, mods)
+    if (!key || seen.has(key)) return false
+    const [file, name] = key.split('#')
+    const home = mods.get(file)
+    const start = home?.elements.get(home.components.get(name)?.root)
+    return Boolean(start) && this.scrolls(start.tag, home, mods, seen.add(key))
   }
 
   /** Classes that the code asks for by the names of their sheets, `src/card.module.css#title`. The star stands for any of them: only the running page knows which. */
@@ -1494,8 +1512,9 @@ export class Project {
     if (!mod) throw new EditError('Файл не найден в проекте.')
     this.writable(mod.file)
     this.follow(new Map([[mod.file, mod]]))
-    if (input.type === 'move' && fileOf(place) !== mod.file) return this.carry(input, mod, mods, along)
     const live = this.live(mod)
+    input = withAround(live, input)
+    if (input.type === 'move' && fileOf(place) !== mod.file) return this.carry(input, mod, mods, along)
     const edit = { ...input, uid: newId(), file: mod.file, rev: mod.rev, ...(input.type === 'class' && { was: classesOf(live, input) }), ...(along?.size && { along: [...along] }) }
     await this.prepare(edit, live, mods)
     const played = play(live, edit)
@@ -1770,7 +1789,7 @@ export class Project {
     if (given.length) throw new EditError('Этот блок показывает данные, которых здесь нет.')
     const said = extra && live.code.slice(extra.start, extra.end).split(/\s+/).map((piece) => piece.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+')
     const whole = unmarked(cut(live, node, startOf(live, element.listNode, node)))
-    const text = said ? whole.replace(new RegExp(`\\s+${said}`), '') : whole
+    const text = rebased(said ? whole.replace(new RegExp(`\\s+${said}`), '') : whole, sourcesIn(node), live.file, target)
     if (isAngular) return { code: penFor(live).around(node.start) ? outOfQuotes(text) : text, lang: 'angular', needs, ...brings }
     return { code: text, ...(live.sfc && { lang: live.sfc.lang }), needs, shares, ...(hooks.length && { hooks }) }
   }
@@ -1807,7 +1826,20 @@ export class Project {
     const lost = new Set()
     const { hooks } = reach(live, node, this.live(mods.get(fileOf(addressOf(place)))), place, { lost })
     for (const { name, line } of hooks) if (await this.isOwn(line.match(/ = ([\w$]+)/)[1], live.file, mods)) lost.add(name)
-    return asSeen(live, id, seen, lost, new Set(freeNames(node).filter((name) => !lost.has(name))))
+    return asSeen(live, id, this.filed(seen), lost, new Set(freeNames(node).filter((name) => !lost.has(name))))
+  }
+  /** What an app on React Native shows by the address of a file, its code asks for by the name of it. @param {import('./asis.js').Told} told @returns {import('./asis.js').Told} */
+  filed(told) {
+    if (!this.known.native || told === null || told === undefined) return told
+    if (typeof told === 'string') {
+      const file = this.known.behind?.(told)
+      return /^\/assets\/\?unstable_path=/.test(told) && file && this.exists(file) ? { is: 'file', of: file } : told
+    }
+    if (typeof told !== 'object') return told
+    if (Array.isArray(told)) return told.map((one) => this.filed(one))
+    const allOf = (all) => Object.fromEntries(Object.entries(all).map(([name, one]) => [name, this.filed(one)]))
+    if (told.is === 'thing') { const all = allOf(told.of); return all.uri?.is === 'file' ? all.uri : { ...told, of: all } }
+    return told.is === 'block' ? { ...told, told: allOf(told.told), ...(told.kids !== undefined && { kids: this.filed(told.kids) }) } : told
   }
 
   /** Blocks as they are now, each with what the page `seen` shows of it. */
@@ -2835,6 +2867,9 @@ export class Project {
       if (mods.get(file)?.components.get(name)?.takesClass === false) throw new EditError(`Вид ${name} меняется только внутри него. Откройте его или оберните в ряд.`)
       if (file && langOf(live) === 'astro') edit.kind = kindOfTag(file)
     }
+    // An app on React Native ends with an error there.
+    const isLaying = edit.type === 'class' && this.known.native && Object.entries(edit.changes).some(([key, value]) => value !== null && /(^|\/)(items|justify)$/.test(key))
+    if (isLaying && live.elements.has(edit.target) && (await this.scrolls(live.elements.get(edit.target).tag, live, mods))) throw new EditError('Прокрутке нельзя задать выравнивание: на телефоне приложение упадёт. Выровняйте то, что внутри неё.')
     const holder = edit.place?.into && live.elements.get(edit.place.into)
     if (holder) {
       const [file, name] = (await this.componentKey(holder.tag, live, mods))?.split('#') ?? []
@@ -2886,8 +2921,8 @@ export class Project {
         edit.needs.push(need, ...(said?.needs ?? []))
         if (said?.hooks) edit.hooks = said.hooks
         const told = { ...(isLetters(source) && { name }), ...props }
-        if (said) delete told.color
-        edit.code = tagOf(need.component, told, said ? [`color={${said.text}}`] : [])
+        if (said?.text) delete told.color
+        edit.code = tagOf(need.component, told, said?.text ? [`color={${said.text}}`] : [])
         called.set(need.component, `${source}#${name}`)
         if (isOfReact(source)) theirs.add(need.component)
       } else if (edit.block && this.theme().native) Object.assign(edit, await plainBlock(this, edit.block, live, mods, edit.place))
@@ -2898,7 +2933,11 @@ export class Project {
         if (!this.importedAs) await this.model()
         const button = this.buttonFor(file, mods)
         const { told, inside } = edit
-        const made = !home ? null : told ? { code: tagTold(live, name, told, inside), parts: [name] } : template(name, home, button, langOf(live))
+        const text = told && this.theme().native ? await wordsFor(this, live, mods, edit.place) : null
+        let isText = false
+        const textOf = (between) => ((isText = true), text.tag(between))
+        const made = !home ? null : told ? { code: tagTold(live, name, this.filed({ is: 'thing', of: told }).of, inside, text ? textOf : undefined), parts: [name] } : template(name, home, button, langOf(live))
+        if (isText) edit.needs.push(text.need)
         // From here on the code has it.
         delete edit.told
         delete edit.inside
@@ -2968,9 +3007,9 @@ export class Project {
     return null
   }
 
-  /** A file as others call it: on React Native one for a certain platform goes by the same name as that for all. */
+  /** A file as others call it: on React Native one for a certain platform goes by the same name as that for all, and no file by its ending. */
   asImported(file) {
-    return this.known.native ? plainly(file) : file
+    return this.known.native ? plainly(file).replace(/\.[cm]?[jt]sx?$/, '') : file
   }
 
   /** How to import a component into this module. */

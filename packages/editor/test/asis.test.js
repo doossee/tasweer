@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import './alias.js'
 
-const { reads, toldOf } = await import('../src/lib/asis.ts')
+const { reads, toldApp, toldOf } = await import('../src/lib/asis.ts')
 
 const element = (type, props = {}) => ({ $$typeof: Symbol.for('react.element'), type, props })
 const FRAGMENT = Symbol.for('react.fragment')
@@ -33,4 +33,19 @@ test('too much is not read: a list of data is nothing to be written into the cod
   const loop = {}
   loop.self = loop
   assert.ok(JSON.stringify(toldOf({ loop })).length < 300)
+})
+
+test('in an app on React Native words get a text around them where any block may stand', () => {
+  const [block, text] = [{ is: 'block' }, { is: 'string' }]
+  const shapes = { header: block, title: text, rows: { is: 'list', of: { is: 'thing', of: { icon: block, name: text } } }, pair: { is: 'row', of: [block, text] }, show: { is: 'call', of: block }, say: { is: 'call', of: text } }
+  const badge = element('i', { 'data-tsv': 'a.tsx:1:1' })
+  const words = (of) => ({ is: 'words', of })
+  const told = toldApp({ header: 'Чай', title: 'Чай', rows: [{ icon: 'a', name: 'a' }, { icon: badge, name: 'b' }], pair: ['a', 'b'], show: reads('name'), say: reads('name'), other: 'Чай' }, shapes)
+  assert.deepEqual(told, {
+    header: words('Чай'), title: 'Чай',
+    rows: [{ is: 'thing', of: { icon: words('a'), name: 'a' } }, { is: 'thing', of: { icon: { is: 'block', id: 'a.tsx:1:1', told: {} }, name: 'b' } }],
+    pair: [words('a'), 'b'], show: { is: 'read', of: 'name', isWords: true }, say: { is: 'read', of: 'name' }, other: 'Чай',
+  })
+  // Nothing at all needs no text, and a number is shown by what asks for one.
+  assert.deepEqual(toldApp({ header: '' }, shapes), { header: '' })
 })

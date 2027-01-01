@@ -376,7 +376,7 @@ export function QuickBar({ model, id, dom, copies, width, match, made, own: worn
           )}
           {slot && (
             <QuickFields
-              properties={(said ?? (free && dom ? fewFor(dom) : quickOf(wearer, dom))).filter((property) => !isElsewhere(slot, property) && !isKept(slot.own, property) && !(thing?.outer && property === "align"))}
+              properties={(said ?? (free && dom ? fewFor(dom) : quickOf(wearer, dom))).filter((property) => !slot.never?.includes(property) && !isElsewhere(slot, property) && !isKept(slot.own, property) && !(thing?.outer && property === "align"))}
               slot={slot}
               style={style}
               width={width}
