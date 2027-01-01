@@ -2,6 +2,7 @@ import { ALargeSmall, AlignCenter, AlignCenterHorizontal, AlignEndHorizontal, Al
 import { changeClasses, colorName, countOf, inUnit, isShare, listed, propertyOf, sizeKind, sizesOf, splitClass, strongly, tokens, unitFor } from "tasweer/classes"
 
 import type { Changes, Slot, Theme } from "@/lib/api"
+import { gradientIn } from "@/lib/colors"
 import { codeName, colorWords, typeWords } from "@/lib/names"
 
 /** One thing that can be chosen for a property. */
@@ -283,14 +284,61 @@ export function severalOf(each: Step[]): Step {
   return util === each[0].util ? each[0] : { util, name: each.map((one) => one.name).join(", "), each }
 }
 /** Every size of a step goes on by itself. Of several none comes to nothing, and what is nothing already stays that: it could not find back to where it was. */
-export const goOn = (step: Step | null, usual: number, way: (from: number) => Step | undefined): Step | undefined =>
-  step?.each ? severalOf(step.each.map((one) => [one.px ? way(one.px) : undefined].find((to) => to?.px) ?? one)) : way(step?.px ?? usual)
+export const goOn = (step: Step | null, way: (one: Step | null) => Step | undefined): Step | undefined =>
+  step?.each ? severalOf(step.each.map((one) => [one.px ? way(one) : undefined].find((to) => to?.px) ?? one)) : way(step)
 /** What has been typed for each of several. A comma with one digit behind it is a part of a number: "8,5". */
 function severalIn(typed: string) {
   const text = typed.replace(/(?<=\d)\s+(?=%|px|пикс)/gi, "").trim()
   return /^\d*,\d\D*$/.test(text) ? [text] : text.split(/[\s,;]+/).filter(Boolean)
 }
 
+/** What goes by the size of the letters: a height of a line is a share of them, and so is the room between them. Each may also be so many pixels. Null for what is none of that. */
+function ofLetters(property: string, said: string): { name: string; css: string } | null {
+  const [, count, unit = ""] = said.trim().toLowerCase().replace(",", ".").match(/^(-?\d*\.?\d+)\s*(px|em|%|)$/) ?? []
+  const isLine = property === "leading"
+  const n = Number(count)
+  if (count === undefined || (isLine && n <= 0)) return null
+  const share = unit === "%" ? n / 100 : unit === "em" || (isLine && !unit && n <= 4) ? n : null
+  const css = share === null ? `${round(n)}px` : `${Math.round(share * 1e4) / 1e4}${isLine ? "" : "em"}`
+  return { css, name: share === null ? `${round(n)} px` : `${round(share * 100)}%` }
+}
+/** The steps that something stands in a row with: those in pixels, or in the same words, `125%` by `150%`. And where in that row it is. */
+function rowOf(steps: Step[], now: Step | null, shown: string): { row: Step[]; at(step: Step): number; from: number } {
+  if (steps.some((s) => s.px !== undefined)) return { row: steps.filter((s) => s.px !== undefined), at: (s) => s.px!, from: now?.px ?? (Number.parseFloat(shown) || 0) }
+  const counted = (said: string) => said.match(/^(-?\d*[.,]?\d+)\s*(%|px)$/)
+  const [, count, unit] = counted(now?.name ?? shown) ?? []
+  const at = (s: Step) => Number.parseFloat(s.name.replace(",", "."))
+  return { row: unit ? steps.filter((s) => counted(s.name)?.[2] === unit).toSorted((a, b) => at(a) - at(b)) : [], at, from: Number.parseFloat(count?.replace(",", ".") ?? "0") }
+}
+/** On which side the lines of a text stand. Where it goes from the right to the left, they begin on the right. */
+export const alignIn = (textAlign: string, direction: string) => (/^(start|end)$/.test(textAlign) ? ((textAlign === "start") === (direction === "rtl") ? "right" : "left") : textAlign)
+
+/** The one so many steps further, or the last one in that direction. None of them further is the one that it stands at. */
+export function nextTo(steps: Step[], now: Step | null, shown: string, by: number): Step | undefined {
+  const { row, at, from } = rowOf(steps, now, shown)
+  if (!by) return row.findLast((s) => at(s) <= from + 0.01) ?? row[0]
+  const way = row.filter((s) => (by > 0 ? at(s) > from + 0.01 : at(s) < from - 0.01))
+  return way.at(by > 0 ? Math.min(by, way.length) - 1 : Math.max(by, -way.length))
+}
+export const isOfLetters = (property: string) => property === "leading" || property === "tracking"
+/** The step for such a one as somebody typed it or the code says it, or one of its own: `1.45`, `145%`, `26px`. */
+export function letterStep(property: string, said: string, theme: Theme): Step | null {
+  const its = ofLetters(property, said)
+  if (!its) return null
+  const isIt = ({ css }: Step) => css === its.css || (Number.parseFloat(css ?? "") === 0 && Number.parseFloat(its.css) === 0)
+  return stepsOf(property, theme).find(isIt) ?? { util: `${property}-[${its.css}]`, ...its }
+}
+
+/** What stands behind the name of a class that is no step, `[4/3]` or `55`, as people would say it and as CSS does. Nobody has words for a shadow of some other kind. */
+function valueIn(property: string, tail: string): { name: string; css: string } | null {
+  const inside = tail.match(/^\[(.+)\]$/)?.[1].replace(/(?<!\\)_/g, " ").replaceAll("\\_", "_")
+  const isEdge = /^border([TRBL]|Width)$/.test(property)
+  if (inside === undefined && !(isEdge || /^(opacity|z|aspect|stretch)$/.test(property))) return null
+  const css = inside ?? (isEdge ? `${tail}px` : property === "opacity" ? String(Number(tail) / 100) : tail.replace("/", " / "))
+  const share = property === "opacity" ? css.match(/^(\d*\.?\d+)(%?)$/) : null
+  const name = property === "shadow" ? "Своя" : property === "cols" && /auto-fi(t|ll)/.test(css) ? "сколько влезет" : share ? `${round(Number(share[1]) * (share[2] ? 1 : 100))}%` : property === "aspect" ? css.replace(/\s*\/\s*/, ":") : isEdge ? css.replace(/px$/, "") : css
+  return { name, css }
+}
 /** What a class sets, in the words of its property. One that is not among the steps is named by its size, or as it is written. */
 export function stepBy(property: string, util: string, theme: Theme): Step | null {
   if (!util) return null
@@ -298,6 +346,9 @@ export function stepBy(property: string, util: string, theme: Theme): Step | nul
   if (step) return step
   const each = theme.plain ? sizesOf(util) : null
   if (each) return severalOf(each.map((one) => stepBy(property, one, theme)!))
+  // Two in one: `text-sm/6` is a size and the height of its lines, and that one has a field of its own.
+  const letters = property === "fontSize" ? util.match(/^(text-(?:\[[^\]]+\]|[^/[]+))\/./)?.[1] : null
+  if (letters) return { ...stepBy(property, letters, theme), util } as Step
   if (property === "fitAt" || property === "bgAt") {
     const [, x, y] = util.match(/\[(?:position:)?([\d.]+)%_([\d.]+)%\]$/) ?? []
     // Newer sites name a corner the other way round.
@@ -308,6 +359,8 @@ export function stepBy(property: string, util: string, theme: Theme): Step | nul
   if (theme.plain && property === "leading" && Number(tail)) return { util, name: `${round(Number(tail) * 100)}%`, code: tail, px: Number(tail) * 100, css: tail }
   const apart = theme.plain && property === "tracking" && tail?.match(/^\[((-?[\d.]+)px)\]$/)
   if (apart) return { util, name: apart[1], code: tail, px: Number(apart[2]), css: apart[1] }
+  const its = isOfLetters(property) && !sign && tail?.startsWith("[") ? ofLetters(property, tail.slice(1, -1)) : null
+  if (its) return { util, ...its }
   if (theme.plain && property === "stretch" && tail) return { util, name: `Свободное место, долей: ${tail}` }
   const count = theme.plain && (PROPERTIES[property].sized || property.startsWith("border")) ? countOf(util) : null
   if (count && isShare(count.unit)) return shareOf(util, sign ? -count.n : count.n, count.unit)
@@ -315,12 +368,12 @@ export function stepBy(property: string, util: string, theme: Theme): Step | nul
   const [, size, unit] = tail?.match(/^\[(-?[\d.]+)(px|rem)\]$/) ?? []
   const named = tail && theme.spacing[tail]
   const px = size ? Number(size) * (unit === "rem" ? 16 : 1) : typeof named === "number" ? named : theme.any && tail && /^[\d.]+$/.test(tail) ? Number(tail) * Number(theme.spacing["1"]) : null
-  if (px === null || !PROPERTIES[property].sized) return { util, name: util }
+  if (px === null || !PROPERTIES[property].sized) return { util, name: util, ...(tail && !theme.plain && valueIn(property, sign + tail)) }
   return { util, name: sign + round(px), code: size ? undefined : tail, px: sign ? -px : px, css: `${sign}${px}px` }
 }
 
-/** A share of the screen as it is typed: "50%", or "50" where there is one already. What is typed in pixels there is meant so. */
-function shareFor(property: string, typed: string, theme: Theme): Step | null {
+/** A share of the screen of an app as it is typed: "50%", or "50" where there is one already. What is typed in pixels there is meant so. */
+function ofScreen(property: string, typed: string, theme: Theme): Step | null {
   const [, amount, sign] = (theme.share && PROPERTIES[property].sized && typed.replace(",", ".").match(/^(-?\d*\.?\d+)\s*(%|px|пикс\S*)?$/)) || []
   const isOne = isShare(theme.unit ?? "")
   const prefix = amount && (isOne || sign === "%") ? prefixOf(PROPERTIES[property].steps!(theme)) : null
@@ -337,7 +390,7 @@ function shareFor(property: string, typed: string, theme: Theme): Step | null {
 /** These may go below nothing. */
 const BACK = /^(m[xytrbl]?|top|right|bottom|left)$/
 /** An app says how high its lines are and how far its letters stand apart in numbers of its own, and a design has any: these may be typed there too. */
-const isLettered = (property: string, theme: Theme) => Boolean(theme.plain) && (property === "leading" || property === "tracking")
+const isLettered = (property: string, theme: Theme) => Boolean(theme.plain) && isOfLetters(property)
 /** Whether it may be typed. Otherwise there is only the list. */
 export const isTyped = (property: string, theme: Theme) => Boolean(PROPERTIES[property].sized) || isLettered(property, theme)
 /** The way a design tells of it: "130%", "1.3" or "21 px" for lines of 16, and "-2%" or "0.4" for the room between letters. */
@@ -351,6 +404,13 @@ function letteredFor(property: string, typed: string, theme: Theme, letters = 0)
   const share = sign === "%" || (!sign && n >= 100) ? n / 100 : !sign && n < 5 ? n : n / letters
   return share > 0 && Number.isFinite(share) ? stepBy(property, `leading-${by(share)}`, theme) : null
 }
+/** A share of the room around, of the window or of the letters: `42%`, `60vh`, `70ch`. Null where a size cannot be one. */
+function shareFor(property: string, typed: string, theme: Theme): Step | null {
+  const [, count, unit] = typed.replace(",", ".").match(/^(\d*\.?\d+)\s*(%|[sd]?v[wh]|ch)$/) ?? []
+  const named = stepsOf(property, theme).find((s) => s.util.endsWith(`-${s.code}`))
+  if (!count || !named || theme.plain || property === "fontSize" || (property === "radius" && unit !== "%")) return null
+  return stepBy(property, `${named.util.slice(0, -named.code!.length)}[${Number(count)}${unit}]`, theme)
+}
 /**
  * The step that was asked for by its name, or a size exactly as it was typed: a step of the design system where there is one. The blocks of a row in an app may have a gap each, "8, 16, 8", and one that is said as it is now stays what it is.
  * @param letters how large the letters are that it is about
@@ -363,13 +423,14 @@ export function stepFor(property: string, typed: string, theme: Theme, now?: Ste
     const each = several.map((one) => stepFor(property, one, theme)).map((step, i) => (step && step.name === was[i]?.name ? was[i] : step))
     return each.every((one) => one !== null) ? severalOf(each) : null
   }
-  const share = shareFor(property, typed.trim().toLowerCase(), theme)
+  const share = ofScreen(property, typed.trim().toLowerCase(), theme)
   if (share) return share
   const steps = stepsOf(property, theme)
   const text = typed.trim().toLowerCase()
-  const size = Number(text.replace(",", ".").replace(/\s*(px|пикс\S*)$/, ""))
-  if (!text) return null
-  if (!Number.isFinite(size)) return steps.find((s) => [s.name, s.code ?? "", s.util].some((one) => codeName(one).toLowerCase() === text)) ?? null
+  const size = /\d/.test(text) ? Number(text.replace(",", ".").replace(/\s*(px|пикс\S*|rem)$/, "")) * (text.endsWith("rem") ? (theme.rem ?? 16) : 1) : Number.NaN
+  if (!Number.isFinite(size)) return steps.find((s) => text && [s.name, s.code, s.util, s.css].some((one) => one && codeName(one).toLowerCase() === text)) ?? shareFor(property, text, theme)
+  // Letters of no size are not to be seen, and nobody could press them any more.
+  if (property === "fontSize" && size <= 0) return null
   const sign = size < 0 && BACK.test(property) ? "-" : ""
   const px = sign ? -size : Math.max(0, size)
   const step = steps.find((s) => s.px === px)
@@ -428,7 +489,7 @@ export function worksOn(condition: string, width: number, theme: Theme) {
 export function conditionLabel(condition: string, theme: Theme): string | null {
   if (!condition) return ""
   const at = widthsOf(condition, theme)
-  return at ? [at.from && `от ${at.from}`, at.to < Infinity && `до ${at.to}`].filter(Boolean).join(" ") + " px" : (CONDITIONS[condition] ?? null)
+  return at ? [at.from && `от ${at.from}`, at.to < Infinity && `до ${Math.round(at.to)}`].filter(Boolean).join(" ") + " px" : (CONDITIONS[condition] ?? null)
 }
 
 /** What a property is called, and for which screens or states: "Скругление от 768 px". */
@@ -451,16 +512,38 @@ export const colorOf = (key: string, value: string) => (PROPERTIES[splitKey(key)
 /** An edit of classes in words: "Скругление: 12". */
 export const describeChange = (key: string, value: string | null, theme: Theme) => `${propertyLabel(key, theme)}: ${classLabel(key, value, theme)}`
 
+/** Where a row begins and ends goes by several names, and newer browsers answer with one more, `flow-start`. */
+export const endIn = (value: string) => value.replace(/^(?:flow-)?(start|end)$/, "flex-$1")
+/** What a thing is painted with now: a colour, or the gradient that is all of its background. A line may be drawn on some of the sides alone. */
+export function paintNow(property: string, style: CSSStyleDeclaration): string {
+  const edge = property === "borderColor" && Object.values(SIDES).find(([, edge]) => Number.parseFloat(style[`border${edge}Width`]) > 0)?.[1]
+  return (property === "bg" && gradientIn(style)) || style[(edge ? `border${edge}Color` : PROPERTIES[property].css![0]) as "color"]
+}
 /** What the page has for a property that has no class of its own, in the same words: "14" or "Обычная". */
 export function shownNow(property: string, style: CSSStyleDeclaration | null, theme: Theme): string {
   const { css, sized } = PROPERTIES[property]
   if (style && isLettered(property, theme)) return letteredNow(property, style)
   // An icon of an app may stand in a box that is larger than itself.
   const value = (property === "size" && style?.getPropertyValue("--tasweer-icon")) || (css && style?.[css[0] as "color"]) || ""
-  const step = value && stepsOf(property, theme).find((s) => s.css === value)
+  const step = value && stepsOf(property, theme).find((s) => s.css === (property === "self" ? endIn(value) : value))
   if (step) return step.name
   const size = value.match(/^(-?[\d.]+)px$/)
   return size && sized ? round(Math.round(Number(size[1]) / unitIn(theme, style))) : ""
+}
+const ICONS: Record<string, (style: CSSStyleDeclaration) => string> = {
+  align: (s) => ({ left: "text-left", center: "text-center", right: "text-right" })[alignIn(s.textAlign, s.direction)] ?? "",
+  direction: (s) => (s.flexDirection.startsWith("column") ? "flex-col" : "flex-row"),
+  items: (s) => ({ normal: "items-stretch", stretch: "items-stretch", "flex-start": "items-start", center: "items-center", "flex-end": "items-end" })[endIn(s.alignItems)] ?? "",
+  justify: (s) => ({ normal: "justify-start", "flex-start": "justify-start", center: "justify-center", "flex-end": "justify-end", "space-between": "justify-between" })[endIn(s.justifyContent)] ?? "",
+}
+/** The same for one that is chosen by icons: the class of the one that fits. */
+export const iconNow = (property: string, style: CSSStyleDeclaration | null) => (style ? ICONS[property]?.(style) : undefined)
+/** Whether blocks differ in something that no class of theirs sets. */
+export function variesNow(property: string, styles: CSSStyleDeclaration[], theme: Theme): boolean {
+  const [name] = PROPERTIES[property].css ?? []
+  // The height of lines goes by the size of the text.
+  const plain = (style: CSSStyleDeclaration) => (property === "leading" ? String(round(Number.parseFloat(style.lineHeight) / Number.parseFloat(style.fontSize))) : PROPERTIES[property].color ? paintNow(property, style) : name ? style[name as "color"] : "")
+  return new Set(styles.map((style) => iconNow(property, style) ?? (shownNow(property, style, theme) || plain(style)))).size > 1
 }
 
 /** The same of the lines and letters of an app. Its page says a height in pixels, and its theme as a share. */
@@ -490,7 +573,7 @@ export function acting(classes: string, properties: string[], width: number, the
 }
 
 /** The look on a computer is the base, and what is changed on a narrower screen stays on such screens: up to this width, where the look may change next. */
-const COMPUTER = 1024
+export const COMPUTER = 1024
 export const limitOf = (width: number, theme: Theme) => (theme.max && width < COMPUTER && sizes(theme.screens).find(([, from]) => from > width)) || null
 
 /** The condition that a change made on a screen of this width is written for. */

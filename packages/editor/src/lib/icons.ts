@@ -81,6 +81,9 @@ export function makersOf(model: Model, svg: Element) {
     makers.push({ called: [...new Set(names)], look: lookFrom({ ...(typeof id === "string" && model.elements[id]?.props), ...props }), ...(typeof id === "string" && { id }) })
   }
   const own = fiberOf(svg)
+  // In Angular an icon stands in its own tag: `<svg lucideHome>`.
+  const id = own?.memoizedProps?.["data-tsv"]
+  if (typeof id === "string" && model.elements[id]?.icon) add([], { "data-tsv": id })
   for (let fiber = own; fiber && (fiber === own || !HOST_TAGS.has(fiber.tag)); fiber = fiber.return ?? undefined) {
     if (fiber !== own) add(callsItself(fiber.type), fiber.memoizedProps)
     for (const { name, props } of [...(fiber._debugInfo ?? [])].reverse()) if (name !== undefined) add([name], props)

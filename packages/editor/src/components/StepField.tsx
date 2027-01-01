@@ -4,14 +4,15 @@ import { ChevronDown, SwatchBook, type LucideIcon } from "lucide-react"
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { RowButton } from "@/components/ui/row-button"
 import { codeName } from "@/lib/names"
-import { goOn, isSame, stepsWith, toCome, type Step } from "@/lib/properties"
+import { goOn, isSame, nextTo, stepsWith, toCome, type Step } from "@/lib/properties"
+import { useRefused } from "@/lib/refused"
 import { cn } from "@/lib/utils"
 
 /** A row of quick presses is one edit. */
 const SETTLE = 250
 /** So many pixels of the hand are one step. */
 const PULL = 7
-/** The code has what was chosen after so long, or it never will: an edit may be refused. */
+/** The code has what was chosen after so long, or it never will: an edit may come to nothing without a word. */
 const LATE = 4000
 
 type Props = {
@@ -39,12 +40,6 @@ type Props = {
   onChange(util: string | null): void
 }
 
-/** The next step of a size in one direction. */
-function next(steps: Step[], from: number, way: number) {
-  const sized = steps.filter((s) => s.px !== undefined)
-  return way > 0 ? sized.find((s) => s.px! > from + 0.01) : sized.findLast((s) => s.px! < from - 0.01)
-}
-
 /** One size or word: typed, picked from the steps of the design system, or pulled by the icon. Arrows go through the steps. */
 export function StepField({ label, title, step, steps, shown = "", find, kept, icon: Icon, focus, fresh = false, className, foot, onPreview, onChange }: Props) {
   const [open, setOpen] = useState(fresh)
@@ -58,16 +53,19 @@ export function StepField({ label, title, step, steps, shown = "", find, kept, i
   const pull = useRef<{ x: number; from: Step | null } | null>(null)
   const input = useRef<HTMLInputElement>(null)
   const now = ahead === undefined ? step : ahead
+  const refused = useRefused()
+  const forget = () => {
+    sent.current = []
+    setAhead(undefined)
+  }
   useEffect(() => {
     sent.current = toCome(sent.current, step)
     if (!sent.current.length && !waiting.current) setAhead(undefined)
   }, [step?.util])
+  useEffect(forget, [refused])
   useEffect(() => {
     if (ahead === undefined) return
-    const late = setTimeout(() => {
-      sent.current = []
-      setAhead(undefined)
-    }, LATE)
+    const late = setTimeout(forget, LATE)
     return () => clearTimeout(late)
   }, [ahead])
 
@@ -97,13 +95,11 @@ export function StepField({ label, title, step, steps, shown = "", find, kept, i
     clearTimeout(timer.current)
     timer.current = setTimeout(() => last.current(to), SETTLE)
   }
-  /** What the page has while nothing is chosen. */
-  const usual = Number.parseFloat(shown) || 0
 
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "ArrowUp" || e.key === "ArrowDown") {
       e.preventDefault()
-      go(goOn(now, usual, (from) => next(steps, from, e.key === "ArrowUp" ? 1 : -1)))
+      go(goOn(now, (one) => nextTo(steps, one, shown, e.key === "ArrowUp" ? 1 : -1)))
     } else if (e.key === "Enter") {
       e.preventDefault()
       save()
@@ -124,9 +120,8 @@ export function StepField({ label, title, step, steps, shown = "", find, kept, i
       pull.current = { x: e.clientX, from: now }
     } else if (e.type === "pointermove" && pull.current) {
       const { x, from } = pull.current
-      const sized = steps.filter((s) => s.px !== undefined)
       const by = Math.round((e.clientX - x) / PULL)
-      const to = goOn(from, usual, (size) => sized[Math.max(0, Math.min(sized.length - 1, sized.findLastIndex((s) => s.px! <= size + 0.01) + by))])
+      const to = by || !from ? goOn(from, (one) => nextTo(steps, one, shown, by)) : from
       if (to && to.util !== now?.util) go(to)
     } else pull.current = null
   }
@@ -179,7 +174,7 @@ export function StepField({ label, title, step, steps, shown = "", find, kept, i
       <StepList
         steps={stepsWith(steps, now)}
         now={now}
-        near={now?.px ?? usual}
+        near={now?.px ?? (Number.parseFloat(shown) || 0)}
         kept={kept}
         foot={foot}
         onPreview={onPreview}

@@ -13,6 +13,12 @@ test('a look is taken off again, but not what the page itself has written meanwh
   assert.deepEqual(without(read), ['url("/hero.jpg")', ''])
   assert.equal(without(() => hero.style.transition), 'none', 'on its way to another look it would have neither')
   assert.deepEqual([...read(), hero.style.transition], ['url("/tried.jpg")', 'url("/tried.jpg")', 'all 1s'])
+  // What is pulled by a handle moves at once, and has its own way to move again when it is let go.
+  preview([hero, card], { backgroundImage: 'url("/pulled.jpg")', transition: 'none' })
+  without(read)
+  drop()
+  assert.deepEqual([...read(), hero.style.transition], ['url("/hero.jpg")', '', 'all 1s'])
+  preview([hero, card], { backgroundImage: 'url("/tried.jpg")' })
 
   hero.style.backgroundImage = 'url("/new.jpg")'
   assert.deepEqual(without(read), ['url("/new.jpg")', ''])
@@ -20,6 +26,12 @@ test('a look is taken off again, but not what the page itself has written meanwh
   preview([], null)
   assert.deepEqual(read(), ['url("/new.jpg")', ''])
   assert.deepEqual(without(read), read(), 'nothing is tried any more')
+
+  // The page may write the very same, `style={{ backgroundImage }}`, and then it is its own.
+  preview([card], { backgroundImage: 'url("/tried.jpg")' })
+  card.style.setProperty('background-image', 'url("/tried.jpg")')
+  preview([], null)
+  assert.equal(card.style.backgroundImage, 'url("/tried.jpg")')
 })
 
 /** An element of a page that says a colour and a size by itself, or what is laid over that. With `10px!` a class wins over all that is not important. */

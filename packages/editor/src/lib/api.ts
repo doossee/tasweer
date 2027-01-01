@@ -1,5 +1,5 @@
-import { APART } from 'tasweer/apart'
-import { knowSizes, type SizeKind } from 'tasweer/classes'
+import { AT_ONCE } from 'tasweer/atonce'
+import { knowSteps, type SizeKind } from 'tasweer/classes'
 
 import type { Away } from './dragged'
 import { RETURNED } from './frame'
@@ -114,6 +114,10 @@ export type ElementInfo = {
   phrases: string[]
   className: Slot | null
   hasClassName: boolean
+  /** Classes that it asks for by the names of their sheets, `src/card.module.css#title`. A star is any of them, and with a question mark at the end it is not there at all times. */
+  byName?: string[]
+  /** What its tag says of its look itself, by the names of CSS. Null for a value that only the running page knows, or for all of it. */
+  inline?: Record<string, string | null> | null
   texts: { index: number; value: string }[]
   /** How many things stand in it, with those that only the code knows: `{children}`. */
   units: number
@@ -138,6 +142,8 @@ export type ElementInfo = {
   page?: true
   /** The pages of the site are shown in it, whichever of them is open, or it is all of the site: without it nothing would be left. */
   pages?: true
+  /** Whether it stands there depends on the page that is open: `{pathname === '/login' && <Note />}`. */
+  byPage?: true
   /** It stands in a list, and what is put beside it goes into its own place there: a cell of a table. */
   apart?: true
   /** In a list where something only keeps the blocks apart: an empty box between two of them. `gap` is set for that, and `nth` tells which of the others a block is. */
@@ -158,7 +164,7 @@ export type Cva = {
   base: Slot | null
   groups: Record<string, Record<string, Slot | null>>
   defaults: Record<string, string>
-  /** Read from the props type: the variants are known, their styles are not. */
+  /** Read from the props type or from tables of the code: a variant cannot be added to them, and of some the styles are not known. */
   typed?: boolean
   /** Props without a default: the value is always written out. */
   required?: string[]
@@ -180,6 +186,8 @@ export type ComponentInfo = {
   usages: string[]
   cva: Cva | null
   slot: Slot | null
+  /** The block that is the look of its own tag, where a framework puts a component into one: in Angular. */
+  host?: string
   empty: boolean
   /** False when it drops a className given from outside. */
   takesClass: boolean
@@ -199,6 +207,10 @@ export type ComponentInfo = {
   face?: string
   /** A whole page, however many ways lead to it. */
   page?: boolean
+  /** Pages of the site are shown in it: it is the root of the site, or a layout. */
+  frame?: true
+  /** Classes of such sheets that stand in its code outside of any tag, and may come to each of them. */
+  byName?: string[]
 }
 
 /** Something the insert menu offers: a component alone or a family that works together. */
@@ -376,20 +388,33 @@ export type EditInput =
   | { type: 'head'; name: 'image'; photo?: Photo | null; site?: string }
   /** Another look for a part of a component that no tag of the code shows. `name` is the component and `piece` the part, as the person sees them. */
   | { type: 'piece'; name: string; piece: string; id?: string; changes: Record<string, Wish> }
+  /** The same for several blocks of the code at once. Those of a kind that need a class for it get one and the same. */
+  | { type: 'pieces'; of: { name: string; piece: ''; id: string; changes: Record<string, Wish> }[] }
 
 /** A place that says how a part of a component looks, or could say it. `px` and `text` are for a name of a theme, which may count in another way than the page does. */
 export type Way =
-  | { to: 'rule'; file: string; selector: string; at?: string[]; nth?: number }
-  | { to: 'new'; selector: string; /** The rule that it goes behind. */ after?: string; file?: string }
+  | { to: 'rule'; file: string; selector: string; at?: string[]; nth?: number; /** The line has to win over an important one. */ isImportant?: true }
+  | { to: 'new'; selector: string; /** The conditions that it stands in, where it is not for all screens. */ at?: string[]; /** The rule that it goes behind: the last one with these words, or the one that `behind` tells. */ after?: string; behind?: { at: string[]; nth: number }; /** In the same layer as that one. */ isInside?: true; /** Or the one that it goes right before, which is to win over it. */ before?: string; file?: string; /** Which sheet of that file, where it has several. */ sheet?: number; isImportant?: true }
   | { to: 'library'; component: string; token: string; px?: number; text?: string | number }
+  /** A rule for a block of the code alone. It gets a class for that, and the sign `&` in the selector stands for this class. */
+  | { to: 'own'; selector: string; at?: string[]; after?: string; behind?: { at: string[]; nth: number }; isInside?: true; file: string; sheet?: number; /** Words that it cannot go by, as other styles of the page have rules about them. True where some of those cannot be read. */ busy?: string[] | true; isImportant?: true }
+  /** The tag of the block itself: `style="gap: 8px"`. */
+  | { to: 'style' }
 /** What a property is to be: `css` has the lines for it, `util` is the class that means the same, and `color` a colour of the site that goes into the lines. The first of the places that has words for it gets it. */
-export type Wish = { css: Record<string, string | null>; util?: string | null; color?: string; ways: Way[] }
+export type Wish = { css: Record<string, string | null>; util?: string | null; color?: string; /** It is about the left or the right of a text that goes from the right to the left. */ isTurned?: true; ways: Way[] }
 
 /** A rule in a stylesheet of the project. `nth` tells rules with the same selector apart, and `applies` are the classes that it takes from Tailwind. */
-export type SheetRule = { file: string; line: number; selector: string; at: string[]; nth: number; says: [name: string, value: string, important?: true][]; applies: string }
+export type SheetRule = { file: string; /** Which one of them in this file, where that has several. */ sheet?: number; /** Its classes are names for the code alone, in styles that a component of Vue has in its own file. */ isByName?: true; line: number; selector: string; at: string[]; /** Those conditions and the layers, from the outside in, where it is in any layer. */ around?: string[]; nth: number; says: [name: string, value: string, important?: true][]; applies: string }
 /** The theme of a library of components. `global` are its names for all of them, and `said` is what the project says there, with the name of a colour of the site where it goes by those. */
 export type Library = { name: string; global: string[]; components: Record<string, string[]>; file: string | null; said: { /** Empty for all of them. */ component: string; token: string; text: string; color?: string; px?: number }[] }
-export type Sheets = { rules: SheetRule[]; library: Library | null }
+/** Which sheet of a component the rules about its own blocks go to, where there is one, or a place for one. */
+export type Room = { sheet: number; /** Its rules are for all of the site. */ isOpen?: true; /** Its classes are names for the code alone. */ isByName?: true } | { isNone: true }
+/**
+ * `homes` are the stylesheets for all of the site, the main one first: a new rule goes into one of them. `held` tells who has a sheet, by its name: components, by their keys
+ * or their files, and `""` for all of the site. `card.ts?1` is the second sheet in the file of a class. `takes` is the other way round, with those alone that a file names itself,
+ * and `rooms` tells where in the file of a component the rules about its own blocks go: one that is not in there gets its first styles with them.
+ */
+export type Sheets = { rules: SheetRule[]; library: Library | null; homes?: string[]; held?: Record<string, string[]>; takes?: Record<string, string[]>; parts?: Record<string, string[]>; rooms?: Record<string, Room>; /** The page is told by the server which file each of its rules is from. */ isSigned?: boolean }
 
 /** Edits the server makes itself: a block that was copied, or came from another file as one of a pair, and code written by Claude. */
 type ServerEdit =
@@ -410,8 +435,12 @@ type ServerEdit =
   /** `value` is the address of the picture on the site. */
   | { type: 'head'; name: 'icon' | 'image'; value: string; site?: string }
   /** What has become of another look for a part of a component: lines of a rule, or a name of the theme. With `made` the rule is a new one. */
-  | { type: 'rule'; name: string; piece: string; id?: string; file: string; selector: string; at: string[]; nth: number; made?: true; after?: string; changes: Record<string, Pick<Wish, 'css' | 'util'>> }
+  | { type: 'rule'; name: string; piece: string; id?: string; file: string; selector: string; at: string[]; nth: number; made?: true; after?: string; behind?: { at: string[]; nth: number }; isInside?: true; changes: Record<string, Pick<Wish, 'css' | 'util' | 'isTurned'>> }
   | { type: 'library'; name: string; piece: string; id?: string; key: string; file: string; component: string; token: string; value: string | null; css: Record<string, string | null>; util: string | null }
+  /** The same for a block whose own tag says it. */
+  | { type: 'inline'; id: string; name: string; piece: string; changes: Record<string, Pick<Wish, 'css' | 'util' | 'isTurned'>> }
+  /** A block has got a class, so that a rule can be about it alone. */
+  | { type: 'dub'; id: string; name: string; sheet: string; nth?: number; from?: string }
 
 /** `stale`: it changes nothing now. Of those `present` ones are in the code already, and `waits` is set where the person can say what to do with it. `quiet`: it only comes along with another of its pair. `page` is where it was made, `was` holds the classes before an edit of classes, `left` the languages that still say what the phrase said before, `from` the words that a translation was made from, and `picture` the files of pictures that it shows. */
 export type Edit = (EditInput | ServerEdit) & { uid: string; /** Counts its later changes. */ v?: number; file: string; stale: boolean; present?: boolean; waits?: boolean; pair?: string; quiet?: boolean; page?: string; was?: string; left?: string[]; from?: string; picture?: { file?: string; files?: string[]; /** The address on the page of the one that was there. */ src?: string; /** What a drawing was called that is code now. */ name?: string; light?: boolean; whole?: Whole; /** Nothing but the part that is seen has changed. */ moved?: boolean; gone?: boolean } }
@@ -536,7 +565,7 @@ export type Branch = { name: string; remote: string | null }
 export type Change = { id: string; title: string; name: string | null; at: string }
 
 /** Steps of the design system by kind. A number is pixels, or a number without a unit. */
-export type Theme = { /** Every number is a step of spacing. */ any: boolean; /** There are classes for screens up to a width: `max-sm:p-4`. */ max: boolean; /** One class says how wide and how high: `size-4`. */ pair: boolean; /** A class that wins over all others is `mb-0!`, and not `!mb-0`. */ signLast?: boolean; /** The site has Tailwind at all. */ on: boolean; /** A look has nothing but numbers and words: no shares of the block around, no `auto`, and no other look for another screen. */ plain?: boolean; /** Styles of text that have a name, with their sizes, or how they look where only the page knows it. */ typo?: Record<string, number | string>; /** What some of the sizes that have a name are counted in, when that is not pixels. */ units?: Record<string, string>; /** The same for all sizes without a name: a theme for one property of one element has it. */ unit?: string; /** What they are counted in there when they are no shares of the screen. */ usual?: string; /** The side of the screen that a share there is meant of. */ share?: "vw" | "vh" } & Record<'spacing' | 'text' | 'radius' | 'leading' | 'tracking' | 'weight' | 'maxW' | 'shadow' | 'font' | 'screens', Record<string, number | string>>
+export type Theme = { /** Every number is a step of spacing. */ any: boolean; /** There are classes for screens up to a width: `max-sm:p-4`. */ max: boolean; /** One class says how wide and how high: `size-4`. */ pair: boolean; /** A class that wins over all others is `mb-0!`, and not `!mb-0`. */ signLast?: boolean; /** The site has Tailwind at all. */ on: boolean; /** So many pixels are one `rem` on the page, where it is not 16. */ rem?: number; /** Nothing on the site makes styles out of classes, so they are not what its look is changed by. */ mute?: boolean; /** A look has nothing but numbers and words: no shares of the block around, no `auto`, and no other look for another screen. */ plain?: boolean; /** Styles of text that have a name, with their sizes, or how they look where only the page knows it. */ typo?: Record<string, number | string>; /** What some of the sizes that have a name are counted in, when that is not pixels. */ units?: Record<string, string>; /** The same for all sizes without a name: a theme for one property of one element has it. */ unit?: string; /** What they are counted in there when they are no shares of the screen. */ usual?: string; /** The side of the screen that a share there is meant of. */ share?: "vw" | "vh" } & Record<'spacing' | 'text' | 'radius' | 'leading' | 'tracking' | 'weight' | 'maxW' | 'shadow' | 'font' | 'screens', Record<string, number | string>>
 
 /** What an edit does, and to what. `mark` is the language of words. */
 export type Told = { text: string; mark?: string; about: string }
@@ -626,7 +655,7 @@ function unpack({ delta, ...rest }: Omit<Model, 'elements' | 'components'> & { d
     delete (name.startsWith('files') ? files : components)[name.slice(at + 1)]
   }
   Object.assign(held, { number: delta.number, files, components })
-  knowSizes(Object.keys(rest.theme.text))
+  knowSteps(rest.theme)
   return { ...rest, elements: Object.assign({}, ...Object.values(files)), components }
 }
 
@@ -648,7 +677,7 @@ async function ask(name: string, init: RequestInit) {
     return fetch(API + name, init).catch(() => null)
   }
   do {
-    const res = await (APART.has(name) ? send() : inTurn(send))
+    const res = await (AT_ONCE.has(name) ? send() : inTurn(send))
     if (res && (res.status < 502 || res.status > 504)) return res
     await new Promise((done) => setTimeout(done, 250))
   } while (Date.now() - since < AWAY)

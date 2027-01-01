@@ -83,6 +83,17 @@ test('a component that only shows what it is told can stand on any page, and non
   assert.doesNotMatch(code, /#(Loader|Home)"/)
 })
 
+test('a page makes samples of React alone, so nothing that is written in Vue is promised one', async (t) => {
+  const site = await open('', { files: {
+    'package.json': '{"type":"module","dependencies":{"vue":"3.5.0"}}',
+    'src/ui/Card.vue': "<script setup lang=\"ts\">\ndefineProps<{ title: string }>()\n</script>\n<template><b>{{ title }}</b></template>\n",
+    'src/Home.vue': "<script setup lang=\"ts\">\nimport Card from './ui/Card.vue'\n</script>\n<template><main><Card title=\"a\" /><Card title=\"b\" /></main></template>\n",
+  } })
+  t.after(() => site.close())
+  const card = (await site.call('model')).components['src/ui/Card.vue#Card']
+  assert.deepEqual([card.kind, card.exported, card.still, card.props.map(({ name }) => name)], ['reused', true, undefined, ['title']])
+})
+
 test('what the types of other files say of a component is known: its variants, its settings, and what it must be told', async (t) => {
   const site = await open('', { files: FILES })
   t.after(() => site.close())

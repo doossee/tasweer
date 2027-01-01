@@ -145,6 +145,32 @@ export function Home({ user, children }) {
     await assert.rejects(p.paste(place, [idOf(tag)], tag, [seen]), /данные, которых здесь нет/)
 })
 
+test('блок страницы, написанной классом, тоже встаёт таким, каким был на экране', async () => {
+  const { p, now, idOf, place } = await pages(`import { Component } from "react"
+import { Card } from "./ui"
+
+export class Home extends Component {
+  state = { open: 2 }
+  render() {
+    return (
+      <main>
+        <Card title={this.props.title} onOpen={() => this.setState({ open: 0 })} wide>
+          <b>{this.state.open}</b> open
+        </Card>
+      </main>
+    )
+  }
+}
+`, { 'src/ui.tsx': 'export const Card = (p) => <section {...p} />\n' })
+  const seen = block(idOf('Card'), { title: 'Заказы', onOpen: ACT, wide: true }, [block(idOf('b'), {}, 2), ' open'])
+  await assert.rejects(p.paste(place, [idOf('Card')], 'Карточка'), /данные, которых здесь нет/)
+  await p.paste(place, [idOf('Card')], 'Карточка', [seen])
+  assert.equal(between(now('src/Away.tsx')), `      <Card title="Заказы" onOpen={() => {}} wide>
+        <b>2</b> open
+      </Card>
+`)
+})
+
 test('часть, которую знал только её файл, становится общей, и отмена возвращает оба файла', async () => {
   const { p, now, idOf, place } = await pages(`const LABELS = { a: "Чай" }
 type Tone = "red" | "blue"

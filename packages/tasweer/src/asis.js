@@ -1,5 +1,6 @@
 // A block the way the page shows it now. Such a copy of it can stand where nobody knows its data: what it says and how it looks is written right into its code.
 import { EditError } from './errors.js'
+import { askedOfThis } from './homes.js'
 import { quoteOf } from './imports.js'
 import { indentAt, step } from './layout.js'
 import { freeNames } from './names.js'
@@ -88,7 +89,7 @@ export function tagTold(mod, name, told, inside) {
  * @param {ReturnType<typeof parseModule>} mod
  * @param {string} id
  * @param {Seen} seen
- * @param {Set<string>} lost names that nobody knows in the other place
+ * @param {Set<string>} lost names that nobody knows in the other place, and what a class asks of itself: `this.props.rows`
  * @param {Set<string>} known those that the block uses and that are known there
  * @returns {{ live: ReturnType<typeof parseModule>, id: string }} the file with the block as it is seen, and the block in it
  */
@@ -96,7 +97,7 @@ export function asSeen(mod, id, seen, lost, known) {
   const { code } = mod
   const { node } = mod.elements.get(id)
   /** What is made in a loop around a block, and only there, is unknown outside of it too. */
-  const isLost = (piece) => freeNames(piece).some((name) => lost.has(name) || (!known.has(name) && homeIn(mod, piece, name)))
+  const isLost = (piece) => freeNames(piece).some((name) => lost.has(name) || (!known.has(name) && homeIn(mod, piece, name))) || askedOfThis(mod, piece).some((words) => lost.has(words))
   const write = writer(mod, (told, indent) => blockOf(told, indent))
   /** The code of a block that is told of by its id, or of several things in one, to stand in a line with this indent. */
   const blockOf = (told, indent) => {

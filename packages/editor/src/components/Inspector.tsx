@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, Columns2, Copy, ExternalLink, MapPin, Paintbrush, P
 
 import type { Send } from "@/App"
 import { ClassFields, KEPT, OwnNote } from "@/components/ClassFields"
+import { OwnFields, type OwnDoing } from "@/components/OwnFields"
 import { Field, TextField } from "@/components/Field"
 import { IconField } from "@/components/IconField"
 import type { IconDoing } from "@/components/IconSwap"
@@ -35,6 +36,7 @@ import { fixedLook, hasOwnLook, isAfloat, isDeaf, keysOf, onlyIn, slotOf, usualO
 import type { Match } from "@/lib/match"
 import { inCode, propName, valueName } from "@/lib/names"
 import type { Chosen } from "@/lib/outcomes"
+import type { OwnLook } from "@/lib/own"
 import { paintsIn, type Shown } from "@/lib/paints"
 import type { Within } from "@/lib/grips"
 import type { Look } from "@/lib/preview"
@@ -170,6 +172,8 @@ type ElementProps = {
   page: string[]
   /** The component that it is a part of, when that is not only here. */
   part: Part | null
+  /** On which other pages it is seen, when it is a part of no such component. */
+  spread: string | null
   /** The other parts of the component that is open. */
   parts?: ReactNode
   /** The picture that it is, or only frames, on this page. */
@@ -177,6 +181,10 @@ type ElementProps = {
   tree: Tree | undefined
   /** A library has made what is in it, and its look is changed part by part. */
   made: boolean
+  /** Its look, where no classes say it but a stylesheet. `isReading`: that is not known yet. */
+  own: OwnLook | null
+  isReading: boolean
+  onOwn: OwnDoing
   /** This copy of a component gets a look of its own beside what that one gives it. */
   free: boolean
   /** The icon that it is, or has. */
@@ -201,7 +209,7 @@ type ElementProps = {
   onCopy?: (() => void) | null
 }
 
-export function ElementInspector({ model, id, block, match, dom, copies, width, shown, files, page, part, parts, onCopy, picture, tree, made, free, icon, paints, outcomes, things, onThing, actions, doing, send, onSelect, onSwap, onMove, onUnbend, onLighten, onTake }: ElementProps) {
+export function ElementInspector({ model, id, block, match, dom, copies, width, shown, files, page, part, spread, parts, onCopy, picture, tree, made, own, isReading, onOwn, free, icon, paints, outcomes, things, onThing, actions, doing, send, onSelect, onSwap, onMove, onUnbend, onLighten, onTake }: ElementProps) {
   const keyName = useKeyName()
   const el = model.elements[id]
   const { stage } = actions
@@ -227,6 +235,7 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
   const setProp = (name: string, value: string | number | boolean | null) => void stage({ type: "prop", id: told.id, name, value })
   const style = useStyle(dom, model)
   const deaf = isDeaf(model, el)
+  const { mute } = model.theme
   /** The words of a button or a row in an app are blocks of their own, and are changed here too. */
   const texts = [el, ...Object.values(model.elements).filter((one) => one.grip === id)].flatMap((one) => one.texts.map((t) => ({ ...t, id: one.id })))
   const isOwn = !instance || free || hasOwnLook(model, el)
@@ -237,7 +246,7 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
     <>
       <InspectorHeader title={nameOf(model, el)} words={wordsOf(model, id)} copies={copies} kind={custom ? "custom" : instance ? "component" : undefined} file={el.file} line={el.line} />
 
-      {part && (
+      {part && !own?.isAll && (
         <PanelSection className="mx-2 rounded-xl bg-component-muted px-2">
           <p className="text-component">
             Вид изменится {part.reach}: это часть{" "}
@@ -245,6 +254,11 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
               {part.name}
             </button>
           </p>
+        </PanelSection>
+      )}
+      {spread && !part && !own?.isAll && (
+        <PanelSection className="mx-2 rounded-xl bg-component-muted px-2">
+          <p className="text-component">Вид изменится {spread}: этот блок для них общий</p>
         </PanelSection>
       )}
 
@@ -380,11 +394,12 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
           />
         </PanelSection>
       )}
-      {!slot && !made && (!deaf || wraps) && el.chart !== "part" && (
+      {own && <OwnFields own={own} model={model} doing={onOwn} />}
+      {!slot && !made && !own && (mute ? !instance && !isReading : !deaf || wraps) && el.chart !== "part" && (
         <PanelSection>
           {isFlutter(model) ? (
             <PanelNote>У «{nameOf(model, el)}» нет своих отступов и фона. Оберните в блок, и их можно будет задать блоку.</PanelNote>
-          ) : deaf ? <PanelNote>{nameOf(model, el)} сам решает, сколько места занять. Оберните его в ряд, и размер и отступы можно будет задать ряду.</PanelNote> : <FixedLook why="Вид этого блока приходит из другого места кода." ask="Измени вид этого блока: " actions={actions} />}
+          ) : deaf && !mute ? <PanelNote>{nameOf(model, el)} сам решает, сколько места занять. Оберните его в ряд, и размер и отступы можно будет задать ряду.</PanelNote> : <FixedLook why="Вид этого блока приходит из другого места кода." ask="Измени вид этого блока: " actions={actions} />}
         </PanelSection>
       )}
 
@@ -427,7 +442,7 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
         </PanelSection>
       )}
 
-      {instance?.system && <NewVariant component={instance} from={look.variant} el={el} actions={actions} />}
+      {!mute && instance?.system && <NewVariant component={instance} from={look.variant} el={el} actions={actions} />}
     </>
   )
 }
@@ -490,6 +505,7 @@ export function ComponentInspector({ model, component, look, actions, onSite, re
   const using = (group: string, value: string) => usages.filter((u) => String(u.props[group] ?? cva!.defaults[group]) === value).length
   const base = cva?.base ?? component.slot
   const fixed = fixedLook(model, component)
+  const { mute } = model.theme
   /** The copy on the screen may have it from somewhere else, and then a change here is seen on others. */
   const whyNot = (slot: Slot, key: string) => {
     const { condition, property } = splitKey(key)
@@ -548,7 +564,7 @@ export function ComponentInspector({ model, component, look, actions, onSite, re
         const value = values[look[group]] ? look[group] : cva!.defaults[group]
         const slot = values[value]
         return (
-          slot && (
+          !mute && slot && (
             <PanelSection key={group} data-section={group}>
               <PanelTitle title={`${group}: ${value}`}>
                 {propName(group)}: {valueName(value).toLowerCase()}
@@ -559,18 +575,18 @@ export function ComponentInspector({ model, component, look, actions, onSite, re
           )
         )
       })}
-      {cva?.typed && !fixed && (
+      {cva?.typed && !fixed && Object.values(cva.groups).some((values) => Object.values(values).includes(null)) && (
         <PanelSection>
           <PanelNote>Чем варианты отличаются, задано в коде. Здесь меняется то, что у них общее.</PanelNote>
         </PanelSection>
       )}
-      {base && (
+      {!mute && base && (
         <PanelSection data-section="base">
           <PanelTitle>{cva ? "Общее для всех вариантов" : "Вид"}</PanelTitle>
           {fields(base)}
         </PanelSection>
       )}
-      <NewVariant component={component} from={look.variant} actions={actions} />
+      {!mute && <NewVariant component={component} from={look.variant} actions={actions} />}
       {usages.length > 0 && <Usages model={model} usages={usages} onShow={actions.show} />}
     </>
   )

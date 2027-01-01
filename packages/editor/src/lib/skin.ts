@@ -2,6 +2,7 @@
 import { createContext } from "react"
 
 import type { Edit, Model, Skin, SkinColor, SkinPlace } from "@/lib/api"
+import { posed, rulesOn, STATES, variablesIn } from "@/lib/cascade"
 import { paint, rgbOf, writtenLike } from "@/lib/colors"
 import { brightnessOn, isApp, type Seen } from "@/lib/flutter"
 import { isInk } from "@/lib/names"
@@ -19,7 +20,7 @@ export const askedBy = (edit: Edit) => (edit.type === "style" ? (edit.changes["/
 /** What is only tried on. `on` are the custom properties that it stands behind, each in one theme, or in every one, and corners that the code keeps go by their names. `text` is what a stylesheet would say. */
 export type Trial = { color?: string; text: string; on: { prop: string; theme: string | null }[] }
 
-export const isStyles = ({ file }: SkinPlace) => /\.(css|scss|sass|less)$/.test(file)
+export const isStyles = ({ file }: SkinPlace) => /\.(css|scss|sass|less|vue|svelte|astro)$/.test(file)
 /** The colour itself, when only its numbers are there. */
 export const cssOf = (text: string, within: string | null) => (/^-?[\d.]+(deg|%)?[\s,]/.test(text) ? `${within ?? (text.includes("%") ? "hsl" : "rgb")}(${text})` : text)
 
@@ -152,6 +153,24 @@ export function turnOf({ colors, raw }: Skin, e: Edit): [string, string] | null 
 export function namedOn(doc: Document, names: string[]): Set<string> {
   const classes = new Set([...doc.querySelectorAll("[class]")].flatMap((dom) => [...dom.classList]))
   return new Set([...["background", "foreground"].filter((name) => names.includes(name)), ...namedIn(classes, names)])
+}
+/** The same where no class says a colour: `color: var(--accent)` in a rule about something on the page, or in the tag itself. */
+export function toldOn(doc: Document, colors: Pick<SkinColor, "name" | "prop">[]): Set<string> {
+  const names = new Map(colors.map(({ name, prop }) => [prop, name]))
+  const found = new Set<string>()
+  // What is behind the name of another colour is not on the page by that.
+  const read = (css: string) => variablesIn(css.replace(/(^|;)\s*--[\w-]+\s*:[^;]*/g, "")).forEach((prop) => names.has(prop) && found.add(names.get(prop)!))
+  const isThere = (selector: string) => {
+    const plain = STATES.reduce(posed, selector).replaceAll(":not(*)", ":where(*)").replace(/::[\w-]+(\([^)]*\))?/g, "")
+    try {
+      return /[\s>+~]$|^$/.test(plain) || doc.querySelector(plain) !== null
+    } catch {
+      return false
+    }
+  }
+  for (const { each, style } of rulesOn(doc)) if (style.cssText.includes("var(") && each.some(({ text }) => isThere(text))) read(style.cssText)
+  for (const dom of doc.querySelectorAll('[style*="var("]')) read(dom.getAttribute("style")!)
+  return found
 }
 function namedIn(classes: Iterable<string>, names: Iterable<string>): Set<string> {
   const wanted = new Set(names)

@@ -223,7 +223,7 @@ function wayTo(node, goal) {
 }
 
 /** Calls that give back what they are given, or what a function in them does. */
-const SAME = /^(useMemo|useState|useRef|useCallback|computed|ref|shallowRef|reactive|filter|concat|toReversed|toSorted|slice)$/
+const SAME = /^(useMemo|useState|useRef|useCallback|computed|ref|shallowRef|reactive|signal|filter|concat|toReversed|toSorted|slice)$/
 
 /** The type that the code around a list gives it. */
 async function typeAt(way, home, types, find) {
@@ -244,7 +244,8 @@ async function typeAt(way, home, types, find) {
       type = given(typeIn(node.id))
       // One without a type is what the component that gets it takes.
       if (!type && node.id.type === 'Identifier') for (const use of usesOf(way[0], node.id.name)) type ??= await propOf(use.tag, use.name)
-    } else if (/^TS(As|Satisfies)Expression$/.test(node.type)) type = nameOf(node.typeAnnotation.typeName) === 'const' ? type : given(node.typeAnnotation)
+    } else if (node.type === 'ClassProperty') type = given(typeIn(node))
+    else if (/^TS(As|Satisfies)Expression$/.test(node.type)) type = nameOf(node.typeAnnotation.typeName) === 'const' ? type : given(node.typeAnnotation)
     else if (isFunction(node) || node.type === 'ObjectMethod' || node.type === 'ClassMethod') {
       const of = node.returnType ? null : await types.open(type)
       type = given(node.returnType?.typeAnnotation) ?? (of?.node?.type === 'TSFunctionType' ? { ...of, node: (of.node.typeAnnotation ?? of.node.returnType)?.typeAnnotation } : type)

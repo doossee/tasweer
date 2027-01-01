@@ -5,6 +5,7 @@ import { ChevronUp, ImageUp, Move, Paintbrush, Replace, SlidersHorizontal } from
 import { ClassControl } from "@/components/ClassFields"
 import { IconFace, IconSwap, type IconDoing } from "@/components/IconSwap"
 import type { Actions } from "@/components/Inspector"
+import { OwnReach, type OwnDoing } from "@/components/OwnFields"
 import { PaintQuick } from "@/components/PaintFields"
 import { MOVE } from "@/components/PictureField"
 import { ThingBar } from "@/components/ThingBar"
@@ -23,10 +24,11 @@ import { hasOwnLook, quickOf, quickOwn, slotOf, wearerOf } from "@/lib/kinds"
 import { isLike, type Match } from "@/lib/match"
 import { inCode, propName, propWords, valueName } from "@/lib/names"
 import { outcomeEdit, reachOf, type Chosen } from "@/lib/outcomes"
+import type { OwnLook } from "@/lib/own"
 import type { Shown } from "@/lib/paints"
 import { fewFor } from "@/lib/pieces"
 import type { Look } from "@/lib/preview"
-import { acting, chainTo, conditionFor, conditionLabel, PROPERTIES, shownNow, themeFor } from "@/lib/properties"
+import { acting, chainTo, conditionFor, conditionLabel, paintNow, PROPERTIES, shownNow, themeFor } from "@/lib/properties"
 import { shapeOf } from "@/lib/shapes"
 import { decides, restated, sideChanges, sidesOf } from "@/lib/sides"
 import { useStyle } from "@/lib/style"
@@ -144,15 +146,16 @@ type FieldsProps = {
   style: CSSStyleDeclaration | null
   /** Width of the screen it is changed on. */
   width: number
-  model: Model
+  model: Pick<Model, "theme" | "colors">
+  /** The corners of the whole app that it has: see `shapeOf`. */
+  shape?: string | null
   resolveColor(token: string): string
   onPreview(look: Look | null): void
   onChange(changes: Changes): void
 }
 /** A few properties in a row, each with nothing but its value. */
-export function QuickFields({ properties, slot, style, width, model, resolveColor, onPreview, onChange }: FieldsProps) {
+export function QuickFields({ properties, slot, style, width, model, shape, resolveColor, onPreview, onChange }: FieldsProps) {
   const { classes } = slot
-  const el = model.elements[slot.target]
   return properties.map((property) => {
     const sides = sidesOf(property)
     const find = (properties: string[]) => acting(classes, properties, width, model.theme)
@@ -167,9 +170,9 @@ export function QuickFields({ properties, slot, style, width, model, resolveColo
         note={conditionLabel(condition, model.theme) ?? ""}
         util={at ? (sides ? restated(property, at.util) : at.util) : ""}
         shown={shownNow(property, style, theme)}
-        now={PROPERTIES[property].color ? style?.[PROPERTIES[property].css![0] as "color"] : undefined}
+        now={PROPERTIES[property].color && style ? paintNow(property, style) : undefined}
         kept={Boolean(at && at.condition !== condition)}
-        inSkin={property === "radius" && el ? shapeOf(model.skin.shapes, el, classes) : null}
+        inSkin={property === "radius" ? shape : null}
         theme={theme}
         colors={model.colors}
         resolveColor={resolveColor}
@@ -191,10 +194,15 @@ type Props = {
   match: Match | null
   /** A library has made what is in it, and its look is changed part by part. */
   made: boolean
+  /** Its look, where no classes say it but a stylesheet. */
+  own: OwnLook | null
+  onOwn: OwnDoing
   /** This copy of a component gets a look of its own beside what that one gives it. */
   free: boolean
   /** The component that it is a part of, when that is not only here. */
   part: Part | null
+  /** On which other pages it is seen, when it is a part of no such component. */
+  spread: string | null
   /** The thing of a list that is selected: a part of the element, all of it, or what it is the name of. */
   thing: Thing | null
   onThing: ThingDoing
@@ -219,7 +227,7 @@ type Props = {
 }
 
 /** The few properties an element of this kind is usually opened for. The rest is one press away. */
-export function QuickBar({ model, id, dom, copies, width, match, made, free, part, thing, onThing, onWhole, full, actions, onFull, outside, onSelect, picture, icon, paints, outcomes, onSwap, onMove }: Props) {
+export function QuickBar({ model, id, dom, copies, width, match, made, own: worn, onOwn, free, part, spread, thing, onThing, onWhole, full, actions, onFull, outside, onSelect, picture, icon, paints, outcomes, onSwap, onMove }: Props) {
   const el = model.elements[id]
   const instance = isComponent(model, el) ? model.components[el.component!] : null
   const style = useStyle(dom, model)
@@ -308,11 +316,16 @@ export function QuickBar({ model, id, dom, copies, width, match, made, free, par
               только здесь
             </span>
           )}
-          {part && !thing?.outer && (
+          {part && !thing?.outer && !worn?.places && (
             <Tooltip label={`Часть ${part.name}: вид изменится ${part.reach}. Нажмите, чтобы выбрать ${part.name} целиком`}>
               <Button variant="ghost" size="sm" className="px-1.5 text-xs text-component" onClick={() => onSelect(part.place)}>
                 {part.reach}
               </Button>
+            </Tooltip>
+          )}
+          {spread && !part && !thing?.outer && !worn?.places && (
+            <Tooltip label={`Вид изменится ${spread}: этот блок для них общий`}>
+              <span className="px-1.5 text-xs whitespace-nowrap text-component">{spread}</span>
             </Tooltip>
           )}
 
@@ -359,6 +372,12 @@ export function QuickBar({ model, id, dom, copies, width, match, made, free, par
           {toLook}
           <PaintQuick id={id} paints={paints} actions={actions} />
 
+          {worn && (
+            <>
+              <OwnReach own={worn} />
+              <QuickFields properties={worn.quick.filter((property) => !(thing?.outer && property === "align"))} slot={worn.slot} style={style} width={worn.width} model={{ theme: worn.theme, colors: model.colors }} resolveColor={onOwn.resolveColor} onPreview={onOwn.preview} onChange={onOwn.give} />
+            </>
+          )}
           {slot && (
             <QuickFields
               properties={(said ?? (free && dom ? fewFor(dom) : quickOf(wearer, dom))).filter((property) => !isElsewhere(slot, property) && !isKept(slot.own, property) && !(thing?.outer && property === "align"))}
@@ -366,6 +385,7 @@ export function QuickBar({ model, id, dom, copies, width, match, made, free, par
               style={style}
               width={width}
               model={model}
+              shape={model.elements[slot.target] && shapeOf(model.skin.shapes, model.elements[slot.target], slot.classes)}
               resolveColor={actions.resolveColor}
               onPreview={actions.preview}
               onChange={(changes) => actions.stage({ type: "class", target: slot.target, picked: slot.picked, changes })}

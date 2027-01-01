@@ -45,7 +45,7 @@ export const alone = (code, from, to) => code.slice(0, from).replace(/[^\r\n]/g,
 const attrOf = (block, name) => block.props.find((p) => p.type === ATTRIBUTE && p.name === name)
 const errorOf = (error, line = error.loc?.start.line) => Object.assign(new SyntaxError(error.message), { loc: error.loc?.start, line })
 
-/** The parts of a file: `setup` and `plain` scripts, and the template. */
+/** The parts of a file: `setup` and `plain` scripts, the template, and what is no code for us: styles, words in `<i18n>`. */
 function blocksOf(code) {
   const root = parseVue(code, {
     parseMode: 'sfc', comments: true, whitespace: 'preserve',
@@ -54,8 +54,16 @@ function blocksOf(code) {
   const blocks = root.children.filter((c) => c.type === ELEMENT)
   const scripts = blocks.filter((b) => b.tag === 'script' && !attrOf(b, 'src') && b.innerLoc)
   const template = blocks.find((b) => b.tag === 'template' && !attrOf(b, 'src') && ['html', undefined].includes(attrOf(b, 'lang')?.value?.content))
-  return { setup: scripts.find((b) => attrOf(b, 'setup')), plain: scripts.find((b) => !attrOf(b, 'setup')), template }
+  const [setup, plain] = [scripts.find((b) => attrOf(b, 'setup')), scripts.find((b) => !attrOf(b, 'setup'))]
+  return { setup, plain, template, others: blocks.filter((b) => ![setup, plain, template].includes(b)) }
 }
+
+/** What stands in the styles of a file, each in the place that Vue counts it by: those with nothing in them are none, and one that is taken from a file has only its place. */
+export const stylesOf = (code) =>
+  blocksOf(code).others.filter((b) => b.tag === 'style').flatMap((b) => {
+    const said = b.innerLoc ? code.slice(b.innerLoc.start.offset, b.innerLoc.end.offset) : ''
+    return attrOf(b, 'src') ? [null] : said.trim() ? [said] : []
+  })
 
 class Template {
   constructor(code, plugins, imports, flat) {
@@ -322,7 +330,7 @@ function optionsOf(body) {
  * @returns {object} the file as a tree of Babel. `sfc` tells where its parts are
  */
 export function parseSfc(code, file, flat = false) {
-  const { setup, plain, template } = blocksOf(code)
+  const { setup, plain, template, others } = blocksOf(code)
   const comments = []
   const pluginsOf = (block) => ['typescript', 'decorators-legacy', ...(/x$/.test(attrOf(block, 'lang')?.value?.content ?? '') ? ['jsx'] : [])]
   const read = (block) => {
@@ -338,7 +346,7 @@ export function parseSfc(code, file, flat = false) {
   const all = { start: 0, end: code.length, loc: { start: { line: 1, column: 0 }, end } }
   const file_ = (body) => ({ type: 'File', program: { type: 'Program', sourceType: 'module', directives: [], body, ...all }, comments, ...all })
   if (flat) {
-    const markup = template ? [reader.element(template)] : []
+    const markup = [...(template ? [reader.element(template)] : []), ...others.map((block) => hidden(reader.element(block), { isRaw: true }))]
     return file_([...shared, ...own, ...markup].sort((a, b) => a.start - b.start))
   }
 

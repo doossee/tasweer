@@ -16,7 +16,7 @@ export function looseJson(text) {
 }
 
 /** What the settings of TypeScript tell about names of folders: `paths`, each with the folder that it is told from, and the folder that names without a dot may begin in. `home` is the folder of those that take these over: by "${configDir}" that one is meant. */
-function pathsIn(file, home = path.dirname(file), seen = new Set()) {
+export function pathsIn(file, home = path.dirname(file), seen = new Set()) {
   if (seen.has(file) || !fs.existsSync(file)) return {}
   seen.add(file)
   let own
@@ -71,12 +71,12 @@ function folderOf(source, importer) {
 
 /**
  * @param {string} root
- * @param {{ isThere?(file: string): boolean, names?(): Record<string, string>, configs?: string[] }} [told] `isThere` knows of files that are not on the disk, and `names` are those that the settings of the framework give to folders and files of the project
+ * @param {{ isThere?(file: string): boolean, names?(): Record<string, string>, configs?: () => string[] }} [told] `isThere` knows of files that are not on the disk, `configs` are the settings of TypeScript that may count, and `names` are those that the settings of the framework give to folders and files of the project
  * @returns {((source: string, importer: string) => string | null) & { renew(): void }} `renew` reads the settings of TypeScript again
  */
-export function resolver(root, { isThere = () => false, names = () => ({}), configs = ['tsconfig.json', 'jsconfig.json'] } = {}) {
+export function resolver(root, { isThere = () => false, names = () => ({}), configs = () => ['tsconfig.json', 'jsconfig.json'] } = {}) {
   let known = null
-  const settings = () => (known ??= pathsIn(configs.map((name) => path.join(root, name)).find((file) => fs.existsSync(file)) ?? ''))
+  const settings = () => (known ??= pathsIn(configs().map((name) => path.join(root, name)).find((file) => fs.existsSync(file)) ?? ''))
   const isFile = (file) => isThere(file) || (fs.statSync(file, { throwIfNoEntry: false })?.isFile() ?? false)
   const fileAt = (at) => {
     const end = path.extname(at)
