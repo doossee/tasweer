@@ -71,9 +71,9 @@
     const told = unpack(res.headers.get(HEAD))
     if (!told || told.failed) throw new TypeError('Failed to fetch')
     const given = new Headers(told.headers)
-    const all = Map.groupBy(told.headers, ([name]) => name)
     // Two cookies are one line for an app, and two for a page.
-    given.forEach = (run) => all.forEach((list, name) => run(list.map(([, value]) => value).join(','), name, given))
+    const valueOf = (name) => told.headers.flatMap(([one, value]) => (one === name ? [value] : [])).join(',')
+    given.forEach = (run) => new Set(told.headers.map(([name]) => name)).forEach((name) => run(valueOf(name), name, given))
     const answer = new Response([204, 205, 304].includes(told.status) ? null : res.body, { status: told.status, statusText: told.said })
     return Object.defineProperties(answer, { url: { value: told.url }, redirected: { value: told.url !== url.href }, headers: { value: given } })
   }
