@@ -777,7 +777,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     if (!next?.alone) return
     const { key, mark, born, by } = next.alone
     // A class that the place has had before is nothing to take back.
-    justMade.current = printOf(next.edits) === printOf(model.edits) ? undefined : { key, mark, edits: printOf(next.edits) }
+    const uids = next.edits.flatMap(({ uid }) => (model.edits.some((e) => e.uid === uid) ? [] : uid))
+    justMade.current = uids.length ? { key, mark, uids, edits: printOf(next.edits) } : undefined
     const nodes = frame?.tree.byId.get(at?.id ?? current ?? "") ?? []
     const near = nodes.filter((n) => chainOf(n).some((one) => one.id === id))
     setComing({ id, key, mark, look, was: isOn ? entered : null, part: at && { ...at, id: born?.[at.id] ?? at.id }, selected: current && (born?.[current] ?? current), copy: Math.max(0, near.indexOf(nodes[at?.copy ?? copy])), until: Date.now() + PATIENCE })
@@ -1114,9 +1115,13 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   useEffect(() => {
     if (open.mark && chosen && frame && design.holds(frame.tree, chosen)) pickIn(chosen, null, open)
   }, [open.mark, chosen])
-  /** The place that has got a look of its own, and the edits of that moment. */
-  const justMade = useRef<{ key: string | null; mark?: string; edits: string }>(undefined)
+  /** The place that has got a look of its own, by which edits, and all the edits of that moment. With `isOlder` there have been others since then. */
+  const justMade = useRef<{ key: string | null; mark?: string; uids: string[]; edits: string; isOlder?: boolean }>(undefined)
   const printOf = (edits: Edit[]) => edits.map((e) => `${e.uid} ${e.v ?? 0}`).join()
+  useEffect(() => {
+    const made = justMade.current
+    if (made && printOf(model.edits) !== made.edits) made.isOlder = true
+  }, [model])
   // Where nothing has been changed after that, nothing is left behind: there would be an edit that no one sees, and code that does nothing.
   useEffect(() => {
     const made = justMade.current
@@ -1126,7 +1131,9 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     // The last change may still be on its way.
     const timer = setTimeout(() => {
       justMade.current = undefined
-      if (printOf(latestModel.current.edits) === made.edits && !busyTasks.length) void send("undo")
+      if (printOf(latestModel.current.edits) !== made.edits || busyTasks.length) return
+      // What was changed and changed back again is the last step now.
+      void (made.isOlder ? send("unstage", { uid: made.uids }) : send("undo"))
     }, LANDED)
     return () => clearTimeout(timer)
   }, [open, coming, busy])
