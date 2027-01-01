@@ -7,7 +7,7 @@ import { PARTS as LETTERS } from './letters.js'
 import { fillIn, isList, roomsIn } from './lists.js'
 import { circle, color, number, size } from './measures.js'
 import { besides, breadth, byProperty, cast, corner, frame, height, insets, isFree, long, one, pick, radius, saidBy, shape, side, spot, styled, tint } from './parts.js'
-import { alien, apiece, elsewhere, follow, isPlain, Pen } from './pen.js'
+import { alien, apiece, elsewhere, follow, isPlain, needed, Pen } from './pen.js'
 import { isApart, readGaps, writeGaps } from './spacing.js'
 import { isTold, real } from './told.js'
 import { argOf, chosenIn, madeIn, numberOf, sizeIn, sizeOf, textOf } from './values.js'
@@ -182,7 +182,28 @@ const spoken = (() => {
     },
   }
 })()
-const box = [insets('p', ['padding']), insets('m', ['margin']), painted, width, tall, ...bounds(['constraints'])]
+/** Where what a box holds stands in it. Nothing stands in an empty one. */
+const within = (() => {
+  const own = spot('innerAt', 'place', ['alignment'])
+  return { ...own, read: (d) => (argOf(d.call, 'child') || argOf(d.call, 'children') ? own.read(d) : { classes: [], can: [] }) }
+})()
+/** The same for those that do nothing else. Without a word of it that is the middle, and `Center` cannot be told another place. */
+const placed = {
+  props: ['innerAt'],
+  read(d) {
+    const { classes, can, busy } = within.read(d)
+    return classes.length || busy ? { classes, can, busy } : { classes: ['place-center'], can: ['innerAt'] }
+  },
+  write(pen, d, look) {
+    if (!look.get('innerAt')) throw needed()
+    if (d.tag !== 'Center') return within.write(pen, d, look)
+    const { start, end } = pen.classIn(d.call)
+    pen.letIn(d.call, 'Align')
+    pen.s.overwrite(start, end, 'Align')
+    pen.more()
+  },
+}
+const box = [within, insets('p', ['padding']), insets('m', ['margin']), painted, width, tall, ...bounds(['constraints'])]
 const grid = (path) => [always('grid'), one('cols', 'grid-cols', [...path, 'crossAxisCount'], number()), one('gapX', 'gap-x', [...path, 'crossAxisSpacing'], size), one('gapY', 'gap-y', [...path, 'mainAxisSpacing'], size)]
 const padded = [insets('p', ['padding'])]
 /** What keeps two others apart in a row goes the way of the row. */
@@ -203,8 +224,9 @@ const PARTS = {
   ...Object.fromEntries(['Text', 'SelectableText', 'AutoSizeText'].map((name) => [`${name}.rich`, [spoken, align, long]])),
   Icon: icon, ImageIcon: icon,
   Image: photo, FadeInImage: picture, SvgPicture: [...picture, tint], CachedNetworkImage: photo, ExtendedImage: photo,
-  Container: box, AnimatedContainer: box, Ink: box, DecoratedBox: [painted], ColoredBox: [one('bg', 'bg', ['color'], color, 'Colors.transparent')],
+  Container: box, AnimatedContainer: box, Ink: [...padded, painted, width, tall], DecoratedBox: [painted], ColoredBox: [one('bg', 'bg', ['color'], color, 'Colors.transparent')],
   Padding: padded, AnimatedPadding: padded, SliverPadding: padded,
+  Center: [placed], Align: [placed], AnimatedAlign: [placed], Stack: [within], IndexedStack: [within], FractionallySizedBox: [within],
   Row: flex, Column: flex,
   Wrap: [always('flex', 'flex-wrap'), pick('justify', ['alignment'], 'WrapAlignment', { ...JUSTIFY }), one('gapX', 'gap-x', ['spacing'], size), one('gapY', 'gap-y', ['runSpacing'], size)],
   SizedBox: [apart(width, 'width', 'height'), apart(tall, 'height', 'width')], Gap: [between], SliverGap: [between], ConstrainedBox: bounds(['constraints']), LimitedBox: [], AspectRatio: [aspect], Opacity: [opacity], AnimatedOpacity: [opacity],

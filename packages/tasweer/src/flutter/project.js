@@ -20,6 +20,7 @@ import { reach, wayToPlace } from '../dart/reach.js'
 import { readyCode, readyIn, settingsOf } from '../dart/ready.js'
 import { wideIn } from '../dart/room.js'
 import { roundAt } from '../dart/rounds.js'
+import { standsFor } from '../dart/shells.js'
 import { apartBy, thingsIn } from '../dart/spacing.js'
 import { isBar, spotFor, spotsOf } from '../dart/spots.js'
 import { asShares } from '../dart/stand.js'
@@ -703,7 +704,7 @@ export class FlutterProject extends Project {
 
   async prepare(edit, live, mods) {
     if (edit.type === 'style') return void Object.assign(edit, edit.changes['/radius'] ? { was: roundAt(live, edit.way, this.libraries) } : { was: styleAt(live, edit.way, this.libraries), font: this.lettersAt(edit) })
-    if (edit.type === 'class' && live.elements.has(edit.target)) edit.changes = asShares(live, live.elements.get(edit.target), edit.changes)
+    if (edit.type === 'class' && live.elements.has(edit.target)) edit.changes = asShares(live, standsFor(live, live.elements.get(edit.target)), edit.changes)
     if (edit.type === 'text') edit.was = live.elements.get(edit.id)?.texts.find((t) => t.index === edit.index)?.value
     if (edit.type === 'wrap') {
       if (!Object.hasOwn(WRAPS, edit.direction)) throw new EditError('Неизвестное направление.')

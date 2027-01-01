@@ -87,7 +87,9 @@ export const pick = (property, path, type, words) => ({
 /** The names that a place in a frame has, in the words of the look and in those of Flutter. */
 const SPOTS = { center: 'center', top: 'topCenter', bottom: 'bottomCenter', left: 'centerLeft', right: 'centerRight', 'left-top': 'topLeft', 'right-top': 'topRight', 'left-bottom': 'bottomLeft', 'right-bottom': 'bottomRight' }
 const spotIn = ([x, y]) => [{ 0: 'left', 100: 'right' }[x], { 0: 'top', 100: 'bottom' }[y]].filter(Boolean).join('-') || 'center'
-/** Which part of a picture is seen in a frame that cuts it. Flutter counts from -1 to 1 what the look has in shares of all that is cut off. */
+/** Code that thinks of languages that run from the right says start and end, and goes on doing so. */
+const isAlong = (node, at) => /^AlignmentDirectional\b|\.\w+(Start|End)$/.test(textOf(at, bare(node)))
+/** Which part of a picture is seen in a frame that cuts it, or where something stands in a box. Flutter counts from -1 to 1 what the look has in shares of all that is cut off, or left. */
 export const spot = (property, prefix, path) => ({
   props: [property],
   read(d) {
@@ -111,7 +113,9 @@ export const spot = (property, prefix, path) => ({
     const [, ...shares] = said.match(/^\[(?:position:)?(-?[\d.]+)%_(-?[\d.]+)%\]$/) ?? []
     if (!SPOTS[said] && !shares.length) throw alien()
     const [x, y] = shares.map((n) => String(Math.round((Number(n) / 50 - 1) * 10000) / 10000))
-    pen.put(d.call, path, { text: SPOTS[said] ? `Alignment.${SPOTS[said]}` : `Alignment(${x}, ${y})`, isConst: true })
+    const { arg } = follow(d.call, path)
+    const [type, name] = arg && isAlong(arg.value, d.at) ? ['AlignmentDirectional', SPOTS[said]?.replace('Left', 'Start').replace('Right', 'End')] : ['Alignment', SPOTS[said]]
+    pen.put(d.call, path, { text: `${type}${name ? `.${name}` : `(${x}, ${y})`}`, isConst: true })
   },
 })
 /** The one colour that a drawing is painted in, whatever colours it has of its own. */

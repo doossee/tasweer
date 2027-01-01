@@ -31,9 +31,11 @@ import { reach, wayToPlace } from './reach.js'
 import { KIND, kindsOf, tellWithin, turn, withinOf } from './ready.js'
 import { refont } from './refont.js'
 import { reround } from './reround.js'
+import { reshell } from './reshell.js'
 import { restyle } from './restyle.js'
 import { mainOf, sideBy, siteOf } from './room.js'
 import { bared, insert, isTall, indented, noteOf, remove, rowOf, startOf } from './rows.js'
+import { joined, joinedLook } from './shells.js'
 import { isLoose } from './spacing.js'
 import { isPiece, isSpan } from './spans.js'
 import { spotFor } from './spots.js'
@@ -704,17 +706,18 @@ const change = {
   },
   class(mod, edit) {
     let now = mod
-    const { className } = need(mod, edit.target)
-    let left = className ? counted(className.classes, edit.changes, unitsIn(mod)) : edit.changes
-    const room = roomOf(edit)
+    const element = need(mod, edit.target)
+    const block = joined(mod, element)
+    const isWhole = block.core === element
+    let left = counted(isWhole ? joinedLook(block).classes : element.className?.classes ?? '', edit.changes, unitsIn(mod))
     let boxes = 0
-    const born = () => bornId(mod.file, edit.uid, 2000 + boxes++)
+    const d = { room: roomOf(edit), fixed: edit.fixed, made: new Map(), born: () => bornId(mod.file, edit.uid, 2000 + boxes++) }
     for (let n = 0; Object.keys(left).length; n++) {
-      const element = need(now, edit.target)
-      if (!element.look) throw new EditError(`Вид ${element.tag} меняется только внутри него. Откройте его или оберните в ряд.`)
       if (n > 40) throw new EditError('С этой правкой код уже не прочитать, поэтому она не сделана.')
       const s = new MagicString(now.code)
-      left = redress(s, now, { ...element.look, room, asks: element.className.asks, born }, element.way, left)
+      // The widget that the block went by may be gone by now, or have another one in it that does more.
+      const found = isWhole ? block.members.findLast(({ id }) => now.elements.has(id)) : null
+      left = reshell(s, now, found ? joined(now, need(now, found.id)).core : need(now, edit.target), d, left)
       const code = s.toString()
       if (code !== now.code) now = parseDart(mod.file, code, true)
     }

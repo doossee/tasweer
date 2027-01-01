@@ -9,6 +9,7 @@ import { narrowAt } from './narrow.js'
 import { Pen } from './pen.js'
 import { fateOf, GONE, isEnded, isMeasured, isStretched, mainOf, siteOf, STOPS, UNKNOWN, WANTS, WHOLE, WORSE } from './room.js'
 import { remove, rowOf } from './rows.js'
+import { standsFor } from './shells.js'
 import { isPiece } from './spans.js'
 import { standing } from './standing.js'
 import { inSteps } from './steps.js'
@@ -32,7 +33,7 @@ const shareOf = ({ around }) => around.findLast((call) => /^(Expanded|Flexible)$
 const isApp = (element) => Boolean(element) && !element.holds && element.way.some((node) => node.type === 'Call' && /^run(App|Widget)$/.test(node.callee.name))
 
 const valueIn = (mod, { node, way, look }) => ({ node, site: siteOf(way, { unit: mod.unit, abroad: look?.at.abroad }) })
-const endOf = (mod, element, axis) => isEnded(element.way.slice(0, -1), axis, { unit: mod.unit, isShare: isShare(element) })
+export const endOf = (mod, element, axis) => isEnded(element.way.slice(0, -1), axis, { unit: mod.unit, isShare: isShare(element) })
 /** Whether there is an end where a widget stands that it can be stretched to: false where there is none, undefined when nobody can tell. */
 const hasEnd = (mod, element, axis) => {
   const end = endOf(mod, element, axis)
@@ -77,10 +78,9 @@ export function named(mod, uid) {
 
 /** Writes at a widget, which may have no look of its own. */
 const penOf = (s, mod, { way, look }) => new Pen(s, mod, way, look ?? { needs: new Set(), at: { code: mod.code, scope: mod.unit, libraries: librariesNow().libraries, way } })
-/** Puts a widget around another one. `told` is what it is told beside that. */
-function around(s, mod, element, name, told = '') {
+/** Puts a widget around another one. `told` is what it is told beside that, and `isConst` whether it can be made once for the whole app. */
+export function around(s, mod, element, name, told = '', isConst = !isCounted(told)) {
   const { cover, way } = element
-  const isConst = !isCounted(told)
   const up = way.slice(0, way.indexOf(cover))
   const points = isConst || !fixedBy(up) ? [] : fixPoints(cover)
   const isWhole = points[0] === cover.start
@@ -185,7 +185,7 @@ function twinOf(before, now, element) {
   return null
 }
 /** Whether only things of one kind can stand there, as the items of a menu do. Nothing goes around such a thing, and what holds it knows how large it is. */
-const isNarrow = ({ code, unit }, { way, cover }) => {
+export const isNarrow = ({ code, unit }, { way, cover }) => {
   const up = way.slice(0, way.indexOf(cover))
   const narrow = narrowAt([...up, cover], { code, scope: unit, libraries: librariesNow().libraries, way: up })
   return Boolean(narrow) && !narrow.word
@@ -244,6 +244,7 @@ function mending(mod, troubles, { edit, before, n, isTurned, isTold, isNew }) {
   /** Whether one of them cannot do without. */
   const isNeeded = (axis) => (one) => (isShare(one) ? !isTurned : fateIn(mod, one, axis) >= WANTS)
   const isLoose = (trouble) => sharesIn(trouble).length > 0 && !sharesIn(trouble).some(isNeeded(trouble.axis))
+  const target = mod.elements.get(edit.target)
   /** A row that has come from somewhere else has its blocks as somebody has written them. */
   const isWritten = (row) => Boolean(edit.from) && isNew(row)
 
@@ -255,7 +256,7 @@ function mending(mod, troubles, { edit, before, n, isTurned, isTold, isNew }) {
     const end = hasEnd(mod, row, axis)
     // A line between two blocks is not for the other direction.
     if (fate >= WANTS && !(isTurned && fate === GONE)) {
-      if (end !== false && element.id === edit.target && edit.changes?.['/stretch'] === null) throw unsized(axis)
+      if (end !== false && target && element === standsFor(mod, target) && edit.changes?.['/stretch'] === null) throw unsized(axis)
       if (end !== false) return (s) => around(s, mod, element, 'Expanded')
     } else if ((axis === 'x' || fate === UNKNOWN) && fate <= UNKNOWN && (end || (end !== false && isNew(row))) && !isWritten(row) && !inRow(mod, row).some((one) => shareOf(one) || isShare(one))) return (s) => around(s, mod, element, 'Flexible')
   }
