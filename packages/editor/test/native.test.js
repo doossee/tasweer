@@ -383,13 +383,15 @@ test('a value that the code works out is left to it', async () => {
 
 test('a copy of a component gives its settings and its own style to another copy', async () => {
   const made = `type Props = { kind?: 'title' | 'small'; isOld?: boolean; style?: object; children?: string }
+const page = Date.now() > 0
 function Words({ kind = 'small', isOld, style, children }: Props) {
   return <Text style={[kind === 'title' ? styles.title : styles.small, style]}>{children}</Text>
 }`
   const { app, page, idOf } = await pageWith(`
     <Words kind="title" style={{ opacity: 0.5 }} isOld>One</Words>
     <Words>Two</Words>
-    <Text>Three</Text>`, `title: { fontSize: 24 }, small: { fontSize: 12 }`, { made })
+    <Text>Three</Text>
+    <Words kind={page ? 'title' : 'small'}>Four</Words>`, `title: { fontSize: 24 }, small: { fontSize: 12 }`, { made })
   knowSteps(page.model.theme)
   const give = (from, to) => giveLooks(page.model, takeLook(page.model, page.model.elements[from], page.tree.byId.get(from)[0].doms[0], page), [{ id: to, dom: page.tree.byId.get(to)[0].doms[0] }], page)
   const line = async ({ edits, refused }) => { assert.equal(refused, null); for (const edit of edits) await app.edit(edit); const diff = app.diff('App.tsx'); app.clear(); return diff.split('\n').filter((one) => one.startsWith('+')).join('\n') }
@@ -397,6 +399,10 @@ function Words({ kind = 'small', isOld, style, children }: Props) {
   // What it says and whether it is an old one are no matters of looks.
   assert.equal(await line(give(one, two)), '+ <Words style={styles.words} kind="title">Two</Words>\n+ title: { fontSize: 24 }, small: { fontSize: 12 }, words: { opacity: 0.5 }')
   assert.equal(await line(give(two, one)), '+ <Words isOld>One</Words>')
+  // One that the code works out stays what it is, and that is said.
+  const four = idOf('Words', 2)
+  assert.equal(give(one, four).refused, 'Не перенеслось: вид. Это задаёт код самого блока')
+  assert.equal(give(four, two).refused, 'Не перенеслось: вид. Это задаёт код самого блока')
   // Another tag has no such settings, and gets all of it as a style.
   assert.match(await line(give(one, three)), /style=\{styles\.\w+\}>Three.*\n\+ .*: \{ fontSize: 24, opacity: 0\.5 \}/)
 })

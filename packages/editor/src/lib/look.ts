@@ -4,13 +4,14 @@ import { classKey, propertyOf, splitClass, tokens } from "tasweer/classes"
 import type { Changes, EditInput, ElementInfo, Model } from "@/lib/api"
 import { slotOf } from "@/lib/kinds"
 import type { Lines } from "@/lib/lines"
+import { propName } from "@/lib/names"
 import { nativeMade } from "@/lib/native"
 import { blockAt, domsIn, lookAt, togetherOf, type Block, type Own, type ToldHere } from "@/lib/own"
 import { without } from "@/lib/preview"
 import { conditionLabel, listOf, PROPERTIES } from "@/lib/properties"
 import type { Tree } from "@/lib/tree"
 import { variantEdit } from "@/lib/variants"
-import { isComponent, nameOf } from "@/lib/words"
+import { isComponent, lowered, nameOf } from "@/lib/words"
 import type { Written } from "@/lib/written"
 
 export type Taken = {
@@ -21,8 +22,8 @@ export type Taken = {
   props: Record<string, string | number | null>
   /** What stylesheets say, on a site where no classes do. */
   lines?: Lines
-  /** What the tag of a component says itself in an app on React Native, next to its settings. */
-  own?: ToldHere
+  /** What the tag of a component says itself in an app on React Native, next to its settings. `worked` are those of them that only the code knows. */
+  own?: ToldHere & { worked: string[] }
 }
 
 const inGroups = (...groups: string[]) => Object.keys(PROPERTIES).filter((p) => groups.includes(PROPERTIES[p].group))
@@ -46,8 +47,11 @@ const variantsOf = (model: Model, el: ElementInfo) => {
 }
 
 /** In an app on React Native the looks of a component are settings that its type names, `type="title"`, and every tag may have a style besides. */
+const choicesOf = (model: Model, el: ElementInfo) => (model.components[el.component ?? ""]?.props ?? []).filter(({ kind }) => kind === "choice")
 const settingsIn = (model: Model, el: ElementInfo): Taken["props"] =>
-  Object.fromEntries((model.components[el.component ?? ""]?.props ?? []).filter(({ name, kind }) => kind === "choice" && !el.dynamic.includes(name)).map(({ name, fallback }) => [name, (el.props[name] as string) ?? fallback ?? null]))
+  Object.fromEntries(choicesOf(model, el).filter(({ name }) => !el.dynamic.includes(name)).map(({ name, fallback }) => [name, (el.props[name] as string) ?? fallback ?? null]))
+/** Those of them that the code works out, and nobody can tell here what they are. */
+const workedIn = (model: Model, el: ElementInfo) => choicesOf(model, el).flatMap(({ name }) => (el.dynamic.includes(name) ? [name] : []))
 
 /** Where the page has its look from, on a site that no classes stand for it on. */
 type Site = { tree: Tree | undefined; written: Written | null }
@@ -62,7 +66,7 @@ export function takeLook(model: Model, el: ElementInfo, dom: Element | undefined
   const block = inside ? blockAt(model, tree, written, inside.id, dom) : its
   return block && without(() => {
     const own = lookAt(written!, model, block, domsIn(tree))
-    return { ...taken, classes: own.words(), lines: own.lines(), ...(isNative && component && (!its || its.el === el) && { props: settingsIn(model, el), own: its ? own.toldHere!() : { lines: {}, isApart: false } }) }
+    return { ...taken, classes: own.words(), lines: own.lines(), ...(isNative && component && (!its || its.el === el) && { props: settingsIn(model, el), own: { ...(its ? own.toldHere!() : { lines: {}, isApart: false }), worked: workedIn(model, el) } }) }
   })
 }
 
@@ -117,7 +121,9 @@ export function giveLooks(model: Model, taken: Taken, picks: { id: string; dom: 
   const edit = togetherOf([...same.flatMap(({ edits }) => edits.flatMap((one) => (one.type === "piece" ? [one] : []))), ...told.map(({ el, changes }) => ({ type: "piece" as const, name: nameOf(model, el), piece: "", id: el.id, changes }))])
   edits.push(...same.flatMap(({ edits }) => edits.filter(({ type }) => type !== "piece")))
   const left = [...same.flatMap(({ missed }) => missed.map((property) => ({ state: "", property }))), ...told.flatMap(({ missed }) => missed)]
-  const missed = [...new Set(left.map(({ state }) => state))].map((state) => `${listOf(left.flatMap((one) => (one.state === state ? [one.property] : [])), {})} ${conditionLabel(state, model.theme)}`.trim())
+  // A setting that the code works out for one of two copies stays what it is.
+  const stuck = [...new Set(picks.map(({ id }) => model.elements[id]).filter(isSame).flatMap((el) => [...taken.own!.worked, ...workedIn(model, el)]))].map((name) => lowered(propName(name)))
+  const missed = [...stuck, ...[...new Set(left.map(({ state }) => state))].map((state) => `${listOf(left.flatMap((one) => (one.state === state ? [one.property] : [])), {})} ${conditionLabel(state, model.theme)}`.trim())]
   const why = given.find((one) => typeof one === "string")
   return { edits: [...edits, ...(edit ? [edit] : [])], refused: why ?? (missed.length ? `Не перенеслось: ${missed.join(", ")}. Это задаёт код самого блока` : null) }
 }
