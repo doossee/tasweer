@@ -185,6 +185,8 @@ export function knownBy(mods, home, name) {
     n = ways.size
     for (const one of statics) if ([...typesIn(home, one)].some(({ node, way }) => isLooking(way, node)) || freeNames(one).some((word) => ways.has(word))) ways.add(one.name)
   }
+  /** Whether those who use the widget are handed it or its state, `Widget Function(CardState card) builder`, and so may have a word for it. */
+  const isHanded = own.find((line) => line.name === name).list.some((m) => !isStatic(m) && [m.type === 'Field' ? m.of : m.type === 'Constructor' ? m.params : null].some((of) => of && !typesIn(home, of).next().done))
   const asked = new Set(all.flatMap((line) => freeNames(line)))
   /** Whether the copy asks for something by a name that a line makes. What an extension has is called on something. */
   const isAsked = (line) => (line.kind === 'extension' ? membersOf(line).some((one) => asked.has(one) || all.some((line) => askedOf(line).has(one))) : madeByLine(line).some((one) => asked.has(one)))
@@ -197,20 +199,22 @@ export function knownBy(mods, home, name) {
     const kind = way.findLast(({ type }) => type === 'Type')
     if (kind && isKey(kind.name)) keys.add(node.name)
     if (call) return !WORD.test(call.callee.name)
-    return ['Is', 'As'].includes(way.at(-1).type) || (isAsked(way[1]) && !isWord(way[1], node))
+    return isHanded || ['Is', 'As'].includes(way.at(-1).type) || (isAsked(way[1]) && !isWord(way[1], node))
   }
-  const asksWay = (mod, node) => {
+  /** Whether something goes one of these ways, or compares with the class itself: `child.runtimeType == Card`. */
+  const isAbout = (mod, node, up) => {
     if (node.type === 'Member' && ways.has(node.name)) {
       const { type, name, value } = node.value
       if (isIt(mod, { name, prefix: type === 'Member' && value.type === 'Name' ? value.name : null })) return true
     }
-    return [...children(node)].some((child) => !all.includes(child) && asksWay(mod, child))
+    if (node.type === 'Name' && !/^(Call|Member|Class|Import|Export)$/.test(up.type) && isIt(mod, node)) return true
+    return [...children(node)].some((child) => !all.includes(child) && isAbout(mod, child, node))
   }
   let isKnown = false
   for (const mod of mods) {
     if (!mod.dart || ![...names].some((one) => mod.code.includes(one))) continue
     for (const found of typesIn(mod, mod.ast)) if (!(mod === home && all.some((line) => holds(line, found.node))) && isTelling(mod, found)) isKnown = true
-    if (ways.size && asksWay(mod, mod.ast)) isKnown = true
+    if (isAbout(mod, mod.ast, null)) isKnown = true
   }
   return { isKnown, keys }
 }

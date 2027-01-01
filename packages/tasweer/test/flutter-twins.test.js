@@ -199,9 +199,11 @@ const withMembers = (code, members) => code.replace(/(class StatCard [^]*?\n)\}/
 
 for (const [name, files, message] of [
   ['код спрашивает, тот ли это класс', { 'lib/rules.dart': "import 'widgets/stat_card.dart';\n\nbool isCard(Object o) => o is StatCard;\n" }, KNOWN],
+  ['код сравнивает сам класс', { 'lib/rules.dart': "import 'widgets/stat_card.dart';\n\nbool isCard(Object o) => o.runtimeType == StatCard;\n" }, KNOWN],
   ['то, что внутри, ищет состояние вокруг себя', { [CARD]: statCard(withMembers(STAT, '  static _StatCardState? of(BuildContext context) => context.findAncestorStateOfType<_StatCardState>();\n')), 'lib/inner.dart': "import 'package:flutter/material.dart';\nimport 'widgets/stat_card.dart';\n\nvoid look(BuildContext context) => StatCard.of(context);\n" }, KNOWN],
   ['сам виджет отдаётся функции, которая ждёт только его', { [CARD]: statCard(STAT.replace('Column(children: [', 'Column(children: [Text(_nameOf(widget)), '), `${TITLE}\n\nString _nameOf(StatCard card) => card.title;`) }, KNOWN],
   ['у состояния есть добавка для него одного', { [CARD]: statCard(STAT.replace('State<StatCard> {', 'State<StatCard> with _Counting {'), `${TITLE}\n\nmixin _Counting on State<StatCard> {}`) }, KNOWN],
+  ['своё состояние виджет отдаёт тем, кто его ставит', { [CARD]: statCard(STAT.replace('  final double size;\n', '  final double size;\n  final Widget Function(_StatCardState card)? foot;\n').replaceAll('_StatCardState', 'StatCardState')), 'lib/foot.dart': "import 'package:flutter/material.dart';\nimport 'widgets/stat_card.dart';\n\nWidget foot(StatCardState card) => Text(card.toString());\n" }, KNOWN],
   ['состояние лежит в другом файле', { [CARD]: statCard(STAT.replace('=> _StatCardState()', '=> otherState()')) }, PARTED],
   ['показывать ему нечего', { [CARD]: statCard("class StatCard extends StatelessWidget {\n  const StatCard({super.key, this.title = ''});\n  final String title;\n  @override\n  Widget build(BuildContext context) => parts.first;\n}", '') }, PARTED],
 ]) {
