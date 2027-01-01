@@ -1651,6 +1651,16 @@ export default function Root({ children }: { children: React.ReactNode }) { retu
   assert.equal(held('pages/_app.tsx', 'export default function App({ Component, pageProps }) { return <Theme><Top /><Component {...pageProps} /></Theme> }'), 'Theme Component')
   assert.equal(held('src/Poly.tsx', 'export const Poly = ({ as: Component }) => <b><Component /></b>'), '')
 
+  // Those that are there by the page that is open, whatever words that goes by. Other conditions are about the person, or about what has been loaded.
+  const byPage = (file, code) => [...parseModule(file, code).elements.values()].filter((e) => e.byPage).map((e) => e.tag).join(' ')
+  const app = (body) => `import { Outlet, useLocation } from 'react-router-dom'\nexport function App() { const { pathname } = useLocation(); const isBare = pathname.startsWith('/in'); ${body} }`
+  assert.equal(byPage('src/App.tsx', app(`return <div>{pathname === '/' && <Sale><b /></Sale>}{user && <Me />}{isBare ? <Mini /> : <><Top /><i /></>}<Outlet /></div>`)), 'Sale Mini Top i')
+  assert.equal(byPage('src/App.tsx', app('if (isBare) return <Outlet />; return <div><Top /><Outlet /></div>')), 'Outlet div')
+  assert.equal(byPage('src/App.tsx', app('if (isLoading) return <Spinner />; return <div><Top /><Outlet /></div>')), '')
+  assert.equal(byPage('src/App.tsx', app("switch (pathname) { case '/a': return <Top />; default: return <Mini /> }")), 'Top Mini')
+  const odd = "<script setup>\nconst isOdd = computed(() => useRoute().path === '/odd')\n</script>\n"
+  assert.equal(byPage('App.vue', `${odd}<template><Top v-if="isOdd" /><Mini v-else /><RouterView /><template v-if="$route.meta.sale"><i /><b><u /></b></template><Me v-if="user" /></template>`), 'Top Mini template i b')
+
   // The component is known too: its place for the pages may stand in no block at all.
   const frames = (file, code) => [...parseModule(file, code).components.values()].filter((c) => c.frame).map((c) => c.name).join(' ')
   assert.equal(frames('src/app/layout.tsx', layout), 'Root')

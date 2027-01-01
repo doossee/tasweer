@@ -187,6 +187,16 @@ test('a layout in the frame of a site is seen on some of its pages', () => {
   assert.deepEqual(routed('menu', 'chart'), [SOME, null])
 })
 
+test('what is there by the page that is open does not tell of the others', () => {
+  const Home = ['home', 'App', { component: 'Home', page: true }]
+  const ban = ['ban', 'App', { component: 'Ban', byPage: true }, ['words', 'Ban', {}]]
+  const foot = ['foot', 'App', { component: 'Foot' }, ['copy', 'Foot', {}, ['year', 'Foot', { byPage: true }]]]
+  const site = (root) => saidOn({ App: { frame: true }, Home: {}, Ban: {}, Foot: {} }, ['root', 'App', { pages: true, ...root }, ban, ['main', 'App', { pages: true }, ['note', 'App', {}], ['routes', 'App', { tag: 'Routes', pages: true }, Home]], foot])
+  assert.deepEqual(site()('ban', 'words', 'foot', 'copy', 'year', 'note'), [null, null, ALL, ALL, null, ALL])
+  // The root may have another look for some of the pages: `if (isBare) return <Outlet />`.
+  assert.deepEqual(site({ byPage: true })('foot', 'note', 'ban'), [SOME, SOME, null])
+})
+
 test('a page that puts a layout around itself does not tell of the others', () => {
   const said = saidOn({ Page: {}, Layout: { frame: true, takesChildren: true } }, ['layout', 'Page', { component: 'Layout' }, ['body', 'Layout', { pages: true }, ['title', 'Page', {}], ['foot', 'Layout', {}]]])
   assert.deepEqual(said('foot', 'title', 'body'), [null, null, null])

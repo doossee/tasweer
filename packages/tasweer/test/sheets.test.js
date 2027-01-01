@@ -332,9 +332,20 @@ test('of several rules in the same words a new look goes to one that stands far 
   assert.deepEqual([nth(own), nth(`${own}.c { color: red }\n`), nth(`${own}.c { gap: 0 }\n`), nth('.b { color: red }\n'), nth(`${own}.c { @apply p-4 }\n`)], [0, 1, 0, 0, 1])
   // One that weighs more wins anyway, one that weighs less never does, and nobody knows that of `:is()`. What is about something else is no rival.
   assert.deepEqual(['h1.a', 'h1', '.b .a', '.b:is(p, #x)', 'h1, .b', '.b::before'].map((one) => nth(`${own}${one} { color: red }\n`)), [0, 0, 0, 1, 1, 0])
-  assert.equal(ruleFor('a.css', `${own}.b { color: red }\n`, { selector: '.a' }, ['color'], ({ selectors }) => selectors[0] === '.b').nth, 0)
+  assert.equal(ruleFor('a.css', `${own}.b { color: red }\n`, { selector: '.a' }, ['color'], { isFar: ({ selectors }) => selectors[0] === '.b' }).nth, 0)
   const red = (code, more) => setRule('a.css', code, { made: true, selector: '.a', changes: { '/color': { css: { color: 'red' } } }, ...more })
   assert.equal(red(own + both, { after: '.a, .b', nth: 1, had: null }), `${own}${both}\n.a {\n  color: red;\n}\n`)
+  // It stands behind the last one with the words that are told, or behind the very one of them.
+  const phone = '@media print { .b { gap: 0 } }\n'
+  const made = '\n.a {\n  color: red;\n}\n'
+  const all = ['.b { top: 0 }\n', '.b { left: 0 }\n', phone]
+  const where = (behind) => red(all.join(''), { after: '.b', had: null, ...(behind && { behind }) })
+  assert.equal(where(), all.join('') + made)
+  assert.equal(where({ at: [], nth: 0 }), `${all[0]}${made}${all[1]}${phone}`)
+  assert.equal(where({ at: [], nth: 1 }), `${all[0]}${all[1]}${made}${phone}`)
+  assert.equal(where({ at: ['@media print'], nth: 0 }), all.join('') + made)
+  // Somebody may have taken it away since.
+  assert.equal(where({ at: [], nth: 5 }), all.join('') + made)
 })
 
 test('a rule is found again after somebody has put another one before it', () => {

@@ -140,6 +140,8 @@ export type ElementInfo = {
   page?: true
   /** The pages of the site are shown in it, whichever of them is open, or it is all of the site: without it nothing would be left. */
   pages?: true
+  /** Whether it stands there depends on the page that is open: `{pathname === '/login' && <Note />}`. */
+  byPage?: true
   /** It stands in a list, and what is put beside it goes into its own place there: a cell of a table. */
   apart?: true
   /** What a widget that Flutter has ready can be told. For those of the project `ComponentInfo` has that. */
@@ -383,10 +385,10 @@ export type EditInput =
 /** A place that says how a part of a component looks, or could say it. `px` and `text` are for a name of a theme, which may count in another way than the page does. */
 export type Way =
   | { to: 'rule'; file: string; selector: string; at?: string[]; nth?: number }
-  | { to: 'new'; selector: string; /** The conditions that it stands in, where it is not for all screens. */ at?: string[]; /** The rule that it goes behind. */ after?: string; /** Or the one that it goes right before, which is to win over it. */ before?: string; file?: string; /** Which sheet of that file, where it has several. */ sheet?: number }
+  | { to: 'new'; selector: string; /** The conditions that it stands in, where it is not for all screens. */ at?: string[]; /** The rule that it goes behind: the last one with these words, or the one that `behind` tells. */ after?: string; behind?: { at: string[]; nth: number }; /** Or the one that it goes right before, which is to win over it. */ before?: string; file?: string; /** Which sheet of that file, where it has several. */ sheet?: number }
   | { to: 'library'; component: string; token: string; px?: number; text?: string | number }
   /** A rule for a block of the code alone. It gets a class for that, and the sign `&` in the selector stands for this class. */
-  | { to: 'own'; selector: string; at?: string[]; file: string; sheet?: number }
+  | { to: 'own'; selector: string; at?: string[]; file: string; sheet?: number; /** Words that it cannot go by, as other styles of the page have rules about them. True where some of those cannot be read. */ busy?: string[] | true }
   /** The tag of the block itself: `style="gap: 8px"`. */
   | { to: 'style' }
 /** What a property is to be: `css` has the lines for it, `util` is the class that means the same, and `color` a colour of the site that goes into the lines. The first of the places that has words for it gets it. */
@@ -424,7 +426,7 @@ type ServerEdit =
   /** `value` is the address of the picture on the site. */
   | { type: 'head'; name: 'icon' | 'image'; value: string; site?: string }
   /** What has become of another look for a part of a component: lines of a rule, or a name of the theme. With `made` the rule is a new one. */
-  | { type: 'rule'; name: string; piece: string; id?: string; file: string; selector: string; at: string[]; nth: number; made?: true; after?: string; changes: Record<string, Pick<Wish, 'css' | 'util'>> }
+  | { type: 'rule'; name: string; piece: string; id?: string; file: string; selector: string; at: string[]; nth: number; made?: true; after?: string; behind?: { at: string[]; nth: number }; changes: Record<string, Pick<Wish, 'css' | 'util'>> }
   | { type: 'library'; name: string; piece: string; id?: string; key: string; file: string; component: string; token: string; value: string | null; css: Record<string, string | null>; util: string | null }
   /** The same for a block whose own tag says it. */
   | { type: 'inline'; id: string; name: string; piece: string; changes: Record<string, Pick<Wish, 'css' | 'util'>> }

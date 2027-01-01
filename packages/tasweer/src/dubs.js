@@ -56,14 +56,15 @@ function wornBy(live, { id, className }, source) {
 
 /**
  * A name for a class that nothing else in reach goes by. In styles of its own a component needs no more than a word, `title`, and for all of the site that is told apart by what it stands in: `hero-title`.
- * @param {{ file: string, sheet?: number, source: string | null }} home the sheet that its rule comes to, and how the code asks for that
+ * @param {{ file: string, sheet?: number, source: string | null, busy?: string[] | true }} home the sheet that its rule comes to, and how the code asks for that. `busy` are words that other styles of the page have rules
+ *   about, those of Bootstrap about `nav` and `row`, or true where nobody can read them
  */
-function nameFor(project, live, element, { file, sheet, source }) {
+function nameFor(project, live, element, { file, sheet, source, busy = [] }) {
   const rules = (one) => rulesIn(one, project.current(one) ?? '')
   const isAlone = source !== null || isApart(project, file, sheet)
   const own = namesIn(rules(file))
   const mine = [...live.elements.values()]
-  const taken = new Set(own)
+  const taken = new Set([...own, ...(source === null && Array.isArray(busy) ? busy : [])])
   const add = (names) => names.forEach((name) => taken.add(name))
   if (source !== null) for (const all of [classesAsked(live).blocks, classesAsked(live).loose]) for (const asks of all.values()) add(asks.flatMap((ask) => (ask.source === source && ask.name) || []))
   else {
@@ -84,15 +85,20 @@ function nameFor(project, live, element, { file, sheet, source }) {
     around.push(...(words.length > 1 && EMPTY.test(words.at(-1)) ? words.slice(0, -1) : words))
   }
   const component = wordsOf(element.owner ?? '').slice(0, LONG)
+  const isSmall = isAlone && (source !== null || busy !== true)
   const longer = [around, component].filter((words) => words.length && /^[a-z]/.test(words[0]) && words.at(-1) !== word).map((words) => [...words, word])
+  // `top-bar-title` would pass for a place on the page, and `topbar-title` is a name.
+  const glued = longer.flatMap(([first, second, ...rest]) => (rest.length ? [[first + second, ...rest]] : []))
   const isFree = (name) => !taken.has(name) && !classKey(name)
-  const tries = [...(isAlone || !longer.length ? [[word]] : []), ...longer].map(STYLES[style].of)
+  const tries = [...(isSmall || !longer.length ? [[word]] : []), ...longer, ...glued].map(STYLES[style].of).filter((name) => !classKey(name))
   const found = tries.find(isFree)
   if (found) return found
-  const next = (n) => `${tries[0]}${style === 'camel' ? '' : '-'}${n}`
+  const next = (name, n) => `${name}${style === 'camel' ? '' : '-'}${n}`
+  // `text-2` is a size of letters to some, and then it is `page-text-2`. Nobody takes `text2` for anything.
+  const base = tries.find((name) => !classKey(next(name, 2)))
   let n = 2
-  while (!isFree(next(n))) n++
-  return next(n)
+  while (!isFree(base ? next(base, n) : `${word}${n}`)) n++
+  return base ? next(base, n) : `${word}${n}`
 }
 
 /** What the code of a file calls a sheet that has other names on the page. Null for one that everybody knows by its classes, and undefined for one that the file does not take. */
@@ -105,10 +111,11 @@ export async function sourceOf(project, live, file) {
 
 /**
  * The class by which rules are to be about a block and nothing else: the one that it has got among the drafts, or a new one.
+ * @param {{ file: string, sheet?: number, source?: string | null, busy?: string[] | true, together?: object }} home
  * @param {{ ids?: string[], born?: object[] }} home.together `ids` are all that is changed at once. Those of a kind share a new class, and `born` has the ones that there are for this
  * @returns {{ name: string, word: string, file: string, sheet?: number, pair: string | null, edit: object | null } | null} `edit` gives it to the block, where that has not got it yet. Null where the code has no place for one
  */
-export function classFor(project, id, { file, sheet, source, together: { ids = [id], born = [] } = {} }) {
+export function classFor(project, id, { file, sheet, source, busy, together: { ids = [id], born = [] } = {} }) {
   const { live, element } = project.find(id)
   if (!element || source === undefined) return null
   const all = project.edits.filter((e) => e.type === 'dub')
@@ -117,7 +124,7 @@ export function classFor(project, id, { file, sheet, source, together: { ids = [
   const word = wordFor(element)
   if (known) return { name: known.name, word, file: known.sheet, sheet: known.nth, pair: known.pair, edit: null }
   const shared = born.find((e) => e.word === word && e.sheet === file && (e.nth ?? 0) === (sheet ?? 0))
-  const name = shared?.name ?? nameFor(project, live, element, { file, sheet, source })
+  const name = shared?.name ?? nameFor(project, live, element, { file, sheet, source, busy })
   const edit = { type: 'dub', file: live.file, id, name, sheet: file, ...(sheet && { nth: sheet }), ...(source !== null && { from: source }), quiet: true }
   try {
     apply(live, { ...edit, uid: 'trial' })

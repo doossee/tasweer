@@ -383,7 +383,9 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     }
   }, [model.about])
   const [matches, setMatches] = useState<Record<string, Match>>({})
-  const frame: { doc: Document; tree: Tree } | undefined = Object.values(frames)[0]
+  /** The one of two screens that the person works on: what is selected has been pressed there. */
+  const barOn = devices.find((d) => d.id === active)?.id ?? devices[0].id
+  const frame: { doc: Document; tree: Tree } | undefined = frames[barOn] ?? Object.values(frames)[0]
   const canvas = useRef<HTMLDivElement>(null)
   const lab = useRef<HTMLIFrameElement>(null)
 
@@ -1868,7 +1870,6 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   /** S goes through all the states and back to the usual page. */
   const nextState = () => pickState(ORDER[(ORDER.indexOf(pageState) + 1) % ORDER.length])
 
-  const barOn = devices.find((d) => d.id === active)?.id ?? devices[0].id
   /** The person looks through things that both sides have changed. A bar and handles at each of them would only be in the way. */
   const choosingNow = Boolean(model.choice) && seen("changes")
   // What was selected to be looked at is let go of with the choice.

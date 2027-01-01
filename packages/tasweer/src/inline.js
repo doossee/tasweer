@@ -29,16 +29,27 @@ function valueOf(name, value, isReact) {
  *   `isEnded` when the last line has its comma too, `rest` is what stands after that, `isInTag` when all of it stands between the quotes of an attribute, and `quote` stands around words in it
  */
 
+/** What may stand between two lines: the sign that ends the first, what is said of that one behind it, and all the rest, which is about the next. */
+const BETWEEN = {
+  ',': /^((?:\s|\/\*[^]*?\*\/|\/\/[^\n]*\n)*),([ \t]*(?:\/\/[^\n]*|\/\*[^\n]*?\*\/)(?=[ \t]*\n))?([^]*)$/,
+  ';': /^(\s*);([ \t]*\/\*[^\n]*?\*\/(?=[ \t]*\n))?([^]*)$/,
+}
+/** Nothing ends the last one, and it may have a remark all the same. */
+const AFTER = /^((?:[ \t]*\/\*[^\n]*?\*\/(?![ \t]*\n))*)([ \t]*(?:\/\/[^\n]*|\/\*[^\n]*?\*\/)(?=[ \t]*\n))?([^]*)$/
+
 /** Puts what stands between the lines to what it is about. The lines come with their places in the text. */
 function linesIn(text, sign, places) {
   const lines = []
   let [isEnded, from] = [false, 0]
   /** What stands between two lines, or after the last one. */
   const next = (between) => {
-    const [, before, comma, remark, rest] = between.match(sign === ',' ? /^((?:\s|\/\*[^]*?\*\/)*?)(,?)([ \t]*(?:\/\/[^\n]*|\/\*[^\n]*?\*\/)(?=[ \t]*\n))?([^]*)$/ : /^(\s*)(;?)([ \t]*\/\*[^\n]*?\*\/(?=[ \t]*\n))?([^]*)$/)
-    if (lines.length) lines.at(-1).remark = remark ?? ''
-    isEnded = comma !== ''
-    return (lines.length ? '' : (remark ?? '')) + before.trimEnd() + (comma ? '' : before.slice(before.trimEnd().length)) + rest
+    const last = lines.at(-1)
+    if (!last) return between
+    const ended = between.match(BETWEEN[sign])
+    const [, own, remark = '', rest] = ended ?? between.match(AFTER)
+    Object.assign(last, { own: last.own + own, remark })
+    isEnded = Boolean(ended)
+    return rest
   }
   for (const { start, end, ...line } of places) {
     const lead = next(text.slice(from, start))
@@ -131,8 +142,14 @@ function changed(style, { puts, gone, more }) {
   })
   if (!place) kept.push(...fresh)
   if (!kept.length) return null
-  kept[0] = { ...kept[0], lead: first ? first.lead : sign === ',' ? ' ' : '' }
-  return kept.map(({ lead, own, remark }, i) => lead + own + (isEnded || i < kept.length - 1 ? sign : '') + remark).join('') + (first || sign === ';' ? rest : ' ')
+  const [before, after] = first ? [first.lead, rest] : sign === ';' ? ['', rest] : rest.trim() ? noted(rest) : [' ', ' ']
+  kept[0] = { ...kept[0], lead: before }
+  return kept.map(({ lead, own, remark }, i) => lead + own + (isEnded || i < kept.length - 1 ? sign : '') + remark).join('') + after
+}
+/** Where the first line goes that comes to a remark and nothing else: behind it, and on the next line if it takes all of its own. */
+function noted(rest) {
+  const [lead] = rest.match(/^\s*/)
+  return [rest.trimEnd() + (/\/\/[^\n]*$/.test(rest.trimEnd()) && !lead.includes('\n') ? '\n' : lead || ' '), rest.match(/\s*$/)[0]]
 }
 
 /**

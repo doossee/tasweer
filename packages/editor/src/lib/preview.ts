@@ -4,7 +4,8 @@ import { lookOf } from "@/lib/tree"
 export type Look = Record<string, string>
 
 /** `was` is what the elements said themselves, and `set` what they say with our look, the way the browser writes it. Null where one keeps its own. */
-type Shown = { elements: HTMLElement[]; names: [string, string][]; was: string[][]; set: (string | null)[][] }
+type Shown = { elements: HTMLElement[]; names: [string, string][]; was: Said[][]; set: (string | null)[][] }
+type Said = { value: string; priority: string }
 /** What has been chosen and waits for the code, the latest last. */
 let waiting: Shown[] = []
 /** What is only tried lies over that. */
@@ -18,15 +19,19 @@ function lay(style: CSSStyleDeclaration, name: string, value: string) {
   return style[name as "color"]
 }
 
+/** One look may lie over another, and that one is important too. */
+const saidOn = (style: CSSStyleDeclaration, name: string): Said => ({ value: style[name as "color"], priority: style.getPropertyPriority(called(name)) })
+const putOn = (style: CSSStyleDeclaration, name: string, { value, priority }: Said) => style.setProperty(called(name), value, priority)
+
 /** Takes the look off, but not where the page has written something of its own since then, which may be the same: only ours is important there. Returns how to put it back. */
 function take({ elements, names, was, set }: Shown) {
   const isOurs = (style: CSSStyleDeclaration, name: string, value: string | null) => style[name as "color"] === value && (!value || style.getPropertyPriority(called(name)) === "important")
-  const ours = elements.flatMap(({ style }, i) => names.flatMap(([name, value], j) => (isOurs(style, name, set[i][j]) ? [{ style, name: name as "color", value, i, j }] : [])))
-  for (const { style, name, i, j } of ours) style[name] = was[i][j]
+  const ours = elements.flatMap(({ style }, i) => names.flatMap(([name, value], j) => (isOurs(style, name, set[i][j]) ? [{ style, name, value, i, j }] : [])))
+  for (const { style, name, i, j } of ours) putOn(style, name, was[i][j])
   return () => {
     for (const { style, name, value, i, j } of ours) {
       if (set[i][j] === null) continue
-      was[i][j] = style[name]
+      was[i][j] = saidOn(style, name)
       lay(style, name, value)
     }
   }
@@ -48,9 +53,9 @@ function release(which: Shown[]) {
 
 /** Nothing is on its way from one look to another until the returned is called: what is moving has neither. */
 function still(doms: HTMLElement[]) {
-  const own = doms.map((dom) => dom.style.transition)
-  for (const dom of doms) dom.style.transition = "none"
-  return () => doms.forEach((dom, i) => (dom.style.transition = own[i]))
+  const own = doms.map(({ style }) => saidOn(style, "transition"))
+  for (const { style } of doms) lay(style, "transition", "none")
+  return () => doms.forEach(({ style }, i) => putOn(style, "transition", own[i]))
 }
 /** Reads something of the page as it is without our looks, or without some of them. */
 export function without<T>(read: () => T, looks = all()): T {
@@ -73,7 +78,7 @@ export function preview(doms: Element[], look: Look | null, keeps: (dom: Element
   const names = Object.entries(look ?? {})
   const elements = [...new Set(doms)].filter((dom): dom is HTMLElement => "style" in dom && names.some(([name]) => name !== "transition" && !keeps(dom, name)))
   if (!elements.length) return
-  const was = elements.map((dom) => names.map(([name]) => dom.style[name as "color"]))
+  const was = elements.map(({ style }) => names.map(([name]) => saidOn(style, name)))
   const set = elements.map((dom) => names.map(([name, value]) => (keeps(dom, name) ? null : lay(dom.style, name, value))))
   tried = { elements, names, was, set }
 }

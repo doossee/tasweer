@@ -153,7 +153,10 @@ const isLooks = ({ callee, arguments: [first] }) => callee.name === 'cva' || (ca
 /** All of a look in one object: `tv({ base: "…", variants: {…} })`. */
 const isWhole = (node) => node?.type === 'ObjectExpression' && node.properties.some((p) => /^(base|variants)$/.test(p.key?.name))
 /** Context of an element that has no siblings to change places with. */
-const ALONE = { parent: null, list: null, slot: null, unit: -1, unitNode: null, seat: null, isSite: false }
+const ALONE = { parent: null, list: null, slot: null, unit: -1, unitNode: null, seat: null, isSite: false, byPage: false }
+
+/** Words of a condition that is about the page that is open: `pathname === '/login'`, `route.meta.bare`, `!isHome`. */
+const OF_PAGE = /path(?!s\b)|route|router|location|\bpage(?!s\b)|[a-z]Page(?!s)|url|href|segment|useMatch|matches|params|isHome|isLanding/i
 
 /** Where a router keeps its pages: `{ path: '/', element: <Page /> }`, `<Route component={Page}>`. */
 const PAGE = /^((error|pending|notFound|hydrateFallback)?(element|component)|layout)$/i
@@ -274,6 +277,19 @@ export function parseModule(file, code, draft = false, brought = undefined) {
     if (owner) mod.components.get(owner).frame = true
   }
 
+  /** Whether it is about the page that is open: in its own words, or in those that the names in it stand for. */
+  const isOfPage = (test, left = 3) => {
+    const words = test ? code.slice(test.start, test.end) : ''
+    return OF_PAGE.test(words) || (left > 0 && [...new Set(words.match(/[a-z_$][\w$]*/gi))].some((name) => values.get(name) && values.get(name) !== test && isOfPage(values.get(name), left - 1)))
+  }
+  /** What goes one way or the other by a condition, and what comes after a way out: `if (pathname === '/login') return null`. */
+  const turns = (node) => {
+    if (node.type === 'LogicalExpression') return [node.left, [node.right]]
+    if (/^(ConditionalExpression|IfStatement)$/.test(node.type)) return [node.test, [node.consequent, node.alternate]]
+    return node.type === 'SwitchStatement' ? [node.discriminant, node.cases] : null
+  }
+  const isWayOut = (node) => node.type === 'IfStatement' && /^(Return|Throw)/.test((node.consequent.type === 'BlockStatement' ? node.consequent.body.at(-1) : node.consequent)?.type ?? '') && isOfPage(node.test)
+
   const visitElement = (node, ctx) => {
     const open = node.openingElement
     const tag = tagName(open.name)
@@ -335,6 +351,7 @@ export function parseModule(file, code, draft = false, brought = undefined) {
       moves: Boolean(row && whole && !node.slot && !isPage),
       ...(slot && { alone: true }),
       ...(isPage && { page: true }),
+      ...(ctx.byPage && { byPage: true }),
       loop: ctx.loop,
       props, dynamic, phrases, className, hasClassName,
       units: units.length,
@@ -366,7 +383,8 @@ export function parseModule(file, code, draft = false, brought = undefined) {
       visit(attr, { ...ctx, ...ALONE, ...(attr.value && { slot: { attr, holder: element, isPage }, unit: 0, unitNode: attr.value }) })
     }
     // `<template v-if>` is not on the page, and what is in it stands in the block around. The same goes for `<svelte:boundary>`.
-    visitChildren(node, { ...ctx, parent: ((mod.sfc && tag === 'template') || node.passes) && ctx.parent ? ctx.parent : element })
+    const isNone = (mod.sfc && tag === 'template') || node.passes
+    visitChildren(node, { ...ctx, parent: isNone && ctx.parent ? ctx.parent : element, byPage: Boolean(isNone && ctx.byPage) })
   }
 
   const visitChildren = (node, ctx) => {
@@ -412,7 +430,12 @@ export function parseModule(file, code, draft = false, brought = undefined) {
     if (mod.sfc && node.type === 'CallExpression' && node.callee.type === 'Identifier') mod.calls.set(node.callee.name, [...(mod.calls.get(node.callee.name) ?? []), node.arguments[0]])
     const seat = seatIn(node, next.way)
     if (seat) next = { ...next, seat }
-    for (const child of children(node)) visit(child, next)
+    const [test, ways] = (!next.byPage && turns(node)) || []
+    const byPage = ways && isOfPage(test) ? { ...next, byPage: true } : next
+    for (const child of children(node)) {
+      visit(child, ways?.includes(child) ? byPage : next)
+      if (node.type === 'BlockStatement' && !next.byPage && isWayOut(child)) next = { ...next, byPage: true }
+    }
   }
 
   const enter = (name, node, ctx) => {

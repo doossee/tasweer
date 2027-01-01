@@ -142,7 +142,8 @@ export const hasStyles = (file, code) => (isTemplate(file) ? /<style\b/i.test(co
 /** Whose the styles of a component are, by what its `<style>` says. */
 function ownIn(file, said) {
   if (/\.vue$/i.test(file)) return /\smodule\b/.test(said) ? { isByName: true } : /\sscoped\b/.test(said) ? {} : { isOpen: true }
-  return isAstro(file) && /\sis:global\b/.test(said) ? { isOpen: true } : {}
+  // One that is `is:inline` comes to the page as it is, and nobody makes it one of this component alone.
+  return isAstro(file) && /\sis:(global|inline)\b/.test(said) ? { isOpen: true } : {}
 }
 /** The words between quotes that begin at a place, and all that come after them in the same list. */
 function* wordsFrom(code, at) {
@@ -153,8 +154,8 @@ function* wordsFrom(code, at) {
     i += code.slice(i + 1).match(/^(?:[\s,]|\/\/.*|\/\*[^]*?\*\/)*/)[0].length + 1
   }
 }
-/** Each `<style>` in some markup. One that takes all of its styles from another file has no place for any of its own. */
-const besideIn = (code, more) => [...code.matchAll(BESIDE)].flatMap(({ 0: all, 2: said, 3: css, index }) => (css === undefined || /\ssrc\s*=/.test(said) ? [] : { css, start: index + '<style'.length + said.length + 1, ...more(said) }))
+/** Each `<style>` in some markup. One that takes all of its styles from another file or from the code, `set:html={css}`, has no place for any of its own. */
+const besideIn = (code, more) => [...code.matchAll(BESIDE)].flatMap(({ 0: all, 2: said, 3: css, index }) => (css === undefined || /\s(src\s*=|set:(html|text)\b)/.test(said) ? [] : { css, start: index + '<style'.length + said.length + 1, ...more(said) }))
 /**
  * The sheets that a file has: it is one, or it is a component with its own styles beside its markup, or between quotes in its class.
  * @returns {{ css: string, start: number, isPlain: boolean, quote?: string, isOpen?: boolean, isByName?: boolean, isLined?: boolean }[]} `isOpen` for styles in a component that are for all
@@ -664,12 +665,13 @@ const blockFor = (code, rules, at, sheet, from) => rules.findLast(({ at: its, to
 /** Where something begins with the remarks that stand right above it. */
 const withRemarks = (code, from, start) => start - (code.slice(from, start).match(/(?:^[ \t]*(?:\/\*(?:(?!\*\/)[^])*\*\/[ \t]*|\/\/[^\n]*)\r?\n)+[ \t]*(?![^])/m)?.[0].trimStart().length ?? 0)
 
-/** Where a new rule goes: behind the last one with the words of `after`, right above the first one with those of `before` that is not of its own kind, or to the end of its sheet. */
-function spotFor(sheets, code, rules, { selector, at, after, before, sheet: which }) {
+/** Where a new rule goes: behind the last one with the words of `after`, or the one of them that `behind` tells, right above the first one with those of `before` that is not of its own kind, or to the end of its sheet. */
+function spotFor(sheets, code, rules, { selector, at, after, behind, before, sheet: which }) {
   const isThere = (rule) => [undefined, rule.sheet].includes(which)
   const own = alikeIn(rules, { selector, at })
   const next = before === undefined ? undefined : rules.find((rule) => selectorOf(rule) === before && isThere(rule) && !own.includes(rule))?.top
-  const like = rules.findLast((rule) => isThere(rule) && (next ? rule.top.end <= next.start : selectorOf(rule) === after))?.top
+  const exact = behind && !next ? alikeIn(rules, { selector: after, at: behind.at, sheet: which })[behind.nth] : undefined
+  const like = (exact ?? rules.findLast((rule) => isThere(rule) && (next ? rule.top.end <= next.start : selectorOf(rule) === after)))?.top
   const sheet = which === undefined ? sheets.findLast((one) => !(like ?? next) || isIn(one, (like ?? next).end)) : sheets[which]
   return { like, next, sheet, place: like?.end ?? (next ? withRemarks(code, sheet.start, next.start) : sheet ? sheet.start + sheet.css.trimEnd().length : 0) }
 }
@@ -681,25 +683,30 @@ function weightOf(selector) {
 }
 /**
  * Which of the rules in the same words says the things that a new one is to say: one that stands behind its place, or else the last one above it if nothing in between may win over it.
- * Above the rule `before` it can only be one that stands there already.
- * @param {{ selector: string, at?: string[], after?: string, before?: string, sheet?: number }} edit
+ * Above the rule `before` it can only be one that stands there already. And where a rule further down would win over what stands between, `.btn` over `.btn-main`, there is to be another one
+ * that `isNear`: in a block of its own, and not in the one that the sheet has for the same windows.
+ * @param {{ selector: string, at?: string[], after?: string, behind?: { at: string[], nth: number }, before?: string, sheet?: number }} edit
  * @param {string[]} names of CSS
- * @param {(rule: Rule) => boolean} [isFar] whether a rule is known to be about something else
- * @returns {{ nth: number, rule: Rule | null }} without a rule it is the number that the new one has among them
+ * @param {{ isFar?: (rule: Rule) => boolean, isOther?: (rule: Rule) => boolean }} [known] whether a rule is about something else than the block that the change is for, and than all that the selector is about
+ * @returns {{ nth: number, rule: Rule | null, isNear?: boolean }} without a rule it is the number that the new one has among them
  */
-export function ruleFor(file, code, edit, names, isFar = () => false) {
+export function ruleFor(file, code, edit, names, { isFar = () => false, isOther = isFar } = {}) {
   const rules = rulesIn(file, code)
   const alike = alikeIn(rules, edit)
-  const { place, next } = spotFor(sheetsIn(file, code), code, rules, edit)
+  const { like, place, next, sheet } = spotFor(sheetsIn(file, code), code, rules, edit)
+  const isSaid = (rule) => rule.applies.length > 0 || rule.says.some((one) => names.some((name) => speaks(one.name, name)))
+  // One that weighs more wins over it wherever it stands, and one that weighs less never does.
+  const isFree = (selectors, from, to, isOut) => {
+    const own = selectors.map(weightOf)
+    return !rules.some((rule) => rule.start > from && rule.start < to && rule.selectors.map(weightOf).some((weight) => weight === null || own.includes(weight) || own.includes(null)) && isSaid(rule) && !isOut(rule))
+  }
   const above = alike.filter(({ top }) => top.end <= place)
   const behind = next ? undefined : alike[above.length]
-  if (behind) return { nth: above.length, rule: behind }
+  if (behind && (!like || isSaid(behind) || isFree(behind.selectors, like.end, behind.start, isOther))) return { nth: above.length, rule: behind }
   const last = above.at(-1)
-  const own = last?.selectors.map(weightOf)
-  // One that weighs more wins over it wherever it stands, and one that weighs less never does.
-  const mayWin = (rule) => rule.selectors.map(weightOf).some((weight) => weight === null || own.includes(weight) || own.includes(null)) && (rule.applies.length || rule.says.some((one) => names.some((name) => speaks(one.name, name)))) && !isFar(rule)
-  const isFree = last && !rules.some((rule) => rule.start > last.close && rule.start < place && mayWin(rule))
-  return isFree ? { nth: above.length - 1, rule: last } : { nth: above.length, rule: null }
+  if (last && isFree(last.selectors, last.close, place, isFar)) return { nth: above.length - 1, rule: last }
+  const block = like && !next && edit.at?.length === 1 ? blockFor(code, rules, edit.at, sheet, like.end) : null
+  return { nth: above.length, rule: null, isNear: Boolean(block) && !isFree(selectorsOf(edit.selector), like.end, block.end, isOther) }
 }
 
 /** Where in the code that is. */
@@ -724,7 +731,7 @@ function newRule(file, sheets, code, rules, edit) {
   const step = unitOf(code)
   const unit = lead && step.startsWith(lead) && step !== lead ? step.slice(lead.length) : step
   // At the end means behind all that the sheet has, and not in a block with the same condition further up.
-  const block = at.length === 1 && !next ? blockFor(code, rules, at, sheet, like?.end ?? last?.start) : null
+  const block = at.length === 1 && !next && !edit.isNear ? blockFor(code, rules, at, sheet, like?.end ?? last?.start) : null
   if (block) {
     const end = code.slice(0, block.end - 1).trimEnd().length
     const [isFlat, inner] = [!code.slice(end, block.end - 1).includes('\n'), (leadAt(code, block.start) ?? '') + unit]
@@ -745,9 +752,9 @@ function quoted(put, sheets, code) {
 
 /**
  * What to write where for another look of what a rule is about.
- * @param {{ selector: string, at?: string[], nth?: number, had?: string | null, made?: boolean, after?: string, before?: string, sheet?: number, isTaken?: boolean, changes: Record<string, { css: Record<string, string | null>, util?: string | null }> }} edit
+ * @param {{ selector: string, at?: string[], nth?: number, had?: string | null, made?: boolean, after?: string, behind?: { at: string[], nth: number }, isNear?: boolean, before?: string, sheet?: number, isTaken?: boolean, changes: Record<string, { css: Record<string, string | null>, util?: string | null }> }} edit
  *   `changes` go by the properties of the editor, `/radius`: each says what it is in CSS, and the class that Tailwind has for it. With `made` the rule may have to be written first,
- *   behind the one that `after` names, or right above the first one that `before` does. In a file with several sheets `sheet` tells which of them, and `nth` counts in that one. `had` is what the rule said before, and one that `isTaken` by others stays where it is
+ *   behind the one that `after` names, and `behind` among several of them, or right above the first one that `before` does, and with `isNear` in a block of its own there. In a file with several sheets `sheet` tells which of them, and `nth` counts in that one. `had` is what the rule said before, and one that `isTaken` by others stays where it is
  * @returns {Put[]}
  */
 export function putsFor(file, code, edit) {

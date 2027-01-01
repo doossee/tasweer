@@ -89,10 +89,10 @@ function isWords(node, by) {
  * Puts one more class beside those that a tag of React has, however the code says them: `className={styles.card}` becomes ``className={`${styles.card} ${styles.title}`}``.
  * @param {import('magic-string').default} s
  * @param {{ value: import('@babel/types').Node }} attr
- * @param {{ text: string } | { ask: string }} word a class, or the code that asks for it
+ * @param {{ text?: string, ask?: string, isSaid?: boolean }} word a class, or the code that asks for it. With `isSaid` the tag is known to have words in any case, `const box = 'box'`
  * @returns {boolean} false where the code gives a function, and there is no place for a word
  */
-export function putWord(s, mod, { value }, { text, ask }) {
+export function putWord(s, mod, { value }, { text, ask, isSaid }) {
   const { code } = mod
   const by = takenBy(mod)
   const quote = quoteOf(code)
@@ -107,7 +107,7 @@ export function putWord(s, mod, { value }, { text, ask }) {
     const items = e.type === 'CallExpression' ? (JOINS.has(e.callee.name) ? e.arguments : itemsOf(e)) : null
     const join = mod.imports.find(({ local, typeOnly }) => !typeOnly && JOINS.has(local))?.local
     if (items?.length) s.appendLeft(items.at(-1).end, `, ${word}`)
-    else if (isWords(e, by)) put(`\`\${${code.slice(e.start, e.end)}} ${inTemplate}\``)
+    else if (isSaid || isWords(e, by)) put(`\`\${${code.slice(e.start, e.end)}} ${inTemplate}\``)
     else put(join ? `${join}(${code.slice(e.start, e.end)}, ${word})` : `[${code.slice(e.start, e.end)}, ${word}].filter(Boolean).join(${quote} ${quote})`)
   }
   return true

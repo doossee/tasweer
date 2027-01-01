@@ -389,6 +389,10 @@ export function spreadOf(model: Model, tree: Tree, node: TreeNode): 'all' | 'som
   if (isInFrame(model, tree, node)) return 'all'
   if (tree.samples || !hasPage(model, tree)) return null
   const chain = chainOf(node)
+  // One that is there by the page that is open does not tell which others have it.
+  const around = chain.findIndex(({ id }) => model.elements[id]?.pages)
+  const byPage = chain.findIndex(({ id }) => model.elements[id]?.byPage)
+  if (byPage >= 0 && (around < 0 || byPage < around)) return null
   // The way up goes through the tags that have put its component on the page.
   for (let at = 0; at >= 0 && model.elements[chain[at].id] && !isRouted(model, chain[at].id); ) {
     const { owner, pages } = model.elements[chain[at].id]
@@ -401,8 +405,8 @@ export function spreadOf(model: Model, tree: Tree, node: TreeNode): 'all' | 'som
       const isShown = tag >= 0 && isRouted(model, chain[tag].id)
       // A page that puts a layout around itself does not tell which others do.
       if (tag >= 0 && home.takesChildren && !isShown) return null
-      // The root of a site lies above its layouts.
-      const isRoot = !isShown && !home.page && Object.values(model.components).every((other) => !other.frame || other === home || depthOf(other.file) > depthOf(home.file))
+      // The root of a site lies above its layouts. It may put something else around some of the pages.
+      const isRoot = !isShown && byPage < 0 && !home.page && Object.values(model.components).every((other) => !other.frame || other === home || depthOf(other.file) > depthOf(home.file))
       return isRoot ? 'all' : 'some'
     }
     at = tag

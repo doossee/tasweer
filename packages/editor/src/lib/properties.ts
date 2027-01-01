@@ -251,6 +251,19 @@ function ofLetters(property: string, said: string): { name: string; css: string 
   const css = share === null ? `${round(n)}px` : `${Math.round(share * 1e4) / 1e4}${isLine ? "" : "em"}`
   return { css, name: share === null ? `${round(n)} px` : `${round(share * 100)}%` }
 }
+/** The steps that something stands in a row with: those in pixels, or in the same words, `125%` by `150%`. And where in that row it is. */
+export function rowOf(steps: Step[], now: Step | null, shown: string): { row: Step[]; at(step: Step): number; from: number } {
+  if (steps.some((s) => s.px !== undefined)) return { row: steps.filter((s) => s.px !== undefined), at: (s) => s.px!, from: now?.px ?? (Number.parseFloat(shown) || 0) }
+  const counted = (said: string) => said.match(/^(-?\d*[.,]?\d+)\s*(%|px)$/)
+  const [, count, unit] = counted(now?.name ?? shown) ?? []
+  const at = (s: Step) => Number.parseFloat(s.name.replace(",", "."))
+  return { row: unit ? steps.filter((s) => counted(s.name)?.[2] === unit).toSorted((a, b) => at(a) - at(b)) : [], at, from: Number.parseFloat(count?.replace(",", ".") ?? "0") }
+}
+/** The next one in one direction. */
+export function nextTo(steps: Step[], now: Step | null, shown: string, way: number): Step | undefined {
+  const { row, at, from } = rowOf(steps, now, shown)
+  return way > 0 ? row.find((s) => at(s) > from + 0.01) : row.findLast((s) => at(s) < from - 0.01)
+}
 export const isOfLetters = (property: string) => property === "leading" || property === "tracking"
 /** The step for such a one as somebody typed it or the code says it, or one of its own: `1.45`, `145%`, `26px`. */
 export function letterStep(property: string, said: string, theme: Theme): Step | null {
@@ -266,7 +279,8 @@ function valueIn(property: string, tail: string): { name: string; css: string } 
   const isEdge = /^border([TRBL]|Width)$/.test(property)
   if (inside === undefined && !(isEdge || /^(opacity|z|aspect|stretch)$/.test(property))) return null
   const css = inside ?? (isEdge ? `${tail}px` : property === "opacity" ? String(Number(tail) / 100) : tail.replace("/", " / "))
-  const name = property === "shadow" ? "Своя" : property === "cols" && /auto-fi(t|ll)/.test(css) ? "сколько влезет" : property === "opacity" ? `${round(Number(css) * 100)}%` : property === "aspect" ? css.replace(/\s*\/\s*/, ":") : isEdge ? css.replace(/px$/, "") : css
+  const share = property === "opacity" ? css.match(/^(\d*\.?\d+)(%?)$/) : null
+  const name = property === "shadow" ? "Своя" : property === "cols" && /auto-fi(t|ll)/.test(css) ? "сколько влезет" : share ? `${round(Number(share[1]) * (share[2] ? 1 : 100))}%` : property === "aspect" ? css.replace(/\s*\/\s*/, ":") : isEdge ? css.replace(/px$/, "") : css
   return { name, css }
 }
 /** What a class sets, in the words of its property. One that is not among the steps is named by its size, or as it is written. */
@@ -274,6 +288,9 @@ export function stepBy(property: string, util: string, theme: Theme): Step | nul
   if (!util) return null
   const step = read(property, theme).all.find((s) => s.util === util)
   if (step) return step
+  // Two in one: `text-sm/6` is a size and the height of its lines, and that one has a field of its own.
+  const letters = property === "fontSize" ? util.match(/^(text-(?:\[[^\]]+\]|[^/[]+))\/./)?.[1] : null
+  if (letters) return { ...stepBy(property, letters, theme), util } as Step
   if (property === "fitAt" || property === "bgAt") {
     const [, x, y] = util.match(/\[(?:position:)?([\d.]+)%_([\d.]+)%\]$/) ?? []
     // Newer sites name a corner the other way round.

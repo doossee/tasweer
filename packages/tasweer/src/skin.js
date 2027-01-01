@@ -49,7 +49,7 @@ function inSheets(file, code) {
   const all = sheetsIn(file, code).filter(({ isLined, isOpen }) => !isLined && (isOpen || !isVue)).flatMap(({ css, start, isOpen, isPlain }) =>
     inStyles(css, isPlain).all.flatMap((one) => {
       const scopes = one.way.slice(0, -1)
-      const isAbout = (scope) => scope.startsWith('@') || /^:global\b/.test(scope) || (isForAll(scope) && (isOpen || /:root/.test(scope) || file.endsWith('.astro'))) || (isOpen && /dark|light|theme/i.test(scope))
+      const isAbout = (scope) => scope.startsWith('@') || /^:global\b/.test(scope) || (isForAll(scope) && (isOpen || /:root/.test(scope) || file.endsWith('.astro'))) || (isOpen && [DARK, LIGHT, /theme/i].some((word) => word.test(scope)))
       return scopes.length && scopes.every(isAbout) ? [{ ...one, way: [...scopes.map((scope) => scope.replace(/^:global\((.*)\)$/, '$1')), one.way.at(-1)], start: one.start + start, end: one.end + start }] : []
     })
   )
@@ -199,16 +199,21 @@ export function colorsNamed(files, text) {
   }))
 }
 
+/** Words that say what a theme is, and not those that only have such a one in them: `.highlight`, `.lightbox`, `.darken`. */
+const DARK = /dark(?!en)/i
+const LIGHT = /(?<!high|spot|flash|sun|moon|day|star|head|back|twi)light(?!box|house|weight|ning|en)/i
+
 /** What a theme is called, by where it stands: `.dark`, `[data-theme="sea"]` or `const payTheme`. Nothing for the usual one. */
 function themeName(scopes) {
-  const all = scopes.flatMap((scope) => scope.split(/\s*,\s*/).filter((one) => !ROOT.test(one)).slice(0, 1))
-  // What a block says for itself where the computer is a dark one is not the dark theme: `@media (prefers-color-scheme: dark) { .card { --back: #222 } }`.
-  const own = all.length > 1 ? all.filter((one) => !one.startsWith('@') && !/dark|light|theme|mode|scheme|system|auto|root|html|body|data-/i.test(one)) : []
-  const text = (own.length ? own : all).join(' ')
-  if (/dark/i.test(text)) return 'dark'
-  if (/light/i.test(text)) return 'light'
+  const text = scopes.flatMap((scope) => scope.split(/\s*,\s*/).filter((one) => !ROOT.test(one)).slice(0, 1)).join(' ')
+  if (DARK.test(text)) return 'dark'
+  if (LIGHT.test(text)) return 'light'
   return text.replace(/^html/, '').replace(/(data-)?(themes?|mode|scheme|colou?rs?|palette|tokens|vars|semantic)/gi, '').replace(/[^\p{L}\d]+/gu, ' ').trim().toLowerCase()
 }
+
+/** What they stand in besides a theme, called in the same way: `.card` of `.dark .card`. Nothing where that is all of the site. */
+const blockIn = (scopes) =>
+  themeName(scopes.filter((scope) => !scope.startsWith('@')).flatMap((scope) => scope.split(/\s*,\s*/)[0].split(/[\s>+~]+/)).filter((one) => !/dark|light|theme|mode|scheme|system|auto|root|html|body|data-/i.test(one)))
 
 /**
  * Where a value of the skin is written.
@@ -252,9 +257,20 @@ export function readSkin(colors, { files, text, stock = new Map() }) {
   const inStyle = mine.filter((table) => [...table.values()][0].isStyle)
   const used = inStyle.flatMap((table) => [...table.values()].filter(isWanted)).length >= Math.min(2, wanted.size) ? inStyle : mine.filter((table) => !inStyle.includes(table))
 
+  const scopesOf = (table) => [...table.values()][0].way.slice(0, -1)
+  const saidIn = (table) => [...table.values()].filter(isWanted).map(propOf)
+  const names = new Set(used.map((table) => themeName(scopesOf(table))))
+  // A block that says a colour or two for itself is no theme.
+  const least = Math.max(3, new Set(used.flatMap(saidIn)).size / 5)
+  /** Nor is it the dark theme of the site when it does so where that is dark: `@media (prefers-color-scheme: dark) { .card { --back: #222 } }`. */
+  const idOf = (table) => {
+    const id = themeName(scopesOf(table))
+    const block = names.has('') && ['dark', 'light'].includes(id) ? blockIn(scopesOf(table)) : ''
+    return block && (names.has(block) || saidIn(table).length < least) ? `${block} ${id}` : id
+  }
   const byTheme = new Map()
   for (const table of used) {
-    const id = themeName([...table.values()][0].way.slice(0, -1))
+    const id = idOf(table)
     byTheme.set(id, [...(byTheme.get(id) ?? []), table])
   }
   /** The colour that goes by this name in the code: one of the same file goes first. */
@@ -290,7 +306,6 @@ export function readSkin(colors, { files, text, stock = new Map() }) {
     token.values[id] = { ...found, at: [...(before?.at ?? []), plain(spot)] }
   }
   const list = [...tokens.values()].filter(({ values }) => Object.keys(values).length)
-  // A block that says a colour or two for itself is no theme.
   const isTheme = (id) => ['', 'dark', 'light'].includes(id) || list.filter(({ values }) => values[id]).length >= Math.max(3, list.length / 5)
   const ids = [...byTheme.keys()].filter((id) => isTheme(id) && list.some(({ values }) => values[id]))
   for (const { values } of list) for (const id of Object.keys(values)) if (!ids.includes(id)) delete values[id]

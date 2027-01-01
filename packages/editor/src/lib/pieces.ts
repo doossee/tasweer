@@ -327,6 +327,9 @@ function colorIn(value: string, values: Record<string, string>): string | null {
   return name ? `${name}/${share.endsWith("%") ? share.slice(0, -1) : Math.round(Number(share) * 100)}` : null
 }
 
+/** What stands behind the name of a side: "-4" of `pl-4`, and with the sign before it for `-ml-4`. */
+const behind = (util: string) => util.replace(/^(-?)(?:[pm][xytrbl]?|gap(?:-[xy])?|border(?:-[trbl])?)(?=-|$)/, "$1|")
+
 export type PieceLook = ReturnType<typeof readPiece>
 type Site = {
   theme: Theme
@@ -442,8 +445,7 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
     for (const whole of ["p", "m", "borderWidth", ...(row ? ["gap"] : [])]) {
       const parts = whole === "borderWidth" ? ["borderT", "borderR", "borderB", "borderL"] : whole === "gap" ? ["gapY", "gapX"] : ["t", "r", "b", "l"].map((side) => whole + side)
       const utils = parts.map((part) => utilAt(part, state))
-      /** What stands behind the name of a side: "-4" of `pl-4`, and with the sign before it for `-ml-4`. */
-      const values = utils.map((util) => util && util.replace(/^(-?)(?:[pm][trbl]|gap-[xy]|border-[trbl])(?=-|$)/, "$1|"))
+      const values = utils.map((util) => util && behind(util))
       const said = (name: string, value: string | null) => value !== null && put(value.replace("|", name), state)
       const word = whole === "borderWidth" ? "border" : whole
       if (values.every((value) => value !== null && value === values[0])) said(word, values[0])
@@ -472,14 +474,19 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
   const wanted = (changes: Changes) => {
     const after: string = changeClasses(slot.classes, changes)
     const wishes: Record<string, { property: string; state: string; names: string[]; util: string | null }> = {}
-    for (const key of Object.keys(changes)) {
+    const all = Object.keys(changes).flatMap((key) => {
       const { condition: state, property } = splitKey(key)
-      for (const [code, name] of lines(property)) {
-        const by = given(after, chainTo(code), state)
-        const at = `${state}/${by?.property ?? property}`
-        const wish = (wishes[at] ??= { property: by?.property ?? property, state, names: [], util: by?.util ?? null })
-        if (!wish.names.includes(name)) wish.names.push(name)
-      }
+      return lines(property).map(([code, name]) => {
+        const [was, by] = [slot.classes, after].map((classes) => given(classes, chainTo(code), state))
+        return { property, state, name, by, isKept: Boolean(was && by) && behind(was!.util) === behind(by!.util) }
+      })
+    })
+    // All sides are said anew when one of them is, and the others stay what the code says: `6vw`, `auto` or `var(--room)`, and not so many pixels as that comes to now.
+    for (const { property, state, name, by, isKept } of all) {
+      if (isKept && all.some((one) => !one.isKept)) continue
+      const at = `${state}/${by?.property ?? property}`
+      const wish = (wishes[at] ??= { property: by?.property ?? property, state, names: [], util: by?.util ?? null })
+      if (!wish.names.includes(name)) wish.names.push(name)
     }
     return wishes
   }

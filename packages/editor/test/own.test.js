@@ -109,6 +109,19 @@ test('a rule that is about one block alone is the place for its look, and one wi
   assert.deepEqual(placesOf(lonely.read(false), 'p-4'), ['rule .lonely', 'new .lonely after .lonely', 'own &'])
 })
 
+test('a class of its own is not called by a word that other styles of the page have rules about', () => {
+  const nav = dom('nav')
+  const site = (sheets, shut) => {
+    const root = dom('main', [nav])
+    const look = siteOf(root, sheets, [block('one', 'nav')], { onPage: { ...sheets, 'node_modules/bootstrap/bootstrap.css': '.nav, .nav-item { gap: 0 } .row > * { gap: 0 } .card[data-v-1a2b3c4d] { gap: 0 }' } })
+    if (shut) nav.ownerDocument.styleSheets.push({ get cssRules() { throw new Error('SecurityError') }, media: { mediaText: '' } })
+    return look(['one', nav]).read(false).editOf({ '/radius': 'rounded-lg' }, about).changes['/radius'].ways.find(({ to }) => to === 'own')
+  }
+  const css = { 'src/app.css': '.title { gap: 0 }' }
+  assert.deepEqual(site(css).busy.toSorted(), ['nav', 'row', 'title'])
+  assert.equal(site(css, true).busy, true, 'nobody can read what comes from another site')
+})
+
 test('those that are changed together are as one, and what is only about them is their own', () => {
   const own = hero()
   const both = own('one', 'two')
@@ -202,6 +215,20 @@ test('what comes for a state wins over what comes with it for the rest of the ti
   assert.deepEqual([first['/color'], first['/opacity']], ['rule .wide .box .title', 'rule .wide .box .title'])
   assert.equal(first['hover/color'], 'new .title.title:hover after .wide .box .title', 'alone it would be `.title:hover`, and that loses')
   assert.equal(first['hover/opacity'], 'new .title.title:hover after .wide .box .title', 'the rule that says it already is too weak for this as well')
+})
+
+test('a side that stays what it is keeps the words that the code has for it', () => {
+  const one = dom('div.hero')
+  const says = (along, across) => ({ 'src/app.css': `.hero { padding-top: ${along}; padding-right: ${across}; padding-bottom: ${along}; padding-left: ${across} }` })
+  const look = siteOf(dom('body', [one]), says('6vw', '4vw'), [block('one', 'div', { cls: 'hero' })], { onPage: says('72px', '48px') })(['one', one]).read(false)
+  const linesFor = (changes) => Object.entries(look.editOf(changes, about).changes).map(([key, { css }]) => [key, css])
+  const [across, along] = ['px-12', 'py-18']
+  assert.equal(look.slot.classes, `${across} ${along}`)
+  // The panel and the handles say all four sides, whichever of them is another one.
+  assert.deepEqual(linesFor({ '/px': across, '/py': 'py-[40px]' }), [['/py', { 'padding-top': '40px', 'padding-bottom': '40px' }]])
+  assert.deepEqual(linesFor({ '/px': null, '/py': along, '/pl': 'pl-[10px]', '/pr': across.replace('px', 'pr') }), [['/pl', { 'padding-left': '10px' }]])
+  // What is said once more on purpose comes to the code.
+  assert.deepEqual(linesFor({ '/px': across })[0][0], '/px')
 })
 
 test('a button that is to have no frame is told so, because the browser has one for it', () => {
@@ -310,8 +337,8 @@ test('a state looks the same on all screens, and a tag has one look for all of t
 })
 
 test('all that go by a rule get another look on a phone together, and the next one comes to the same place', () => {
-  const look = (css) => {
-    const doms = { one: dom('a.go'), two: dom('b.act') }
+  const look = (css, other = 'b.act') => {
+    const doms = { one: dom('a.go'), two: dom(other) }
     const own = siteOf(dom('body', Object.values(doms)), { 'src/app.css': css }, Object.entries(doms).map(([id, { localName, className }]) => block(id, localName, { cls: className })), { width: 390 })
     return own(['one', doms.one]).read(true)
   }
@@ -319,6 +346,14 @@ test('all that go by a rule get another look on a phone together, and the next o
   assert.deepEqual(placesOf(look(both), 'max-narrow:text-[30px]'), ['new .go, .act after .go, .act at (max-width: 767px)'])
   // A rule with one line is a class for just that, unless the same words say more elsewhere.
   assert.equal(placesOf(look(`${both} @media (max-width: 767px) { .go, .act { font-size: 30px } }`), 'max-narrow:bg-[#ff0000]')[0], 'rule .go, .act at (max-width: 767px)')
+  // One further down stays out of it if it would win over what others have by rules of their own.
+  const main = `${both} .b { background-color: rgb(2, 2, 2) }`
+  const phone = '@media (max-width: 767px) { .go, .act { font-size: 30px; opacity: 1 } }'
+  assert.equal(placesOf(look(`${main} ${phone}`), 'max-narrow:bg-[#ff0000]')[0], 'rule .go, .act at (max-width: 767px)')
+  assert.equal(placesOf(look(`${main} ${phone}`, 'b.act.b'), 'max-narrow:bg-[#ff0000]')[0], 'new .go, .act after .go, .act at (max-width: 767px)')
+  const [{ ways }] = Object.values(look(`${main} ${phone}`, 'b.act.b').editOf({ 'max-narrow/bg': 'max-narrow:bg-[#ff0000]' }, about).changes)
+  assert.deepEqual(ways[0].behind, { at: [], nth: 0 })
+  assert.equal(placesOf(look(`${main} ${phone}`, 'b.act.b'), 'max-narrow:rounded-lg')[0], 'rule .go, .act at (max-width: 767px)')
   // What is said of it by now is said in the same words, and in others all of the list has to weigh enough, each part in the same way.
   assert.deepEqual(placesOf(look(`${both} b.act, a.go { font-size: 10px }`), 'max-narrow:text-[30px]'), ['new b.act, a.go after b.act, a.go at (max-width: 767px)', 'new .go.go, .act.act after .go, .act at (max-width: 767px)'])
 })

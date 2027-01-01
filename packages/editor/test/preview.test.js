@@ -13,6 +13,12 @@ test('a look is taken off again, but not what the page itself has written meanwh
   assert.deepEqual(without(read), ['url("/hero.jpg")', ''])
   assert.equal(without(() => hero.style.transition), 'none', 'on its way to another look it would have neither')
   assert.deepEqual([...read(), hero.style.transition], ['url("/tried.jpg")', 'url("/tried.jpg")', 'all 1s'])
+  // What is pulled by a handle moves at once, and has its own way to move again when it is let go.
+  preview([hero, card], { backgroundImage: 'url("/pulled.jpg")', transition: 'none' })
+  without(read)
+  drop()
+  assert.deepEqual([...read(), hero.style.transition], ['url("/hero.jpg")', '', 'all 1s'])
+  preview([hero, card], { backgroundImage: 'url("/tried.jpg")' })
 
   hero.style.backgroundImage = 'url("/new.jpg")'
   assert.deepEqual(without(read), ['url("/new.jpg")', ''])

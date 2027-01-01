@@ -48,14 +48,21 @@ const styleOf = (text, parentRule) => {
 
 /** What an element says itself, by the names that scripts have for it: `{ marginTop: '4px' }`. */
 const keyOf = (name) => name.replace(/-(\w)/g, (_, letter) => letter.toUpperCase())
-export const inline = (says) => ({
+export const inline = (says) => new Proxy({
   ...says,
   important: new Set(),
   getPropertyPriority(name) { return this.important.has(keyOf(name)) ? 'important' : '' },
   setProperty(name, value, priority) {
     const key = keyOf(name)
     this[key] = value
-    this.important[value && priority === 'important' ? 'add' : 'delete'](key)
+    if (value && priority === 'important') this.important.add(key)
+  },
+}, {
+  // `style.color = 'red'` is no important one any more, whatever it was.
+  set(style, key, value) {
+    style.important.delete(key)
+    style[key] = value
+    return true
   },
 })
 

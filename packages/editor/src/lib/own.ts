@@ -30,6 +30,17 @@ const tagOf = ({ tag, component }: ElementInfo): string | null => {
 /** What a class goes by here: in every CSS module the same name is another one. */
 const keyOf = (file: string, name: string) => (isByName(file) ? `${file}#${name}` : name)
 
+const busy = new WeakMap<PageRule[], string[] | true>()
+/** Words that the styles of the page have rules about wherever they stand, `.nav` and `.row` of Bootstrap: a new class that is called so would get that look. */
+function busyOn(doc: Document, rules: PageRule[]): string[] | true {
+  if (!busy.has(rules)) {
+    const isShut = (sheet: CSSStyleSheet) => { try { return !sheet.cssRules } catch { return true } }
+    const names = () => rules.flatMap(({ each }) => each.flatMap(({ text }) => text.split(/[\s>+~]+/).flatMap((part) => (markIn(part) ? [] : classesIn(part).filter((name) => /^[a-z][a-z\d]*$/.test(name))))))
+    busy.set(rules, [...doc.styleSheets].some(isShut) || [...new Set(names())])
+  }
+  return busy.get(rules)!
+}
+
 const add = <K, V>(all: Map<K, V[]>, key: K, one: V) => void (all.has(key) ? all.get(key)!.push(one) : all.set(key, [one]))
 const codes = new WeakMap<Model["elements"], ReturnType<typeof readCode>>()
 const codeOf = (model: Pick<Model, "elements" | "components">) => {
@@ -283,6 +294,9 @@ export function ownOn(written: Written, model: Model, block: Block, together: Bl
     for (const times of [3, 4, 5]) yield base.repeat(times)
   }
 
+  /** All on the page that go by a rule. */
+  const goingBy = (rule: PageRule, state = "") => [...written.doc.querySelectorAll<HTMLElement>(rule.each.map(({ text }) => posed(text, state)).join())]
+
   /** Lines that are to be another, for a state and for all who go by the same rules or for the block alone. */
   type About = { names: string[]; state: string; but: But; /** On a narrow screen: where such ones end. */ limit: Turn | null }
   /** Whether a line that is as strong as `one` changes nothing in a window of another width, or only what it changes here too. */
@@ -304,6 +318,18 @@ export function ownOn(written: Written, model: Model, block: Block, together: Bl
   const windowsFor = (one: Said, about: About): Windows => {
     const { below, above } = lostAt(one, about)
     return { from: below.length ? Math.max(...below.map(({ from }) => from)) : null, to: above.length ? Math.min(...above.map(({ to }) => to)) : null }
+  }
+
+  /** Whether others that go by a rule too keep what rules of their own say of it: `.btn-main` is blue, however all of `.btn` look. */
+  const isFair = ({ rule }: Said, { names, state, but }: About) => {
+    const now = new Map(names.map((name) => [name, cascade.saidOn(dom, name, state, but)?.rule]))
+    return goingBy(rule!, state).every((one) => {
+      const by = copies.has(one) ? undefined : cascade.about(one, state).find(([its]) => its === rule)?.[1]
+      return !by || names.every((name) => {
+        const there = cascade.saidOn(one, name, state)
+        return !there || there.rule === rule || there.rule === now.get(name) || !isStronger({ dom: one, rule, by, name, value: "", important: false }, there)
+      })
+    })
   }
 
   /** What a rule weighs that is still to be written, and how far down the page it will be. */
@@ -332,7 +358,7 @@ export function ownOn(written: Written, model: Model, block: Block, together: Bl
     const like = cascade.about(dom, state).flatMap(([rule, by]) => {
       const kind = kinds.get(rule)
       const line = { dom, rule, by, name: lines[0], value: "", important: false }
-      if (!kind || kind.source === now || !isIts(rule) || !rule.at.every(windowsIn) || !isForState(line, state) || (rival && !isStronger(line, rival)) || !isApt(line, about)) return []
+      if (!kind || kind.source === now || !isIts(rule) || !rule.at.every(windowsIn) || !isForState(line, state) || (rival && !isStronger(line, rival)) || !isApt(line, about) || !isFair(line, about)) return []
       // It is there in all windows that the look is to be for.
       const { from, to } = windowsFor({ ...line, rule: { ...rule, widths: [] } }, about)
       return cascade.isOnAt(rule, from ?? 0) && cascade.isOnAt(rule, to ?? 1e5) ? [kind] : []
@@ -365,10 +391,10 @@ export function ownOn(written: Written, model: Model, block: Block, together: Bl
         const first = Math.min(...cascade.all.flatMap((rule) => { const its = sourceOf(rule); return its && its.file === where.file && (its.sheet ?? 0) === (where.sheet ?? 0) && its.selector === selector ? [rule.order] : [] })) - 1
         const early = Number.isFinite(first) && written.wins(line(first), rival) ? windowsFor(line(first), about) : null
         if (early && asks(early) < asks(late)) {
-          const { after, ...rest } = room
+          const { after, behind, ...rest } = room
           return put({ ...rest, ...(asks(early) && { at: [written.conditionFor(where.file, early)] }), before: selector }, first)
         }
-        // Where the file has such a condition already, the rule goes there, and that may be further down.
+        // Where the file has such a condition already, the rule goes there, and that may be further down. It stays here only if it would win over others there.
         return put({ ...room, at: [written.conditionFor(where.file, windowsFor(line(Infinity), about))] }, order)
       })
     const inFull = (source: SheetRule) => made(split(source.selector).filter((one, i, all) => all.length === 1 || !/::|:(before|after)\b/.test(one)), [behind(source)])
@@ -385,7 +411,7 @@ export function ownOn(written: Written, model: Model, block: Block, together: Bl
     })
     const own = made(["&"], rooms).flatMap((one): Way[] => {
       if (one.to !== "new") return []
-      const way: Way = { to: "own", selector: one.selector, ...(one.at && { at: one.at }), file: one.file!, ...(one.sheet && { sheet: one.sheet }) }
+      const way: Way = { to: "own", selector: one.selector, ...(one.at && { at: one.at }), file: one.file!, ...(one.sheet && { sheet: one.sheet }), ...(!isByName(one.file!) && { busy: busyOn(written.doc, cascade.all) }) }
       weights.set(way, weights.get(one)!)
       return [way]
     })
@@ -394,8 +420,6 @@ export function ownOn(written: Written, model: Model, block: Block, together: Bl
     return [...tag, ...known, ...others(called).slice(0, 2), ...own.slice(0, 3)]
   }
 
-  /** All on the page that go by a rule. */
-  const goingBy = (rule: PageRule) => [...written.doc.querySelectorAll<HTMLElement>(rule.each.map(({ text }) => posed(text, "")).join())]
   const mains = [...kinds].flatMap(([rule, kind]) => (kind === main ? [rule] : []))
   /** The look of the block alone, or of all that go by the same rule. */
   const read = (isAll: boolean) => {
@@ -481,7 +505,7 @@ export function ownOn(written: Written, model: Model, block: Block, together: Bl
     theme: limit ? { ...model.theme, max: true, screens: { [NARROW]: Math.max(limit.to + 0.01, roundOf(limit)) } } : model.theme,
     lines: () => linesOn(cascade, dom),
     /** What else on the page looks the same by the same rule. */
-    alike: () => [...new Set(mains.flatMap(goingBy))].filter((one) => !copies.has(one)),
+    alike: () => [...new Set(mains.flatMap((rule) => goingBy(rule)))].filter((one) => !copies.has(one)),
     /** Others look the same by the same rules, in so many places of the site. */
     places: main ? Math.max(2, [...new Set([...main.whom, el.id])].reduce((sum, id) => sum + timesSeen(model, model.elements[id].owner), 0)) : 0,
     /** Something is said of the block alone already. */

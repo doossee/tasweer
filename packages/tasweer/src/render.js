@@ -16,7 +16,7 @@ import { around, beside, brackets, cut, inside, pair, remove, startOf, stepped }
 import { EditError } from './errors.js'
 import { libraryPuts } from './library.js'
 import { changeList } from './lists.js'
-import { classesNow, everyClass, inQuotes, redress } from './looks.js'
+import { classesNow, everyClass, inQuotes, ownOf, redress } from './looks.js'
 import { namesOf, renamed } from './names.js'
 import { readMarkup } from './nodes.js'
 import { withOwnNames } from './ownnames.js'
@@ -305,11 +305,12 @@ const change = {
     if (sheet === undefined) throw new EditError('Этот файл больше не берёт свой вид из того файла стилей.')
     if (sheet ? classesAsked(mod).blocks.get(id)?.some((ask) => ask.source === from && ask.name === name) : everyClass(look).includes(name)) return
     if (!hasClassName) return setAttr(s, mod, element, 'className', sheet ? { code: askFor(sheet.local, name, quoteOf(mod.code)) } : name)
+    const its = !sheet && look && ownOf(look, element.node.openingElement)
     // Words that are always there take one more, and so do all of those that the code picks from.
-    const isOpen = look && (mod.sfc || look.spare || look.parts.some((part) => !part.ways) || look.parts.find(({ ways }) => ways.some(Boolean)).ways.every(Boolean))
-    if (!sheet && isOpen) return redress(s, look, { changes: { [name]: name } })
+    if (its && (its.spare || its.parts.some((part) => !part.ways) || its.parts.find(({ ways }) => ways.some(Boolean))?.ways.every(Boolean))) return redress(s, its, { changes: { [name]: name } })
     const attr = attrNode(element, 'className')
-    if (mod.sfc || !attr?.value || !putWord(s, mod, attr, sheet ? { ask: askFor(sheet.local, name, quoteOf(mod.code)) } : { text: name })) throw new EditError('Вид этого элемента собирается в коде, здесь его не изменить.')
+    const isSaid = Boolean(look?.parts.length) && look.parts.every(({ ways }) => !ways)
+    if (mod.sfc || !attr?.value || !putWord(s, mod, attr, { isSaid, ...(sheet ? { ask: askFor(sheet.local, name, quoteOf(mod.code)) } : { text: name }) })) throw new EditError('Вид этого элемента собирается в коде, здесь его не изменить.')
   },
   move(s, mod, edit) {
     const element = standing(mod, edit.id)

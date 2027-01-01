@@ -38,8 +38,8 @@ export const asInCode = (selector: string) => selector.replace(UNSCOPED, (_, wit
 /** The mark that the tags of a component have, as its rules ask for it. */
 export const markIn = (selector: string) => selector.replace(HOST, "[_ngcontent-$1]").match(SCOPE)?.[0] ?? null
 
-/** Where a new rule can stand: after one of those that a sheet has, or at its end. `order` is the place that the page gives it then. */
-export type Place = { file?: string; sheet?: number; after?: string; order: number; /** What the rules there are about has this mark. Null where nobody knows it. */ mark?: string | null }
+/** Where a new rule can stand: after one of those that a sheet has, or at its end. `order` is the place that the page gives it then, and `behind` tells which of several rules with the same words it is, unless it is the last one. */
+export type Place = { file?: string; sheet?: number; after?: string; behind?: { at: string[]; nth: number }; order: number; /** What the rules there are about has this mark. Null where nobody knows it. */ mark?: string | null }
 const kindOf = (file = "") => file.match(/\.(vue|svelte|astro)$/)?.[1]
 /** A selector piece by piece. A name may begin with a digit, and that has a space of its own after it. */
 const partsOf = (selector: string) => selector.split(/(?<!\\[\da-f]{1,6})\s+/i)
@@ -268,8 +268,8 @@ export function writtenOn(doc: Document, { rules, library, homes = [], held = {}
   /** Rules whose conditions stand in the code in words of Sass, with all in the same words for what they are about. */
   const worded = new Map<string, { rules: PageRule[]; from: SheetRule[] }>()
   const isNamed = (rule: PageRule) => Boolean(fileOf(rule.file)) || /\.\w+$/.test(rule.file.split("?")[0])
-  // One without a name may be from any file that the page has no other name for, so those come last. Where all of ours have one, it is somebody else's.
-  for (const rule of [...cascade.all.filter(isNamed), ...cascade.all.filter((rule) => !isNamed(rule))]) {
+  /** Finds the rule of the code. What is left until later are those of the page whose conditions are in other words than in the code. */
+  const seek = (rule: PageRule, isLater: boolean): boolean => {
     const alike = alikeTo(rule)
     const [home, sheet] = [fileOf(rule.file), sheets.get(rule.file) ?? null]
     const inSheet = !home ? [] : rule.isExact || isSigned ? [home] : madeOf(home)
@@ -279,8 +279,9 @@ export function writtenOn(doc: Document, { rules, library, homes = [], held = {}
     const here = saidAt(rule.at)
     const told = all.map((one) => ({ one, at: saidAt(one.at.filter((at) => /^@(media|supports)/.test(at))) }))
     const exact = told.filter(({ at }) => at === here)
-    // What one is taken in for, `@import './print.css' print`, stands around all of its rules.
-    const taken = exact.length ? [] : told.filter(({ one, at }) => one.file !== home && isNamed(rule) && (!at || here.endsWith(`,${at}`)))
+    if (!exact.length && !isLater) return false
+    // What one is taken in for, `@import './print.css' print`, stands around all of its rules. So the page does not have them without that as well.
+    const taken = exact.length ? [] : told.filter(({ one, at }) => one.file !== home && isNamed(rule) && !places.has(one) && (!at || here.endsWith(`,${at}`)))
     const same = (exact.length ? exact : taken.filter(({ at }) => at.length === Math.max(...taken.map(({ at }) => at.length)))).map(({ one }) => one)
     const key = `${rule.file} ${rule.selector} ${rule.at}`
     const nth = met.get(key) ?? 0
@@ -292,11 +293,16 @@ export function writtenOn(doc: Document, { rules, library, homes = [], held = {}
       const name = `${rule.file} ${rule.selector}`
       if (from.length) worded.set(name, { rules: [...(worded.get(name)?.rules ?? []), rule], from })
     }
+    return true
   }
+  // One without a name may be from any file that the page has no other name for, so those come last. Where all of ours have one, it is somebody else's.
+  for (const some of [cascade.all.filter(isNamed), cascade.all.filter((rule) => !isNamed(rule))]) for (const rule of some.filter((rule) => !seek(rule, false))) seek(rule, true)
   for (const { rules, from } of worded.values()) {
-    // They come in the same order on the page.
-    const free = from.length === 1 ? from : from.filter((one) => !places.has(one) && one.at.some(isWorded))
-    if (free.length === 1 || free.length === rules.length) rules.forEach((rule, i) => tie(rule, free[Math.min(i, free.length - 1)]))
+    const open = from.filter((one) => !places.has(one))
+    const byWord = open.filter(({ at }) => at.some(isWorded))
+    // They come in the same order on the page. What one word stands for may be several conditions.
+    const free = from.length === 1 ? from : open.length === rules.length || !byWord.length ? open : byWord
+    if (free.length === rules.length || (free.length === 1 && free !== open)) rules.forEach((rule, i) => tie(rule, free[Math.min(i, free.length - 1)]))
   }
   /** The rule of the code that a rule of the page is made from. Null for one of a library, and for a class of Tailwind. */
   const sourceOf = (rule: PageRule | null | undefined) => (rule && sources.get(rule)) ?? null
@@ -456,7 +462,8 @@ export function writtenOn(doc: Document, { rules, library, homes = [], held = {}
     const { selector, order } = places.get(rule)!
     // What stays without a mark by a word of its own says nothing of the rules beside it.
     const isMarked = markIn(selector) !== null || rule.selector !== asInCode(rule.selector) || /\.svelte$/.test(rule.file)
-    return { file: rule.file, ...(rule.sheet && { sheet: rule.sheet }), after: rule.selector, order, ...(isMarked && { mark: marks.get(componentIn(rule)) ?? null }) }
+    const isLast = rules.findLast((one) => one.file === rule.file && one.sheet === rule.sheet && one.selector === rule.selector) === rule
+    return { file: rule.file, ...(rule.sheet && { sheet: rule.sheet }), after: rule.selector, ...(!isLast && { behind: { at: rule.at, nth: rule.nth } }), order, ...(isMarked && { mark: marks.get(componentIn(rule)) ?? null }) }
   }
   /** The first of those that say the same. */
   const distinct = (some: Place[]) => some.filter((one, i) => some.findIndex((other) => other.file === one.file && other.mark === one.mark) === i)

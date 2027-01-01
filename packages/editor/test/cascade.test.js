@@ -304,6 +304,27 @@ test('a condition is said in the words that the sheet has for it', () => {
   assert.deepEqual([title, narrow, lead].map((one) => [...saysOf(one)].join()), ['opacity,gap', 'opacity,gap', 'gap'])
 })
 
+test('a rule for some screens is found in a file that is taken in, in whatever words it says which', () => {
+  const root = dom('body', [dom('h1.hero')])
+  const [plain, phone, wide] = [[], ['@include phone'], ['@include wide']].map((at) => rule('.hero', { file: 'src/_hero.scss', at }))
+  const from = (css, rules, more = { parts: { 'src/main.scss': ['src/_hero.scss'] } }) => {
+    const { cascade, sourceOf } = writtenOn(pageOf(root, { '/app/src/main.scss': css }), { rules, library: null, ...more })
+    return cascade.all.map((one) => sourceOf(one)?.at.join() ?? null)
+  }
+  const [all, narrow] = ['.hero { gap: 40px }', '@media (max-width: 600px) { .hero { gap: 12px } }']
+  assert.deepEqual(from(`${all} ${narrow}`, [plain, phone]), ['', '@include phone'])
+  assert.deepEqual(from(`${narrow} ${all}`, [plain, phone]), ['@include phone', ''])
+  assert.deepEqual(from(`${all} ${narrow} @media (min-width: 900px) { .hero { gap: 50px } }`, [plain, phone, wide]), ['', '@include phone', '@include wide'])
+  // One word may stand for several conditions.
+  assert.deepEqual(from(`${all} ${narrow} @media (max-width: 300px) { .hero { gap: 2px } }`, [plain, phone]), ['', '@include phone', '@include phone'])
+  // CSS has several words for the same windows too, and the browser may say them in others.
+  const [first, second] = ['@media not all and (min-width: 601px)', '@media not all and (max-width: 899px)'].map((at) => rule('.hero', { file: 'src/hero.css', at: [at] }))
+  const two = `${all} ${narrow} @media (min-width: 900px) { .hero { gap: 50px } }`
+  const parts = { 'src/main.scss': ['src/hero.css'] }
+  assert.deepEqual(from(two, [{ ...plain, file: 'src/hero.css' }, first, second], { parts }), ['', ...[first, second].map(({ at }) => at.join())])
+  assert.deepEqual(from(`${all} ${narrow}`, [{ ...plain, file: 'src/hero.css' }, first, second], { parts }), ['', null], 'nobody can tell which of them it is')
+})
+
 test('nothing new comes into a CSS module, where every name is another one on the page', () => {
   const label = dom('span.lib-label')
   const card = dom('div.card.box_x1y2z', [label])

@@ -74,6 +74,19 @@ test('each line of a style that is told line by line stays on a line of its own'
   assert.equal(after('vue', 'style="\n    gap: 8px;\n    color: red;\n  "', { opacity: '0.5' }), 'style="\n    gap: 8px;\n    color: red;\n    opacity: 0.5;\n  "')
 })
 
+test('remarks and free room between the lines stay where they are', () => {
+  const big = { 'font-size': '13px' }
+  assert.equal(after('jsx', '{{ gap: 8 /* x */, opacity: 1 }}', { opacity: '0.5' }), '{{ gap: 8 /* x */, opacity: 0.5 }}')
+  assert.equal(after('jsx', '{{ gap: 8 /* x */, opacity: 1 }}', { 'row-gap': '4px', 'column-gap': '4px' }), '{{ gap: 4 /* x */, opacity: 1 }}')
+  assert.equal(after('jsx', '{{ gap: 8 , opacity: 1 }}', big), '{{ gap: 8 , opacity: 1, fontSize: 13 }}')
+  assert.equal(after('jsx', '{{ gap: 8 /* x */ }}', big), '{{ gap: 8 /* x */, fontSize: 13 }}')
+  assert.equal(after('jsx', '{{\n  gap: 8 // x\n  , opacity: 1\n}}', big), '{{\n  gap: 8 // x\n  , opacity: 1, fontSize: 13\n}}')
+  // A style that only has a remark in it.
+  assert.equal(after('jsx', '{{ /* note */ }}', big), '{{ /* note */ fontSize: 13 }}')
+  assert.equal(after('jsx', '{{ // note\n}}', big), '{{ // note\nfontSize: 13\n}}')
+  assert.equal(after('jsx', '{{\n  // note\n}}', big), '{{\n  // note\n  fontSize: 13\n}}')
+})
+
 test('what is not said any more goes, and an empty style goes with its attribute', () => {
   assert.equal(after('jsx', '{{ gap: 8, color: w, order: 1 }}', { order: null }), '{{ gap: 8, color: w }}')
   assert.equal(after('jsx', '{{ gap: 8, color: w, order: 1 }}', { 'row-gap': null, 'column-gap': null }), '{{ color: w, order: 1 }}')

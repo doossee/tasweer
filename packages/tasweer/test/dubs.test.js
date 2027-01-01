@@ -213,6 +213,65 @@ test('имя класса берётся от блока и того, в чём 
   assert.equal(project.stale().size, 0)
 })
 
+test('имя находится и тогда, когда похожие слова значат что-то своё', async () => {
+  // `top-…` is a place on the page, `text-2` a size of letters, and `border-box-…` a colour of a frame.
+  const page = (name) => `export function ${name}() {\n  return <><h2>А</h2><h2>Б</h2><p>В</p><p>Г</p><p>Д</p></>\n}\n`
+  for (const [name, said] of [
+    ['TopBar', ['topbar-title', 'topbar-title-2', 'topbar-text', 'topbar-text-2', 'topbar-text-3']],
+    ['TextBlock', ['textblock-title', 'textblock-title-2', 'textblock-text', 'textblock-text-2', 'textblock-text-3']],
+    ['Text', ['title2', 'title3', 'text', 'text2', 'text3']],
+  ]) {
+    const { project, idOf, stage } = await projectWith({ 'src/App.tsx': page(name), 'src/App.css': 'a {\n  gap: 0;\n}\n' })
+    for (const [tag, n] of [['h2', 0], ['h2', 1], ['p', 0], ['p', 1], ['p', 2]]) await stage(idOf('src/App.tsx', tag, n), size(20, own('src/App.css')))
+    assert.deepEqual(project.edits.filter((e) => e.type === 'dub').map((e) => e.name), said, name)
+  }
+  const vue = await projectWith({ 'src/Page.vue': '<template>\n  <p>А</p>\n  <p>Б</p>\n  <p>В</p>\n</template>\n\n<style scoped>\na { gap: 0 }\n</style>\n' })
+  for (const n of [0, 1, 2]) await vue.stage(vue.idOf('src/Page.vue', 'p', n), size(20, own('src/Page.vue')))
+  assert.deepEqual(vue.project.edits.filter((e) => e.type === 'dub').map((e) => e.name), ['text', 'page-text', 'page-text-2'])
+})
+
+test('слова, о которых что-то говорят другие стили страницы, своему блоку не подходят', async () => {
+  const page = { 'src/Home.vue': '<template>\n  <nav>А</nav>\n  <nav>Б</nav>\n</template>\n\n<style scoped>\na { gap: 0 }\n</style>\n' }
+  const nameWith = async (busy) => {
+    const { project, idOf, stage } = await projectWith(page)
+    await stage(idOf('src/Home.vue', 'nav'), size(20, own('src/Home.vue', '&', { busy })))
+    return project.edits[0].name
+  }
+  assert.deepEqual([await nameWith(undefined), await nameWith(['row', 'nav', 'table']), await nameWith(['row']), await nameWith(true)], ['nav', 'home-nav', 'nav', 'home-nav'])
+  // In a CSS module every name becomes another one on the page.
+  const { project, idOf, stage } = await projectWith({ 'src/Home.tsx': "import styles from './home.module.css'\nexport const Home = () => <nav className={styles.a}>А</nav>\n", 'src/home.module.css': '.a { gap: 0 }\n' })
+  await stage(idOf('src/Home.tsx', 'nav'), size(20, own('src/home.module.css', '&', { busy: ['nav'] })))
+  assert.equal(project.edits[0].name, 'nav')
+})
+
+test('класс получает только сам блок, даже если его слова стоят в коде под общим именем', () => {
+  readWith(svelte)
+  const put = (file, code, tag = 'h1') => {
+    const mod = parseModule(file, code)
+    return apply(mod, { type: 'dub', id: [...mod.elements.values()].find((one) => one.tag === tag).id, name: 'title' })
+  }
+  const react = (head, value) => `${head}export const A = ({ on }) => <><h1 className={${value}}>А</h1><p className={${value}}>Б</p></>\n`
+  const told = (head, value) => put('a.jsx', react(head, value)).slice(head.length).match(/<h1 className=([^]*)>А/)[1]
+  for (const [head, value, said] of [
+    ["const box = 'box'\n", 'box', "{`${box} title`}"],
+    ["const KINDS = { a: 'x', b: 'y' }\n", "KINDS[on ? 'a' : 'b']", "{[KINDS[on ? 'a' : 'b'], \"title\"].filter(Boolean).join(\" \")}"],
+    ["const box = 'box'\n", 'on && box', '{[on && box, "title"].filter(Boolean).join(" ")}'],
+    ["import clsx from 'clsx'\nconst box = 'box'\n", "clsx(box, on && 'on')", "{clsx('title', box, on && 'on')}"],
+    ["import clsx from 'clsx'\nconst look = clsx('box')\n", 'look', "{`${look} title`}"],
+  ]) {
+    const next = put('a.jsx', react(head, value))
+    assert.equal(next.slice(0, head.length), head, 'общее имя осталось как было')
+    assert.equal(told(head, value), said)
+    assert.ok(next.endsWith(`<p className={${value}}>Б</p></>\n`))
+  }
+  const script = "<script>\n  const box = 'box'\n</script>\n"
+  assert.equal(put('a.svelte', `${script}<h1 class={box}>А</h1><p class={box}>Б</p>`), `${script}<h1 class="title {box}">А</h1><p class={box}>Б</p>`)
+  const setup = "<script setup>\nconst box = 'box'\n</script>\n"
+  assert.equal(put('a.vue', `${setup}<template><h1 :class="box">А</h1><p :class="box">Б</p></template>`), `${setup}<template><h1 class="title" :class="box">А</h1><p :class="box">Б</p></template>`)
+  const front = "---\nconst box = 'box'\n---\n"
+  assert.equal(put('a.astro', `${front}<h1 class={box}>А</h1><p class={box}>Б</p>`), `${front}<h1 class:list={["title", box]}>А</h1><p class={box}>Б</p>`)
+})
+
 test('в стилях самого компонента хватает одного слова, а без стилей они появляются', async () => {
   readWith(svelte)
   const at = (file, code, after) => ({ file, code, after })
@@ -257,6 +316,21 @@ test('в файле с несколькими стилями место для �
   await assert.rejects(stage(idOf('src/Card.svelte', 'h1'), size(40, own('src/Card.svelte'))), /нет места/)
   await assert.rejects(stage(idOf('src/App.tsx', 'h1'), size(40, own('src/a.sass'))), /нет места/)
   assert.deepEqual(project.edits, [])
+})
+
+test('в Astro правило своего блока идёт в стили самого компонента, а не в те, что встают на страницу как есть', async () => {
+  const file = 'src/pages/index.astro'
+  const page = (...styles) => `---\nconst css = 'a { gap: 0 }'\n---\n<h1>Кофе</h1>\n${styles.map((tag) => `\n<style${tag}>\na {\n  gap: 0;\n}\n</style>\n`).join('')}`
+  for (const after of [' is:inline', ' set:html={css}', ' is:global']) {
+    const { project, idOf, stage } = await projectWith({ [file]: page('', after) })
+    await stage(idOf(file, 'h1'), size(40, own(file)))
+    const [, first, last] = project.current(file).split('<style')
+    assert.deepEqual([project.edits[0].name, /font-size: 40px/.test(first), /font-size/.test(last)], ['title', true, false], after)
+  }
+  // Where there is nothing but those, one word would be too little for all of the page.
+  const { project, idOf, stage } = await projectWith({ [file]: page(' is:inline') })
+  await stage(idOf(file, 'h1'), size(40, own(file, '&', { sheet: 0 })))
+  assert.notEqual(project.edits[0].name, 'title')
 })
 
 const PAGE = `import styles from './page.module.css'

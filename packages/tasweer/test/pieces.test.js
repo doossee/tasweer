@@ -199,6 +199,34 @@ test('what has to stand above the rules in the same words gets one there, and th
   assert.equal(project.current('src/styles.css'), `.card {\n  padding: 8px;\n  gap: 4px;\n}\n\n${phone}`)
 })
 
+test('a look for phones leaves the variants further down their own', async () => {
+  const phone = '@media (max-width: 600px)'
+  const sheet = (inBlock = '') => `.btn {\n  padding: 8px;\n}\n\n.btn-main {\n  color: navy;\n}\n\n.note {\n  opacity: 0.5;\n}\n\n${phone} {\n  .page {\n    margin: 0;\n  }${inBlock}\n}\n`
+  const near = (line) => `.btn {\n  padding: 8px;\n}\n\n${phone} {\n  .btn {\n    ${line}\n  }\n}\n`
+  const far = (line) => `\n\n  .btn {\n    ${line}\n  }`
+  const withLines = async (css, lines, classes = ['btn', 'btn btn-main', 'note']) => {
+    const { project, stage } = await projectWith({ 'src/styles.css': css, 'src/App.tsx': `export default function App() { return <div>${classes.map((one) => `<b className="${one}">Ok</b>`).join('')}</div> }\n` })
+    for (const [name, value] of lines) await stage({ [`/${name}`]: { css: { [name]: value }, ways: [{ to: 'new', selector: '.btn', at: [phone], after: '.btn', behind: { at: [], nth: 0 } }] } })
+    return project.current('src/styles.css')
+  }
+  const isNear = (line) => sheet().replace('.btn {\n  padding: 8px;\n}\n', near(line))
+  assert.equal(await withLines(sheet(), [['color', 'red']]), isNear('color: red;'))
+  // What no variant says anything of goes where the sheet has its rules for phones, and so does all that no block has together with the others.
+  assert.equal(await withLines(sheet(), [['opacity', '1']]), sheet(far('opacity: 1;')))
+  assert.equal(await withLines(sheet(), [['color', 'red']], ['btn', 'btn-main']), sheet(far('color: red;')))
+  // The code may give a class to any block if no tag has it in words.
+  assert.equal(await withLines(sheet(), [['color', 'red']], ['btn']), isNear('color: red;'))
+  // One that is there already may stand too far down as well.
+  assert.equal(await withLines(sheet(far('gap: 4px;')), [['opacity', '1']]), sheet(far('gap: 4px;\n    opacity: 1;')))
+  const both = sheet(far('gap: 4px;')).replace('.btn {\n  padding: 8px;\n}\n', near('color: red;'))
+  assert.equal(await withLines(sheet(far('gap: 4px;')), [['color', 'red']]), both)
+  assert.equal(await withLines(sheet(), [['gap', '4px'], ['color', 'blue'], ['color', 'red']]), both)
+  // The next one comes to the same place.
+  assert.equal(await withLines(sheet(), [['color', 'red'], ['opacity', '1']]), isNear('color: red;\n    opacity: 1;'))
+  // And one that wins over the variants by now goes on doing so.
+  assert.equal(await withLines(sheet(far('color: gold;')), [['color', 'red']]), sheet(far('color: red;')))
+})
+
 test('a change goes to the rule that is left once another one in the same words is gone', async () => {
   const css = '.card {\n  padding: 8px;\n}\n\n.card {\n  color: navy;\n}\n'
   const card = { ...rule, selector: '.card' }
