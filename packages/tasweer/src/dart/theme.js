@@ -2,6 +2,7 @@
 // A theme may be made in many ways: at the app itself, in a class, by a function that is told whether it is dark. The code is followed from the app to there.
 import { children } from '../nodes.js'
 import { colorName } from '../classes.js'
+import { holdsAt } from './holds.js'
 import { askedAs, comesTo, madeBy } from './names.js'
 import { aroundOf, nodeAt, SEED, wayTo } from './paths.js'
 import { argOf, bare, BESIDE_SCHEME, colorOf, isRole, madeIn, numberOf, placesOf, solid } from './values.js'
@@ -43,6 +44,8 @@ class Eye {
     this.libraries = libraries
     this.byPath = new Map(mods.map((mod) => [`${root}/${mod.file}`, mod]))
     this.mods = this.inOrder(mods, main)
+    /** The names that are being followed right now. */
+    this.asking = new Set()
     /** The constants of the project that are colours, by the node of the value. */
     this.byNode = new Map()
     /** @type {Map<string, { name: string, spot: Spot }>} */
@@ -99,16 +102,17 @@ class Eye {
 
   /**
    * What a name stands for: values, or a function or a class that the project has.
+   * @param {Mode | null} [mode]
    * @returns {Spot[]}
    */
-  named(name, spot) {
+  named(name, spot, mode) {
     for (let i = spot.way.length - 1; i >= 0; i--) {
       const home = spot.way[i]
       if (!madeBy(home).has(name)) continue
       const at = { ...spot, way: spot.way.slice(0, i + 1) }
       if (home.type === 'File') return this.atTop(at, name)
       if (home.type === 'Class') return this.inClass(at, name)
-      if (home.type === 'Block' || home.type === 'CaseLines') return this.inBlock(at, home, name)
+      if (home.type === 'Block' || home.type === 'CaseLines') return this.inBlock(at, home, name, spot, mode)
       const param = home.params?.list.find((p) => p.name === name)
       if (!param) return []
       return at.told.has(name) ? [at.told.get(name)] : param.value ? [{ ...at, node: param.value }] : []
@@ -147,23 +151,18 @@ class Eye {
     return up ? this.inClass({ ...up, own: at.own, way: [...up.way, up.node] }, name, deep + 1) : []
   }
   /** A name that a function has made on the way, also one that gets its value later: `if (isDark) scheme = darkScheme`. */
-  inBlock(at, home, name) {
-    const found = []
-    const look = (node, way) => {
-      if (node.type === 'Made' && node.name === name && node.value) found.push({ ...at, node: node.value, way: [...way, node] })
-      else if (node.type === 'NamedFunction' && node.name === name) found.push({ ...at, node, way })
-      else if (node.type === 'Assign' && node.sign === '=' && node.left.type === 'Name' && node.left.name === name) found.push({ ...at, node: node.right, way: [...way, node] })
-      else if (!FUNCTIONS.has(node.type)) for (const child of children(node)) look(child, [...way, node])
-    }
-    for (const line of home.list) look(line, at.way)
-    return found
+  inBlock(at, home, name, spot, mode) {
+    const isSo = (node, way) => this.isSo({ ...at, node, way }, mode)
+    const cases = (node, way) => ({ list: this.ways({ ...at, node, way }, mode).map((one) => one.node), isSure: this.brightOf({ ...at, node: node.value, way: [...way, node] }, mode) !== null })
+    return holdsAt(home, at.way, name, [...spot.way, spot.node], { isSo, cases }).map((found) => ({ ...at, ...found }))
   }
 
   /**
    * What `a.b` stands for: a part of a class, of something from another library, or of a thing that a class of the project has made.
+   * @param {Mode | null} [mode]
    * @returns {Spot[]}
    */
-  member(spot) {
+  member(spot, mode) {
     const { value, name } = spot.node
     const e = bare(value)
     const from = this.part(spot, e)
@@ -175,33 +174,39 @@ class Eye {
       const mod = this.modOf(this.libraries.find(spot.mod.unit, name, e.name))
       return mod ? this.atTop({ mod, way: [mod.ast] }, name) : []
     }
-    return this.behind(from).flatMap((one) => {
+    return this.behind(from, mode).flatMap((one) => {
       if (one.node.type === 'Class') return this.inClass({ ...one, own: NOTHING, way: [...one.way, one.node] }, name)
-      const made = this.madeOf(one)
+      const made = this.madeOf(one, mode)
       return made ? this.inClass(made, name) : []
     })
   }
-  /** What a name or a part of something leads to at once. */
-  behind(spot) {
+  /** What a name or a part of something leads to at once. Without a `mode` nobody knows which of two it is that only one theme has. */
+  behind(spot, mode = null) {
     const e = bare(spot.node)
-    if (e?.type === 'Name') return this.named(e.name, spot)
-    if (e?.type === 'Member') return this.member({ ...spot, node: e })
-    return e ? [{ ...spot, node: e }] : []
+    if (e?.type !== 'Name' && e?.type !== 'Member') return e ? [{ ...spot, node: e }] : []
+    // Code may lead back to where it has come from.
+    if (this.asking.has(e)) return []
+    this.asking.add(e)
+    try {
+      return e.type === 'Name' ? this.named(e.name, spot, mode) : this.member({ ...spot, node: e }, mode)
+    } finally {
+      this.asking.delete(e)
+    }
   }
   /** The class of a thing that a class of the project makes there, `AppTheme(isDark: true)`, with what it is made with. */
-  madeOf(spot, deep = 0) {
+  madeOf(spot, mode = null, deep = 0) {
     const e = bare(spot.node)
     if (deep > DEEP || !e) return null
-    if (e.type === 'Name' || e.type === 'Member') return this.behind(spot).filter(({ node }) => node.type !== 'Class' && !FUNCTIONS.has(node.type)).map((one) => this.madeOf(one, deep + 1)).find(Boolean) ?? null
+    if (e.type === 'Name' || e.type === 'Member') return this.behind(spot, mode).filter(({ node }) => node.type !== 'Class' && !FUNCTIONS.has(node.type)).map((one) => this.madeOf(one, mode, deep + 1)).find(Boolean) ?? null
     const home = this.classOf({ ...spot, node: e })
-    return home && this.thingOf(home, madeIn(e).way, { ...spot, node: e }, deep)
+    return home && this.thingOf(home, madeIn(e).way, { ...spot, node: e }, mode, deep)
   }
   /** A thing of a class, made in one of its ways with what it is told at a spot. A way may hand on to another: `factory Palette.dark() => Palette(…)`, `Palette.dark() : this(…)`. */
-  thingOf(home, name, spot, deep) {
+  thingOf(home, name, spot, mode, deep) {
     const maker = makersOf(home.node).find((one) => one.name === name)
     if (!maker || deep > DEEP) return null
     const way = [...home.way, home.node]
-    if (maker.node.words.has('factory')) return this.given({ ...home, node: maker.node, way }, null, spot).map((one) => this.madeOf(one, deep + 1)).find(Boolean) ?? null
+    if (maker.node.words.has('factory')) return this.given({ ...home, node: maker.node, way }, mode, spot).map((one) => this.madeOf(one, mode, deep + 1)).find(Boolean) ?? null
     const told = this.toldTo(maker, spot, way)
     const at = { mod: home.mod, way: [...way, maker.node], told, own: NOTHING }
     const own = new Map((maker.params?.list ?? []).filter((p) => told.has(p.name)).map((p) => [p.name, told.get(p.name)]))
@@ -211,9 +216,9 @@ class Eye {
       const { callee } = value
       const [who, how] = callee.type === 'Member' ? [callee.value, callee.name] : [callee, '']
       const from = { ...at, node: value }
-      if (who.type === 'This') return this.thingOf(home, how, from, deep + 1)
+      if (who.type === 'This') return this.thingOf(home, how, from, mode, deep + 1)
       const up = who.type === 'Super' ? this.parentOf(home) : null
-      for (const [key, one] of (up && this.thingOf(up, how, from, deep + 1))?.own ?? []) own.has(key) || own.set(key, one)
+      for (const [key, one] of (up && this.thingOf(up, how, from, mode, deep + 1))?.own ?? []) own.has(key) || own.set(key, one)
     }
     return { mod: home.mod, node: home.node, way, told: NOTHING, own }
   }
@@ -231,9 +236,9 @@ class Eye {
   }
 
   /** The function that a call asks, or the class that it makes a thing of. */
-  asked(spot) {
+  asked(spot, mode = null) {
     const home = this.classOf(spot)
-    return home ? [home] : this.behind(this.part(spot, spot.node.callee)).filter(({ node }) => FUNCTIONS.has(node.type))
+    return home ? [home] : this.behind(this.part(spot, spot.node.callee), mode).filter(({ node }) => FUNCTIONS.has(node.type))
   }
   /** The class of the project that a call makes a thing of, `Palette(…)` or `Palette.dark(…)`. @returns {Spot | null} */
   classOf(spot) {
@@ -301,7 +306,7 @@ class Eye {
       return is === null ? null : this.brightOf(this.part(spot, is ? e.yes : e.no), mode, deep + 1)
     }
     if (e.type === 'Name' || e.type === 'Member') {
-      for (const one of this.behind({ ...spot, node: e })) {
+      for (const one of this.behind({ ...spot, node: e }, mode)) {
         const found = FUNCTIONS.has(one.node.type) ? this.given(one, mode).map((g) => this.brightOf(g, mode, deep + 1)).find(Boolean) : this.brightOf(one, mode, deep + 1)
         if (found) return found
       }
@@ -333,7 +338,7 @@ class Eye {
       return a === stop || b === stop ? stop : a === null || b === null ? null : !stop
     }
     if (e.type === 'Name' || e.type === 'Member') {
-      for (const one of this.behind({ ...spot, node: e })) {
+      for (const one of this.behind({ ...spot, node: e }, mode)) {
         const all = FUNCTIONS.has(one.node.type) ? this.given(one, mode) : [one]
         for (const next of all) {
           const is = this.isSo(next, mode, deep + 1)
@@ -343,7 +348,7 @@ class Eye {
     }
     const word = e.type === 'Call' ? (e.callee.name ?? '') : ['Name', 'Member'].includes(e.type) ? e.name : ''
     const says = modeIn(word)
-    return says ? says === mode : null
+    return says && mode ? says === mode : null
   }
 
   /**
@@ -367,13 +372,13 @@ class Eye {
     if (e.type === 'Binary') return e.sign === '??' ? (next(e.left) ?? next(e.right)) : null
     if (e.type === 'Switch') return this.ways({ ...spot, node: e }, mode).map((one) => this.paint(this.part(one, one.node.body), mode, deep + 1)).find(Boolean) ?? null
     if (e.type === 'Index') {
-      const [list] = this.behind(this.part(spot, e.value))
+      const [list] = this.behind(this.part(spot, e.value), mode)
       const items = bare(list?.node)
-      const nth = items?.type === 'List' ? this.numberAt(this.part(spot, e.at)) : null
+      const nth = items?.type === 'List' ? this.numberAt(this.part(spot, e.at), mode) : null
       if (nth !== null && items.list[nth]) return this.paint(this.part({ ...list, node: items }, items.list[nth]), mode, deep + 1)
     }
     if (e.type === 'Name' || e.type === 'Member') {
-      for (const one of this.behind({ ...spot, node: e })) {
+      for (const one of this.behind({ ...spot, node: e }, mode)) {
         const all = FUNCTIONS.has(one.node.type) ? this.given(one, mode) : [one]
         for (const value of all) {
           const found = this.paint(value, mode, deep + 1)
@@ -384,7 +389,7 @@ class Eye {
     const color = cssOf(e, this.placeOf(spot))
     if (color) return { color, spot: { ...spot, node: e } }
     if (e.type !== 'Call') return null
-    for (const fn of this.asked({ ...spot, node: e })) {
+    for (const fn of this.asked({ ...spot, node: e }, mode)) {
       if (fn.node.type === 'Class') continue
       for (const value of this.given(fn, mode, { ...spot, node: e })) {
         const found = this.paint(value, mode, deep + 1)
@@ -394,10 +399,10 @@ class Eye {
     return null
   }
   /** A number of the code, whatever names it goes by. */
-  numberAt(spot, deep = 0) {
+  numberAt(spot, mode, deep = 0) {
     const n = numberOf(spot.node, this.placeOf(spot))
     if (n !== null || deep > DEEP) return n
-    for (const one of this.behind(spot)) if (one.node !== bare(spot.node)) return this.numberAt(one, deep + 1)
+    for (const one of this.behind(spot, mode)) if (one.node !== bare(spot.node)) return this.numberAt(one, mode, deep + 1)
     return null
   }
 
@@ -426,7 +431,7 @@ class Eye {
         return [...(is !== false ? next(e.yes) : []), ...(is !== true && e.no ? next(e.no) : [])]
       }
       case 'Name': case 'Member':
-        return this.behind({ ...spot, node: e }).flatMap((one) => (FUNCTIONS.has(one.node.type) ? this.given(one, mode).flatMap(go) : one.node.type === 'Class' ? [] : go(one)))
+        return this.behind({ ...spot, node: e }, mode).flatMap((one) => (FUNCTIONS.has(one.node.type) ? this.given(one, mode).flatMap(go) : one.node.type === 'Class' ? [] : go(one)))
       case 'Call': return this.tablesOf({ ...spot, node: e }, mode, kind, go)
     }
     return []
@@ -439,19 +444,19 @@ class Eye {
     /** What a theme has in it goes after what it says itself. */
     const inner = () => lines.flatMap(([name, one]) => (name === 'colorScheme' || name === 'colors' ? this.tables(one, mode, 'scheme') : name === 'extensions' ? this.tables(one, mode, 'added') : []))
     if (own) return [{ kind: own, spot, lines }, ...(own === 'scheme' ? [] : inner())]
-    if (e.callee.type === 'Member' && e.callee.name === 'copyWith') return [{ kind, spot, lines, ...(kind === 'added' && { home: this.homeOf(e.callee.value, spot) }) }, ...(kind === 'scheme' || kind === 'added' ? [] : inner()), ...go(this.part(spot, e.callee.value))]
-    const asked = this.asked(spot)
+    if (e.callee.type === 'Member' && e.callee.name === 'copyWith') return [{ kind, spot, lines, ...(kind === 'added' && { home: this.homeOf(e.callee.value, spot, mode) }) }, ...(kind === 'scheme' || kind === 'added' ? [] : inner()), ...go(this.part(spot, e.callee.value))]
+    const asked = this.asked(spot, mode)
     if (kind === 'added') {
       const home = asked.find(({ node }) => node.type === 'Class')
-      if (home) return [this.added(spot, home)]
+      if (home) return [this.added(spot, home, mode)]
     }
     const given = asked.filter(({ node }) => node.type !== 'Class').flatMap((fn) => this.given(fn, mode, spot).flatMap(go))
     // A package may make the theme in its own way, `FlexThemeData.light(colors: …)`.
     return given.length || asked.length || kind !== 'theme' ? given : [{ kind, spot, lines }, ...inner()]
   }
   /** What `Palette(honey: …)` is told, by the names that a thing of that class has for it, and what the class says of itself. */
-  added(spot, home) {
-    const made = this.madeOf(spot)
+  added(spot, home, mode) {
+    const made = this.madeOf(spot, mode)
     const lines = []
     for (const [name, one] of made?.own ?? []) lines.push([name, one])
     for (const m of home.node.list) if (m.type === 'Field' && !m.words.has('static')) for (const one of m.list) if (one.value && !made?.own.has(one.name)) lines.push([one.name, { mod: home.mod, node: one.value, way: [...home.way, home.node, m, one], told: NOTHING, own: NOTHING }])
@@ -462,8 +467,8 @@ class Eye {
     const up = deep > DEEP ? null : this.parentOf(home)
     return up ? this.rootOf(up, deep + 1) : home.node.name
   }
-  homeOf(node, spot) {
-    const made = this.madeOf(this.part(spot, node))
+  homeOf(node, spot, mode) {
+    const made = this.madeOf(this.part(spot, node), mode)
     return made ? this.rootOf({ ...made, way: made.way.slice(0, -1) }) : undefined
   }
 
@@ -544,7 +549,7 @@ const UNPAINTED = /(^|\.)inputDecorationTheme\.border$/
 function* partsIn(eye, spot, mode, path, deep = 0) {
   const e = bare(spot.node)
   if (deep > 5) return
-  if (e?.type === 'Name') for (const one of eye.behind(spot)) if (one.node.type === 'Call') yield* partsIn(eye, one, mode, path, deep + 1)
+  if (e?.type === 'Name') for (const one of eye.behind(spot, mode)) if (one.node.type === 'Call') yield* partsIn(eye, one, mode, path, deep + 1)
   if (e?.type !== 'Call') return
   for (const arg of e.args.list) {
     const inner = eye.part({ ...spot, node: e }, arg.value)
