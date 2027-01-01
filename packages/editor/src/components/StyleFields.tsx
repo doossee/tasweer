@@ -59,6 +59,8 @@ type Props = {
   only?: string[]
   /** The states that it can have another look in, where it does not ask about screens. */
   whens?: string[]
+  /** Which corners of the whole app an element with these classes has: see `shapeOf`. */
+  shapeOf?(classes: string): string | null
   onPreview(look: Look | null): void
   onChange(given: Given[]): void
   /** Claude is asked for what comes from somewhere else in the code. */
@@ -77,7 +79,7 @@ const ICONS: Record<string, (style: CSSStyleDeclaration) => string> = {
 }
 
 /** The look of an element, property by property, in groups. What is set stands there, and the rest is one press away. */
-export function StyleFields({ title, slots, theme, colors, resolveColor, width, style, usual, only, whens, onPreview, onChange, onAsk, onCopy, onReset }: Props) {
+export function StyleFields({ title, slots, theme, colors, resolveColor, width, style, usual, only, whens, shapeOf, onPreview, onChange, onAsk, onCopy, onReset }: Props) {
   /** Null is the usual view: what works on this screen. Otherwise only what is given for one condition. */
   const [when, setWhen] = useState<string | null>(null)
   const [adding, setAdding] = useState<string[]>([])
@@ -145,6 +147,7 @@ export function StyleFields({ title, slots, theme, colors, resolveColor, width, 
             faint={faint}
             shown={differ ? MIXED : keeps ? KEPT : when === null ? shownNow(property, style, own) : undefined}
             theme={own}
+            inSkin={property === "radius" && !differ ? shapeOf?.(slots[0].classes) : null}
             letters={stepBy("fontSize", first("fontSize")?.util ?? "", theme)?.px ?? (Number.parseFloat(style?.fontSize ?? "") || undefined)}
             colors={colors}
             resolveColor={resolveColor}

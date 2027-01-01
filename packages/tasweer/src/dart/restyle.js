@@ -12,7 +12,7 @@ import { asText, asTold, isShort } from './styles.js'
 import { counted, countsIn, habitOf } from './units.js'
 import { argOf, bare, fixedBy, madeIn, unfix } from './values.js'
 
-const gone = () => new EditError('Этого места в теме приложения больше нет.')
+export const gone = () => new EditError('Этого места в теме приложения больше нет.')
 /** So many steps are enough for any style. */
 const MOST = 40
 
@@ -39,6 +39,29 @@ export function restyle(mod, { way, changes, font }, units) {
 
 /** Whether a change needs other letters, and not only the same ones in another size. */
 const needsLetters = (changes) => ['/weight', '/italic'].some((key) => changes[key])
+/** What is there already of a way: the last thing on it, and the names that lead on from that. @param {string[]} way */
+export function reach({ ast }, way) {
+  let size = way.length - 1
+  while (size && !nodeAt(ast, way.slice(0, size))) size--
+  return { home: size ? nodeAt(ast, way.slice(0, size)) : null, rest: way.slice(size) }
+}
+/**
+ * Tells a theme something that it says nothing of. One that is only light or dark says so in words then: `ThemeData.dark()` takes nothing else.
+ * @param {Pen} pen
+ * @param {{ text: string, isConst: boolean }} written
+ */
+export function tell(pen, call, name, written) {
+  const { s, mod, at: { libraries } } = pen
+  const made = madeIn(call)
+  const mode = { light: 'light', dark: 'dark', fallback: 'light' }[made?.way]
+  const thing = made?.name ? libraries.find(mod.unit, made.name, made.prefix) : null
+  if (argOf(call, name)) throw gone()
+  if (!mode || libraries.toldBy(thing ?? {}, made.way).some((one) => one.name === name)) return pen.add(call, name, written)
+  const row = rowOf(call.args)
+  s.overwrite(call.callee.start, call.callee.end, made.name ? mod.code.slice(call.callee.value.start, call.callee.value.end) : 'ThemeData')
+  const lines = [`brightness: ${made.prefix ? `${made.prefix}.` : ''}Brightness.${mode}`, `${name}: ${pen.worded(pen.settled(written), [])}`]
+  insert(s, mod, row, 0, lines.join(isTall(mod, row) || !row.items.length ? ',\n' : ', '))
+}
 /** What cannot be otherwise: a constant that is there before the app begins. */
 const isSettled = (way) => /^(Field|Making)$/.test(fixedBy(way)?.type)
 
@@ -52,16 +75,9 @@ class Hand {
   slice({ start, end }) {
     return this.mod.code.slice(start, end)
   }
-  /** What is there already of a way: the last thing on it, and the names that lead on from that. */
-  reach(way) {
-    let size = way.length - 1
-    while (size && !nodeAt(this.mod.ast, way.slice(0, size))) size--
-    return { home: size ? nodeAt(this.mod.ast, way.slice(0, size)) : null, rest: way.slice(size) }
-  }
-
   /** What is made once for the whole app knows nothing of the screen, so its sizes do not grow with that. A new one in a theme is counted as the others there. */
   counted(node, way, changes, units) {
-    const home = node ?? this.reach(way).home ?? this.mod.ast
+    const home = node ?? reach(this.mod, way).home ?? this.mod.ast
     const around = aroundOf(this.mod.ast, home)
     const classesOf = (one, up) => lookOf(asText(one, this.at(up))).classes
     if (node) return counted(classesOf(node, around.slice(0, -1)), changes, fixedBy(around) ? null : units)
@@ -103,7 +119,7 @@ class Hand {
   /** A style of the theme that nobody has said anything of. The rest of it stays as Flutter has it, or what the theme is made of. */
   begin(way, changes, font) {
     const { s, mod } = this
-    const { home, rest } = this.reach(way)
+    const { home, rest } = reach(mod, way)
     const name = rest.at(-1)
     const around = home && aroundOf(mod.ast, home)
     const d = { at: this.at(around ?? []) }
@@ -129,25 +145,12 @@ class Hand {
       unfix(s, mod, [...around, { type: 'New' }])
       s.appendLeft(home.end, indented(merged(), indentAt(mod.code, home.start)))
     } else if (goes === 'textTheme merge' && from) pen.add(home, 'textTheme', { text: `${from}textTheme${merged()}`, isConst: false })
-    else if (goes === 'textTheme' && madeIn(home)) this.tell(pen, home, inTheme(style()))
+    else if (goes === 'textTheme' && madeIn(home)) tell(pen, home, 'textTheme', inTheme(style()))
     else if (goes === 'theme textTheme' && madeIn(home)) {
       const { prefix } = madeIn(home)
       const text = `${prefix ? `${prefix}.` : ''}ThemeData(\n${step(mod.code)}textTheme: ${indented(pen.worded(pen.settled(inTheme(style())), []), step(mod.code))},\n)`
       pen.add(home, 'theme', { text, isConst: false })
     } else throw gone()
     return {}
-  }
-  /** Tells a theme of its styles. One that is only light or dark says so in words then: `ThemeData.dark()` takes nothing else. */
-  tell(pen, call, written) {
-    const { s, mod } = this
-    const made = madeIn(call)
-    const mode = { light: 'light', dark: 'dark', fallback: 'light' }[made.way]
-    const thing = made.name ? this.libraries.find(mod.unit, made.name, made.prefix) : null
-    if (!mode || this.libraries.toldBy(thing ?? {}, made.way).some(({ name }) => name === 'textTheme')) return pen.add(call, 'textTheme', written)
-    if (argOf(call, 'textTheme')) throw gone()
-    const row = rowOf(call.args)
-    s.overwrite(call.callee.start, call.callee.end, made.name ? this.slice(call.callee.value) : 'ThemeData')
-    const lines = [`brightness: ${made.prefix ? `${made.prefix}.` : ''}Brightness.${mode}`, `textTheme: ${pen.worded(pen.settled(written), [])}`]
-    insert(s, mod, row, 0, lines.join(isTall(mod, row) || !row.items.length ? ',\n' : ', '))
   }
 }

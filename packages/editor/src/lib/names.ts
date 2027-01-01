@@ -144,7 +144,12 @@ const SHADES: Record<string, string> = {
 /** Where such corners are, or how large they are. */
 const CORNERS: Record<string, string> = {
   xs: "Очень маленькие", sm: "Маленькие", md: "Средние", lg: "Большие", xl: "Очень большие",
-  card: "Карточки", control: "Кнопки и поля", button: "Кнопки", input: "Поля", field: "Поля", badge: "Метки", dialog: "Окна", modal: "Окна", popover: "Всплывающие окна", image: "Картинки",
+  xSmall: "Очень маленькие", extraSmall: "Очень маленькие", small: "Маленькие", medium: "Средние", large: "Большие", xLarge: "Очень большие", extraLarge: "Очень большие", base: "Обычные", default: "Обычные", regular: "Обычные",
+  card: "Карточки", control: "Кнопки и поля", button: "Кнопки", input: "Поля", field: "Поля", textField: "Поля", badge: "Метки", chip: "Метки", tag: "Метки", dialog: "Окна", modal: "Окна", popover: "Всплывающие окна", sheet: "Нижние окна", bottomSheet: "Нижние окна", image: "Картинки",
+}
+/** What the theme of Material has corners for. */
+const SHAPES: Record<string, string> = {
+  cardTheme: "Карточки", buttons: "Кнопки", inputDecorationTheme: "Поля", chipTheme: "Метки", dialogTheme: "Окна", bottomSheetTheme: "Нижние окна", floatingActionButtonTheme: "Плавающие кнопки", popupMenuTheme: "Меню", listTileTheme: "Строки списков", snackBarTheme: "Сообщения", checkboxTheme: "Галочки",
 }
 
 const known = (list: Record<string, string>, name: string) => (Object.hasOwn(list, name) ? list[name] : null)
@@ -257,6 +262,19 @@ export function typeWords(code: string) {
 }
 
 export const cornerName = (name: string) => known(CORNERS, name) ?? (name || "Обычные")
+/** In an app they are those of a part of its theme, `cardTheme`, or a size with a name: `AppRadius.card`, `kCardRadius`, `borderRadiusSmall`. */
+export function shapeWords(name: string) {
+  const own = name.split(".").at(-1)!
+  const said = small(own.replace(/^k(?=[A-Z])/, "").replace(/(border)?(radi(o?us|i)|corners?|round(ed|ing)?)/i, ""))
+  return known(SHAPES, name) ?? known(CORNERS, said || "base") ?? own
+}
+/** What each of several is called. Where the theme and a name of the code are for the same thing, the name says where it is from too: "Карточки (AppRadius)". */
+export function shapesAmong(names: string[]): (name: string) => string {
+  const wordsOf = amongBy(names, shapeWords)
+  const all = names.map(wordsOf)
+  // Two of one class may mean the same: `radiusBase` and `radiusDefault`.
+  return (name) => (all.filter((words) => words === wordsOf(name)).length > 1 ? name.split(".").at(-1)! : wordsOf(name))
+}
 
 /** A colour of the palette the way a person would call it: `--blue-600` is "blue-600". */
 export const rawName = (name: string) => name.replace(/^--(color-)?/, "")

@@ -13,10 +13,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/u
 import type { Changes, Slot, Theme } from "@/lib/api"
 import type { Own } from "@/lib/copies"
 import { isApp } from "@/lib/flutter"
-import { typeWords } from "@/lib/names"
+import { shapeWords, typeWords } from "@/lib/names"
 import type { Look } from "@/lib/preview"
 import { addable, conditionLabel, isTyped, listOf, nearestTo, PROPERTIES, propertiesOf, splitKey, stepBy, stepFor, stepsOf, stepsWith, themeFor, type Step } from "@/lib/properties"
-import { SkinContext, TYPE } from "@/lib/skin"
+import { SHAPE, SkinContext, TYPE } from "@/lib/skin"
 import { cn } from "@/lib/utils"
 
 /** The component says one thing of it, and the copy that is looked at another. */
@@ -40,6 +40,10 @@ type ControlProps = {
   kept?: boolean
   /** When it applies, for controls without a label of their own. */
   note?: string
+  /** What has it, where there are several such fields: "Карточки". */
+  about?: string
+  /** What of the whole app stands behind it: the corners of all cards, or a size that has a name. */
+  inSkin?: string | null
   theme: Theme
   /** How large the letters are there, for what a design may tell as a share of them. */
   letters?: number
@@ -51,11 +55,12 @@ type ControlProps = {
 }
 
 /** Picks one step of the design system for one property. */
-export function ClassControl({ property, util, shown, faint, now, fresh, kept, note, theme, letters, colors, resolveColor, look = "field", onPreview, onChange }: ControlProps) {
+export function ClassControl({ property, util, shown, faint, now, fresh, kept, note, about, inSkin, theme, letters, colors, resolveColor, look = "field", onPreview, onChange }: ControlProps) {
   const def = PROPERTIES[property]
   const [open, setOpen] = useState(false)
   const openSkin = useContext(SkinContext)
-  const title = def.label + (note ? ` ${note}` : "")
+  const label = about ? `${def.label}: ${about}` : def.label
+  const title = label + (note ? ` ${note}` : "")
   const paint = (css?: string) => onPreview?.(css && def.css ? Object.fromEntries(def.css.map((name) => [name, css])) : null)
   const show = onPreview && ((step: Step | null) => paint(step?.css))
   /** The page shows it at once, and not only when the code has it. */
@@ -81,11 +86,16 @@ export function ClassControl({ property, util, shown, faint, now, fresh, kept, n
   const step = stepBy(property, util, theme)
   // What a style looks like is changed for the whole app at once, as a colour is.
   const style = util.replace(/^textstyle-/, "")
-  const foot = property === "typo" && isApp && openSkin && (
-    <ListFoot title={style && `Изменить «${typeWords(style)}» сразу везде`} onLook={() => show?.(null)} onClick={() => openSkin(TYPE + style)}>
-      {style ? "Изменить во всём приложении" : "Стили всего приложения"}
-    </ListFoot>
-  )
+  const foot =
+    isApp && openSkin && property === "typo" ? (
+      <ListFoot title={style && `Изменить «${typeWords(style)}» сразу везде`} onLook={() => show?.(null)} onClick={() => openSkin(TYPE + style)}>
+        {style ? "Изменить во всём приложении" : "Стили всего приложения"}
+      </ListFoot>
+    ) : isApp && openSkin && inSkin ? (
+      <ListFoot title={`Изменить «${shapeWords(inSkin)}» сразу везде`} onLook={() => show?.(null)} onClick={() => openSkin(SHAPE + inSkin)}>
+        Изменить во всём приложении
+      </ListFoot>
+    ) : undefined
   if (look === "bare")
     return (
       <Popover
@@ -116,7 +126,7 @@ export function ClassControl({ property, util, shown, faint, now, fresh, kept, n
         />
       </Popover>
     )
-  return <StepField label={def.label} title={title} fresh={fresh} step={step} steps={steps} shown={shown} kept={kept} find={isTyped(property, theme) ? (typed) => stepFor(property, typed, theme, step, letters) : undefined} foot={foot} onPreview={show} onChange={onChange} />
+  return <StepField label={label} title={title} fresh={fresh} step={step} steps={steps} shown={shown} kept={kept} find={isTyped(property, theme) ? (typed) => stepFor(property, typed, theme, step, letters) : undefined} foot={foot} onPreview={show} onChange={onChange} />
 }
 
 /** Said under a size that the design system does not have. A press takes the closest one of those it has. */

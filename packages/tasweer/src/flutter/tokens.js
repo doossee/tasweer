@@ -20,7 +20,7 @@ export const STYLES = {
 }
 
 /** What a constant is the size of, by its name or by that of the class around it. `Sizes.p16` is a padding too, and so is `AppSizes.md`. */
-const KINDS = [['radius', /radius|round|corner/i], ['text', /font|text|typo/i], ['spacing', /spac|gap|pad|inset|margin|indent/i]]
+const KINDS = [['radius', /radio?us|radii|(?<![ga]|sur)round|corner/i], ['text', /font|text|typo/i], ['spacing', /spac|gap|pad|inset|margin|indent/i]]
 const kindOf = (home, key) => KINDS.find(([, name]) => name.test(key))?.[0] ?? KINDS.find(([, name]) => name.test(home))?.[0] ?? (/siz|dimen/i.test(home) && /^([a-z]{1,3}\d+|x*[sl]|m|\d*x[sl]|sm|md|lg|small|medium|large)$/i.test(key) ? 'spacing' : null)
 
 /**

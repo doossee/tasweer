@@ -27,6 +27,7 @@ import type { Shown } from "@/lib/paints"
 import { fewFor } from "@/lib/pieces"
 import type { Look } from "@/lib/preview"
 import { acting, chainTo, conditionFor, conditionLabel, PROPERTIES, shownNow, themeFor } from "@/lib/properties"
+import { shapeOf } from "@/lib/shapes"
 import { decides, restated, sideChanges, sidesOf } from "@/lib/sides"
 import { useStyle } from "@/lib/style"
 import { nameOfThing, type Thing, type ThingDoing } from "@/lib/things"
@@ -151,6 +152,7 @@ type FieldsProps = {
 /** A few properties in a row, each with nothing but its value. */
 export function QuickFields({ properties, slot, style, width, model, resolveColor, onPreview, onChange }: FieldsProps) {
   const { classes } = slot
+  const el = model.elements[slot.target]
   return properties.map((property) => {
     const sides = sidesOf(property)
     const find = (properties: string[]) => acting(classes, properties, width, model.theme)
@@ -167,6 +169,7 @@ export function QuickFields({ properties, slot, style, width, model, resolveColo
         shown={shownNow(property, style, theme)}
         now={PROPERTIES[property].color ? style?.[PROPERTIES[property].css![0] as "color"] : undefined}
         kept={Boolean(at && at.condition !== condition)}
+        inSkin={property === "radius" && el ? shapeOf(model.skin.shapes, el, classes) : null}
         theme={theme}
         colors={model.colors}
         resolveColor={resolveColor}

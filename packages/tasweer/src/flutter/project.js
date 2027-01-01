@@ -19,6 +19,7 @@ import { isAddress, packageOf, placesIn as picturesIn } from '../dart/pictures.j
 import { reach, wayToPlace } from '../dart/reach.js'
 import { readyCode, readyIn, settingsOf } from '../dart/ready.js'
 import { wideIn } from '../dart/room.js'
+import { roundAt } from '../dart/rounds.js'
 import { apartBy, thingsIn } from '../dart/spacing.js'
 import { isBar, spotFor, spotsOf } from '../dart/spots.js'
 import { asShares } from '../dart/stand.js'
@@ -180,9 +181,9 @@ export class FlutterProject extends Project {
     if (files.some((file) => /\.dart$/.test(file) && units.get(path.join(this.root, file))?.code !== (this.drafts(file) ?? this.disk(file)))) this.learn()
   }
 
-  /** A file that the drafts have rewritten as a whole, by Claude for one, that has a picture or a colour with a name for all of the app, or a widget more. Any other edit changes nothing that the rest of the project knows of. */
+  /** A file that the drafts have rewritten as a whole, by Claude for one, that has a picture, a colour or a size with a name for all of the app, or a widget more. Any other edit changes nothing that the rest of the project knows of. */
   drafts(file) {
-    if (!this.edits.some((e) => e.file === file && (['patch', 'token', 'twin'].includes(e.type) || (e.type === 'picture' && !e.id)))) return null
+    if (!this.edits.some((e) => e.file === file && (['patch', 'token', 'twin'].includes(e.type) || (e.type === 'picture' && !e.id) || (e.type === 'style' && e.changes['/radius'])))) return null
     const mod = this.isModule(file) ? this.readOrNull(file) : null
     return mod ? unmarked(this.live(mod).code) : null
   }
@@ -604,7 +605,7 @@ export class FlutterProject extends Project {
     const { version } = this.libraries
     const last = this.skinned
     if (last?.version !== version || last.mods.length !== mods.length || mods.some((mod, i) => mod !== last.mods[i])) {
-      const app = { root: this.root, main: entryOf(this.root, this.options), roles: Object.keys(rolesOf(this.drawn('ColorScheme'))), given: Object.keys(this.constants().given), rare: Object.keys(rareIn(mods)), isByRoles: this.goesByRoles('colors'), text: { roles: Object.keys(this.theme().typo).filter((name) => Object.hasOwn(STYLES, name)), styles: Object.keys(this.constants().styles) } }
+      const app = { root: this.root, main: entryOf(this.root, this.options), roles: Object.keys(rolesOf(this.drawn('ColorScheme'))), given: Object.keys(this.constants().given), rare: Object.keys(rareIn(mods)), isByRoles: this.goesByRoles('colors'), text: { roles: Object.keys(this.theme().typo).filter((name) => Object.hasOwn(STYLES, name)), styles: Object.keys(this.constants().styles) }, rounds: Object.keys(this.constants().sizes.radius) }
       this.skinned = { version, mods, value: skinIn({ mods, libraries: this.libraries, ...app }) }
     }
     return this.skinned.value
@@ -678,7 +679,7 @@ export class FlutterProject extends Project {
   }
 
   async prepare(edit, live, mods) {
-    if (edit.type === 'style') return void Object.assign(edit, { was: styleAt(live, edit.way, this.libraries), font: this.lettersAt(edit) })
+    if (edit.type === 'style') return void Object.assign(edit, edit.changes['/radius'] ? { was: roundAt(live, edit.way, this.libraries) } : { was: styleAt(live, edit.way, this.libraries), font: this.lettersAt(edit) })
     if (edit.type === 'class' && live.elements.has(edit.target)) edit.changes = asShares(live, live.elements.get(edit.target), edit.changes)
     if (edit.type === 'text') edit.was = live.elements.get(edit.id)?.texts.find((t) => t.index === edit.index)?.value
     if (edit.type === 'wrap') {

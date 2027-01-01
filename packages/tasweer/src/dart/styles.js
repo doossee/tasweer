@@ -60,7 +60,7 @@ function keepsLetters({ how }, { node }, roles) {
 }
 
 /** Whether a call makes a theme that others are made of. */
-const isTheme = (node) => ['', 'light', 'dark', 'fallback'].includes(madeIn(node)?.way) && [null, 'ThemeData'].includes(madeIn(node).name)
+export const isTheme = (node) => ['', 'light', 'dark', 'fallback'].includes(madeIn(node)?.way) && [null, 'ThemeData'].includes(madeIn(node).name)
 
 /**
  * @typedef {{ classes: string, can: string[], busy: string[], of?: string, isMade?: boolean, font?: string, at: { file: string, way: string[] }[] }} Value `of` is the name of the constant that has it, one that `isMade` nobody has said anything of, and `font` is how a style of other letters begins there
@@ -98,7 +98,7 @@ export function stylesIn(eye, { tables, bareApps }, { roles, styles }) {
     if (whole) return before.length && before.every(({ how }) => how === 'copy') ? { place: placeOf(first.spot, name), nth: 0 } : { place: placeOf(whole.spot, name), nth }
     if (first) return { place: first.how === 'copy' && isShort(first.spot.node.callee.value) ? placeOf(first.spot, name) : placeOf(first.spot, 'merge', name), nth: 0 }
     const spots = themes.map(({ spot }) => spot)
-    const theme = spots.findLast(({ node }) => isTheme(node)) ?? spots.findLast(({ node, mod }) => takes(node, mod, libraries))
+    const theme = spots.findLast(({ node }) => isTheme(node)) ?? spots.findLast(({ node, mod }) => takes(node, mod, 'textTheme', libraries))
     if (theme) return { place: placeOf(theme, 'textTheme', name), nth: 0 }
     const copy = spots.findLast(({ node }) => node.callee.name === 'copyWith' && isShort(node.callee.value))
     if (copy) return { place: placeOf(copy, 'textTheme', 'merge', name), nth: 0 }
@@ -141,9 +141,9 @@ export function stylesIn(eye, { tables, bareApps }, { roles, styles }) {
   return [...ofRoles, ...own.values()].filter(({ values }) => Object.values(values).some(({ can }) => can.length))
 }
 
-/** Whether what makes a theme can be told styles of text. */
-function takes(node, mod, libraries) {
+/** Whether what makes a theme can be told something, and is not yet. */
+export function takes(node, mod, name, libraries) {
   const made = madeIn(node)
   const thing = made?.name && libraries.find(mod.unit, made.name, made.prefix)
-  return Boolean(thing?.ways?.has(made.way)) && !argOf(node, 'textTheme') && libraries.toldBy(thing, made.way).some(({ name }) => name === 'textTheme')
+  return Boolean(thing?.ways?.has(made.way)) && !argOf(node, name) && libraries.toldBy(thing, made.way).some((one) => one.name === name)
 }

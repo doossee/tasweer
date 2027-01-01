@@ -1,7 +1,8 @@
-// What a whole app looks like: the colours and the styles of text of its theme, light and dark, and those that its code has names for, each with the place where it is written.
+// What a whole app looks like: the colours, the styles of text and the corners of its theme, light and dark, and those that its code has names for, each with the place where it is written.
 // A theme may be made in many ways: at the app itself, in a class, by a function that is told whether it is dark. The code is followed from the app to there.
 import { cssOf, Eye, modeIn } from './eye.js'
 import { aroundOf, nodeAt, SEED, wayTo } from './paths.js'
+import { shapesIn } from './shapes.js'
 import { isChange, stylesIn } from './styles.js'
 import { argOf, bare, BESIDE_SCHEME, madeIn } from './values.js'
 
@@ -48,11 +49,11 @@ function* partsIn(eye, spot, mode, path, deep = 0) {
 const propOf = (name) => `--color-${name.replaceAll('.', '-')}`
 
 /**
- * The colours and the styles of text of an app in each of its themes, the way a site has them.
+ * The colours, the styles of text and the corners of an app in each of its themes, the way a site has them.
  * @param {{ mods: object[], libraries: import('./libraries.js').Libraries, root: string, main?: string | null, roles: string[], given: string[], rare?: string[], isByRoles?: boolean, text: Parameters<typeof stylesIn>[2] }} app `main` is the file that it starts from, `roles` are the names that its Flutter has for the colours of a theme, `rare` those of the older ones that its pages ask for, and `given` the classes that they ask for colours of the app itself. One that is not `isByRoles` has nothing but these on its pages
  * @returns {import('../skin.js').Skin}
  */
-export function skinIn({ mods, libraries, root, main = null, roles, given, rare = [], isByRoles = true, text }) {
+export function skinIn({ mods, libraries, root, main = null, roles, given, rare = [], isByRoles = true, text, rounds = [] }) {
   const eye = new Eye({ mods, libraries, root, main })
   const placeOf = ({ mod, node }, value) => ({ file: mod.file, way: wayTo(mod.ast, node), value })
   const whole = ({ color, spot, of }, free) => ({ color, ...(of && { of }), at: [placeOf(spot, color)], ...(free && { free }) })
@@ -95,11 +96,13 @@ export function skinIn({ mods, libraries, root, main = null, roles, given, rare 
 
   const list = [...tokens.values()]
   const styles = stylesIn(eye, ground, text)
+  const shapes = shapesIn(eye, ground, rounds)
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
-  const isOne = !hasDark && [...list, ...styles].every(({ values }) => !values.dark || !values.light || same(values.light, values.dark))
+  const isOne = !hasDark && [...list, ...styles, ...shapes].every(({ values }) => !values.dark || !values.light || same(values.light, values.dark))
   const ids = isOne ? [''] : ['light', 'dark']
   const WORDS = { '': '', light: 'Светлая', dark: 'Тёмная' }
-  const colors = list.map(({ name, values }) => ({ name, prop: propOf(name), within: null, values: isOne ? { '': values.light ?? values.dark } : values }))
+  const byTheme = ({ light, dark }) => (isOne ? { '': light ?? dark } : { ...(light && { light }), ...(dark && { dark }) })
+  const colors = list.map(({ name, values }) => ({ name, prop: propOf(name), within: null, values: byTheme(values) }))
 
   for (const { name, kind, spot } of eye.constants.values()) {
     const paint = kind && kind !== 'Color' ? null : eye.paint(spot, 'light')
@@ -112,7 +115,8 @@ export function skinIn({ mods, libraries, root, main = null, roles, given, rare 
   return {
     themes: ids.map((id) => ({ id, name: WORDS[id] })),
     colors: colors.filter(({ values }) => Object.keys(values).length).sort((a, b) => order(a.name) - order(b.name) || (order(a.name) === -1 ? roles.indexOf(a.name) - roles.indexOf(b.name) : 0)),
-    styles: styles.map(({ values, ...one }) => ({ ...one, values: isOne ? { '': values.light ?? values.dark } : values })),
+    styles: styles.map((one) => ({ ...one, values: byTheme(one.values) })),
+    shapes: shapes.map((one) => ({ ...one, values: byTheme(one.values) })),
     raw: [],
     corners: [],
   }

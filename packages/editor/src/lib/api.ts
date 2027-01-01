@@ -432,11 +432,16 @@ export type SkinColor = { name: string; prop: string; within: string | null; val
 export type StyleValue = Pick<Slot, 'classes' | 'units'> & { can: string[]; busy: string[]; of?: string; isMade?: boolean; at: Pick<SkinPlace, 'file' | 'way'>[] }
 /** A style of text of a whole app: one of those that Flutter has for a theme, `titleLarge`, or one that the code has a name for. */
 export type SkinStyle = { name: string; values: Record<string, StyleValue>; isConst?: boolean }
-/** The colours of the whole site, and how round its corners are. Those in `raw` are the ones that the others point at. Only an app has `styles`. */
+/** How round some corners of an app are in one of its themes. `classes` is what its code says. One that `isMade` it says nothing of, and `usual` is how round Flutter makes them. One that `isMixed` says different things in different places. */
+export type ShapeValue = Pick<Slot, 'classes'> & { can: string[]; busy: string[]; of?: string; usual?: string; isMade?: boolean; isMixed?: boolean; at: Pick<SkinPlace, 'file' | 'way'>[] }
+/** Corners of a whole app: those that a part of its theme is for, `cardTheme`, all of its `buttons`, or a size that the code has a name for. `tags` are the widgets that have them, unless they say something else themselves. */
+export type SkinShape = { name: string; tags?: string[]; values: Record<string, ShapeValue>; isConst?: boolean }
+/** The colours of the whole site, and how round its corners are. Those in `raw` are the ones that the others point at. Only an app has `styles` and `shapes`. */
 export type Skin = {
   themes: { id: string; name: string }[]
   colors: SkinColor[]
   styles?: SkinStyle[]
+  shapes?: SkinShape[]
   raw: (SkinPlace & { name: string; was?: string })[]
   corners: (SkinPlace & { name: string; prop: string | null; theme: string; was?: string })[]
 }

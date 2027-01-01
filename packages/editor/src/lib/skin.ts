@@ -11,8 +11,8 @@ import type { Tree } from "@/lib/tree"
 export const SkinContext = createContext<((name?: string) => void) | null>(null)
 /** What that panel has in it. */
 export const IN_SKIN = isApp ? "Цвета и стили" : "Цвета"
-/** Styles of text stand there beside the colours, and some may be called the same: `type title`. */
-export const TYPE = "type "
+/** Styles of text and corners stand there beside the colours, and some may be called the same: `type title`, `shape AppRadius.card`. */
+export const [TYPE, SHAPE] = ["type ", "shape "]
 
 /** What is only tried on. `on` are the custom properties that it stands behind, each in one theme, or in every one, and corners that the code keeps go by their names. `text` is what a stylesheet would say. */
 export type Trial = { color?: string; text: string; on: { prop: string; theme: string | null }[] }

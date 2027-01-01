@@ -2,8 +2,8 @@ import type { Changes, Edit, ElementInfo, Model, Session, SkinPlace } from "@/li
 import { chartName, settingsOfPart } from "@/lib/charts"
 import { isFlutter, mean, readyName, widgetName } from "@/lib/flutter"
 import { isLarge } from "@/lib/icons"
-import { colorWords, cornerName, paintName, propName, rawName, typeWords, valueName, valueOf } from "@/lib/names"
-import { changedBy, describeChange } from "@/lib/properties"
+import { colorWords, cornerName, paintName, propName, rawName, shapeWords, typeWords, valueName, valueOf } from "@/lib/names"
+import { changedBy, describeChange, stepBy } from "@/lib/properties"
 import { TONGUES } from "@/lib/tongues"
 import { blockOf as blockAt, chainOf, firstWords, homesOf, isInFrame, type Tree, type TreeNode } from "@/lib/tree"
 import { called } from "tasweer/called"
@@ -308,6 +308,7 @@ function describe(model: Model, e: Edit): string {
       if (e.name === "lang") return `Язык сайта: ${TONGUES[e.value] ?? e.value}`
       return `${{ title: "Название сайта", description: "Описание сайта", linkTitle: "Название в ссылке", linkDescription: "Описание в ссылке" }[e.name]}: ${e.value ? quote(e.value) : "убрано"}`
     case "style":
+      if (e.changes["/radius"]) return `Скругление «${shapeWords(e.name)}»${e.theme ? `, тема «${e.theme}»` : ""}: ${stepBy("radius", e.changes["/radius"], model.theme)?.name}`
       return [`Стиль «${typeWords(e.name)}»${e.theme ? `, тема «${e.theme}»` : ""}`, ...changesOf(e.changes).map(([key, value]) => lowered(describeChange(key, value, model.theme)))].join(", ")
     case "token": {
       const isIt = (place: SkinPlace) => place.file === e.file && String(place.way) === String(e.way)

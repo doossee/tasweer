@@ -89,7 +89,7 @@ import { acting, limitOf, listOf, splitKey, stronger, turnsOf, worksOn } from "@
 import { isAmong, learnPages, learnRoutes, likeness, pageName, pageOf, placeName, saidOn, type Item, type Said } from "@/lib/search"
 import { shootPage } from "@/lib/shot"
 import { withRoom } from "@/lib/sides"
-import { IN_SKIN, paintSkin, SkinContext, TYPE, type Trial } from "@/lib/skin"
+import { IN_SKIN, paintSkin, SHAPE, SkinContext, TYPE, type Trial } from "@/lib/skin"
 import { isGliding, useGlide, useMovingSite } from "@/lib/glide"
 import { hasLooks, standsApart, useStage, type Look } from "@/lib/stage"
 import { calledOf, itemOf, listEdit, nameOfThing, stepsOf, useThings } from "@/lib/things"
@@ -1160,7 +1160,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   /** The block of an edit, on the page where it was made. */
   const showEdit = (e: Edit) => {
     if (e.type === "head") return showTab("about")
-    if (e.type === "style" || (e.type === "token" && isApp)) return openSkin((e.type === "style" ? TYPE : "") + e.name)
+    if (e.type === "style" || (e.type === "token" && isApp)) return openSkin((e.type === "token" ? "" : e.changes["/radius"] ? SHAPE : TYPE) + e.name)
     if (isPieceEdit(e)) return showPiece(e)
     const { id, key, look } = seenAt(model, e)
     if (key) return actions.open(key, { look, stage: true })
@@ -2137,7 +2137,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                 <div className="flex flex-col gap-2 p-2">
                   <PanelNote className="p-2">{tool === "view" ? `Включите правку${hint("edit")} и нажмите на элемент ${CALLED.of}.` : `Нажмите на элемент ${CALLED.of}, и здесь будут его свойства.`}</PanelNote>
                   <div>
-                    {(model.skin.colors.length > 0 || model.skin.styles?.length) && (
+                    {(model.skin.colors.length > 0 || model.skin.styles?.length || model.skin.shapes?.length) && (
                       <RowButton onClick={() => openSkin()}>
                         <SwatchBook className="text-muted-foreground" />
                         {IN_SKIN} всего {CALLED.of}
@@ -2179,7 +2179,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
           />
         )
       case "skin":
-        return <SkinPanel model={model} page={frame} asked={tone} onTry={trySkin} onChange={(edit) => send("edit", { edit, title: edit.type === "style" ? "Стиль текста" : `Цвета ${CALLED.of}` })} onDrop={(uid) => send("unstage", { uid })} onLeave={() => setTone(null)} />
+        return <SkinPanel model={model} page={frame} asked={tone} onTry={trySkin} onChange={(edit) => send("edit", { edit, title: edit.type === "token" ? `Цвета ${CALLED.of}` : edit.changes["/radius"] ? "Скругление" : "Стиль текста" })} onDrop={(uid) => send("unstage", { uid })} onLeave={() => setTone(null)} />
       case "about":
         return (
           <AboutPanel
