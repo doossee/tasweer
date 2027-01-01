@@ -3,6 +3,7 @@
 // carries its id as an attribute while it is a draft.
 import { applyPatch } from 'diff'
 import MagicString from 'magic-string'
+import { applyDart } from './dart/change.js'
 import { dropImports as dropDartImports, partsOf } from './dart/imports.js'
 import { openGate } from './gate.js'
 import { setHead } from './head.js'
@@ -37,7 +38,8 @@ function marked(mod, uid) {
   return changed ? parseModule(mod.file, s.toString()) : mod
 }
 
-const start = (mod) => (mod.start ??= Object.assign(marked(mod), { disk: mod }))
+/** The file that edits begin with. A draft is one already. */
+const start = (mod) => (mod.disk ? mod : (mod.start ??= Object.assign(marked(mod), { disk: mod })))
 
 const patched = (code, patch) => {
   const next = applyPatch(code, patch, { fuzzFactor: 1 })
@@ -87,19 +89,25 @@ function rewrite(draft, edit) {
   return s.toString()
 }
 
+/** What the last edit has made of each draft. An edit is tried first, and then it goes to the list of the others. */
+const played = new WeakMap()
 /** One edit over a draft. Throws EditError and changes nothing when it does not fit. */
-export function play(draft, edit) {
+export function play(draft, edit, json = JSON.stringify(edit)) {
+  // A change of Dart may take several steps, and each of them looks for its blocks anew.
+  const from = draft.dart ? start(draft) : draft
+  const last = played.get(from)
+  if (last?.json === json) return last.next === from ? draft : last.next
   let next
   try {
-    // A change of Dart may take several steps, and each of them looks for its blocks anew.
-    const code = edit.type === 'patch' ? rewrite(draft, edit) : apply(draft.dart ? start(draft) : draft, edit)
-    if (code === draft.code || code === draft.start?.code) return draft
-    next = parseModule(draft.file, code, true)
+    const made = from.dart && edit.type !== 'patch' ? applyDart(from, edit) : null
+    const code = made ? made.code : edit.type === 'patch' ? rewrite(draft, edit) : apply(from, edit)
+    next = code === draft.code || code === from.code ? from : Object.assign(marked(made ?? parseModule(draft.file, code, true), edit.uid), { disk: from.disk })
   } catch (error) {
     if (error instanceof EditError) throw error
     throw new EditError('С этой правкой код уже не прочитать, поэтому она не сделана.', { cause: error })
   }
-  return Object.assign(marked(next, edit.uid), { disk: draft.disk })
+  played.set(from, { json, next })
+  return next === from ? draft : next
 }
 
 /**
@@ -118,7 +126,7 @@ export function fold(mod, edits) {
     if (steps[i]?.json !== json) {
       steps.length = i
       try {
-        steps.push({ json, draft: play(draft, edit) })
+        steps.push({ json, draft: play(draft, edit, json) })
       } catch (error) {
         if (!(error instanceof EditError)) throw error
         steps.push({ json, draft, error })

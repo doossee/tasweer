@@ -910,7 +910,7 @@ const ROOM = /^\/(w|h|size|minW|minH|maxW|maxH|stretch|direction|items)$/
 /** Whether an edit may leave a widget where the room has no end. */
 const isMoving = ({ type, changes = {} }) => ['insert', 'move', 'duplicate', 'wrap', 'prop'].includes(type) || Object.keys(changes).some((key) => ROOM.test(key))
 
-/** Source of the file after one edit. */
+/** The file after one edit, read already. */
 export function applyDart(mod, edit) {
   if (!Object.hasOwn(change, edit.type)) throw new EditError('Во Flutter такую правку сделать нельзя. Попросите Claude.')
   const told = (now) => inSteps(now, (s, one) => handContext(s, one, mod))
@@ -921,7 +921,7 @@ export function applyDart(mod, edit) {
     return withRoom(mod, now, edit)
   }
   const placed = inSteps(isMoving(edit) ? moved() : changed, nameConstants)
-  const { code } = checkAsserts(mod, withSureNames(mod, withImports(mod, placed)))
-  if (hasUnsaid(code) && !hasUnsaid(mod.code)) throw unseen()
-  return code
+  const now = checkAsserts(mod, withSureNames(mod, withImports(mod, placed)))
+  if (hasUnsaid(now.code) && !hasUnsaid(mod.code)) throw unseen()
+  return now
 }
