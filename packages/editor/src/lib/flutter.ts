@@ -152,7 +152,7 @@ const WIDGETS: Record<string, string> = {
   Padding: 'Блок с отступом', AnimatedPadding: 'Блок с отступом', SliverPadding: 'Блок с отступом', SafeArea: 'Блок с отступом', Center: 'Блок по центру', Align: 'Блок у края', AnimatedAlign: 'Блок у края',
   ClipRRect: 'Скруглённая рамка', ClipOval: 'Круглая рамка', ClipRect: 'Рамка', Opacity: 'Полупрозрачный блок', AnimatedOpacity: 'Полупрозрачный блок',
   Spacer: 'Пустое место', Gap: 'Промежуток', Divider: 'Линия', VerticalDivider: 'Линия',
-  Text: 'Текст', SelectableText: 'Текст', RichText: 'Текст', Icon: 'Иконка', ImageIcon: 'Иконка', Image: 'Картинка', FadeInImage: 'Картинка', SvgPicture: 'Картинка', CachedNetworkImage: 'Картинка', ExtendedImage: 'Картинка', CircleAvatar: 'Аватар', Placeholder: 'Место под картинку', CustomPaint: 'Рисунок',
+  Text: 'Текст', SelectableText: 'Текст', RichText: 'Текст', AutoSizeText: 'Текст', TextSpan: 'Фрагмент текста', Icon: 'Иконка', ImageIcon: 'Иконка', Image: 'Картинка', FadeInImage: 'Картинка', SvgPicture: 'Картинка', CachedNetworkImage: 'Картинка', ExtendedImage: 'Картинка', CircleAvatar: 'Аватар', Placeholder: 'Место под картинку', CustomPaint: 'Рисунок',
   ListView: 'Список', ReorderableListView: 'Список', AnimatedList: 'Список', SliverList: 'Список', PageView: 'Страницы', GridView: 'Сетка', SliverGrid: 'Сетка', SingleChildScrollView: 'Прокрутка', CustomScrollView: 'Прокрутка', NestedScrollView: 'Прокрутка', Scrollbar: 'Прокрутка', RefreshIndicator: 'Прокрутка',
   Scaffold: 'Страница', CupertinoPageScaffold: 'Страница', CupertinoTabScaffold: 'Страница', AppBar: 'Шапка', SliverAppBar: 'Шапка', CupertinoNavigationBar: 'Шапка', CupertinoSliverNavigationBar: 'Шапка', BottomAppBar: 'Нижняя панель',
   BottomNavigationBar: 'Нижнее меню', NavigationBar: 'Нижнее меню', CupertinoTabBar: 'Нижнее меню', NavigationRail: 'Боковое меню', Drawer: 'Боковая панель', NavigationDrawer: 'Боковая панель', NavigationDestination: 'Пункт меню', TabBar: 'Вкладки', Tab: 'Вкладка', TabBarView: 'Страницы вкладок', DefaultTabController: 'Вкладки',
@@ -168,6 +168,8 @@ const WIDGETS: Record<string, string> = {
 export const isButton = ({ tag }: Pick<ElementInfo, 'tag'>) => WIDGETS[tag] === 'Кнопка' || tag === 'CupertinoButton.filled'
 /** A row of a list shows several things that are pressed by themselves, while a button is pressed as one. */
 export const isTile = ({ tag }: Pick<ElementInfo, 'tag'>) => /Tile$/.test(tag.split('.')[0])
+/** A text may be made of several pieces, and each of those is chosen at once, as a link in a paragraph is. */
+export const isText = ({ tag }: Pick<ElementInfo, 'tag'>) => WIDGETS[tag.split('.')[0]] === 'Текст'
 /** What the places in `ElementInfo.spots` are for goes by the class of a widget, whatever way it is made, and an icon of any set by `icon`. @param what a widget of the page, or a new one */
 export function smallName(what: object): string | null {
   if ('icon' in what && !('tag' in what)) return 'icon'

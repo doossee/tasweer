@@ -2,7 +2,7 @@
 import { addressOf, type ElementInfo, type Model, type Place } from './api'
 import { CALLED } from './called'
 import { hasFrame } from './colors'
-import { isFlutter, isTile, mirrorRoot, placedLook, smallName, widgetsAt } from './flutter'
+import { isFlutter, isText, isTile, mirrorRoot, placedLook, smallName, widgetsAt } from './flutter'
 import { beyond, isDoorway, markedFiberOf, markedRoot, reactIn } from './marks'
 import { vueFiberOf, vueRoots } from './vue'
 
@@ -397,11 +397,11 @@ export function meant(model: Model, tree: Tree, hit: TreeNode | null, entered: s
   const button = node && buttonAround(model, node)
   return button && !chainOf(selected).includes(button) ? button : node
 }
-/** The button of an app that these words are in, whatever stands between them. A row of a list is mostly read, and its words are chosen at once. */
+/** The button of an app that these words are in, whatever stands between them. A row of a list is mostly read, and its words are chosen at once, and so are the pieces of a text. */
 export function buttonAround(model: Model, words: TreeNode): TreeNode | null {
   const { grip } = model.elements[words.id]
   const button = grip ? chainOf(words).find((n) => n.id === bearerOf(model, grip)) : null
-  return button && !isTile(model.elements[button.id]) ? button : null
+  return button && !isTile(model.elements[button.id]) && !isText(model.elements[button.id]) ? button : null
 }
 
 /** One level deeper than a component: the part of it that this node lies in. */

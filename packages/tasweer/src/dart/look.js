@@ -150,6 +150,38 @@ const picture = [width, tall, pick('fit', ['fit'], 'BoxFit', FIT), spot('fitAt',
 const ink = one('color', 'text', ['color'], color)
 const photo = [...picture, { ...ink, read: (d) => (argOf(d.call, 'color') ? ink.read(d) : { classes: [], can: [] }) }]
 const text = [styled(['style']), align, long]
+/**
+ * A text of several pieces has a style of its own, and its outermost piece may have another over that: `Text.rich(TextSpan(style: …, children: […]), style: …)`. What that one says counts, and what it
+ * does not say comes from the text. Where its style has a name, or is made by the code, nothing can be seen of the other.
+ */
+const spoken = (() => {
+  const [over, under] = [styled([0, 'TextSpan', 'style']), styled(['style'])]
+  /** What the outermost piece says itself: all of it, or only so much. */
+  const saidOver = (d) => {
+    const { classes, busy = [] } = over.read(d)
+    const said = new Set([...byProperty(classes.join(' ')).keys(), ...busy])
+    return said.has('typo') ? new Set(over.props) : said
+  }
+  return {
+    props: under.props,
+    ends: [...over.ends, ...under.ends],
+    read(d) {
+      const said = saidOver(d)
+      const [one, other] = [over, under].map((part) => part.read(d))
+      const join = (key) => [...(one[key] ?? []).filter((property) => said.has(property)), ...(other[key] ?? []).filter((property) => !said.has(property))]
+      const left = [...byProperty(other.classes.join(' '))].flatMap(([property, cls]) => (said.has(property) ? [] : [cls]))
+      return { classes: [...left, ...one.classes], can: join('can'), busy: join('busy') }
+    },
+    write(pen, d, look, changed) {
+      const said = saidOver(d)
+      const own = changed.filter((property) => said.has(property))
+      if (!own.length) return under.write(pen, d, look, changed)
+      // What is gone from here may still be said there.
+      const rest = changed.filter((property) => !own.includes(property) || !look.get(property))
+      rest.length ? pen.again(() => over.write(pen, d, look, own), rest) : over.write(pen, d, look, own)
+    },
+  }
+})()
 const box = [insets('p', ['padding']), insets('m', ['margin']), painted, width, tall, ...bounds(['constraints'])]
 const grid = (path) => [always('grid'), one('cols', 'grid-cols', [...path, 'crossAxisCount'], number()), one('gapX', 'gap-x', [...path, 'crossAxisSpacing'], size), one('gapY', 'gap-y', [...path, 'mainAxisSpacing'], size)]
 const padded = [insets('p', ['padding'])]
@@ -167,7 +199,8 @@ const cupertino = [styled(['style']), align, insets('p', ['padding']), painted]
 
 /** @type {Record<string, Part[]>} */
 const PARTS = {
-  Text: text, SelectableText: text, AutoSizeText: text, RichText: [align],
+  Text: text, SelectableText: text, AutoSizeText: text, RichText: [styled(['text', 'TextSpan', 'style']), align, long], TextSpan: [styled(['style'])],
+  ...Object.fromEntries(['Text', 'SelectableText', 'AutoSizeText'].map((name) => [`${name}.rich`, [spoken, align, long]])),
   Icon: icon, ImageIcon: icon,
   Image: photo, FadeInImage: picture, SvgPicture: [...picture, tint], CachedNetworkImage: photo, ExtendedImage: photo,
   Container: box, AnimatedContainer: box, Ink: box, DecoratedBox: [painted], ColoredBox: [one('bg', 'bg', ['color'], color, 'Colors.transparent')],

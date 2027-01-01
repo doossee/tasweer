@@ -250,8 +250,8 @@ function isA(thing, wanted, libraries, deep = 0) {
   return [thing.parent, ...(thing.also ?? [])].some((kind) => kind && isA(libraries.find(thing.unit, kind.name, kind.prefix), wanted, libraries, deep + 1))
 }
 
-/** Nobody who builds pages knows it by this name. */
-const WORDS = { PreferredSizeWidget: 'виджет с заданной высотой (PreferredSizeWidget)' }
+/** Nobody who builds pages knows them by these names. */
+const WORDS = { PreferredSizeWidget: 'виджет с заданной высотой (PreferredSizeWidget)', InlineSpan: 'фрагмент текста (TextSpan)', TextSpan: 'фрагмент текста (TextSpan)' }
 /** @returns {Narrow | null} */
 function narrow(asked, { libraries }) {
   if (!asked || asked.kind.makes || /^(Widget|Object|dynamic|void)$/.test(asked.kind.name)) return null

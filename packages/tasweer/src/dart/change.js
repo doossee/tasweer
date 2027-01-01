@@ -32,6 +32,7 @@ import { KIND, kindsOf, tellWithin, turn, withinOf } from './ready.js'
 import { mainOf, sideBy, siteOf } from './room.js'
 import { insert, isTall, indented, noteOf, remove, rowOf, startOf } from './rows.js'
 import { isLoose } from './spacing.js'
+import { isPiece, isSpan } from './spans.js'
 import { spotFor } from './spots.js'
 import { named, withRoom } from './stand.js'
 import { standing } from './standing.js'
@@ -40,7 +41,7 @@ import { unsure } from './sure.js'
 import { tint } from './tint.js'
 import { addTwin, swapTo } from './twin.js'
 import { counted, countsOf, habitOf, sizedAs } from './units.js'
-import { argOf, bare, canBeConst, constAt, constsIn, fixedBy, fixPoints, hasUnsaid, isCounted, isUsual, madeIn, placesOf, saysConst, unfix, unready, unseen, valueOf } from './values.js'
+import { argOf, bare, canBeConst, constAt, constsIn, fixedBy, fixPoints, hasUnsaid, isCounted, isUsual, madeIn, placesOf, saysConst, textOf, unfix, unready, unseen, valueOf } from './values.js'
 import { topOf, ways } from './ways.js'
 
 /**
@@ -51,6 +52,7 @@ import { topOf, ways } from './ways.js'
  * @property {string} [note] what stands at the end of its line
  * @property {string | null} name the class that it is of, where it is one widget
  * @property {boolean} [isSliver] a part of a page that scrolls, and not a widget like others
+ * @property {boolean} [isPiece] a part of a text, and no widget at all
  * @property {boolean} [isMany] only a list can hold it
  * @property {(place: import('./narrow.js').Narrow) => boolean} [isFit] whether it is what a place asks for that not every widget can stand in
  * @property {import('./gaps.js').Gap | null} [gap] set where all that it does is to keep others apart
@@ -70,6 +72,7 @@ function need(mod, id) {
 /** The block as it stands among other blocks, where it has a place of its own. */
 function movable(mod, id) {
   const element = standing(need(mod, id))
+  if (isPiece(element) && !element.list) throw new EditError('Этот фрагмент текста собирается в коде, отдельно его не взять.')
   if (!element.list || element.page) throw new EditError('Это основа страницы или компонента, отдельно её не взять.')
   if (!element.whole) throw new EditError(element.loop ? 'Этот блок повторяется из списка в коде.' : 'Этот блок собирается в коде, отдельно его не взять.')
   return element
@@ -112,14 +115,18 @@ function madeOf(node) {
   return all.length ? all.flatMap(madeOf) : bare(node)?.type === 'Call' ? [bare(node)] : []
 }
 /**
- * Tells whether a block is what a place asks for.
+ * Tells whether a block is what a place asks for, and whether it is a piece of a text.
  * @param {object[]} way what stands around the block
  * @param {(name: string) => import('./libraries.js').Thing | null} [abroad] finds what the file does not know yet
+ * @returns {Pick<Block, 'isFit' | 'isPiece'>}
  */
-const fits = (mod, node, way, abroad = () => null) => (place) => madeOf(node).every((call) => {
-  const { name, prefix } = madeIn(call) ?? {}
-  return place.isFit(call, name ? (librariesNow().libraries.find(mod.unit, name, prefix) ?? abroad(name)) : thingIn(call, placeIn(mod, way)))
-})
+function fits(mod, node, way, abroad = () => null) {
+  const all = madeOf(node).map((call) => {
+    const { name, prefix } = madeIn(call) ?? {}
+    return { call, thing: name ? (librariesNow().libraries.find(mod.unit, name, prefix) ?? abroad(name)) : thingIn(call, placeIn(mod, way)) }
+  })
+  return { isFit: (place) => all.every(({ call, thing }) => place.isFit(call, thing)), isPiece: all.some(({ thing }) => isSpan(thing)) }
+}
 
 /** Puts `const` where a place asks for it, or takes it away where all of it is said by something around already. */
 function sayConst(s, mod, node, wasFixed, isFixed, move = (at) => at) {
@@ -183,7 +190,7 @@ export function blockOf(mod, element, { mod: there, place }, names = new Map(), 
     note: row ? noteOf(mod, row, whole) : '',
     name: madeIn(whole)?.name ?? null,
     isMany: isMany(whole),
-    isFit: fits(mod, whole, at.way),
+    ...fits(mod, whole, at.way),
     isSliver: all.some(isSliver),
     gap: gapAt(mod, whole, way),
     kinds: [whole, whole].map(kindOfBlock),
@@ -227,7 +234,7 @@ function newBlock(mod, code, names, { needs = [], isOurs = false, way = [] } = {
     },
     name: madeIn(node)?.name ?? null,
     isMany: isMany(node),
-    isFit: fits(mod, node, way, brought),
+    ...fits(mod, node, way, brought),
     isSliver: /^Sliver/.test(madeIn(node)?.name),
     gap: gapAt(mod, node, [], brought),
     kinds: [node, node].map(kindOfBlock),
@@ -410,6 +417,7 @@ function within(s, mod, edit, goal, side, block) {
 
 function put(s, mod, edit, block) {
   const { into, before, after, first } = edit.place
+  if (block.isPiece && !isPiece(need(mod, into ?? before ?? after))) throw new EditError('Это фрагмент текста, он может стоять только среди других фрагментов.')
   if (into) return within(s, mod, edit, need(mod, into), first ? 'first' : 'last', block)
   const goal = standing(need(mod, before ?? after))
   if (!goal.list) throw new EditError('Рядом с основой страницы или компонента ничего не поставить. Выберите место внутри неё.')
@@ -418,10 +426,10 @@ function put(s, mod, edit, block) {
 }
 
 /** Something that nobody sees can stand for a widget that is gone, but not for one of a certain kind. A list that only says so itself can say another thing. */
-function checkGone(s, mod, way, node) {
+function checkGone(s, mod, element, node, { way } = element) {
   const up = above(way, node)
   const narrow = narrowAt([...up, node], placeIn(mod, up))
-  if (!narrow || narrow.name === 'SizedBox') return
+  if (!narrow || narrow.name === 'SizedBox' || isPiece(element)) return
   if (narrow.word) widen(s, narrow)
   else throw new EditError(`Здесь в коде должен стоять ${narrow.name}, поэтому убрать его нельзя.`)
 }
@@ -441,8 +449,8 @@ function nameEmpty(s, mod, { way, listNode, thing, node }) {
   const own = librariesNow().libraries.sortOf(thing) === 'widget' ? 'Widget' : prefix ? `${prefix}.${name}` : name
   s.appendLeft(listNode.open, `<${/^\w+$/.test(asked) ? asked : own}>`)
 }
-/** What stands where there has to be something, and nobody sees it. In a page that scrolls that is a part of one as well. */
-const emptyFor = (element) => (isSliver(element) || element.slot?.attr.name === 'sliver' ? 'SliverToBoxAdapter()' : NOTHING)
+/** What stands where there has to be something, and nobody sees it. In a page that scrolls that is a part of one as well, and in a text a piece without words. */
+const emptyFor = (mod, element) => (isPiece(element) ? `${textOf(mod, element.node.callee)}()` : isSliver(element) || element.slot?.attr.name === 'sliver' ? 'SliverToBoxAdapter()' : NOTHING)
 /** Leaves its place in the code. What has to hold something gets something that nobody sees. */
 function takeOut(s, mod, element, isNear = false, as = undefined) {
   const { whole, listNode, slot, way } = element
@@ -453,14 +461,14 @@ function takeOut(s, mod, element, isNear = false, as = undefined) {
   }
   if (listNode) {
     const node = placedIn(element)
-    checkGone(s, mod, way, node)
-    return void s.overwrite(node === whole ? startOf(mod, whole) : node.start, node.end, (fixedBy(above(way, node)) ? '' : 'const ') + emptyFor(element))
+    checkGone(s, mod, element, node)
+    return void s.overwrite(node === whole ? startOf(mod, whole) : node.start, node.end, (fixedBy(above(way, node)) ? '' : 'const ') + emptyFor(mod, element))
   }
   const { attr, holder } = slot
   const needs = holder.told.find((t) => t.name === attr.name)?.required || isFilling(holder) || (attr.name === 'child' && isForeign(holder))
   if (attr.name && !needs) return remove(s, mod, rowOf(holder.node.args), attr)
-  checkGone(s, mod, way, attr.value)
-  s.overwrite(attr.value.start, attr.value.end, (fixedBy(above(way, attr)) ? '' : 'const ') + emptyFor(element))
+  checkGone(s, mod, element, attr.value)
+  s.overwrite(attr.value.start, attr.value.end, (fixedBy(above(way, attr)) ? '' : 'const ') + emptyFor(mod, element))
 }
 
 /**
@@ -481,7 +489,7 @@ function roomFor(mod, listed, ends, gap, to) {
 
 /** What only stands around something else: without that nobody sees it. */
 const HOLLOW = /^((Sliver|Animated)?Padding|Center|(Animated)?Align|(Sliver)?SafeArea|GestureDetector|InkWell|InkResponse|SliverToBoxAdapter|(Sliver|Animated)?Opacity|Clip(RRect|Oval|Rect|Path)|FittedBox|AspectRatio|FractionallySizedBox|Intrinsic(Width|Height)|RepaintBoundary|Transform|Tooltip|MouseRegion|Listener|Semantics)$/
-/** A button without its words, or a place for something that is gone, is of no use either: the outermost of all that goes together with a widget. */
+/** A button without its words, a text without any, or a place for something that is gone, is of no use either: the outermost of all that goes together with a widget. */
 function withHolders(mod, element) {
   const { slot, listNode } = element
   const { attr } = slot ?? {}
@@ -491,7 +499,7 @@ function withHolders(mod, element) {
   if (listNode || !holder || holder.thing.unit.path.startsWith(`${librariesNow().root}/`) || !holder.list || !holder.whole || holder.page) return element
   const [tag] = holder.tag.split('.')
   const isNeeded = holder.told.find((t) => t.name === attr.name)?.required
-  const isAll = attr.name === 'child' ? isNeeded || HOLLOW.test(tag) : isNeeded && (/^(IconButton|\w*Chip)$/.test(tag))
+  const isAll = isPiece(element) || (attr.name === 'child' ? isNeeded || HOLLOW.test(tag) : isNeeded && /^(IconButton|\w*Chip)$/.test(tag))
   return isAll ? withHolders(mod, holder) : element
 }
 
@@ -560,8 +568,8 @@ function takeWay(s, mod, element, { way, node }) {
       return void s.remove(home.yes.start, home.no.start)
     }
   }
-  checkGone(s, mod, way, node)
-  s.overwrite(node.start, node.end, (fixedBy(above(way, node)) ? '' : 'const ') + emptyFor(element))
+  checkGone(s, mod, element, node, { way })
+  s.overwrite(node.start, node.end, (fixedBy(above(way, node)) ? '' : 'const ') + emptyFor(mod, element))
 }
 
 /** Neighbours from the first to the last. */
@@ -779,6 +787,7 @@ const change = {
   },
   wrap(mod, edit) {
     const isAlone = !edit.last || edit.last === edit.id
+    if (isPiece(need(mod, edit.id))) throw new EditError('Фрагмент текста обернуть нельзя. Выберите весь текст.')
     const first = isAlone ? boxedIn(mod, need(mod, edit.id)) : standing(need(mod, edit.id))
     if (first.loop && !first.list && argOf(first.node, 'key')) throw new EditError('Этот блок повторяется из списка в коде.')
     const kind = /\bflex-col\b/.test(edit.classes) ? 'Column' : /\bflex\b/.test(edit.classes) ? 'Row' : 'Container'

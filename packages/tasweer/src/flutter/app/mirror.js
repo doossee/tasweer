@@ -12,10 +12,14 @@
   sheet.replaceSync(`
     #tasweer-mirror { position: fixed; inset: 0; opacity: 0; pointer-events: none; overflow: hidden; z-index: 2147483000 }
     html:has(#tasweer-quiet) #tasweer-mirror { pointer-events: auto }
-    :where(#tasweer-mirror *) { position: absolute; box-sizing: border-box; margin: 0; padding: 0; border: 0 solid transparent; min-width: 0; min-height: 0; scrollbar-width: none; font-family: Roboto, sans-serif }
+    :where(#tasweer-mirror *) { position: absolute; box-sizing: border-box; margin: 0; padding: 0; border: 0 solid transparent; min-width: 0; min-height: 0; scrollbar-width: none; font-family: Roboto, sans-serif; text-indent: 0 }
     :where(#tasweer-mirror .tasweer-end) { width: 1px; height: 1px }
     #tasweer-mirror :popover-open { position: fixed; right: auto; bottom: auto; width: max-content; height: auto; overflow: visible; background: none; color: transparent }
-    #tasweer-mirror :popover-open * { position: static; font-family: inherit }
+    #tasweer-mirror :popover-open * { position: static; color: transparent }
+    #tasweer-mirror :popover-open :not([class^=tw]) { font-family: inherit }
+    #tasweer-mirror :popover-open [class^=tw] { visibility: hidden; white-space: inherit; text-indent: 0; clip-path: none }
+    #tasweer-mirror :popover-open div[class^=tw] { display: inline-block }
+    #tasweer-mirror :popover-open [contenteditable] { visibility: visible }
     #tasweer-mirror :popover-open ::selection { color: transparent; background: rgb(64 132 255 / 0.35) }
     #tasweer-mirror :popover-open [data-code] { background: rgb(128 128 128 / 0.3) !important }
   `)
@@ -225,6 +229,13 @@
   const NONE = [0, 0, 0, 0]
   /** What is tried on there, or what there is. */
   const triedOn = (one, name, otherwise) => (one.worn ? (JSON.parse(one.worn)[name] ?? otherwise) : otherwise)
+  /** A piece of a text may begin in the middle of one line and go on in the next. Beside it in those are the words of others. */
+  const inLines = ({ x, y, lines }) => {
+    if (lines.length < 2) return ['white-space:pre']
+    const right = lines.flatMap(([left, top, width, height]) => [[left + width, top], [left + width, top + height]])
+    const left = [...lines].reverse().flatMap(([left, top, , height]) => [[left, top + height], [left, top]])
+    return [`text-indent:${n(lines[0][0] - x)}`, `clip-path:polygon(${[...right, ...left].map(([left, top]) => `${n(left - x)} ${n(top - y)}`)})`]
+  }
   /**
    * Where an element is and how large. While a size is tried on, the element keeps the one of the code under it: that is how the editor
    * knows whether the code has it already. What the app has really made of it may be less, and then it is only seen smaller.
@@ -239,7 +250,7 @@
       `left:${n(x - holder.x + holder.left - triedOn(one, 'margin-left', left))}`, `top:${n(y - holder.y + holder.top - triedOn(one, 'margin-top', up))}`,
       `width:${n(w === null ? width : still.width)}${fixed & 1 ? ' !important' : ''}`, `height:${n(h === null ? height : still.height)}${fixed & 2 ? ' !important' : ''}`,
       ...(margin ? [`margin:${margin.map(n).join(' ')}`] : []), ...(shrunk.some((by) => by !== 1) ? [`transform:scale(${shrunk})`, 'transform-origin:0 0'] : []),
-      ...(box.scroll ? ['overflow:auto'] : []), box.css, ...(one.kept ? [one.kept.css] : []),
+      ...(box.scroll ? ['overflow:auto'] : []), ...(box.lines ? inLines(box) : []), box.css, ...(one.kept ? [one.kept.css] : []),
     ].join(';')
   }
   /** Pictures that have got others in their files, and how many times. By the address alone the browser would go on with the one that it has. */
@@ -364,7 +375,7 @@
   function show(json, version, isNew = version !== last[1]) {
     if (version !== last[1]) since = Date.now()
     last = [json, version]
-    const boxes = JSON.parse(json).map(([key, parent, kind, [x, y, width, height], made, css, text, scroll, margin, fixed, over, glyph, picture]) => ({ key, parent, kind, x, y, width, height, made, css: freshIn(css), text, scroll, margin, fixed, over, glyph, picture: picture && fresh(picture) }))
+    const boxes = JSON.parse(json).map(([key, parent, kind, [x, y, width, height], made, css, text, scroll, margin, fixed, over, glyph, picture, lines]) => ({ key, parent, kind, x, y, width, height, made, css: freshIn(css), text, scroll, margin, fixed, over, glyph, picture: picture && fresh(picture), lines }))
     for (const key of [...windows.keys()]) if (!boxes.some(({ over }) => over === key)) windows.delete(key)
     for (const box of boxes) {
       box.over = box.over ? windowOf(box.over) : null
@@ -391,13 +402,13 @@
       after.set(holder.dom, dom)
       // Something else may wear what is tried on by now.
       if (one.worn && String(one.lends.map(({ keys }) => keys)) !== String(box.lends.map(({ keys }) => keys))) others.push(one)
-      Object.assign(one, { over: box.over, widgets: box.widgets, spaces: box.spaces ?? [], isAcross: box.isAcross, lends: box.lends })
-      if (typed?.one === one) {
+      Object.assign(one, { over: box.over, widgets: box.widgets, spaces: box.spaces ?? [], isAcross: box.isAcross, lends: box.lends, isPiece: Boolean(box.lines) })
+      if (typed?.whole === one) {
         typed.box = box
-        one.own = box.text
         lay()
-        continue
       }
+      if (typed?.one === one) one.own = box.text
+      if (typed && (typed.one === one || typed.whole === one)) continue
       // The code is another one, and nothing is tried on over it yet.
       if (isNew || !one.worn) one.still = { width: box.width, height: box.height, gap: box.gap }
       if (box.spaces) box.css = asRow(box, one.still.gap)
@@ -679,20 +690,20 @@
 
   // --- Words while they are written -------------------------------------------------------------------------------------------------
 
-  /** The paragraph that is written in: it lies over the canvas, and all that is seen of it is where the next letter goes. */
+  /** The `one` that is written in, and the `whole` paragraph that it is, or is a piece of: that lies over the canvas, and all that is seen of it is where the next letter goes. */
   let typed = null
   /** Until the code has the words, or for as long. */
   let said = 0
   const LATE = 4000
   const lay = () => {
-    const { one, box, least, most, color } = typed
-    one.rule.style.cssText = `${box.css};left:${n(box.x)};top:${n(box.y)};min-width:${n(least)};max-width:${most === null ? 'none' : n(most)};caret-color:${color}`
+    const { whole, box, least, most, color } = typed
+    whole.rule.style.cssText = `${box.css};left:${n(box.x)};top:${n(box.y)};min-width:${n(least)};max-width:${most === null ? 'none' : n(most)};caret-color:${color}`
   }
   /** What is being written, in the letters that the code is going to put it into. */
   const writtenIn = (dom) => {
-    const words = dom.textContent
+    const words = [...dom.childNodes].filter((node) => !oneOf(node)).map((node) => node.textContent).join('')
     const large = (letter) => letter.toUpperCase()
-    switch (dom.querySelector('[data-letters]')?.dataset.letters) {
+    switch (dom.querySelector(':scope > [data-letters]')?.dataset.letters) {
       case 'uppercase': return words.toUpperCase()
       case 'lowercase': return words.toLowerCase()
       case 'capitalize': return words.replace(/(?<=^|[\s-])\p{L}/gu, large)
@@ -705,21 +716,25 @@
   const lift = (dom) => {
     const one = oneOf(dom)
     if (!one) return () => {}
+    let whole = one
+    while (whole.isPiece) whole = oneOf(whole.dom.parentNode)
     const [least, most] = JSON.parse(app.room(one.key))
-    const box = JSON.parse(last[0]).map(([key, , , [x, y], , css]) => ({ key, x, y, css })).find(({ key }) => key === one.key)
+    const box = JSON.parse(last[0]).map(([key, , , [x, y], , css]) => ({ key, x, y, css })).find(({ key }) => key === whole.key)
     clearTimeout(said)
-    typed = { one, box, least, most, color: getComputedStyle(dom).color }
-    one.dom.popover = 'manual'
+    typed = { one, whole, box, least, most, color: getComputedStyle(dom).color }
+    whole.dom.popover = 'manual'
     lay()
-    one.dom.showPopover()
-    one.dom.addEventListener('input', tell)
+    whole.dom.showPopover()
+    dom.addEventListener('input', tell)
     return (isSaved) => {
       const words = typed?.one === one ? typed.words : null
-      one.dom.removeEventListener('input', tell)
-      one.dom.hidePopover()
-      one.dom.removeAttribute('popover')
-      one.css = ''
+      dom.removeEventListener('input', tell)
+      whole.dom.hidePopover()
+      whole.dom.removeAttribute('popover')
+      one.css = whole.css = ''
       typed = null
+      // The app may have nothing new to draw, and then it does not tell of its places again.
+      show(...last)
       if (!isSaved || !words) return app.say(one.key, one.words)
       Object.assign(one, { words, saved: { words, own: one.own, version: last[1] } })
       write(one, words)

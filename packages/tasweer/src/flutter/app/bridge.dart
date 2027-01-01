@@ -317,6 +317,10 @@ class _Box {
   /// The window over the page that it is in, or 0. The code that has opened that is not asked again.
   int over = 0;
 
+  /// The way to a piece of a text from the outermost one, `[0, 2]`, and the lines that it goes over.
+  List<int>? way;
+  List<Rect> lines = const [];
+
   Container? get _container => container?.widget as Container?;
 
   /// Whether it has another width, or another height, when it asks for that. Something around it may have decided already.
@@ -340,6 +344,7 @@ class _Box {
     over,
     glyph,
     picture,
+    if (way != null) [for (final Rect line in lines) [for (final double n in [line.left, line.top, line.width, line.height]) _short(n)]] else null,
   ];
 }
 
@@ -433,6 +438,8 @@ class _Tried {
       ground = box.ground,
       written = box.written,
       around = box.around,
+      element = box.element,
+      way = box.way,
       isIcon = box.kind == 'svg';
   final Map<String, String> css;
   final EdgeInsets? margin;
@@ -449,6 +456,8 @@ class _Tried {
   final RenderObjectElement? ground;
   final RenderObjectElement? written;
   final Map<String, String> around;
+  final Element element;
+  final List<int>? way;
   final bool isIcon;
   Map<String, Object?> look = const {};
 
@@ -796,6 +805,7 @@ class _Look {
     if (name == 'SvgPicture') next = next.with_(picture: _addressOf((widget as dynamic).bytesLoader) ?? '', shown: e);
     if (name == 'VectorGraphic') next = next.with_(picture: next.picture ?? _addressOf((widget as dynamic).loader) ?? '');
     if (name == '_MenuPanel') _panel = e;
+    if (widget is RichText && identical(next.box?.element, e) && next.box!.kind == 'span' && _isInPieces(widget.text)) return _visitPieces(e as RenderObjectElement, next);
     e.debugVisitOnstageChildren((Element child) => _visit(child, next));
   }
 
@@ -1231,13 +1241,17 @@ class _Look {
       say('--tasweer-icon', _px(size));
       return;
     }
-    box.text = own.toPlainText(includePlaceholders: false, includeSemanticsLabels: false);
+    box.text = _isInPieces(own) ? _wordsAt(own, _ownIn(own)) : own.toPlainText(includePlaceholders: false, includeSemanticsLabels: false);
     _tell(style, size, say);
-    final TextDecoration? line = style?.decoration;
-    if (line != null && line != TextDecoration.none) say('text-decoration-line', line == TextDecoration.lineThrough ? 'line-through' : 'underline');
+    _underline(style, say);
     say('text-align', ro.textAlign.name);
     say('white-space', ro.softWrap ? 'pre-wrap' : 'pre');
     if (ro.overflow == TextOverflow.ellipsis) say('text-overflow', 'ellipsis');
+  }
+
+  void _underline(TextStyle? style, void Function(String, String) say) {
+    final TextDecoration? line = style?.decoration;
+    if (line != null && line != TextDecoration.none) say('text-decoration-line', line == TextDecoration.lineThrough ? 'line-through' : 'underline');
   }
 
   /// All that a page would otherwise take from what is around the words.
@@ -1311,10 +1325,7 @@ class _Look {
     return '${style!.fontStyle == FontStyle.italic ? 'italic ' : ''}${(style.fontWeight ?? FontWeight.w400).value} ${_px(style.fontSize!)}/${style.height ?? 'normal'} ${_familyOf(style)}';
   }
 
-  TextStyle? _styleOf(InlineSpan span) {
-    final TextStyle? style = span.style;
-    return span is TextSpan && span.text == null && (span.children?.length ?? 0) == 1 ? (style ?? const TextStyle()).merge(_styleOf(span.children!.first)) : style;
-  }
+  TextStyle? _styleOf(InlineSpan span) => _styleAt(span, _ownIn(span) ?? const []);
 
   String _round(BorderRadius r) => _four(r.topLeft.x, r.topRight.x, r.bottomRight.x, r.bottomLeft.x);
 
@@ -1376,15 +1387,23 @@ class _Look {
   }
 
   void _write(int key, String text) {
-    final RenderParagraph? ro = _paragraphOf(key)?.renderObject as RenderParagraph?;
-    if (ro == null || ro.text.toPlainText() == text) return;
-    ro.text = TextSpan(text: text, style: _styleOf(ro.text));
+    final RenderObjectElement? e = _paragraphOf(key);
+    if (e == null) return;
+    final RenderParagraph ro = e.renderObject as RenderParagraph;
+    if (_piecesOf(e) case final InlineSpan own) {
+      final List<int>? way = _boxes[key]!.way ?? _ownIn(own);
+      if (way != null && _wordsAt(ro.text, way) != text) ro.text = _changed(ro.text, way, text: text);
+    } else if (ro.text.toPlainText() != text) {
+      ro.text = TextSpan(text: text, style: _styleOf(ro.text));
+    }
   }
 
   void _unsay(int key) {
     _said.remove(key);
     final RenderObjectElement? e = _paragraphOf(key);
-    if (e != null) _restore(e);
+    if (e == null) return;
+    _restore(e);
+    _putBack(e);
   }
 
   /// How narrow and how wide a paragraph may be.
@@ -1475,6 +1494,7 @@ class _Look {
     // The letter that an icon is grows with its box.
     if (tried.isIcon && tried.look['width'] is num) tried.look['font-size'] ??= tried.look['width'];
     _put(tried);
+    _putBack(tried.element);
   }
 
   void _undress(int key) {
@@ -1488,6 +1508,7 @@ class _Look {
     }
     if (tried.field != null) _repaint(tried);
     _showOwn(tried);
+    _putBack(tried.element);
   }
 
   void _showOwn(_Tried tried) {
@@ -1498,7 +1519,7 @@ class _Look {
 
   /// Everything as the widgets say it. A container stays as it is, for another look to take the place of this one.
   void _takeOff(_Tried tried) {
-    for (final RenderObjectElement e in [...tried.parts, ?tried.keeper, ?tried.written]) {
+    for (final RenderObjectElement e in [...tried.parts, ?tried.keeper, ?tried.written, if (tried.way != null) tried.element as RenderObjectElement]) {
       if (e.mounted) _restore(e);
     }
     if (tried.outer case final RenderObjectElement e when e.mounted && tried.look.keys.any(_isPlace)) _replace(e);
@@ -1510,6 +1531,7 @@ class _Look {
 
   void _put(_Tried tried) {
     final _Rest left = _Rest(tried.look);
+    if (tried.way case final List<int> way) return _putOnPiece(tried.element, way, left);
     final Element? c = tried.container;
     if (c != null && c.mounted && c.widget.runtimeType == Container) {
       final Container now = c.widget as Container;
@@ -1603,7 +1625,7 @@ class _Look {
       align = TextAlign.values.asNameMap()[left.word('text-align')];
       if (ro.text case final InlineSpan own when own.style != now) {
         ro
-          ..text = _styled(own, now)
+          ..text = _changed(own, _ownIn(own) ?? const [], style: now)
           ..strutStyle = StrutStyle.fromTextStyle(now, forceStrutHeight: true);
       }
       ro.textAlign = align ?? ro.textAlign;
@@ -1998,7 +2020,8 @@ class _Look {
         final TextStyle was = _styleOf(ro.text) ?? const TextStyle();
         final TextStyle now = _lettered(was, left);
         ro.textAlign = TextAlign.values.asNameMap()[left.word('text-align')] ?? ro.textAlign;
-        if (now != was) ro.text = _styled(ro.text, now);
+        // The text of a widget may lie in others that have no words themselves.
+        if (now != was) ro.text = _changed(ro.text, _ownIn(ro.text) ?? const [], style: now);
       default:
         if (e.widget is ColoredBox) {
           final Color? back = left.color('background-color');
@@ -2013,15 +2036,16 @@ class _Look {
     }
   }
 
-  /// A style of words with what a look says about them.
-  static TextStyle _lettered(TextStyle was, _Rest left) {
-    final double letters = left.size('font-size') ?? was.fontSize ?? 14;
+  /// A style of words with what a look says about them. What it does not say itself of their size they have from [around].
+  static TextStyle _lettered(TextStyle was, _Rest left, [TextStyle? around]) {
+    final double? size = left.size('font-size');
+    final double letters = size ?? was.fontSize ?? around?.fontSize ?? 14;
     final double? line = left.size('line-height');
     final double? weight = left.size('font-weight');
     // `"Roboto Slab", serif`
     final String? family = left.word('font-family')?.split(',').first.replaceAll('"', '').trim();
     return was.copyWith(
-      fontSize: letters,
+      fontSize: size,
       color: left.color('color'),
       fontFamily: family,
       fontWeight: weight == null ? null : FontWeight.values.firstWhere((FontWeight w) => w.value >= weight, orElse: () => FontWeight.w900),
@@ -2044,11 +2068,189 @@ class _Look {
   /// Whether it is painted from the lines of a file, in one colour or in its own ones.
   static bool _isDrawing(RenderObject ro) => ro.runtimeType.toString().endsWith('VectorGraphic');
 
-  /// The text of a widget may lie in others that have no words themselves.
-  InlineSpan _styled(InlineSpan span, TextStyle style) {
+  // --- Texts of several pieces ----------------------------------------------------------------------------------------------------
+
+  /// Flutter does not know where the code has made a piece of a text, so each of them says that itself: `TextSpan(semanticsIdentifier: 'tasweer:home.dart:12:7', …)`. See shadow.js.
+  static const String _sign = 'tasweer:';
+
+  /// More of them nobody has written by hand: the words of a listing, each in its colour.
+  static const int _manyPieces = 400;
+  final Expando<bool> _inPieces = Expando('tasweer');
+  final Expando<Map<String, int>> _pieceKeys = Expando('tasweer');
+  final Expando<Map<String, List<Rect>>> _laid = Expando('tasweer');
+
+  String? _placeOfPiece(InlineSpan span) {
+    final String? known = _made[span];
+    if (known != null) return known.isEmpty ? null : known;
+    final String? said = span is TextSpan ? span.semanticsIdentifier : null;
+    final String place = said != null && said.startsWith(_sign) ? '${version()} ${said.substring(_sign.length)} TextSpan' : '';
+    _made[span] = place;
+    return place.isEmpty ? null : place;
+  }
+
+  /// Whether the code of the project has made some of these words apart from the others.
+  bool _isInPieces(InlineSpan text) => _inPieces[text] ??= () {
+    int count = 0;
+    bool isOurs = false;
+    void look(InlineSpan span) {
+      count++;
+      isOurs = isOurs || _placeOfPiece(span) != null;
+      if (span is TextSpan) span.children?.forEach(look);
+    }
+
+    look(text);
+    return isOurs && count < _manyPieces;
+  }();
+
+  /// What a paragraph says by itself, when there are such pieces in it.
+  InlineSpan? _piecesOf(Element e) => e.widget is RichText && _isInPieces((e.widget as RichText).text) ? (e.widget as RichText).text : null;
+
+  /// The way to the words that are the own ones of a text, and lie in others that have none: `Text.rich` puts all into one more. Nothing when the whole of it is a piece:
+  /// `RichText(text: isNew ? TextSpan(…) : TextSpan(…))`.
+  List<int>? _ownIn(InlineSpan text) {
+    if (_placeOfPiece(text) != null) return null;
+    final List<int> way = [];
+    InlineSpan span = text;
+    while (span is TextSpan && span.text == null && span.children?.length == 1 && _placeOfPiece(span.children!.first) == null) {
+      span = span.children!.first;
+      way.add(0);
+    }
+    return way;
+  }
+
+  static InlineSpan _spanAt(InlineSpan text, List<int> way) => way.fold(text, (InlineSpan span, int i) => (span as TextSpan).children![i]);
+
+  static String _wordsAt(InlineSpan text, List<int>? way) {
+    final InlineSpan? span = way == null ? null : _spanAt(text, way);
+    return span is TextSpan ? span.text ?? '' : '';
+  }
+
+  /// The look that the words there have, with all that is said around them. Of a style that does not want to have anything from others the letters have it all the same.
+  static TextStyle? _styleAt(InlineSpan text, List<int> way) {
+    TextStyle? style = text.style;
+    InlineSpan span = text;
+    for (final int i in way) {
+      span = (span as TextSpan).children![i];
+      final TextStyle? own = span.style;
+      style = style == null || own == null ? style ?? own : style.merge(own.inherit ? own : own.copyWith(inherit: true));
+    }
+    return style;
+  }
+
+  /// The same text with other words there, or with another style.
+  static InlineSpan _changed(InlineSpan span, List<int> way, {String? text, TextStyle? style}) {
     if (span is! TextSpan) return span;
-    if (span.text == null && (span.children?.length ?? 0) == 1) return _styled(span.children!.first, style);
-    return TextSpan(text: span.text, children: span.children, style: style, recognizer: span.recognizer, semanticsLabel: span.semanticsLabel);
+    final List<InlineSpan>? children = way.isEmpty
+        ? span.children
+        : [for (final (int i, InlineSpan child) in span.children!.indexed) i == way.first ? _changed(child, way.sublist(1), text: text, style: style) : child];
+    return TextSpan(
+      text: way.isEmpty ? text ?? span.text : span.text,
+      children: children,
+      style: way.isEmpty ? style ?? span.style : span.style,
+      recognizer: span.recognizer,
+      mouseCursor: span.mouseCursor,
+      onEnter: span.onEnter,
+      onExit: span.onExit,
+      semanticsLabel: text == null || way.isNotEmpty ? span.semanticsLabel : null,
+      semanticsIdentifier: span.semanticsIdentifier,
+      locale: span.locale,
+      spellOut: span.spellOut,
+    );
+  }
+
+  /// The pieces of a text are no widgets, and Flutter paints all of them at once. They get their boxes one by one, and a widget that stands between them comes in its turn.
+  void _visitPieces(RenderObjectElement e, _Way way) {
+    final RenderParagraph ro = e.renderObject as RenderParagraph;
+    final InlineSpan own = (e.widget as RichText).text;
+    final int depth = _ownIn(own)?.length ?? -1;
+    final List<Element> held = [];
+    e.debugVisitOnstageChildren(held.add);
+    // While the words wait for their places, those of the last picture are right.
+    final Map<String, List<Rect>> lines = ro.debugNeedsLayout ? _laid[e] ?? {} : _laid[e] = {};
+    int at = 0;
+    int nth = 0;
+    void look(InlineSpan own, InlineSpan shown, List<int> steps, _Way way) {
+      if (own is! TextSpan || shown is! TextSpan) {
+        at++;
+        if (nth < held.length) _visit(held[nth++], way);
+        return;
+      }
+      _Way next = way;
+      if (steps.length > depth) {
+        final String name = steps.join('.');
+        final int end = at + shown.toPlainText(includeSemanticsLabels: false).length;
+        if (!ro.debugNeedsLayout) lines[name] = _linesOf(ro, at, end);
+        // There is nothing in it, or it has no room in the lines that the text may have.
+        if (lines[name]?.isEmpty ?? true) {
+          at = end;
+          nth += _widgetsIn(own);
+          return;
+        }
+        final _Box box = _pieceOf(e, own, steps, way, lines[name]!);
+        _boxes[box.key] = box;
+        next = way.into(box, ro, way.matrix);
+      }
+      at += shown.text?.length ?? 0;
+      for (final (int i, InlineSpan child) in (own.children ?? const <InlineSpan>[]).indexed) {
+        look(child, shown.children![i], [...steps, i], next);
+      }
+    }
+
+    look(own, ro.text, const [], way);
+  }
+
+  static int _widgetsIn(InlineSpan span) => span is TextSpan ? (span.children ?? const <InlineSpan>[]).fold(0, (int sum, InlineSpan child) => sum + _widgetsIn(child)) : 1;
+
+  _Box _pieceOf(RenderObjectElement e, TextSpan span, List<int> steps, _Way way, List<Rect> lines) {
+    final RenderParagraph ro = e.renderObject as RenderParagraph;
+    final List<Rect> rects = [for (final Rect line in lines) MatrixUtils.transformRect(way.matrix!, line)];
+    final int key = (_pieceKeys[e] ??= {})[steps.join('.')] ??= ++_count;
+    final _Box box = _Box(key, way.box!.key, 'span', rects.reduce((Rect all, Rect line) => all.expandToInclude(line)), e, null)
+      ..made.addAll([?_placeOfPiece(span)])
+      ..over = way.over
+      ..text = span.text ?? ''
+      ..way = steps
+      ..lines = rects;
+    if (_tried[key] case final _Tried tried) return box..css = {...tried.css};
+    void say(String name, String value) => box.css[name] = value;
+    final TextStyle? style = _styleAt(ro.text, steps);
+    _tell(style, ro.textScaler.scale(style?.fontSize ?? 14), say);
+    _underline(style, say);
+    return box;
+  }
+
+  /// Where a part of a text is, line by line.
+  static List<Rect> _linesOf(RenderParagraph ro, int from, int to) {
+    final List<Rect> lines = [];
+    for (final ui.TextBox box in ro.getBoxesForSelection(TextSelection(baseOffset: from, extentOffset: to), boxHeightStyle: ui.BoxHeightStyle.max)) {
+      final Rect rect = box.toRect();
+      if (lines.isNotEmpty && (lines.last.top - rect.top).abs() < 1) {
+        lines.last = lines.last.expandToInclude(rect);
+      } else {
+        lines.add(rect);
+      }
+    }
+    return lines;
+  }
+
+  void _putOnPiece(Element e, List<int> way, _Rest left) {
+    final InlineSpan? own = e.mounted ? _piecesOf(e) : null;
+    if (own == null) return;
+    final RenderParagraph ro = (e as RenderObjectElement).renderObject as RenderParagraph;
+    final TextStyle was = _spanAt(ro.text, way).style ?? const TextStyle();
+    final TextStyle now = _lettered(was, left, _styleAt(ro.text, way));
+    if (now != was) ro.text = _changed(ro.text, way, style: now);
+  }
+
+  /// A paragraph that says its own again has forgotten all that was tried on its pieces.
+  void _putBack(Element e) {
+    if (!e.mounted || _piecesOf(e) == null) return;
+    for (final _Tried tried in _tried.values) {
+      if (identical(tried.element, e)) _put(tried);
+    }
+    for (final MapEntry(:int key, value: String text) in _said.entries) {
+      if (identical(_boxes[key]?.element, e)) _write(key, text);
+    }
   }
 
   // --- The theme --------------------------------------------------------------------------------------------------------------------

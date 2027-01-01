@@ -7,14 +7,16 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { MARKED } from '../dart/lex.js'
 import { isDart, librariesNow } from '../dart/module.js'
 import { apartBy } from '../dart/spacing.js'
+import { isPiece } from '../dart/spans.js'
 import { wornBy } from '../dart/uses.js'
+import { argOf } from '../dart/values.js'
 import { stringsInDart } from '../dart/words.js'
 import { unmarked } from '../ids.js'
 import { shapeOf } from '../slots.js'
 import { assetsIn, PUBSPEC } from './assets.js'
 import { forBrowser } from './browser.js'
 import { isForWeb, optionsIn } from './firebase.js'
-import { plainly } from './once.js'
+import { plainly as plainOf } from './once.js'
 import { listIn, packagesOf } from './packages.js'
 import { Stands } from './stands.js'
 import { townOf } from './town.js'
@@ -79,8 +81,9 @@ export class Shadow {
    */
   constructor(about) {
     Object.assign(this, about)
-    /** What was written last, by the names of files. */
+    /** What was written last, by the names of files, and what stands in it for the page alone. */
     this.texts = new Map()
+    this.marks = new Map()
     this.strings = new Map()
   }
 
@@ -266,23 +269,30 @@ ${parts.length ? `  beginWith(<void Function()>[${parts.map(({ made, isForBrowse
   /**
    * Puts the code there as the page is to show it.
    * @param {Map<string, string | null>} files texts by their names in the project, and null for one that is gone
+   * @param {Map<string, Mark[]>} [marks] what goes into them for the page
    * @returns {boolean} whether anything has changed
    */
-  put(files) {
+  put(files, marks = new Map()) {
     let isNew = false
     for (const [file, text] of files) {
-      if (this.texts.get(file) === text) continue
-      this.#lay(file, text)
+      const own = marks.get(file) ?? []
+      if (this.texts.get(file) === text && this.isMarked(file, own)) continue
+      this.#lay(file, text, own)
       this.texts.set(file, text)
+      this.marks.set(file, own)
       isNew = true
     }
     return isNew
   }
-  #lay(file, text) {
+  /** Whether a file has these marks already. */
+  isMarked(file, marks) {
+    return JSON.stringify(this.marks.get(file) ?? []) === JSON.stringify(marks)
+  }
+  #lay(file, text, marks) {
     const at = path.join(this.dir, file)
     if (!file.startsWith('lib/')) this.#apart(file)
     if (text === null) fs.rmSync(at, { force: true })
-    else write(at, isDart(file) ? forBrowser(text, file) : text)
+    else write(at, isDart(file) ? forBrowser(withMarks(text, marks), file) : text)
   }
 
   has(file) {
@@ -333,7 +343,7 @@ Map<String, Object? Function(BuildContext)> given() => ${table(given.map(([home]
   }
 }
 
-const sumOf = (code) => createHash('sha1').update(plainly(code)).digest('base64url').slice(0, 8)
+const sumOf = (code) => createHash('sha1').update(plainOf(code)).digest('base64url').slice(0, 8)
 /** The function or the field that a widget is made in, and whether something inside of that makes it, which may be asked at another time. */
 function homeOf(way) {
   const at = way.findLastIndex(({ type }) => type === 'Class' || type === 'File') + 1
@@ -357,17 +367,64 @@ function homeOf(way) {
  */
 
 /**
- * Where the widgets of a file stand in the code that runs, the way Flutter tells of them. That code has no marks.
- * @param {object} mod a file with its drafts
- * @returns {Place[]}
+ * Tells where something in the code of a file stands once the marks of its elements are gone. It is asked from the top to the bottom.
+ * @returns {(at: number) => [number, number]} the line and the column
  */
-export function placesOf(mod) {
-  const { code } = mod
+function plainly(code) {
   const marks = [...code.matchAll(new RegExp(MARKED.source, 'g'))].map((m) => ({ start: m.index, end: m.index + m[0].length }))
   const plain = unmarked(code)
   const starts = [0]
   for (let i = plain.indexOf('\n'); i >= 0; i = plain.indexOf('\n', i + 1)) starts.push(i + 1)
   let [gone, next, line] = [0, 0, 0]
+  return (at) => {
+    while (next < marks.length && marks[next].end <= at) gone += marks[next].end - marks[next++].start
+    const place = at - gone
+    while (line + 1 < starts.length && starts[line + 1] <= place) line++
+    return [line + 1, place - starts[line] + 1]
+  }
+}
+
+/**
+ * Something that the copy of a file has for the page alone.
+ * @typedef {[line: number, column: number, text: string]} Mark where it goes in the code of the project
+ */
+/** Where something of a line is in the copy. @param {Mark[]} marks */
+const movedBy = (marks, line, column) => `${line}:${marks.reduce((sum, [on, at, text]) => (on === line && at <= column ? sum + text.length : sum), column)}`
+const withMarks = (code, marks) => {
+  if (!marks.length) return code
+  const lines = code.split('\n')
+  for (const [line, column, text] of marks.toReversed()) lines[line - 1] = lines[line - 1].slice(0, column - 1) + text + lines[line - 1].slice(column - 1)
+  return lines.join('\n')
+}
+
+/** Of a piece of a text Flutter shows this to nobody but to a program that reads the page aloud. */
+const SPOKEN = 'semanticsIdentifier'
+/**
+ * Flutter knows where each widget was made, and of the pieces of a text it does not. So in the copy each of them says it itself: `TextSpan(semanticsIdentifier: 'tasweer:home.dart:12:7', text: 'Войти')`.
+ * @param {object} mod a file with its drafts
+ * @returns {Mark[]}
+ */
+export function marksIn(mod) {
+  const pieces = [...mod.elements.values()].filter((el) => isPiece(el) && !el.how && el.told.some(({ name }) => name === SPOKEN) && !argOf(el.node, SPOKEN))
+  const file = mod.file.replace(/^lib\//, '')
+  if (!pieces.length || /['$\\]/.test(file)) return []
+  const placeOf = plainly(mod.code)
+  const marks = []
+  for (const { at, node } of pieces.sort((a, b) => a.at - b.at)) {
+    const place = movedBy(marks, ...placeOf(at))
+    marks.push([...placeOf(node.args.start + 1), `${SPOKEN}: 'tasweer:${file}:${place}', `])
+  }
+  return marks
+}
+
+/**
+ * Where the widgets of a file stand in the code that runs, the way Flutter tells of them. That code has no marks but those for the page.
+ * @param {object} mod a file with its drafts
+ * @returns {Place[]}
+ */
+export function placesOf(mod) {
+  const { code } = mod
+  const [marks, placeOf] = [marksIn(mod), plainly(code)]
   const all = [...mod.elements.values(), ...mod.fills].sort((a, b) => a.at - b.at)
   /** What is right in each of them: widgets, and words that are not in one of those. */
   const parts = new Map(all.map((el) => [el, []]))
@@ -382,16 +439,13 @@ export function placesOf(mod) {
   const homes = new Map()
   return all.map((el) => {
     const { id, at, tag, pieces, node, way, row, thing, how } = el
-    while (next < marks.length && marks[next].end <= at) gone += marks[next].end - marks[next++].start
-    const place = at - gone
-    while (line + 1 < starts.length && starts[line + 1] <= place) line++
     const { home, isLater } = homeOf(way)
     if (!homes.has(home)) homes.set(home, homes.size + 1)
     let [own, from] = ['', node.start]
     for (const { start, end } of [...parts.get(el), ...(el.words ? [el.words] : [])].sort((a, b) => a.start - b.start)) [own, from] = [`${own}${code.slice(from, start)}''`, end]
     const [inside, words] = [parts.get(el).flatMap((part) => part.el?.id ?? []), parts.get(el).flatMap((part) => (part.el ? [] : part.value))]
     return {
-      at: `${line + 1}:${place - starts[line] + 1}`, id, tag,
+      at: movedBy(marks, ...placeOf(at)), id, tag,
       sum: sumOf(unmarked(code.slice(node.start, node.end))), own: sumOf(unmarked(own + code.slice(from, node.end))), inside: inside.length ? sumOf(inside.join()) : '',
       home: isLater ? -homes.get(home) : homes.get(home), ...(row ? { row } : apartBy(mod, el)), ...(isOurs(thing) ? { of: nameOf(thing, how) } : {}),
       ...(words.length ? { words } : {}), ...(pieces?.length ? { said: pieces.map((piece) => piece.words ?? null) } : {}),
@@ -413,13 +467,15 @@ export function wearsOf(mod, places) {
   if (!unit) return {}
   // What the project knows of a file is what is on the disk, or what Claude has made of it. The first is what all in it is called by.
   const ids = unit.code === unmarked(mod.code) ? new Map(places.map(({ at, id }) => [at, id])) : null
+  const marks = ids && marksIn(mod)
+  const idAt = (at) => ids?.get(movedBy(marks, ...at.split(':').map(Number))) ?? `${mod.file}:${at}`
   const all = {}
   for (const name of mod.components.keys()) {
     const thing = unit.things.get(name)
     for (const how of thing?.ways.keys() ?? []) {
       const found = {}
       for (const { takes = [], props } of wornBy(thing, how, { libraries, root }).parts) {
-        for (const at of takes) (found[ids?.get(at) ?? `${mod.file}:${at}`] ??= []).push(...props)
+        for (const at of takes) (found[idAt(at)] ??= []).push(...props)
       }
       if (Object.keys(found).length) all[nameOf(thing, how)] = found
     }

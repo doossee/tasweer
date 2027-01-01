@@ -98,8 +98,8 @@ export function gapOf({ node, site }, axis = null, deep = 0) {
   return room(countIn(e), e.type === 'Member' && countsInUnits({ libraries: librariesNow().libraries, scope: site.unit }) ? ROOMS[e.name] : null)
 }
 
-/** Each thing of these has a place of its own there, or lies over the others, and an empty box is one of them. */
-const NO_ROW = /^(Stack|IndexedStack|GridView|SliverGrid|PageView|TabBarView|CarouselView|ListWheelScrollView|CupertinoPicker|TableRow|ToggleButtons)$/
+/** Each thing of these has a place of its own there, or lies over the others, and an empty box is one of them. The pieces of a text are words, one after another. */
+const NO_ROW = /^(Stack|IndexedStack|GridView|SliverGrid|PageView|TabBarView|CarouselView|ListWheelScrollView|CupertinoPicker|TableRow|ToggleButtons|RichText|(Selectable|AutoSize)?Text|TextSpan)$/
 /** These only stand around what a person sees. */
 const AROUND = /^(Expanded|Flexible|Padding|Center|Align|SafeArea|SliverToBoxAdapter|SliverPadding|GestureDetector|InkWell)$/
 /** What a block is, whatever only stands around it: those of one kind belong together. @returns {string | null} */

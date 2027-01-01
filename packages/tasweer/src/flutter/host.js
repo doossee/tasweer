@@ -24,7 +24,7 @@ import { goOut, OUT } from './outside.js'
 import { codeIn, Gone, isMadeOf, onceInData } from './once.js'
 import { FlutterProject, SCREEN, SVG } from './project.js'
 import { problemsIn, Runner } from './runner.js'
-import { entryOf, filesIn, placesOf, Shadow, usedOn, wearsOf } from './shadow.js'
+import { entryOf, filesIn, marksIn, placesOf, Shadow, usedOn, wearsOf } from './shadow.js'
 import { PageSocket } from './socket.js'
 import { Supplies } from './supplies.js'
 import { Taken } from './taken.js'
@@ -148,7 +148,7 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   /** The address of the app here, where it has all its letters. */
   let here = ''
 
-  const NONE = { text: null, places: [], wears: {} }
+  const NONE = { text: null, marks: [], places: [], wears: {} }
   /** The code of a file as the page is to show it, and where its widgets are then. */
   const shownIn = (project, file) => {
     const mod = project.isModule(file) ? project.readOrNull(file) : null
@@ -157,7 +157,7 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     project.follow(new Map([[file, mod]]))
     const live = project.shown(mod)
     const places = placesOf(live)
-    return { text: unmarked(live.code), places, wears: wearsOf(live, places) }
+    return { text: unmarked(live.code), marks: marksIn(live), places, wears: wearsOf(live, places) }
   }
   const isThere = (project, file) => project.exists(file) || project.created().includes(file)
   /** What the app is made of, and the data that it takes along. Pictures it asks for one by one. */
@@ -233,7 +233,7 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
       if (!isThere(project, file)) continue
       const now = shownIn(project, file)
       // One that has changed meanwhile is told when the app gets it.
-      if (now.text !== shadow.texts.get(file) || (isSame(now.places, had) && isSame(now.wears, places.wears[name]))) continue
+      if (now.text !== shadow.texts.get(file) || !shadow.isMarked(file, now.marks) || (isSame(now.places, had) && isSame(now.wears, places.wears[name]))) continue
       ;[told[name], wears[name]] = [now.places, now.wears]
     }
     known = { libraries, version }
@@ -256,14 +256,14 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     const { page: project } = desk
     project.hear(files)
     if (!isKnown(project)) tellSoon()
-    const texts = new Map()
+    const [texts, marks] = [new Map(), new Map()]
     const [told, wears] = [{}, {}]
     let hasOther = false
     for (const file of files) {
       if (!isPart(file)) continue
       const now = isThere(project, file) ? shownIn(project, file) : NONE
       if (now.text === null && isThere(project, file)) hasOther = shadow.copy(file) || hasOther
-      else texts.set(file, now.text)
+      else texts.set(file, now.text), marks.set(file, now.marks)
       if (isDart(file)) [told[file.slice(4)], wears[file.slice(4)]] = [now.places, now.wears]
     }
     if (!hasOther && ![...texts].some(([file, text]) => hadOf(project, file) !== text)) return desk.project.problem
@@ -271,7 +271,7 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     const version = places.version + 1
     // Flutter makes code out of its own translations each time.
     const changes = [...texts].filter(([file]) => !isWords(file)).map(([file, text]) => [file, hadOf(project, file), text])
-    shadow.put(texts)
+    shadow.put(texts, marks)
     const isBegun = keepUp(version)
     shadow.number(version, project.added())
     for (const edit of project.edits) if (edit.type === 'picture' && edit.piece) for (const word of [edit.was, edit.code]) pictured.add(word)
@@ -287,10 +287,11 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     // Code that was wrong before says nothing about this edit.
     if (!runner.isOpen || project.showOriginal || project.problem) return
     const before = new Map(files.map((file) => [file, hadOf(project, file)]))
+    const marks = new Map(shadow.marks)
     const [{ files: at, wears }, had] = [places, gone]
     const problem = await show(files)
     if (!problem) return
-    shadow.put(before)
+    shadow.put(before, marks)
     places = { ...places, files: at, wears }
     gone = had
     const as = (known, none) => Object.fromEntries(files.filter(isDart).map((file) => [file.slice(4), known[file.slice(4)] ?? none]))
@@ -426,12 +427,12 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   shadow.tidy(files)
   const [told, wears] = [{}, {}]
   for (const file of files) {
-    const { text, places: at, wears: worn } = shownIn(project, file)
+    const { text, marks, places: at, wears: worn } = shownIn(project, file)
     if (text === null) {
       shadow.copy(file)
       continue
     }
-    shadow.put(new Map([[file, text]]))
+    shadow.put(new Map([[file, text]]), new Map([[file, marks]]))
     if (isDart(file)) [told[file.slice(4)], wears[file.slice(4)]] = [at, worn]
   }
   /** Data that the app takes along are remembered as they are, for the day when they change. */

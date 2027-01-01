@@ -6,6 +6,7 @@ import { copiesOf } from './along.js'
 import { wayTo } from './names.js'
 import { listAt, listOf, pickedIn, writtenOut } from './lone.js'
 import { insert, noteOf, remove, rowOf, startOf } from './rows.js'
+import { isPiece } from './spans.js'
 import { standing } from './standing.js'
 import { inSteps } from './steps.js'
 import { argOf, bare, fixedBy, madeIn, placesOf, textOf } from './values.js'
@@ -16,9 +17,11 @@ const isFoot = ({ tag }) => tag === 'NavigationBar'
 const tabsIn = (mod, bar) => listOf(mod, bar, 'tabs')
 const pagesIn = (mod, view) => listOf(mod, view, 'children')
 const ITEM = 'Текст'
-/** What stands for a text in a place that has a kind of its own for it: a tab, or an item of the bar at the foot of the app. */
+/** What stands for a text in a place that has a kind of its own for it: a tab, an item of the bar at the foot of the app, or one more piece of a text. */
 export function itemFor(mod, { before, after }) {
-  const { listNode } = standing(mod.elements.get(before ?? after)) ?? {}
+  const goal = standing(mod.elements.get(before ?? after))
+  if (goal && isPiece(goal)) return `${textOf(mod, goal.node.callee)}(text: '${ITEM}')`
+  const { listNode } = goal ?? {}
   const bar = listNode && [...mod.elements.values()].find((one) => (isBar(one) && tabsIn(mod, one) === listNode) || (isFoot(one) && listOf(mod, one, 'destinations') === listNode))
   return !bar ? null : isBar(bar) ? `Tab(text: '${ITEM}')` : `NavigationDestination(icon: Icon(Icons.circle_outlined), label: '${ITEM}')`
 }

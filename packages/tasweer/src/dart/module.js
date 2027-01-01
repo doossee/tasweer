@@ -8,11 +8,12 @@ import { AROUND, isDressed, lookOf } from './look.js'
 import { said } from './lex.js'
 import { topNames } from './names.js'
 import { askedIn, speakersIn } from './phrases.js'
+import { isSpan, outerSpan } from './spans.js'
 import { isBar } from './spots.js'
 import { read } from './syntax.js'
 import { hasUsual, untold } from './told.js'
 import { kindOf, wornBy } from './uses.js'
-import { bare, chosenIn, fixedBy, knowsTheme, linesOf, madeIn, madeOnce, shareIn, valueOf } from './values.js'
+import { argOf, bare, chosenIn, fixedBy, knowsTheme, linesOf, madeIn, madeOnce, shareIn, valueOf } from './values.js'
 import { coverOf, leadsTo, meet, topOf, ways } from './ways.js'
 
 export const isDart = (file) => /\.dart$/.test(file)
@@ -51,6 +52,8 @@ function knowing(project, ask) {
   }
 }
 
+/** What happens when something is pressed. */
+const ACTS = /^(on[A-Z]|recognizer$)/
 /** What a widget holds, in names that it is told it by. All else that shows widgets is a part of its own: a title, an icon before the text. */
 export const CONTENT = /^(child|children|sliver|slivers|body|home)$/
 /** They are pressed or read as one thing, whatever they are made of, so nothing else is put into them. */
@@ -160,22 +163,27 @@ export function parseDart(file, code, draft = false) {
     return things.get(key)
   }
 
-  /** The widget that a call makes, or null. `at` is the name of the constructor: that is where Flutter says that the widget is. */
-  const widgetOf = (call) => {
+  /** What a call makes, when that is one of those that are looked for, or null. `at` is the name of the constructor: that is where Flutter says that a widget is. */
+  const madeBy = (call, isOne) => {
     const path = []
     let node = call.callee
-    for (; node.type === 'Member' && node.sign === '.'; node = node.value) path.unshift(node)
-    if (node.type === 'Typed') node = node.value
+    let isTyped = false
+    for (; (node.type === 'Member' && node.sign === '.') || node.type === 'Typed'; node = node.value) node.type === 'Typed' ? (isTyped = true) : path.unshift(node)
     if (node.type !== 'Name') return null
     const prefix = prefixes.has(node.name) && path.length ? node.name : null
     const [name, way, ...more] = prefix ? [path[0], path[1], ...path.slice(2)] : [node, path[0], ...path.slice(1)]
     if (more.length || !/^[_$]*[A-Z]/.test(name.name)) return null
     let thing = thingOf(name.name, prefix)
     if (thing?.sort === 'type') thing = thing.kind && libraries.find(thing.unit, thing.kind.name, thing.kind.prefix)
-    if (!thing || libraries.sortOf(thing) !== 'widget' || !thing.ways.has(way?.name ?? '')) return null
+    if (!thing || !isOne(thing) || !thing.ways.has(way?.name ?? '')) return null
     const nameAt = name.at ?? name
-    return { thing, way: way?.name ?? '', tag: way ? `${name.name}.${way.name}` : name.name, nameAt, at: way?.at ?? nameAt }
+    // Flutter tells where the last name stands. Behind `const` and `new`, and with types between the names, that is the first one.
+    return { thing, way: way?.name ?? '', tag: way ? `${name.name}.${way.name}` : name.name, nameAt, at: call.word || isTyped ? node : way?.at ?? nameAt }
   }
+  /** The widget that a call makes, or null. */
+  const widgetOf = (call) => madeBy(call, (thing) => libraries.sortOf(thing) === 'widget')
+  /** The piece of a text that it makes. */
+  const spanOf = (call) => madeBy(call, isSpan)
 
   /** Whether a call only puts together what it is told, so that each part can be found in it: a class does, and so does a function that gives a style. */
   const isMade = (call) => {
@@ -195,7 +203,7 @@ export function parseDart(file, code, draft = false) {
   mod.asking = { names: speakersIn(tree), constant }
   /** What a value takes from the translation files, without the widgets in it. A name stands for what the code has put into it. */
   const askedBy = (value, way) => {
-    const skip = (node) => node.type === 'Call' && Boolean(widgetOf(node))
+    const skip = (node) => node.type === 'Call' && Boolean(widgetOf(node) ?? spanOf(node))
     const own = askedIn(code, value, { ...mod.asking, skip })
     const made = bare(value).type === 'Name' ? madeOnce(bare(value).name, { way }) : null
     return made ? askedIn(code, made.node, { ...mod.asking, skip }).map(({ value }) => ({ value })) : own
@@ -307,21 +315,24 @@ export function parseDart(file, code, draft = false) {
     node.loc ??= { start: { line, column: column - 1 } }
     const told = libraries.toldBy(thing, how)
     const byPlace = told.filter((t) => !t.named)
+    const isPiece = isSpan(thing)
+    const outer = outerSpan({ thing, told, node }, spanOf)
     const props = {}
     const dynamic = []
     const asked = []
     const chain = []
     for (let up = ctx.way; up; up = up.up) chain.unshift(up.node)
+    const way = [...chain, node]
     let words = null
     let nth = 0
     for (const arg of args) {
       const about = arg.name ? told.find((t) => t.name === arg.name) : byPlace[nth++]
       const name = arg.name ?? about?.name
-      if (!name || name === 'key' || CONTENT.test(name)) continue
+      if (!name || name === 'key' || arg === outer?.arg || CONTENT.test(name)) continue
       // What happens when something is pressed is said later and somewhere else.
-      if (!/^on[A-Z]/.test(name)) asked.push(...askedBy(arg.value, [...chain, node]))
+      if (!ACTS.test(name)) asked.push(...askedBy(arg.value, way))
       // The words of a text are its content, and not something that it is told.
-      if (!arg.name && nth === 1 && name === 'data' && about.kind?.name === 'String') {
+      if (isPiece ? name === 'text' : !arg.name && nth === 1 && name === 'data' && about.kind?.name === 'String') {
         words = arg.value
         continue
       }
@@ -329,8 +340,11 @@ export function parseDart(file, code, draft = false) {
       if (value === undefined) dynamic.push(name)
       else props[name] = value
     }
+    // What the outermost piece of a text says, the text says.
+    const said = outer?.call.args.list ?? []
+    for (const arg of said) if (!ACTS.test(arg.name) && !CONTENT.test(arg.name)) asked.push(...askedBy(arg.value, way))
+    words ??= argOf(outer?.call, 'text')?.value ?? null
     const pieces = words ? piecesOf(code, words) : []
-    const way = [...chain, node]
     const element = {
       id, tag, file, line,
       owner: ctx.owner,
@@ -340,7 +354,7 @@ export function parseDart(file, code, draft = false) {
       hasElements: false, dynamicText: Boolean(words) && (!pieces || pieces.some((p) => p.slot)),
       marked: true, node, mark,
       thing, how, told, words, pieces, nameAt: found.nameAt, at: at.start,
-      takes: isBar(thing) || (told.some((t) => CONTENT.test(t.name)) && !WHOLE.test(tag.split('.')[0])),
+      takes: isBar(thing) || (!isPiece && told.some((t) => CONTENT.test(t.name)) && !WHOLE.test(tag.split('.')[0])),
       ...placeOf(node, way, ctx), top: topOf(way),
     }
     dress(element, element, ctx.parent)
@@ -355,18 +369,28 @@ export function parseDart(file, code, draft = false) {
     const isSite = ctx.isSite && (!ctx.list || /App$/.test(tag))
     if (showsPages(thing, told) || (isSite && isEnd)) for (let at = element; at; at = at.holds) at.pages = true
     const inside = { ...ctx, way: { node: node.args, up: { node, up: ctx.way } } }
-    for (const arg of args) {
-      const name = arg.name ?? byPlace[args.filter((a) => !a.name).indexOf(arg)]?.name
+    const visitArg = (arg, name, up) => {
       const isContent = CONTENT.test(name)
       const before = mod.elements.size
       visit(arg.value, {
-        ...inside, ...ALONE, way: { node: arg, up: inside.way }, parent: isContent ? element : null, holds: element,
+        ...inside, ...ALONE, way: { node: arg, up }, parent: isContent ? element : null, holds: element,
         slot: { attr: arg, holder: element }, unit: 0, unitNode: arg.value, loop: ctx.loop || REPEATS.test(name),
         page: OF_PAGES.test(name) && showsPages(thing, told) ? { base: null } : isEnd || name !== 'child' ? null : page, isSite: isSite && !isEnd,
       })
       // Something is in there, be it that only the code knows what: `SizedBox(height: 40, child: body)`.
       if (mod.elements.size > before || (isContent && !/^(Null|List)$/.test(arg.value.type))) element.hasElements = true
       if (isContent) element.units += listIn(arg.value)?.list.length ?? 1
+    }
+    for (const arg of args) {
+      if (arg !== outer?.arg) {
+        visitArg(arg, arg.name ?? byPlace[args.filter((a) => !a.name).indexOf(arg)]?.name, inside.way)
+        continue
+      }
+      let up = { node: arg, up: inside.way }
+      for (let at = arg.value; at !== outer.call; at = at.value) up = { node: at, up }
+      up = { node: outer.call, up }
+      objectOf(up)
+      for (const one of said) visitArg(one, one.name, { node: outer.call.args, up })
     }
   }
 
@@ -397,7 +421,7 @@ export function parseDart(file, code, draft = false) {
   const visit = (node, ctx) => {
     const next = { ...ctx, way: { node, up: ctx.way } }
     if (node.type === 'Call') {
-      const found = widgetOf(node)
+      const found = widgetOf(node) ?? spanOf(node)
       if (found) return visitWidget(node, found, ctx)
       calls.set(node, ctx)
       const fill = ctx.parent?.look ? fillIn({ call: ctx.parent.look.call, tag: ctx.parent.look.tag }) : null

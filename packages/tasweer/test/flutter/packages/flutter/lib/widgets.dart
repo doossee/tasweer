@@ -224,9 +224,42 @@ class TextStyle {
   TextStyle copyWith({Color? color, double? fontSize, FontWeight? fontWeight, FontStyle? fontStyle, double? letterSpacing, double? height, TextDecoration? decoration}) => this;
 }
 
+class InlineSpan {
+  const InlineSpan({this.style});
+  final TextStyle? style;
+}
+
+class TextSpan extends InlineSpan {
+  const TextSpan({this.text, this.children, super.style, this.recognizer, this.semanticsLabel, this.semanticsIdentifier}) : assert(!(text == null && semanticsLabel != null));
+  final String? text;
+  final List<InlineSpan>? children;
+  final GestureRecognizer? recognizer;
+  final String? semanticsLabel;
+  final String? semanticsIdentifier;
+}
+
+enum PlaceholderAlignment { baseline, aboveBaseline, belowBaseline, top, bottom, middle }
+
+class WidgetSpan extends InlineSpan {
+  const WidgetSpan({required this.child, this.alignment = PlaceholderAlignment.bottom, super.style});
+  final Widget child;
+  final PlaceholderAlignment alignment;
+}
+
+class RichText extends Widget {
+  RichText({super.key, required this.text, this.textAlign = TextAlign.start, this.softWrap = true, this.overflow = TextOverflow.clip, this.maxLines});
+  final InlineSpan text;
+  final TextAlign textAlign;
+  final bool softWrap;
+  final TextOverflow overflow;
+  final int? maxLines;
+}
+
 class Text extends StatelessWidget {
-  const Text(String this.data, {super.key, this.style, this.textAlign, this.overflow, this.maxLines, this.semanticsLabel});
+  const Text(String this.data, {super.key, this.style, this.textAlign, this.overflow, this.maxLines, this.semanticsLabel}) : textSpan = null;
+  const Text.rich(InlineSpan this.textSpan, {super.key, this.style, this.textAlign, this.overflow, this.maxLines, this.semanticsLabel}) : data = null;
   final String? data;
+  final InlineSpan? textSpan;
   final TextStyle? style;
   final TextAlign? textAlign;
   final TextOverflow? overflow;

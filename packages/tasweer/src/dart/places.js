@@ -1,14 +1,15 @@
 // Where something stands in a file of Dart: in which widget, by which names, and what the code says beside it. Icons and pictures are found this way.
 import { children } from '../nodes.js'
 import { piecesOf } from './module.js'
-import { bare, madeIn } from './values.js'
+import { argOf, bare, madeIn, placesOf } from './values.js'
 
 /** The text of a key, or of a text on the page: `'Мёд'` and `Text('Мёд')`. */
 export function saysIn(node, code) {
   const e = bare(node)
   if (e?.type === 'String') return piecesOf(code, e).every(({ slot }) => !slot) ? [piecesOf(code, e).map(({ words }) => words).join('')] : []
   if (e?.type === 'Pattern') return e.parts.flatMap((part) => saysIn(part, code))
-  return e?.type === 'Call' && /^(Selectable|AutoSize)?Text$/.test(madeIn(e)?.name) ? e.args.list.slice(0, 1).flatMap((arg) => saysIn(arg.value, code)) : []
+  if (e?.type !== 'Call' || !/^((Selectable|AutoSize|Rich)?Text|TextSpan)$/.test(madeIn(e)?.name)) return []
+  return [argOf(e, 'text') ?? placesOf(e)[0]].filter(Boolean).flatMap((arg) => saysIn(arg.value, code))
 }
 /** So far from a thing the words are about something else. */
 const LEVELS = 3
