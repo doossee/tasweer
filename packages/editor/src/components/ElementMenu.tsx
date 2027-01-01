@@ -13,6 +13,8 @@ import type { TreeNode } from "@/lib/tree"
 import { ALONE, canDetach, canMark } from "@/lib/twins"
 import { isComponent, labelOf, nameOf } from "@/lib/words"
 
+const AWAY = { whole: "Убрать со страницы", block: "Удалить", hide: "Скрыть" }
+
 type Props = {
   model: Model
   /** What is selected, without what lies in others of them. Nothing when the page itself was pressed. */
@@ -28,7 +30,7 @@ type Props = {
   clip: boolean
   look: boolean
   /** A part of what is open, where that is no block of the code by itself. */
-  part?: { /** What is around it, the nearest first. */ around: { name: string; pick(): void }[]; /** The file and the line of what has made it. */ code: [string, number] | null; onAlone?(): void } | null
+  part?: { /** What is around it, the nearest first. */ around: { name: string; pick(): void }[]; /** The file and the line of what has made it. */ code: [string, number] | null; onAlone?(): void; /** What becomes of it when it is taken away. Only what has a line of its own in the code can be there twice. */ away: keyof typeof AWAY } | null
   actions: Actions
   doing: Doing & { ask(): void; whole(): void; copy(): void; cut(): void; paste(): void; copyLook(): void; pasteLook(): void; reload(): void; /** An app forgets all that it has kept. */ startOver?(): void }
   onSelect(node: TreeNode): void
@@ -47,6 +49,11 @@ export function ElementMenu({ model, blocks, outside, alike, thing, onThing, cli
   const ask = (
     <MenuItem key="ask" command="claude" onSelect={doing.ask}>
       Спросить Claude
+    </MenuItem>
+  )
+  const duplicate = (run: () => void) => (
+    <MenuItem key="duplicate" command="duplicate" onSelect={run}>
+      Сделать копию
     </MenuItem>
   )
   if (!el && part)
@@ -76,6 +83,12 @@ export function ElementMenu({ model, blocks, outside, alike, thing, onThing, cli
           </MenuItem>
         ),
       ],
+      [
+        part.away !== "hide" && duplicate(doing.duplicate),
+        <MenuItem key="remove" command="remove" onSelect={doing.remove}>
+          {AWAY[part.away]}
+        </MenuItem>,
+      ],
     ])
   if (!el)
     return (
@@ -101,11 +114,6 @@ export function ElementMenu({ model, blocks, outside, alike, thing, onThing, cli
       </MenuItem>,
     ]
   }
-  const duplicate = (run: () => void) => (
-    <MenuItem key="duplicate" command="duplicate" onSelect={run}>
-      Сделать копию
-    </MenuItem>
-  )
   const remove = (run: () => void) => (
     <MenuItem key="remove" command="remove" className="text-destructive" onSelect={run}>
       Удалить

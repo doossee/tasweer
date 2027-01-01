@@ -487,6 +487,19 @@ function indexOf({ index, was, count }: Goal, { things }: ThingList): number | n
   return same[0] ?? (things.length === count ? index : null)
 }
 
+/** The thing that an element of the page shows, or stands in, with the edit that takes it out of its list in the code. `block` is what shows the list. Null where no code has one. */
+export async function thingAt(model: Model, { doc, tree }: { doc: Document; tree: Tree }, block: TreeNode, dom: Element): Promise<{ item: Element; name: string; edit: EditInput } | null> {
+  const rows = rowsAround(tree, dom)
+  if (!rows.length) return null
+  const files = [...new Set(chainOf(nearest(tree, dom)).flatMap((n) => model.elements[n.id]?.file ?? []))]
+  const { lists } = await findLists({ groups: rows.map(({ items, at }) => ({ items: items.map((item) => wordsIn(item)), at })), files, page: wordsOn(doc) }).catch(() => ({ lists: [] as ThingList[] }))
+  const list = lists.find((one) => rows[one.group].at !== null)
+  if (!list) return null
+  const { items, at, closed = false } = rows[list.group]
+  const things: Things = { items, list, closed, kind: kindOf(items, model.components[model.elements[block.id].component ?? ""]?.name ?? ""), at, index: list.index, own: true, inner: true, outer: false }
+  return { item: items[at!], name: nameOfThing(things, list.index), edit: listEdit(things, block.id, "remove", list.index) }
+}
+
 const nearest = (tree: Tree, dom: Element | null): TreeNode | null => (dom ? (tree.byDom.get(dom) ?? nearest(tree, dom.parentElement)) : null)
 
 /** What a person sees in an element, and what they read in it. */
