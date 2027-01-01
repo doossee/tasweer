@@ -3,7 +3,7 @@ import { chartName, settingsOfPart } from "@/lib/charts"
 import { isFlutter, mean, readyName, widgetName } from "@/lib/flutter"
 import { isLarge } from "@/lib/icons"
 import { colorWords, cornerName, paintName, propName, rawName, valueName, valueOf } from "@/lib/names"
-import { wordForTag } from "@/lib/pieces"
+import { DISPLAY, wordForTag } from "@/lib/pieces"
 import { changedBy, describeChange } from "@/lib/properties"
 import { TONGUES } from "@/lib/tongues"
 import { blockOf as blockAt, chainOf, firstWords, homesOf, isInFrame, type Tree, type TreeNode } from "@/lib/tree"
@@ -159,6 +159,8 @@ const toldOf = (value: string | number | boolean | null, of?: string) => {
   return valueOf(value, of) === value ? quote(value) : lowered(valueOf(value, of))
 }
 export const lowered = (s: string) => s && s[0].toLowerCase() + s.slice(1)
+/** A name in the middle of a sentence. One in Latin letters comes from the code, and stays as it is there. */
+export const midway = (name: string) => (/^[А-ЯЁ]/.test(name) ? lowered(name) : name)
 export const quote = (s: string) => `«${s.length > 48 ? `${s.slice(0, 48)}…` : s}»`
 
 /** A side that gives way to other sides of the same edit needs no words of its own: "Отступ внутри по бокам: 12" says it all. */
@@ -299,7 +301,7 @@ function describe(model: Model, e: Edit): string {
     case "piece":
       return `Вид ${e.name}`
     case "rule":
-      return changesOf(Object.fromEntries(Object.entries(e.changes).map(([key, { util = null }]) => [key, util]))).map(([key, value]) => describeChange(key, value, model.theme)).join(", ")
+      return changesOf(Object.fromEntries(Object.entries(e.changes).map(([key, { util = null }]) => [key, util]))).map(([key, value]) => (key === DISPLAY ? (value === "hidden" ? "Скрыто" : "Снова видно") : describeChange(key, value, model.theme))).join(", ")
     case "library":
       return describeChange(e.key, e.util, model.theme)
     case "variant":

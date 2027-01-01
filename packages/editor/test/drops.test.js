@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import './alias.js'
 
-const { findDrops, findDropsFrom, holdsPages, whyFixed, wholeOf } = await import('../src/lib/tree.ts')
+const { findDrops, findDropsFrom, holdsPages, isHeld, tagOf, whyFixed, wholeOf } = await import('../src/lib/tree.ts')
 
 const ownerDocument = { documentElement: { clientWidth: 1000, clientHeight: 800 }, defaultView: { getComputedStyle: ({ look }) => ({ position: 'static', display: 'block', backgroundColor: 'rgba(0, 0, 0, 0)', backgroundImage: 'none', boxShadow: 'none', ...look }) } }
 /** A page of blocks `[id, [left, top, right, bottom], ...children]`, written as they stand. */
@@ -89,6 +89,25 @@ test('a component that is used once goes together with its root, also from a pla
   assert.deepEqual(['div', 'span'].map(whole), ['<Tools>', '<Cell>'])
   // Alone in a box of the site it may be the page, as far as anybody can tell.
   assert.equal(nested(['Guard', { owner: 'App' }, ['<Page>', { owner: 'App', component: 'Page', list: 'Guard', parent: 'Guard' }, ['section', { owner: 'Page' }]]]).whole('section'), 'section')
+})
+
+test('whoever takes away all that a component shows takes its tag from this place, and a page stays', () => {
+  const inMain = { owner: 'App', list: 'main', parent: 'main' }
+  const { model, tree } = nested(
+    ['main', { owner: 'App', units: 3 },
+      ['<Tools>', { ...inMain, component: 'Tools' }, ['bar', { owner: 'Tools' }, ['plus', { owner: 'Tools', list: 'bar' }], ['more', { owner: 'Tools', list: 'bar' }]]],
+      // One component begins with another one, and only its own tag has a place.
+      ['<Cell>', { ...inMain, component: 'Cell' }, ['<Row>', { owner: 'Cell', component: 'Row' }, ['tr', { owner: 'Row' }]]]],
+    ['<Page>', { owner: 'App', component: 'Page', page: true, list: 'element' }, ['section', { owner: 'Page' }]])
+  const tag = (id) => tagOf(model, tree.byId.get(id)[0])?.id ?? null
+  assert.deepEqual(['bar', 'tr', 'plus', 'main', 'section'].map(tag), ['<Tools>', '<Cell>', null, null, null])
+})
+
+test('what the code keeps in a variable is told from what a component begins with', () => {
+  const { model, tree } = nested(['main', { owner: 'App' },
+    ['<Cell>', { owner: 'App', component: 'Cell', list: 'main' }, ['span', { owner: 'Cell' },
+      ['icon', { owner: 'Cell' }], ['sign', { owner: 'App', list: 'icon', moves: false }], ['arrow', { owner: null }]]]])
+  assert.deepEqual(['icon', 'sign', 'arrow', 'span', 'main'].filter((id) => isHeld(model, tree.byId.get(id)[0])), ['icon', 'sign', 'arrow'])
 })
 
 /**
