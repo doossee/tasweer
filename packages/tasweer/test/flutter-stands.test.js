@@ -294,7 +294,7 @@ function stands(t, more = {}, { phone = null, others = [] } = {}) {
   for (const name of others) config.packages.push({ name, rootUri: pathToFileURL(it.at(name)).href, packageUri: 'lib/', languageVersion: '3.8' })
   it.put({ 'app/.dart_tool/package_config.json': JSON.stringify(config) })
   const to = it.at('copy/.dart_tool/tasweer')
-  const again = () => new Stands(to, { packages: packagesOf(it.at('app')), start: it.at('app/lib/main.dart'), own: 'app', phone, firebase: { options: null, isOnlyThere: true } })
+  const again = (about = {}) => new Stands(to, { packages: packagesOf(it.at('app')), start: it.at('app/lib/main.dart'), own: 'app', phone, firebase: { options: null, isOnlyThere: true }, ...about })
   return { ...it, to, all: again(), again }
 }
 
@@ -368,6 +368,99 @@ test('чему сборка научилась, то помнится до сл�
   // Somebody has ended the editor while it was writing that.
   put({ 'copy/.dart_tool/tasweer.json': '{"of": ' })
   assert.deepEqual(learned(), [[], []])
+})
+
+/** A plugin that is for browsers alone. */
+const plugin = (name, made) => ({
+  [`${name}/pubspec.yaml`]: `name: ${name}\nflutter:\n  plugin:\n    platforms:\n      web:\n        pluginClass: ${made}\n        fileName: ${name}_web.dart\n`,
+  [`${name}/lib/${name}_web.dart`]: `class ${made} { static void registerWith(Registrar registrar) {} }\n`,
+})
+/** The list of packages with these, and without some of those that were there. */
+const listWith = (it, others, gone = []) => {
+  const config = configOf(it.root)
+  const packages = [...config.packages.filter(({ name }) => !gone.includes(name)), ...others.map((name) => ({ name, rootUri: pathToFileURL(it.at(name)).href, packageUri: 'lib/', languageVersion: '3.8' }))]
+  return { 'app/.dart_tool/package_config.json': JSON.stringify({ ...config, packages }) }
+}
+
+test('плагины, которые появились у открытого приложения, оно начинает само, а на месте ушедших стоит пустое', (t) => {
+  const it = stands(t, { ...plugin('shelf', 'ShelfWeb'), ...plugin('till', 'TillWeb') })
+  const { web } = it.all.plugins
+  assert.deepEqual([[...it.all.late], it.all.left], [[], []], 'приложение ещё не открыто, и всё начнёт Flutter')
+  it.put(listWith(it, ['shelf', 'till'], ['store']))
+  const now = it.again({ begun: web })
+  assert.deepEqual([...now.late], [['shelf', { file: 'shelf_web.dart', made: 'ShelfWeb' }], ['till', { file: 'till_web.dart', made: 'TillWeb' }]])
+  assert.deepEqual(now.left.map(([name]) => name), ['store'])
+  assert.deepEqual([...now.put().keys()], ['store'])
+  assert.equal(it.read('copy/.dart_tool/tasweer/store/lib/src/store_web.dart'), 'class StoreWeb {\n  static void registerWith(Object registrar) {}\n}\n')
+  // One that could not be made goes without it, whenever it has come.
+  assert.equal(now.learn(`${it.at('till/lib/till_web.dart')}:1:30: Error: Type 'Registrar' not found.\n`), true)
+  assert.deepEqual([...now.late.keys()], ['shelf'])
+})
+
+test('чему приложение научило, пока открыто, верно и после смены других пакетов', (t) => {
+  const it = stands(t, plugin('shelf', 'ShelfWeb'))
+  for (const said of [".dart_tool/tasweer/store/lib/src/browser.dart:1:20: Error: Type 'X' not found.", `${it.at('bridge/lib/bridge.dart')}:2:15: Error: Type 'PromiseJsImpl' not found.\n`]) {
+    it.all.put()
+    it.all.learn(said)
+  }
+  const learned = (one) => [one.plain, one.mute].map((names) => [...names])
+  it.put(listWith(it, ['shelf']))
+  // Nobody has written that down for these packages.
+  assert.deepEqual(learned(it.again()), [[], []])
+  assert.deepEqual(learned(it.again().after(it.all)), [['store'], ['store']])
+  // Another version of the plugin may be all right.
+  const other = JSON.stringify(configOf(it.root)).replace('/store"', '/store-2"')
+  it.put({ 'app/.dart_tool/package_config.json': other, 'store-2/pubspec.yaml': PROJECT['store/pubspec.yaml'] })
+  assert.deepEqual(learned(it.again().after(it.all)), [[], []])
+})
+
+test('ошибка в коде открытого приложения ничего не говорит о его пакетах, даже если называет их', (t) => {
+  const it = stands(t)
+  it.all.put()
+  const own = "lib/main.dart:3:22: Error: The method 'opens' isn't defined for the type 'Store'.\n - 'Store' is from 'package:store/src/browser.dart' ('.dart_tool/tasweer/store/lib/src/browser.dart').\nTry correcting the name.\n"
+  const theirs = ".dart_tool/tasweer/store/lib/src/browser.dart:1:20: Error: Type 'X' not found.\n"
+  assert.equal(it.all.learn(own, { isOpen: true }), false)
+  assert.equal(it.all.learn(own.replace('lib/', 'org-dartlang-app:///lib/'), { isOpen: true }), false)
+  assert.deepEqual([...it.all.plain], [])
+  assert.equal(it.all.learn(own + theirs, { isOpen: true }), true)
+  assert.deepEqual([...it.all.plain], ['store'])
+  // Nobody has seen this app yet, and its own code may be all right.
+  const first = stands(t).all
+  first.put()
+  assert.equal(first.learn(own), true)
+})
+
+test('видно, что код приложения берёт из пакетов то, чего ещё не брал, и что из них лежит рядом с ним', (t) => {
+  const it = stands(t, { ...plugin('shelf', 'ShelfWeb'), 'shelf/lib/shelf.dart': 'class Shelf {}\n', 'app/lib/page.dart': "import 'main.dart';\n" })
+  const near = { name: 'ui', rootUri: '../packages/ui', packageUri: 'lib/', languageVersion: '3.8' }
+  it.put({ ...listWith(it, ['shelf']), 'app/packages/ui/lib/ui.dart': 'class Sign {}\n', 'app/packages/ui/lib/more.dart': 'class More {}\n' })
+  const list = JSON.parse(it.read('app/.dart_tool/package_config.json'))
+  it.put({ 'app/.dart_tool/package_config.json': JSON.stringify({ ...list, packages: [...list.packages, near] }) })
+  const drafts = new Map()
+  const all = it.again({ read: (file) => drafts.get(file) ?? null })
+  assert.equal(all.isBehind, true, 'ещё никто не смотрел')
+  const look = () => {
+    all.again()
+    all.put()
+  }
+  look()
+  const main = PROJECT['app/lib/main.dart']
+  assert.deepEqual([all.isBehind, all.near, all.textOf(it.at('shelf/lib/shelf.dart'))], [false, [], null])
+  // A file of the app that nobody takes is no part of it, and one that is not there is nothing either.
+  drafts.set(it.at('app/lib/page.dart'), "import 'package:shelf/shelf.dart';\n")
+  drafts.set(it.at('app/lib/main.dart'), `import 'package:shelf/none.dart';\n${main}`)
+  assert.equal(all.isBehind, false)
+  drafts.set(it.at('app/lib/main.dart'), `import 'page.dart';\n${main}`)
+  assert.equal(all.isBehind, true)
+  look()
+  assert.deepEqual([all.isBehind, all.textOf(it.at('shelf/lib/shelf.dart'))], [false, 'class Shelf {}\n'])
+  drafts.set(it.at('app/lib/page.dart'), "import 'package:ui/ui.dart';\n")
+  assert.equal(all.isBehind, true)
+  look()
+  assert.deepEqual([all.near, all.textOf(it.at('app/packages/ui/lib/ui.dart')), all.textOf(it.at('app/packages/ui/lib/more.dart'))], [[it.at('app/packages/ui/lib')], 'class Sign {}\n', null])
+  // What it does not take any more does not have to be looked at once more.
+  drafts.clear()
+  assert.equal(all.isBehind, false)
 })
 
 test('сбой одного плагина не останавливает приложение, сделанное только для телефона', (t) => {

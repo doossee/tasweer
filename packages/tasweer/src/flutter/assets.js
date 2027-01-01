@@ -46,6 +46,36 @@ export function assetsIn(text) {
 /** Whether an app takes a file along. */
 export const isTaken = (listed, file) => listed.some((one) => one === file || one === `${dirOf(file)}/`)
 
+/** What an app is told of itself apart from that list: its letters, and how it is drawn. */
+export function settingsIn(text) {
+  const lines = linesOf(text)
+  const { top, last, key, end } = listIn(lines)
+  return top < 0 ? '' : lines.filter((line, i) => i > top && i < last && !isEmpty(line) && !(key >= 0 && i >= key && i < end)).join('\n')
+}
+/**
+ * The letters that an app brings, as Flutter tells the page of them.
+ * @returns {{ family: string, fonts: { asset: string, weight?: number, style?: string }[] }[]}
+ */
+export function familiesIn(text) {
+  const lines = settingsIn(text).split('\n')
+  const key = lines.findIndex((line) => /^\s+fonts:\s*(#.*)?$/.test(line) && indentOf(line) === indentOf(lines[0]))
+  const families = []
+  for (const line of key < 0 ? [] : lines.slice(key + 1)) {
+    const [, item, name, , value] = line.match(/^\s*(-\s+)?([\w-]+):\s*(["']?)([^"'#]*?)\3\s*(?:#.*)?$/) ?? []
+    if (!item && indentOf(line) <= indentOf(lines[key])) break
+    if (item && ['family', 'fonts'].includes(name)) families.push({ family: '', fonts: [] })
+    else if (item) families.at(-1)?.fonts.push({})
+    const family = families.at(-1)
+    const font = family?.fonts.at(-1)
+    if (name === 'family' && family) family.family = value
+    else if (font && name === 'weight') font.weight = Number(value)
+    else if (font && ['asset', 'style'].includes(name)) font[name] = value
+  }
+  return families.map(({ family, fonts }) => ({ family, fonts: fonts.filter(({ asset }) => asset) })).filter(({ family, fonts }) => family && fonts.length)
+}
+/** The files with them. */
+export const lettersIn = (text) => familiesIn(text).flatMap(({ fonts }) => fonts.map(({ asset }) => asset))
+
 /** `pubspec.yaml` with another file where one has been named by itself. */
 export function withOther(text, was, is) {
   const lines = linesOf(text)

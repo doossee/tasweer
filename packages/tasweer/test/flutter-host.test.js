@@ -2,20 +2,37 @@
 import assert from 'node:assert/strict'
 import { fork } from 'node:child_process'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { visit } from '../src/flutter/socket.js'
 import { shop } from './flutter.js'
 
 const at = (name) => fileURLToPath(new URL(name, import.meta.url))
 const HOME = 'lib/pages/home_page.dart'
+/** The list of packages. */
+const LIST = '.dart_tool/package_config.json'
 
-/** The shop in the editor, with something in the place of Flutter that only says yes. `during` is what happens in its folder while the app is made for the first time. */
-async function openShop(t, { files, during } = {}) {
+/** Packages in a folder of their own, as pub keeps them. @returns {(name: string) => object} what stands in the list for one of them */
+function kept(t, files) {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tasweer-pub-')))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  for (const [file, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true })
+    fs.writeFileSync(path.join(dir, file), text)
+  }
+  return (name) => ({ name, rootUri: pathToFileURL(path.join(dir, name)).href, packageUri: 'lib/', languageVersion: '3.8' })
+}
+/** A file with a widget. */
+const widget = (name, text = `'Заметка'`) => `import 'package:flutter/material.dart';\n\nclass ${name} extends StatelessWidget {\n  const ${name}({super.key});\n\n  @override\n  Widget build(BuildContext context) => const Text(${text});\n}\n`
+
+/** The shop in the editor, with something in the place of Flutter that only says yes. `during` is what happens in its folder while the app is made for the first time, and `packages` are those that it has beside the usual ones. */
+async function openShop(t, { files, during, packages = [] } = {}) {
   const { root, put, onDisk } = await shop(files)
-  const packages = path.join(root, '.dart_tool', 'package_config.json')
-  fs.writeFileSync(packages, JSON.stringify({ ...JSON.parse(fs.readFileSync(packages, 'utf8')), flutterRoot: at('./flutter/sdk'), flutterVersion: '3.50.0' }))
+  const listed = (change) => put(LIST, JSON.stringify(change(JSON.parse(onDisk(LIST)))))
+  listed((config) => ({ ...config, packages: [...config.packages, ...packages], flutterRoot: at('./flutter/sdk'), flutterVersion: '3.50.0' }))
   const [copy, go] = [path.join(root, '.tasweer', 'flutter'), path.join(root, '.dart_tool', 'go')]
   const editor = fork(at('../bin/tasweer.js'), [root], { silent: true, env: { ...process.env, INIT_CWD: '', CI: '1', TASWEER_OFFLINE: '1', TOOL_WAITS: go } })
   t.after(() => new Promise((done) => (editor.once('exit', done), editor.kill())))
@@ -39,8 +56,27 @@ async function openShop(t, { files, during } = {}) {
   const call = async (name, body) => (await fetch(`${origin}/__tasweer/${name}`, body && { method: 'POST', headers: { 'content-type': 'application/json', origin }, body: JSON.stringify(body) })).json()
   return {
     put, onDisk, asked, wait, call, origin,
+    /** Changes a file of the project, as somebody does it in another program. */
+    swap: (file, was, is) => put(file, onDisk(file).replace(was, () => is)),
+    /** Writes the list of packages as pub does. */
+    bring: (change) => listed((config) => ({ ...config, packages: change(config.packages) })),
     /** The line by which a page of the app hears the news. */
     listen: (page, heard = () => {}, from = origin) => visit(`${origin}/__tasweer/flutter/news?page=${page}`, { heard: (text) => heard(...JSON.parse(text)) }, { origin: from }),
+    /** A page of the app that is there, and what it hears. */
+    async page(name) {
+      const news = []
+      const line = await this.listen(name, (...one) => news.push(one))
+      await wait(() => news.length)
+      const isHere = () => fetch(`${origin}/__tasweer/flutter/there?page=${name}`, { method: 'POST', headers: { origin } })
+      await isHere()
+      return {
+        news, isHere, close: () => line.close(),
+        /** What it has been told to be wrong, one after another. */
+        problems: () => news.filter(([what]) => what === 'problem').map(([, { text }]) => text),
+        /** How many widgets with such a name it knows in the first page by now. */
+        known: (tag) => news.findLast(([what, { files }]) => what === 'places' && files['pages/home_page.dart'])[1].files['pages/home_page.dart'].filter((place) => place.tag === tag).length,
+      }
+    },
     /** A file as the app has it. */
     shown: (file) => (fs.existsSync(path.join(copy, file)) ? fs.readFileSync(path.join(copy, file), 'utf8') : null),
     /** The id of a widget. */
@@ -121,26 +157,181 @@ test('страница приложения слышит, где в коде е�
 
 test('страница узнаёт виджет, файл которого появился вместе с ней или позже неё', async (t) => {
   const lab = await openShop(t)
-  const news = []
-  const line = await lab.listen('one', (...one) => news.push(one))
-  await lab.wait(() => news.length)
-  /** How many widgets with such a name the page knows by now. */
-  const known = (tag) => news.findLast(([name, { files }]) => name === 'places' && files['pages/home_page.dart'])[1].files['pages/home_page.dart'].filter((place) => place.tag === tag).length
-  const note = (name) => `import 'package:flutter/material.dart';\n\nclass ${name} extends StatelessWidget {\n  const ${name}({super.key});\n\n  @override\n  Widget build(BuildContext context) => const Text('Заметка');\n}\n`
+  const { known, close } = await lab.page('one')
   const put = (name) => lab.put(HOME, `import '../widgets/${name}.dart';\n${lab.onDisk(HOME).replace('const SizedBox(height: 8),', `const SizedBox(height: 8),\n          const ${name}(),`)}`)
 
   put('Note')
-  lab.put('lib/widgets/Note.dart', note('Note'))
+  lab.put('lib/widgets/Note.dart', widget('Note'))
   await lab.wait(() => known('Note') === 1)
   put('Later')
   await lab.wait(() => lab.shown(HOME).includes('const Later()'))
   assert.equal(known('Later'), 0)
   const reloads = lab.asked().length
-  lab.put('lib/widgets/Later.dart', note('Later'))
+  lab.put('lib/widgets/Later.dart', widget('Later'))
   await lab.wait(() => known('Later') === 1)
   assert.match(lab.shown('lib/widgets/Later.dart') ?? '', /class Later/)
   assert.ok(lab.asked().length > reloads)
-  line.close()
+  close()
+})
+
+/** The first page of the shop with one more widget in it, out of a file of its own. */
+const withOne = (code, name, uri) => `import '${uri}';\n${code.replace('const SizedBox(height: 8),', `const SizedBox(height: 8),\n          const ${name}(),`)}`
+
+test('пакет, который появился при открытом редакторе, приложение берёт само, а пока его нет, сказано, чего не хватает', async (t) => {
+  const lab = await openShop(t)
+  const note = kept(t, { 'note/pubspec.yaml': 'name: note\nflutter:\n  fonts:\n    - family: Signs\n      fonts:\n        - asset: fonts/signs.ttf\n          weight: 700\n', 'note/lib/note.dart': widget('Note'), 'note/fonts/signs.ttf': 'signs' })('note')
+  const { problems, known, close, isHere } = await lab.page('one')
+  lab.put(HOME, withOne(lab.onDisk(HOME), 'Note', 'package:note/note.dart'))
+  await lab.wait(() => problems().length)
+  assert.deepEqual(problems(), ['Код берёт пакет note, а в pubspec.yaml его нет. Выполните flutter pub add note в папке проекта, и приложение соберётся само.'])
+  assert.equal(known('Note'), 0)
+
+  // Pub writes it into the settings first, and into the list when it has brought it.
+  lab.swap('pubspec.yaml', 'dependencies:\n', 'dependencies:\n  note: ^1.0.0\n')
+  lab.bring((all) => [...all, note])
+  await lab.wait(() => problems().length > 1)
+  assert.equal(problems().at(-1), null)
+  assert.equal(lab.asked().at(-1), 'restart')
+  await lab.wait(() => known('Note') === 1)
+  await isHere()
+  // Its letters come along, whatever the page has kept of the list.
+  const letters = await (await fetch(`${lab.origin}/assets/FontManifest.json`, { headers: { 'if-none-match': 'one' } })).json()
+  assert.deepEqual(letters.map(({ family, fonts }) => [family, fonts.length]), [['MaterialIcons', 1], ['packages/note/Signs', 1]])
+  assert.deepEqual(letters[1].fonts, [{ asset: 'packages/note/fonts/signs.ttf', weight: 700 }])
+  assert.equal(await (await fetch(`${lab.origin}/assets/packages/note/fonts/signs.ttf`)).text(), 'signs')
+
+  // The same packages once more are nothing new.
+  const asked = lab.asked().length
+  lab.bring((all) => all)
+  await sleep(1200)
+  assert.equal(lab.asked().length, asked)
+
+  // While somebody writes the list, or has none at all, the app goes on with the packages that it has.
+  const whole = lab.onDisk(LIST)
+  for (const [text, words] of [[whole.slice(0, 200), 'Пекарня'], [null, 'Булочная']]) {
+    lab.put(LIST, text)
+    lab.swap(HOME, /const Text\('[^']*'\)/, `const Text('${words}')`)
+    await lab.wait(() => lab.shown(HOME).includes(words))
+    await sleep(700)
+  }
+  lab.put(LIST, whole)
+  await sleep(1000)
+  assert.equal(problems().at(-1), null)
+  assert.equal(known('Note'), 1)
+  assert.ok(!lab.asked().slice(asked).includes('restart'))
+  close()
+})
+
+test('часть плагина для браузера работает и тогда, когда плагин появился позже приложения, а без ушедшего оно собирается', async (t) => {
+  const plugin = (name, made) => ({
+    [`${name}/pubspec.yaml`]: `name: ${name}\nflutter:\n  plugin:\n    platforms:\n      web:\n        pluginClass: ${made}\n        fileName: ${name}_web.dart\n`,
+    [`${name}/lib/${name}_web.dart`]: `class ${made} {\n  static void registerWith(Object registrar) {}\n}\n`,
+  })
+  const at = kept(t, { ...plugin('till', 'TillWeb'), ...plugin('shelf', 'ShelfWeb'), 'flutter_web_plugins/lib/flutter_web_plugins.dart': 'final webPluginRegistrar = Object();\n' })
+  const lab = await openShop(t, { packages: [at('till'), at('flutter_web_plugins')] })
+  const begins = () => lab.shown('lib/tasweer_bridge/main.dart')
+  // Flutter begins this one by itself.
+  assert.doesNotMatch(begins(), /till|TillWeb/)
+
+  lab.bring((all) => [...all, at('shelf')])
+  await lab.wait(() => lab.asked().length > 1)
+  assert.match(begins(), /import 'package:shelf\/shelf_web\.dart' as (part\d+);[^]*\(\) => \1\.ShelfWeb\.registerWith\(plugins\.webPluginRegistrar\)/)
+  assert.doesNotMatch(begins(), /till|TillWeb/)
+
+  // What Flutter has written down for the start goes on asking for that plugin, and for the package that all of them begin by.
+  lab.bring((all) => all.filter(({ name }) => !['till', 'shelf', 'flutter_web_plugins'].includes(name)))
+  await lab.wait(() => lab.asked().length > 2)
+  assert.doesNotMatch(begins(), /shelf/)
+  const { packages } = JSON.parse(lab.shown(LIST))
+  assert.equal(lab.shown('.dart_tool/tasweer/till/lib/till_web.dart'), 'class TillWeb {\n  static void registerWith(Object registrar) {}\n}\n')
+  assert.match(packages.find(({ name }) => name === 'till').rootUri, /\/\.dart_tool\/tasweer\/till$/)
+  assert.ok(packages.some(({ name }) => name === 'flutter_web_plugins'))
+  assert.ok(!packages.some(({ name }) => name === 'shelf'))
+  assert.deepEqual(lab.asked(), ['run', 'restart', 'restart'])
+})
+
+test('шрифт и данные приложение получает, когда начинает сначала, а новые картинки – без этого', async (t) => {
+  const lab = await openShop(t)
+  const { isHere, close } = await lab.page('one')
+  const settings = lab.onDisk('pubspec.yaml')
+  const next = async (how, change) => {
+    const { length } = lab.asked()
+    change()
+    await lab.wait(() => lab.asked().length > length)
+    await sleep(200)
+    assert.deepEqual(lab.asked().slice(length), [how])
+    await isHere()
+  }
+  const letters = '  fonts:\n    - family: Menu\n      fonts:\n        - asset: assets/fonts/Menu.ttf\n'
+  await next('restart', () => {
+    lab.put('assets/fonts/Menu.ttf', 'letters')
+    lab.put('pubspec.yaml', `${settings}${letters}`)
+  })
+  await next('reload', () => {
+    lab.put('assets/pictures/tea.png', 'tea')
+    lab.put('pubspec.yaml', `${settings}  assets:\n    - assets/pictures/\n${letters}`)
+  })
+  await next('restart', () => {
+    lab.put('assets/data/menu.txt', 'чай')
+    lab.put('pubspec.yaml', `${settings}  assets:\n    - assets/pictures/\n    - assets/data/\n${letters}`)
+  })
+  /** What the app gets by the name of a file. */
+  const given = async (name) => {
+    const res = await fetch(`${lab.origin}/assets/${name}`)
+    return [res.status, res.status === 200 ? await res.text() : '', res.headers.get('content-type')]
+  }
+  assert.deepEqual(await given('assets/data/menu.txt'), [200, 'чай', 'text/plain; charset=utf-8'])
+  assert.deepEqual(await given('assets/fonts/Menu.ttf'), [200, 'letters', 'application/octet-stream'])
+  assert.deepEqual((await given('pubspec.yaml'))[0], 404)
+  assert.deepEqual(JSON.parse((await given('FontManifest.json'))[1]).map(({ family }) => family), ['MaterialIcons', 'Menu'])
+  // The folder is known by now, and so is what is in it.
+  await next('restart', () => lab.put('assets/data/menu.txt', 'кофе'))
+  assert.equal((await given('assets/data/menu.txt'))[1], 'кофе')
+  await next('restart', () => lab.put('assets/data/more.txt', 'сок'))
+  // One that is named before it is there.
+  await next('reload', () => lab.put('pubspec.yaml', `${settings}  assets:\n    - assets/pictures/\n    - assets/data/\n    - assets/later.txt\n${letters}`))
+  await next('restart', () => lab.put('assets/later.txt', 'вода'))
+  close()
+})
+
+test('правки в пакете рядом с проектом видны так же, как в нём самом', async (t) => {
+  const ui = { name: 'ui', rootUri: '../packages/ui', packageUri: 'lib/', languageVersion: '3.8' }
+  const lab = await openShop(t, {
+    packages: [ui],
+    files: {
+      [HOME]: withOne((await shop()).onDisk(HOME), 'Sign', 'package:ui/ui.dart'),
+      'packages/ui/pubspec.yaml': 'name: ui\n', 'packages/ui/lib/ui.dart': `import 'words.dart';\n${widget('Sign', 'label')}`, 'packages/ui/lib/words.dart': "final label = 'Лавка'.trim();\n", 'packages/ui/lib/other.dart': '// Nobody takes this one.\n',
+    },
+  })
+  const { isHere, close } = await lab.page('one')
+  assert.deepEqual(lab.asked(), ['run'])
+  lab.swap('packages/ui/lib/ui.dart', 'const Text(label)', 'const Center(child: Text(label))')
+  await lab.wait(() => lab.asked().length > 1)
+  assert.equal(lab.asked().at(-1), 'reload')
+  // What has been made once is made anew only when all begins anew.
+  lab.swap('packages/ui/lib/words.dart', 'Лавка', 'Пекарня')
+  await lab.wait(() => lab.asked().length > 2)
+  assert.equal(lab.asked().at(-1), 'restart')
+  await isHere()
+  lab.put('packages/ui/lib/other.dart', '// Nor now.\n')
+  await sleep(600)
+  assert.deepEqual(lab.asked(), ['run', 'reload', 'restart'])
+  close()
+})
+
+test('начало, которое не удалось, не задерживает следующую правку', async (t) => {
+  const lab = await openShop(t, { files: { 'lib/prices.dart': 'final prices = [120, 90];\n' } })
+  const { problems, close } = await lab.page('one')
+  lab.put('lib/prices.dart', 'final prices = [BROKEN];\n')
+  await lab.wait(() => problems().length)
+  assert.match(problems()[0], /^Not found: 'BROKEN'\. \(lib\/prices\.dart, строка 1\)$/)
+  const from = Date.now()
+  lab.put('lib/prices.dart', 'final prices = [120, 95];\n')
+  await lab.wait(() => problems().length > 1)
+  assert.equal(problems()[1], null)
+  assert.ok(Date.now() - from < 2000, 'страница никуда не уходила, и ждать её не нужно')
+  assert.deepEqual(lab.asked(), ['run', 'restart', 'restart'])
+  close()
 })
 
 test('пока приложение на странице ещё запускается, новая правка его ждёт, но не вечно', async (t) => {

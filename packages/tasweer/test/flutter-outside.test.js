@@ -3,7 +3,7 @@ import http from 'node:http'
 import { test } from 'node:test'
 import { forBrowser } from '../src/flutter/browser.js'
 import { goOut, OUT } from '../src/flutter/outside.js'
-import { stuck, unmade } from '../src/flutter/troubles.js'
+import { lacks, stuck, unmade, wrongIn } from '../src/flutter/troubles.js'
 
 const HEAD = 'x-tasweer-out'
 const pack = (data) => encodeURIComponent(JSON.stringify(data))
@@ -133,6 +133,23 @@ test('почему приложение не собирается, сказан�
   assert.deepEqual(said("Flutter failed to read file at '/shop/.tasweer/flutter/.dart_tool/package_graph.json'. The file or directory could not be found.").code, 'install')
   assert.match(said("/root/.pub-cache/hosted/pub.dev/sqlite3-3.9.4/lib/src/ffi/api.dart:4:8: Error: Dart library 'dart:ffi' is not available on this platform.").text, /^пакет sqlite3 работает только на телефоне/)
   assert.equal(said("lib/main.dart:7:3: Error: Expected ';' after this."), null)
+})
+
+test('чего не хватает приложению, которое уже открыто, сказано вместе с тем, что делать', () => {
+  const said = (text, pubspec = '') => lacks(text, (name) => name === 'here', pubspec)
+  const missing = (name) => `lib/main.dart:2:8: Error: Not found: 'package:${name}/${name}.dart'\nimport 'package:${name}/${name}.dart';`
+  assert.equal(said(missing('dio')), 'Код берёт пакет dio, а в pubspec.yaml его нет. Выполните flutter pub add dio в папке проекта, и приложение соберётся само.')
+  assert.equal(said(missing('dio'), 'dependencies:\n  dio: ^5.0.0\n'), 'Пакет dio не установлен. Выполните flutter pub get в папке проекта, и приложение соберётся само.')
+  // The package is there, and only a file of it is not.
+  assert.equal(said(missing('here')), null)
+  assert.equal(said('Error detected in pubspec.yaml:\nNo file or variants found for asset: assets/menu.json.\n'), 'В pubspec.yaml назван файл assets/menu.json, а в проекте его нет. Когда он появится, приложение соберётся само.')
+  assert.equal(said('Error: unable to locate asset entry in pubspec.yaml: "assets/fonts/Menu.ttf".'), 'В pubspec.yaml назван файл assets/fonts/Menu.ttf, а в проекте его нет. Когда он появится, приложение соберётся само.')
+  assert.equal(said('Error detected in pubspec.yaml:\nNo file or variants found for asset: assets/a.png.\nThis asset was included from package here.'), null)
+  assert.match(said("../.dart_tool/flutter_build/1/web_plugin_registrant.dart:12:3: Error: Undefined name 'TillWeb'."), /по-другому\. Откройте проект заново\.$/)
+  assert.equal(said("lib/main.dart:7:3: Error: Expected ';' after this."), null)
+  assert.equal(wrongIn('Error detected in pubspec.yaml:\n\nAssets entry had unexpected shape. Got int instead.\nMore.'), 'Assets entry had unexpected shape. Got int instead.')
+  assert.equal(wrongIn('Error detected while parsing pubspec.yaml:\nFormatException: x'), 'FormatException: x')
+  assert.equal(wrongIn("lib/main.dart:7:3: Error: Expected ';' after this."), null)
 })
 
 test('Claude знает, где остановился запуск, и не слышит того, чего нет', () => {

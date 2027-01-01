@@ -15,7 +15,7 @@ import { assetsIn, PUBSPEC } from './assets.js'
 import { forBrowser } from './browser.js'
 import { isForWeb, optionsIn } from './firebase.js'
 import { plainly } from './once.js'
-import { configOf, packagesOf } from './packages.js'
+import { listIn, packagesOf } from './packages.js'
 import { Stands } from './stands.js'
 import { townOf } from './town.js'
 
@@ -25,6 +25,8 @@ const ASIDE = new Set(['lib', 'web', 'build', 'pubspec.yaml', 'pubspec.lock', 'a
 export const OWN = 'tasweer_bridge'
 const PARTS = fileURLToPath(new URL('./app/', import.meta.url))
 const FILES = ['bridge', 'phone', 'answers', 'known', 'bases', 'views', 'threads', 'line', 'trust'].map((name) => `${name}.dart`)
+/** The package that parts of plugins for browsers tell of themselves. */
+const REGISTRAR = 'flutter_web_plugins'
 /** A project may have begun years ago and be written in the Dart of that time, but what is added here is not. */
 const OF_NOW = '// @dart=3.8\n'
 
@@ -106,13 +108,16 @@ export class Shadow {
 
   /**
    * Makes all that the app needs beside its own code. `units` are those that it counts its sizes in, `counted` is the library that has them, `added` is what it adds to its theme, and
-   * `drawings` is what a drawing of lines may be told, when it has the package for such ones, `drawn`. `fields` is the library that its fields to write in are from.
+   * `drawings` is what a drawing of lines may be told, when it has the package for such ones, `drawn`. `fields` is the library that its fields to write in are from, and `version` the number of the code.
+   * @returns {boolean} whether the app begins in another way now. One that runs has to start again for that
    */
-  make({ takesArgs, units = [], counted = '', added, drawings = [], drawn = '', fields = null }) {
+  make({ takesArgs, units = [], counted = '', added, drawings = [], drawn = '', fields = null, version = 0 }) {
     const { root, dir, name } = this
     fs.mkdirSync(path.join(dir, 'lib'), { recursive: true })
-    for (const file of ['pubspec.yaml', 'pubspec.lock']) if (fs.existsSync(path.join(root, file))) write(path.join(dir, file), fs.readFileSync(path.join(root, file), 'utf8'))
+    for (const file of [PUBSPEC, 'pubspec.lock']) if (fs.existsSync(path.join(root, file))) write(path.join(dir, file), fs.readFileSync(path.join(root, file), 'utf8'))
     this.#link()
+    // What the drafts have made of files beside the code stood among the links that are new now.
+    for (const [file, text] of this.texts) if (!file.startsWith('lib/') && (text ?? '') !== textOf(path.join(root, file))) this.#lay(file, text)
     const packages = this.#packages()
     this.#page()
     const put = (file, text) => write(path.join(dir, 'lib', OWN, file), text.startsWith('// @dart=') ? text : OF_NOW + text)
@@ -121,7 +126,7 @@ export class Shadow {
     const framework = path.join(this.sdk, 'packages', 'flutter', 'lib', 'src', 'widgets', 'framework.dart')
     const tells = textOf(framework).includes('track-creation-locations')
     put('place.dart', fs.readFileSync(path.join(PARTS, tells ? 'place.dart' : 'place_before.dart'), 'utf8'))
-    this.number(0, added)
+    this.number(version, added)
     const more = [
       units.length && `units: {${units.map((unit) => `'${unit}': () => 1.${unit}`).join(', ')}}`,
       fields && `fielded: (made: ${FIELDED}, form: (dynamic round, dynamic side) => fields.OutlineInputBorder(borderRadius: round, borderSide: side), all: (dynamic context) => fields.Theme.of(context).inputDecorationTheme)`,
@@ -130,13 +135,14 @@ export class Shadow {
     const { phone, isOnlyThere } = usedOn(root)
     const used = `phone: TargetPlatform.${phone}, isOnlyThere: ${isOnlyThere}`
     // It is there when some plugin of the app has something for browsers.
-    const hasPlugins = packages.some((one) => one.name === 'flutter_web_plugins')
-    const parts = [...this.stands.there].map(([one, part]) => ({ ...part, file: `package:${one}/${part.file}` }))
+    const hasPlugins = packages.some((one) => one.name === REGISTRAR)
+    const from = (all, isForBrowsers = false) => [...all].map(([one, { file, made }]) => ({ file: `package:${one}/${file}`, made, isForBrowsers }))
+    const parts = [...from(this.stands.there), ...from(this.stands.late, true)]
     if (this.stands.hasPages) parts.push({ file: 'pages.dart', made: 'Pages' })
     const { name: town, country, latitude, longitude } = townOf()
     const here = `town: (name: ${JSON.stringify(town)}, country: '${country}', latitude: ${latitude}, longitude: ${longitude})`
     // An extension works whatever name its library goes by.
-    write(this.start, `${OF_NOW}import 'package:flutter/foundation.dart';
+    return write(this.start, `${OF_NOW}import 'package:flutter/foundation.dart';
 ${hasPlugins ? `import 'package:flutter_web_plugins/flutter_web_plugins.dart' as plugins;\n` : ''}${units.length ? `import '${counted}' as sizes;\n` : ''}${drawings.length ? `import '${drawn}' as drawings;\n` : ''}${fields ? `import '${fields}' as fields;\n` : ''}${parts.map(({ file }, i) => `import '${file}' as part${i};\n`).join('')}import 'package:${name}/${path.posix.relative('lib', this.entry)}' as app;
 
 ${this.stands.needsMachine ? "import 'bases.dart';\n" : ''}import 'bridge.dart';
@@ -146,7 +152,7 @@ import 'version.dart';
 Future<void> main(${takesArgs ? 'List<String> args' : ''}) async {
   await unpack();
 ${this.stands.needsMachine ? '  await haveMachine();\n' : ''}  standIn(${[used, here, ...(hasPlugins ? ['pass: plugins.webPluginRegistrar.handleFrameworkMessage'] : [])].join(', ')});
-${parts.length ? `  beginWith(<void Function()>[${parts.map(({ made }, i) => `part${i}.${made}.registerWith`).join(', ')}]);\n` : ''}  begin(version, ${JSON.stringify(pathToFileURL(path.join(dir, 'lib')).href).replaceAll('$', '\\$')}, ${used}, ${['added: added', 'given: given', ...more].join(', ')});
+${parts.length ? `  beginWith(<void Function()>[${parts.map(({ made, isForBrowsers }, i) => (isForBrowsers ? `() => part${i}.${made}.registerWith(plugins.webPluginRegistrar)` : `part${i}.${made}.registerWith`)).join(', ')}]);\n` : ''}  begin(version, ${JSON.stringify(pathToFileURL(path.join(dir, 'lib')).href).replaceAll('$', '\\$')}, ${used}, ${['added: added', 'given: given', ...more].join(', ')});
   run(${takesArgs ? '() => (app.main as dynamic Function(List<String>))(args)' : 'app.main'});
 }
 `)
@@ -154,6 +160,20 @@ ${parts.length ? `  beginWith(<void Function()>[${parts.map(({ made }, i) => `pa
   /** The file that the app starts from here. */
   get start() {
     return path.join(this.dir, 'lib', OWN, 'main.dart')
+  }
+
+  /** The app runs with what has been made for it. Which parts of its plugins are for browsers the tool has written down now, and it does not do that again. */
+  hasBegun() {
+    this.begun = this.stands.plugins.web
+  }
+  /** Goes by the packages that are there now. */
+  renew() {
+    this.stands = this.#stands().after(this.stands)
+  }
+  /** Has the tool look once more at the letters and files that the app takes along: it does when the list of them is newer than what it has. Some systems count the time of a file in whole seconds. */
+  retake() {
+    const soon = new Date(Date.now() + 1000)
+    fs.utimesSync(path.join(this.dir, PUBSPEC), soon, soon)
   }
 
   /** Pictures, fonts and the rest stay where they are. */
@@ -180,25 +200,33 @@ ${parts.length ? `  beginWith(<void Function()>[${parts.map(({ made }, i) => `pa
     const codes = filesIn(root).filter(isDart).map((file) => textOf(path.join(root, file)))
     const { phone } = usedOn(root)
     const firebase = { options: optionsIn(root, { phone, args }), isOnlyThere: ![...codes, page].some(isForWeb) }
-    return new Stands(path.join(this.dir, '.dart_tool', 'tasweer'), { packages: packagesOf(root), start: path.join(root, entry), own: name, phone: isForBrowsers(page, codes) ? null : phone.toLowerCase(), town: townOf(), firebase })
+    const read = (file) => this.texts.get(path.relative(root, file).split(path.sep).join('/')) ?? null
+    return new Stands(path.join(this.dir, '.dart_tool', 'tasweer'), {
+      // While the list of them is being written, those of before go on.
+      packages: packagesOf(root, this.stands?.packages.file) ?? this.stands?.packages, start: path.join(root, entry), own: name, read, town: townOf(), firebase, begun: this.begun ?? null,
+      // What the app is made for does not change while it runs.
+      phone: this.stands ? this.stands.phone : isForBrowsers(page, codes) ? null : phone.toLowerCase(),
+    })
   }
 
   /** The app takes its packages from where the project does, and its own code from here. */
   #packages() {
-    const { root, dir, name } = this
-    const file = configOf(root)
-    const base = path.dirname(file)
-    const config = JSON.parse(fs.readFileSync(file, 'utf8'))
+    const { dir, name } = this
     this.stands ??= this.#stands()
+    const { file, config } = this.stands.packages
+    const base = path.dirname(file)
     const stands = this.stands.put()
     const at = (uri) => (uri.startsWith('file:') ? uri : pathToFileURL(path.resolve(base, decodeURIComponent(uri))).href)
     const packages = config.packages.map((one) => ({ ...one, rootUri: one.name === name ? '../' : stands.has(one.name) ? pathToFileURL(stands.get(one.name)).href : at(one.rootUri) }))
     // One of the stands is for a library of Dart itself.
     const { languageVersion } = packages.find((one) => one.name === 'flutter') ?? {}
-    for (const [one, dir] of stands) if (!packages.some((other) => other.name === one)) packages.push({ name: one, rootUri: pathToFileURL(dir).href, packageUri: 'lib/', languageVersion })
+    const more = new Map(stands)
+    // What the tool has written down of the plugins asks for this one as well, and it may be gone with the last of them.
+    if (this.begun?.size) more.set(REGISTRAR, path.join(this.sdk, 'packages', REGISTRAR))
+    for (const [one, dir] of more) if (!packages.some((other) => other.name === one)) packages.push({ name: one, rootUri: pathToFileURL(dir).href, packageUri: 'lib/', languageVersion })
     write(path.join(dir, '.dart_tool', 'package_config.json'), JSON.stringify({ ...config, packages }, null, 2))
-    const graph = path.join(base, 'package_graph.json')
-    if (fs.existsSync(graph)) write(path.join(dir, '.dart_tool', 'package_graph.json'), JSON.stringify({ ...JSON.parse(fs.readFileSync(graph, 'utf8')), roots: [name] }, null, 2))
+    const graph = listIn(path.join(base, 'package_graph.json'))
+    if (graph) write(path.join(dir, '.dart_tool', 'package_graph.json'), JSON.stringify({ ...graph, roots: [name] }, null, 2))
     return packages
   }
 
@@ -244,14 +272,17 @@ ${parts.length ? `  beginWith(<void Function()>[${parts.map(({ made }, i) => `pa
     let isNew = false
     for (const [file, text] of files) {
       if (this.texts.get(file) === text) continue
-      const at = path.join(this.dir, file)
-      if (!file.startsWith('lib/')) this.#apart(file)
-      if (text === null) fs.rmSync(at, { force: true })
-      else write(at, isDart(file) ? forBrowser(text, file) : text)
+      this.#lay(file, text)
       this.texts.set(file, text)
       isNew = true
     }
     return isNew
+  }
+  #lay(file, text) {
+    const at = path.join(this.dir, file)
+    if (!file.startsWith('lib/')) this.#apart(file)
+    if (text === null) fs.rmSync(at, { force: true })
+    else write(at, isDart(file) ? forBrowser(text, file) : text)
   }
 
   has(file) {
