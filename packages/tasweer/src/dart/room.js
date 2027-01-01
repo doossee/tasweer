@@ -41,10 +41,11 @@ const NONE = new Map()
 const DEEP = 24
 /** So much is looked at for one answer. No page of an app has more, but code that leads to itself has. */
 const MANY = 20_000
-let [deep, many] = [0, 0]
+let [deep, many, steps] = [0, 0, 0]
 /** Follows a name, for as long as that leads somewhere. */
 function follow(go, instead) {
-  if (deep > DEEP) return instead
+  if (!deep) steps = 0
+  if (deep > DEEP || ++steps > MANY) return instead
   deep++
   try {
     return go()
@@ -367,10 +368,13 @@ const inside = (d, axis) => {
 }
 
 /** @returns {'tight' | 'loose' | null} how a widget stands in its row: it takes a share of the room, or may have one */
-function shareOf({ node, site }) {
+function shareOf({ node, site }, seen = new Map()) {
   const e = bare(node)
+  // `current = Handler(child: current)` leads to itself, and says nothing new the second time.
+  if (seen.get(e)?.has(site.told)) return null
+  seen.set(e, (seen.get(e) ?? new Set()).add(site.told))
   const all = (values) => {
-    const said = values.map(shareOf)
+    const said = values.map((value) => shareOf(value, seen))
     return said.includes('tight') ? 'tight' : said.includes('loose') ? 'loose' : null
   }
   if (e?.type === 'Choice' || e?.type === 'Switch') return all(waysOf(e, site).map((one) => ({ node: one, site })))
