@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import './alias.js'
 import { dom, pageOf } from './page.js'
 
-const { commonIn, cornersOf, fullName, groundOf, kindsIn, nameOf, pieceAt, readPiece, wordForTag } = await import('../src/lib/pieces.ts')
+const { allIn, commonIn, cornersOf, fullName, groundOf, hiddenIn, kindsIn, nameOf, pieceAt, readPiece, seenOf, wordForTag } = await import('../src/lib/pieces.ts')
 const { writtenOn } = await import('../src/lib/written.ts')
 
 const theme = { platform: 'web', spacing: '0.25rem', colors: {}, radius: {}, text: {}, weight: {}, tracking: {}, shadow: {}, screens: {} }
@@ -143,4 +143,83 @@ test('the parts of a window are told, though what holds it has no size, and it i
   assert.deepEqual(kinds(), ['Затемнение', 'Окно', 'Шапка окна', 'Заголовок окна', 'Крестик', 'Содержимое окна'])
   root.look = { overflow: 'hidden' }
   assert.deepEqual(kinds(), [], 'one that is folded up shows none of them')
+})
+
+/** An element with the room that it takes, the words in it, and how it looks. */
+const box = (what, { inside = [], height = 20, words = '', ...look } = {}) => Object.assign(dom(what, inside), {
+  look, childElementCount: inside.length, textContent: words + inside.map((one) => one.textContent).join(''), childNodes: [...(words ? [{ nodeType: 3, nodeValue: words }] : []), ...inside],
+  getBoundingClientRect: () => ({ width: 300, height }),
+})
+/** A page of such ones, where the code knows nothing of what is in `top`. */
+const shown = (top, css = '', rules = []) => {
+  const page = pageOf(box('body', { inside: [top] }), { '/app/src/ui.css': css })
+  page.defaultView.getComputedStyle = (one) => ({ ...PLAIN, visibility: 'visible', opacity: '1', overflow: 'visible', ...one.look })
+  const node = { doms: [top] }
+  return { ground: groundOf({ byDom: new Map([top, ...top.querySelectorAll('*')].map((one) => [one, node])) }, node), written: writtenOn(page, { rules: rules.map((selector) => ({ file: 'src/ui.css', selector, at: [], nth: 0, says: ['display'] })), library: 'ui', homes: ['src/ui.css'] }) }
+}
+const classesOf = (doms) => doms.map((one) => one.className)
+
+test('all of a component is meant by any box that holds the whole of it, and by no part of it', () => {
+  const button = box('button.ui-btn', { inside: [box('span.ui-btn-in', { inside: [box('span.ui-btn-text', { words: 'Save' }), box('span.ui-btn-gone', { display: 'none', height: 0 })] })] })
+  shown(button)
+  assert.deepEqual(classesOf(allIn([button])), ['ui-btn', 'ui-btn-in', 'ui-btn-text'])
+  const row = box('div.ui-row', { inside: [box('span.ui-tag', { words: 'New' }), box('span.ui-tag', { words: 'Old' })] })
+  shown(row)
+  assert.deepEqual(classesOf(allIn([row])), ['ui-row'])
+  // The veil is not what anybody means by the window, and what holds both of them takes no room.
+  const window = box('div.ui-modal', { inside: [box('div.ui-modal-head', { words: 'Delete?' }), box('div.ui-modal-body', { words: 'For ever' })] })
+  const root = box('div.ui-modal-root', { height: 0, inside: [box('div.ui-modal-mask', { position: 'fixed', height: 800 }), box('div.ui-modal-wrap', { position: 'fixed', height: 800, inside: [window] })] })
+  shown(root)
+  assert.deepEqual(classesOf(allIn([root])), ['ui-modal-wrap', 'ui-modal'])
+  const gone = box('div.ui-tip', { display: 'none', height: 0 })
+  shown(gone)
+  assert.deepEqual(classesOf(allIn([gone])), ['ui-tip'], 'with nothing to see it is the block itself')
+})
+
+test('what the project hides in a component is told once for each kind, by its outermost element', () => {
+  const off = { display: 'none', height: 0 }
+  const arrow = () => box('span.ui-arrow', { ...off, inside: [box('span.ui-arrow-in', off)] })
+  const list = box('div.ui-list', { inside: [box('div.ui-line', { words: 'One', inside: [arrow()] }), box('div.ui-line', { words: 'Two', inside: [arrow(), box('span.ui-badge')] })] })
+  const more = '.ui-badge { display: none } .ui-line .ui-badge { display: block } .ui-line { color: red }'
+  const { ground, written } = shown(list, `.ui-arrow, .ui-arrow-in { display: none } ${more}`, ['.ui-arrow, .ui-arrow-in', '.ui-badge', '.ui-line .ui-badge', '.ui-line'])
+  const found = hiddenIn(ground, written)
+  assert.deepEqual(classesOf(found), ['ui-arrow'])
+  assert.ok(found[0] === list.children[0].children[0])
+  const other = shown(list, `.ui-arrow-in { display: none } .ui-arrow { display: none } ${more}`, ['.ui-arrow-in', '.ui-arrow'])
+  assert.deepEqual(classesOf(hiddenIn(other.ground, other.written)), ['ui-arrow'], 'whichever of them the file tells first')
+  const [line] = list.children
+  const outside = groundOf({ byDom: new Map([line, ...line.querySelectorAll('*')].map((one) => [one, 'line'])) }, { doms: [line] })
+  assert.deepEqual(hiddenIn({ ...outside, isIn: () => false }, written), [], 'what belongs to another block is its own affair')
+})
+
+test('only what can be seen is counted, and a thing in another one is not one more', () => {
+  const head = (height) => box('th.ui-head', { words: 'Name', height })
+  const [seen, measured, thin] = [head(40), head(40), head(0)]
+  const inner = box('th.ui-head', { words: 'Name' })
+  const outer = box('th.ui-head', { inside: [inner] })
+  shown(box('table', { inside: [box('tr', { inside: [seen, outer] }), box('tr', { height: 0, overflow: 'hidden', inside: [measured, thin] })] }))
+  const counted = seenOf([seen, measured, thin, outer, inner])
+  assert.ok(counted.length === 2 && counted[0] === seen && counted[1] === outer)
+})
+
+test('a part that is hidden and shown again leaves the code as it was', () => {
+  const arrow = box('span.ui-select-arrow', { display: 'flex' })
+  const select = box('div.ui-select', { words: 'All', inside: [arrow] })
+  const read = (css, rules) => readPiece([arrow], shown(select, css, rules).written, { theme, colorValues: {}, reach: { tops: [select], isOwn: () => false } })
+  const about = { name: 'Select', piece: 'Стрелка списка', id: 'Page:1' }
+  const off = read('.ui-select-arrow { color: gray }', ['.ui-select-arrow']).turn('none', about)
+  assert.deepEqual([off.edit.type, off.edit.name, off.edit.piece, off.isCommon, off.doms.length], ['piece', 'Select', 'Стрелка списка', true, 1])
+  assert.deepEqual(off.edit.changes['/display'], { css: { display: 'none' }, util: 'hidden', ways: [{ to: 'rule', file: 'src/ui.css', selector: '.ui-select-arrow', at: [], nth: 0 }, ...off.edit.changes['/display'].ways.slice(1)] })
+  const on = read('.ui-select-arrow { color: gray; display: none }', ['.ui-select-arrow']).turn(null, about)
+  assert.deepEqual(on.edit.changes['/display'].css, { display: null })
+  assert.deepEqual(on.edit.changes['/display'].ways.map(({ to }) => to), ['rule'])
+  assert.equal(read('.ui-select-arrow { color: gray }', ['.ui-select-arrow']).turn(null, about), null, 'nothing hides it')
+})
+
+test('only a single drawing is called an icon, and not all that has one somewhere', () => {
+  const icon = () => box('svg.lucide')
+  const called = (one) => nameOf([one], { prefix: null, nameOf: () => null, theirName: () => null }).name
+  const side = box('aside.side', { inside: [icon(), box('p', { words: 'Projects' }), icon()] })
+  shown(side)
+  assert.deepEqual([box('span.a', { inside: [icon()] }), box('span.b', { inside: [icon(), icon()] }), side].map(called), ['Значок', 'Часть', 'Часть'])
 })

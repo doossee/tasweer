@@ -341,6 +341,48 @@ test('a copy of a component for one place is changed by the class that only it h
   assert.deepEqual(ways(off, ['color'], read(), 'other-tabs'), [])
 })
 
+test('a part is hidden by a line beside the ones there are, so that without it all is as it was', () => {
+  const [arrow, icon] = [dom('span.kit-select-arrow'), dom('span.kit-date-icon')]
+  const select = dom('div.kit-select', [arrow])
+  const root = dom('body', [select, dom('div.kit-date', [icon])])
+  const read = (css, selectors) => writtenOn(pageOf(root, { '/node_modules/kit/kit.css': '.kit-select-arrow { display: flex }', '/app/src/app.css': css }), { rules: selectors.map((one) => ({ ...rule(one), file: 'src/app.css' })), library: null, homes: ['src/app.css'] })
+  const hide = (written, more) => written.waysTo({ dom: arrow, names: ['display'], state: '', want: { text: 'none' }, isBeside: true, tops: [select], isOwn: () => false, ...more }).map((way) => `${way.to} ${way.selector}`)
+  // The rule that lays it out now stays as it is, and one that others go by too is no place for this.
+  assert.deepEqual(hide(read('.kit-select-arrow { display: grid }', ['.kit-select-arrow'])), ['new .kit-select-arrow'])
+  assert.equal(read('.kit-select-arrow { display: grid }', ['.kit-select-arrow']).waysTo({ dom: arrow, names: ['display'], state: '', want: { text: 'none' }, isBeside: true, tops: [select], isOwn: () => false })[0].isBeside, true, 'and the server is told so')
+  assert.deepEqual(hide(read('.kit-select-arrow, .kit-date-icon { color: gray }', ['.kit-select-arrow, .kit-date-icon'])), ['new .kit-select-arrow'])
+  assert.deepEqual(hide(read('.kit-select-arrow { color: gray }', ['.kit-select-arrow'])), ['rule .kit-select-arrow', 'new .kit-select-arrow'])
+
+  const written = read('.kit-select-arrow { color: gray; display: none } .kit-date-icon { display: none } .kit-date .kit-date-icon { display: block } @media (min-width: 100px) { .kit-date { display: none } }', ['.kit-select-arrow', '.kit-date-icon', '.kit-date .kit-date-icon'])
+  assert.ok(written.hidden().length === 2 && written.hidden()[0] === arrow && written.hidden()[1] === icon)
+  assert.deepEqual([arrow, icon, select].map((one) => written.hiderOf(one)?.selector), ['.kit-select-arrow', undefined, undefined], 'a rule that loses hides nothing')
+  assert.deepEqual(written.waysTo({ dom: arrow, names: ['display'], state: '', want: { gone: true }, tops: [select], isOwn: () => false }).map(({ to, selector }) => [to, selector]), [['rule', '.kit-select-arrow']])
+  // Of two rules in the same words Tailwind makes one, and what hides the part is the second of them.
+  const twice = writtenOn(pageOf(root, { '/app/src/app.css': '.kit-select-arrow { color: gray; display: none }' }), {
+    rules: [[['color', 'gray'], ['display', 'grid']], [['display', 'none']]].map((says, nth) => ({ ...rule('.kit-select-arrow'), file: 'src/app.css', says, nth })), library: null, homes: ['src/app.css'],
+  })
+  const goesTo = (name) => twice.waysTo({ dom: arrow, names: [name], state: '', want: { gone: true }, tops: [select], isOwn: () => false }).map(({ nth }) => nth)
+  assert.deepEqual(['display', 'color'].map(goesTo), [[1], [0]])
+  // For a moment it is there as the library has it, and nobody sees that.
+  assert.equal(written.asShown(arrow, () => arrow.style.getPropertyValue('display')), 'flex')
+  assert.equal(arrow.style.getPropertyValue('display'), '')
+  const bare = read('.kit-date { display: none }', ['.kit-date'])
+  assert.equal(bare.asShown(root.children[1], () => root.children[1].style.getPropertyValue('display')), 'revert', 'nobody says how it was')
+})
+
+test('in one place a single thing is told from those that go by the same name', () => {
+  const drawn = (name) => Object.assign(dom('svg.icon'), { textContent: '', innerHTML: name })
+  const button = (icon) => Object.assign(dom('button', [icon]), { textContent: '' })
+  const [plus, folder] = ['plus', 'folder'].map(drawn)
+  const bar = dom('div.side', [plus, folder].map(button))
+  const css = '.icon { width: 16px }'
+  const written = writtenOn(pageOf(dom('body', [bar]), { '/app/src/app.css': css }), { rules: [{ ...rule('.icon'), file: 'src/app.css' }], library: null, homes: ['src/app.css'] })
+  const hide = (isAlone) => written.waysTo({ dom: folder, names: ['display'], state: '', want: { text: 'none' }, isBeside: true, isAlone, tops: [bar], isOwn: (name) => name === 'side', only: 'side' })
+  const [[wide], [narrow]] = [hide(false), hide(true)]
+  assert.deepEqual([wide.selector, narrow.selector], ['.side .icon', '.side > button:last-child > svg'])
+  assert.ok(written.meantBy(wide).length === 2 && written.meantBy(narrow).length === 1 && written.meantBy(narrow)[0] === folder)
+})
+
 test('a name of the theme is found also where the look goes over into another one slowly', () => {
   const words = dom('span')
   const tab = dom('div.ant-tabs-tab.ant-tabs-tab-active', [words], 'transition: color 1s')

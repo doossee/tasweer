@@ -373,7 +373,7 @@ export type EditInput =
 /** A place that says how a part of a component looks, or could say it. `px` and `text` are for a name of a theme, which may count in another way than the page does. */
 export type Way =
   | { to: 'rule'; file: string; selector: string; at?: string[]; nth?: number }
-  | { to: 'new'; selector: string; /** The rule that it goes behind. */ after?: string; file?: string; /** Which sheet of that file, where it has several. */ sheet?: number }
+  | { to: 'new'; selector: string; /** The rule that it goes behind. */ after?: string; file?: string; /** Which sheet of that file, where it has several. */ sheet?: number; /** What a rule in the same words says of it is kept for the time when this one is gone. */ isBeside?: boolean }
   | { to: 'library'; component: string; token: string; px?: number; text?: string | number }
 /** What a property is to be: `css` has the lines for it, `util` is the class that means the same, and `color` a colour of the site that goes into the lines. The first of the places that has words for it gets it. */
 export type Wish = { css: Record<string, string | null>; util?: string | null; color?: string; ways: Way[] }
