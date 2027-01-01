@@ -16,7 +16,7 @@ import { dressed, isDart, keysIn, knowProject } from '../dart/module.js'
 import { askedOf, freeNames } from '../dart/names.js'
 import { itemFor } from '../dart/pairs.js'
 import { isAddress, packageOf, placesIn as picturesIn } from '../dart/pictures.js'
-import { reach } from '../dart/reach.js'
+import { reach, wayToPlace } from '../dart/reach.js'
 import { readyCode, readyIn, settingsOf } from '../dart/ready.js'
 import { wideIn } from '../dart/room.js'
 import { apartBy, thingsIn } from '../dart/spacing.js'
@@ -641,7 +641,7 @@ export class FlutterProject extends Project {
     if (edit.type !== 'insert' || edit.needs) return
     if (edit.icon) return void Object.assign(edit, this.iconCode(edit.icon, live.elements.get(edit.place.into)))
     edit.needs = []
-    if (edit.block) edit.code = (/^(text|heading)$/.test(edit.block) && itemFor(live, edit.place)) || this.block(edit.block, live, live.elements.get(addressOf(edit.place)))
+    if (edit.block) edit.code = (/^(text|heading)$/.test(edit.block) && itemFor(live, edit.place)) || this.block(edit.block, live, wayToPlace(live, edit.place))
     else if (edit.componentKey) {
       const [file, name] = edit.componentKey.split('#')
       const component = mods.get(file)?.components.get(name)
@@ -660,10 +660,10 @@ export class FlutterProject extends Project {
     return Object.entries(this.constants().sizes.spacing).find(([, px]) => px === size)?.[0] ?? String(size)
   }
 
-  /** The code of a plain block, as this version of Flutter has it. */
-  block(kind, live, goal) {
-    const at = goal && { code: live.code, scope: live.unit, libraries: this.libraries, way: goal.way }
-    const hasTheme = Boolean(at && this.drawn('Theme') && knowsTheme(at))
+  /** The code of a plain block, as this version of Flutter has it. @param {object[]} way down to the place that it is for */
+  block(kind, live, way) {
+    const at = { code: live.code, scope: live.unit, libraries: this.libraries, way }
+    const hasTheme = Boolean(way.length && this.drawn('Theme') && knowsTheme(at))
     const units = unitsIn(live)
     const sized = (size, of) => sizedAs(size, of, units)
     const style = (name, px) => (hasTheme ? themed(['textTheme', name], at) : `TextStyle(fontSize: ${sized(String(px), 'text')}, fontWeight: FontWeight.w600)`)
