@@ -2,7 +2,7 @@
 import { entryFor } from '../dubs.js'
 import { placesIn } from './places.js'
 import { sizesAt } from './sizes.js'
-import { dressesOf } from './tags.js'
+import { dressesOf, isLost, isSafe } from './tags.js'
 import { saysOf } from './write.js'
 
 const livesOf = (project) => new Map([...project.scan().mods].map(([file, mod]) => [file, project.showOriginal ? mod : project.live(mod)]))
@@ -12,7 +12,7 @@ const addressOf = ({ key, id, prop }, file) => (id === undefined ? { file, of: k
 /**
  * @typedef {{ file?: string, of?: string, id?: string, prop?: string, nth?: number, says: Record<string, 0 | 1>, by: string[], isMade?: true }} PlaceTold `says` has the names in a style, each with 0 where the code works the value out, and `by` the blocks that
  *   have this style. `isMade` where it is one of a sheet
- * @typedef {{ own: string[], maybe?: string[], of?: string[], isGiven?: true, isCode?: true }} DressTold what an attribute of a tag names: styles by their keys, `maybe` those that the code only puts on for a while, tables that it takes any one from, whether something comes from
+ * @typedef {{ own: string[], maybe?: string[], of?: string[], isGiven?: true, isCode?: true, isSafe?: true }} DressTold what an attribute of a tag names: styles by their keys, `maybe` those that the code only puts on for a while, tables that it takes any one from, whether something comes from
  *   outside, and whether there is more that only the code knows. A tag that could have a style but has none names nothing
  * `takes` are the components that put a style which they are given on their own outermost tag.
  * @returns {Promise<{ places: Record<string, PlaceTold>, tags: Record<string, Record<string, DressTold>>, takes: string[] }>}
@@ -33,6 +33,7 @@ export async function looksFor(project) {
   }
   for (const [file, { dresses }] of all)
     for (const { id, prop, parts } of dresses) {
+      if (isLost(lives.get(file), lives.get(file).elements.get(id), prop)) continue
       const [own, of, always] = [new Set(), new Set(), new Set()]
       const told = { own: [] }
       for (const part of parts) {
@@ -53,7 +54,12 @@ export async function looksFor(project) {
       if (of.size) told.of = [...of].filter(tableIn)
       ;(tags[id] ??= {})[prop] = told
     }
-  for (const mod of lives.values()) for (const { id, tag } of mod.elements?.values() ?? []) for (const prop of dressesOf(mod, tag)) (tags[id] ??= {})[prop] ??= { own: [] }
+  for (const mod of lives.values())
+    for (const element of mod.elements?.values() ?? []) {
+      const { id, tag } = element
+      for (const prop of dressesOf(mod, tag)) if (!isLost(mod, element, prop)) (tags[id] ??= {})[prop] ??= { own: [] }
+      if (isSafe(mod, tag)) tags[id].style.isSafe = true
+    }
   return { places, tags, takes: await takersIn(project, lives, all) }
 }
 

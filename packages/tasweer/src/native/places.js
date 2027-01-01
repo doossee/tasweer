@@ -184,6 +184,12 @@ function read(mod) {
         return far ? [{ far }] : DRESS.test(e.name) ? given(e, e.name) : isCode
       }
       if (e.type === 'CallExpression') {
+        // What is meant for phones alone is not what the page shows.
+        if (calleeOf(e) === 'select' && e.callee.object?.name === 'Platform' && bare(e.arguments[0])?.type === 'ObjectExpression') {
+          const ways = bare(e.arguments[0]).properties
+          const its = ways.some(({ type }) => type !== 'ObjectProperty') ? null : (ways.find((way) => nameOf(way) === 'web') ?? ways.find((way) => nameOf(way) === 'default'))
+          return its === null ? isCode : its ? go(its.value) : []
+        }
         if (/^(flatten|compose)$/.test(calleeOf(e)) && e.arguments.every((one) => one.type !== 'SpreadElement')) return e.arguments.flatMap((one) => go(one))
         const own = workedOut(e)
         if (own) return through(isFunction(own) ? returnsOf(own, at) : [{ ...at, node: own }])

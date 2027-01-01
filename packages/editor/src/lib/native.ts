@@ -20,16 +20,24 @@ type Entry = { layer: Layer | null; at: number; level: number; key: string; isIn
 
 /** Kinds of fibers that are components: functions, classes and what wraps them. */
 const COMPONENTS = new Set([0, 1, 11, 14, 15])
-/** What React knows of an element as it is now. Beside that it keeps the state before, and the element may still point there. */
-function nowOf(dom: Element): Fiber | undefined {
-  const [fiber, props] = [fiberOf(dom), (dom as unknown as Record<string, unknown>)[Object.keys(dom).find((key) => key.startsWith("__reactProps$")) ?? ""]]
-  return props && fiber?.memoizedProps !== props && fiber?.alternate?.memoizedProps === props ? fiber.alternate : fiber
+/** What React has made, from an element up to the root. Beside each of them it keeps the state before, and the way up may lead into that: only from the root down it is sure which one is shown. */
+function chainOf(dom: Element): Fiber[] {
+  const up: Fiber[] = []
+  for (let at: Fiber | null | undefined = fiberOf(dom); at; at = at.return) up.push(at)
+  const shown = [(up.at(-1)?.stateNode as { current?: Fiber } | null)?.current]
+  for (const one of up.slice(0, -1).reverse()) {
+    let next = shown.at(-1)?.child
+    while (next && next !== one && next !== one.alternate) next = next.sibling
+    if (!next) return up
+    shown.push(next)
+  }
+  return (shown as Fiber[]).reverse()
 }
 /** The components that have made it, from the nearest one up to the element around it. */
 function makersOf(dom: Element): Fiber[] {
-  const found: Fiber[] = []
-  for (let at = nowOf(dom)?.return; at && !HOST_TAGS.has(at.tag); at = at.return) if (COMPONENTS.has(at.tag)) found.push(at)
-  return found
+  const [, ...chain] = chainOf(dom)
+  const end = chain.findIndex(({ tag }) => HOST_TAGS.has(tag))
+  return chain.slice(0, end < 0 ? undefined : end).filter(({ tag }) => COMPONENTS.has(tag))
 }
 const idOf = ({ memoizedProps }: Fiber) => memoizedProps?.["data-tsv"]
 /** All objects of a style, which may be a list with lists in it. */
@@ -78,7 +86,7 @@ function inPixels(edit: EditInput | null, { whose }: PieceLook): EditInput | nul
 export function nativeOn(written: Written, model: Model, block: Block, domsOf: DomsOf, together: Block[] = [block]): Own {
   const { el, dom, doms } = block
   const { places, tags } = written.native!
-  const win = dom.ownerDocument.defaultView as Window & { __tasweerLook?: { of(style: object): string | undefined } }
+  const win = dom.ownerDocument.defaultView as Window & { __tasweerLook?: { of(style: object): string | undefined; by(key: string): Record<string, unknown> | undefined } }
   const told = tags[el.id] ?? {}
   const ids = new Set(together.map(({ el }) => el.id))
   const copies = new Set(together.flatMap(({ doms }) => doms))
@@ -86,7 +94,7 @@ export function nativeOn(written: Written, model: Model, block: Block, domsOf: D
   const content = told.contentContainerStyle && dom.childElementCount === 1 ? (dom.firstElementChild as HTMLElement) : null
   const piece = content ? [dom, content] : [dom]
   const propOf = (one: Element) => (one === content ? "contentContainerStyle" : "style")
-  const ownIn = (prop: string) => told[prop] ?? { own: [] }
+  const ownIn = (prop: string): NonNullable<NativeLooks["tags"][string][string]> => told[prop] ?? { own: [] }
   const isNamed = (key: string | undefined, prop: string) => { const { own, of } = ownIn(prop); return key !== undefined && (own.includes(key) || Boolean(of?.some((table) => key.startsWith(`${table}.`)))) }
   const isMine = ({ by }: Place) => by.every((id) => ids.has(id))
 
@@ -96,22 +104,29 @@ export function nativeOn(written: Written, model: Model, block: Block, domsOf: D
     const place = key === undefined ? undefined : places[key]
     return { style, key, place, isInline: place ? !place.isMade : !Object.isFrozen(style), rule: {} as PageRule }
   }
-  const known = new Map<Element, { layers: Layer[]; given: But }>()
-  /** All that an element has its look from, in the order that it is put on. `given` is what whoever uses the component has said of it. */
+  const known = new Map<Element, { layers: Layer[]; given: But; told: But }>()
+  /** All that an element has its look from, in the order that it is put on. `told` is what its tag says, and `given` what whoever uses the component has said of it. */
   const readOn = (one: Element) => {
     const makers = makersOf(one)
     // Some of them only tell others something, and have no look: a provider of a language.
     const all = objectsIn(makers.find((maker) => "style" in (maker.memoizedProps ?? {}) || idOf(maker))?.memoizedProps?.style)
-    const mine = makersOf(dom).findLastIndex((maker) => idOf(maker) === el.id)
-    const own = one === dom || one === content ? objectsIn(makersOf(dom)[mine]?.memoizedProps?.[propOf(one)]) : []
-    // Some components make one object of all that they are told, and then it is not known any more.
-    const lost = own.filter((style) => keyOf(style) && !all.includes(style))
+    const outers = makersOf(dom)
+    const mine = outers.findLastIndex((maker) => idOf(maker) === el.id)
+    const isIt = one === dom || one === content
+    const { own: keys, maybe = [], isSafe } = ownIn(propOf(one))
+    const told = isIt ? objectsIn(outers[mine]?.memoizedProps?.[propOf(one)]) : []
+    const own = told.filter(keyOf)
+    // Some make one object of all that they are told, and then it is not known any more. Where that comes before the block itself, the code has to say what it is told.
+    const lost = (own.length || !isIt ? own : keys.flatMap((key): Record<string, unknown>[] => { const made = maybe.includes(key) ? undefined : win.__tasweerLook?.by(key); return made ? [made] : [] })).filter((style) => !all.includes(style))
+    if (isSafe && isIt && all.length > 1 && !keyOf(all.at(-1)!) && Object.keys(all.at(-1)!).every((key) => /^(padding|margin)(Top|Right|Bottom|Left)$/.test(key))) all.pop()
     const sum: Record<string, unknown> = Object.assign({}, ...lost)
     const at = lost.length ? all.findIndex((style) => !keyOf(style) && Object.keys(sum).some((key) => style[key] === sum[key])) : -1
     const styles = at < 0 ? all : [...all.slice(0, at), ...lost, Object.fromEntries(Object.entries(all[at]).filter(([key, value]) => sum[key] !== value)), ...all.slice(at + 1)]
     const layers = styles.map((style) => ({ ...layerOf(style), ...(lost.includes(style) && { isInline: true }) }))
-    const outer = new Set(one === dom && ownIn("style").isGiven ? makers.slice(mine + 1).flatMap(({ memoizedProps }) => objectsIn(memoizedProps?.style)) : [])
-    return { layers, given: layers.flatMap(({ style, key, rule }) => (outer.has(style) && !isNamed(key, "style") ? [rule] : [])) }
+    const outer = new Set(one === dom && ownIn("style").isGiven ? outers.slice(mine + 1).flatMap(({ memoizedProps }) => objectsIn(memoizedProps?.style)) : [])
+    const isGiven = ({ style, key }: Layer) => outer.has(style) && !isNamed(key, "style")
+    const rules = (some: Layer[]) => some.map(({ rule }) => rule)
+    return { layers, given: rules(layers.filter(isGiven)), told: rules(layers.filter((layer) => (told.includes(layer.style) || lost.includes(layer.style)) && !isGiven(layer))) }
   }
   const stateOf = (one: Element) => { if (!known.has(one)) known.set(one, readOn(one)); return known.get(one)! }
   const layerBy = (one: Element, rule: PageRule | null) => stateOf(one).layers.find((layer) => layer.rule === rule) ?? null
@@ -190,12 +205,18 @@ export function nativeOn(written: Written, model: Model, block: Block, domsOf: D
     const others = all.filter((spot) => !isHere(spot) && !spot.isMaybe).toSorted((a, b) => Number(Boolean(b.place.isMade)) - Number(Boolean(a.place.isMade)) || b.at - a.at)
     const ways = [...all.filter(isHere), ...others].flatMap(way)
     if (isAll) return ways
-    const { layers, given: outer } = stateOf(one)
+    // A new one comes behind what the tag says already, and before what whoever uses the component says.
+    const { layers, given: outer, told: own } = stateOf(one)
+    const spots = spotsOn(one)
+    const after = spots.filter(({ at }) => at === layers.length).length
     const end = outer.length ? layers.findIndex(({ rule }) => outer.includes(rule)) - 0.5 : layers.length
-    const own = spotsOn(one)
-    const behind = (some: Spot[]) => (some.length ? Math.max(...some.map(({ at }) => at)) + 0.5 : Math.min(end, ...own.map(({ at }) => at - 0.5)))
+    const isLater = (layer: Layer) => spots.some(({ key, isMaybe }) => isMaybe && key === layer.key)
+    const behind = (isLast: boolean) => {
+      const at = after ? layers.length : layers.findLastIndex((layer) => own.includes(layer.rule) && (isLast || !isLater(layer)))
+      return at >= 0 ? at + 0.5 : Math.min(end, ...layers.flatMap(({ rule }, i) => (own.includes(rule) ? [i - 0.5] : [])))
+    }
     const fresh = [false, true].flatMap((isLast) => [false, true].flatMap((isInTag): Way[] => {
-      const exact = exactly(one, names, behind(own.filter(({ isMaybe }) => isLast || !isMaybe)), isInTag, null, but)
+      const exact = exactly(one, names, behind(isLast), isInTag, null, but)
       return exact ? [{ to: "look", id: el.id, prop: propOf(one), ...(isLast && { isLast }), ...(isInTag && { isInTag }), ...(exact.length && { exact }) }] : []
     }))
     return [...ways, ...fresh.slice(0, 2)]
@@ -203,7 +224,9 @@ export function nativeOn(written: Written, model: Model, block: Block, domsOf: D
 
   const isOnly = (one: Element, line: Said | null, isAll: boolean) => { const layer = line && line.dom === one ? layerBy(one, line.rule) : null; return Boolean(layer && isNamed(layer.key, propOf(one)) && isIts(layer.place, isAll) && isPlain(layer.place, [line!.name])) }
   const butFor = (isAll: boolean): But => piece.flatMap((one) => { const { layers, given } = stateOf(one); return [...given, ...(isAll ? layers.flatMap(({ place, rule }) => (place && isMine(place) ? [rule] : [])) : [])] })
-  const site = { theme: model.theme, colorValues: model.colorValues, reach: { tops: doms, isOwn: () => true }, isBlock: true, ...(content && { room: content }) }
+  /** Words have letters there, and nothing else has: what stands around them does not pass any on. */
+  const isText = /\bcss-text/.test(dom.getAttribute("class") ?? "")
+  const site = { isText, theme: model.theme, colorValues: model.colorValues, reach: { tops: doms, isOwn: () => true }, isBlock: true, ...(content && { room: content }) }
   const without: Written["without"] = (one, names, but) => names.map((name) => saidOn(one, name, "", but)?.value ?? USUAL.find(([test]) => test.test(name))?.[1] ?? "")
   const read = (isAll: boolean): PieceLook => {
     const saidBy: Written["saidBy"] = (one, name, _tops, state = "", but) => { const line = saidOn(one, name, state, but); return isOnly(one, line, isAll) ? { line: line!, source: null, theme: null } : null }
@@ -220,13 +243,14 @@ export function nativeOn(written: Written, model: Model, block: Block, domsOf: D
       state ? null : { line: said(one, name) ?? { dom: one, rule: null, by: { text: "", weight: 0 }, name, value: lookOf(one).getPropertyValue(name), important: false }, source: null, theme: null }
     return readPiece(piece, { ...written, cascade, saidBy, unitFor: () => "px" }, site).slot.classes
   }
+  const linesAt = (): Lines => ({ ...linesOn(cascade, dom), ...(!isText && { letters: "none" as const }) })
   /** What it takes for the block to look like another one, line by line, each with the places for that. */
   const takeOn: Own["takeOn"] = (lines: Lines, words: string) => {
     const isAlone = (name: string) => { const line = saidOn(dom, name); return isOnly(dom, line, false) && !saidOn(dom, name, "", [line!.rule]) }
     const comesAs = (lines: Record<string, string>) => Object.entries(lines).every(([name, value]) => USUAL.some(([test, usual]) => test.test(name) && usual === value))
     const changes: Record<string, Wish> = {}
     const missed: { state: string; property: string }[] = []
-    const all = linesTo(lines, linesOn(cascade, dom), { stands: () => false, isShared: together.length > 1, isAlone, comesAs }).filter(({ state, name, value, isGone }) => !state && (isGone || isOnPhones(name, value)))
+    const all = linesTo(lines, linesAt(), { stands: () => false, isShared: together.length > 1, isAlone, comesAs }).filter(({ state, name, value, isGone }) => !state && (isGone || isOnPhones(name, value)))
     for (const { property, lines } of gathered(all)) {
       const names = lines.map(({ name }) => name)
       const css = Object.fromEntries(lines.map(({ name, value, isGone }) => [name, isGone ? null : value]))
@@ -245,7 +269,7 @@ export function nativeOn(written: Written, model: Model, block: Block, domsOf: D
   return {
     doms, read, words, takeOn, width: win.innerWidth, limit: null, isBare: false,
     theme: { ...model.theme, rem: 16 },
-    lines: () => linesOn(cascade, dom),
+    lines: () => linesAt(),
     isBound: (name, state) => { const layer = state ? null : entryBy(saidOn(dom, name))?.layer; return Boolean(layer?.place && !isPlain(layer.place, [name])) },
     alike: () => (main ? [...new Set(main.by.flatMap(domsOf))].filter((one) => !copies.has(one)) as HTMLElement[] : []),
     places: main ? Math.max(2, timesOf(main.by)) : 0,

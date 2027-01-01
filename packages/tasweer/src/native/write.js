@@ -1,12 +1,13 @@
 // Another look of a block in an app on React Native: into a style that the code has, or into a new one for this block alone.
 import { attrNode, setAttr } from '../attrs.js'
 import { EditError } from '../errors.js'
-import { quoteOf } from '../imports.js'
+import { addImports, quoteOf } from '../imports.js'
 import { changed, ofLines } from '../inline.js'
 import { step } from '../layout.js'
 import { bare } from '../nodes.js'
 import { placesIn } from './places.js'
 import { aboutOf, FAMILIES, isShare, sayAll, valueFor } from './styles.js'
+import { isLaidOver } from './tags.js'
 
 const worked = () => new EditError('Это значение считает код, здесь его не изменить. Попросите Claude.')
 const strange = (value) => new EditError(`На телефоне нет такого значения: ${value}.`)
@@ -135,21 +136,29 @@ function addTo(s, { code }, { node }, entry, lines) {
   s.appendLeft(last.end + (ended?.length ?? 0), `${ended === undefined ? ',' : ''}${lead}${entry}: ${body}${ended === undefined ? '' : ','}`)
 }
 
+/** Several styles made into one: `StyleSheet.flatten([styles.card, styles.wide])`. */
+const isFlat = ({ type, callee, arguments: given }) => type === 'CallExpression' && callee.property?.name === 'flatten' && given.length === 1
+
 /** Gives a tag one more style, behind its own and before what the code puts on for a while and what comes from outside. With `isLast` only that stays behind it. */
 function wear(s, mod, element, prop, text, isLast) {
   const attr = attrNode(element, prop)
   if (!attr) return setAttr(s, mod, element, prop, { code: text })
   if (attr.value?.type !== 'JSXExpressionContainer') throw worked()
+  const around = () => (isLaidOver(mod, element) ? [`${addImports(s, mod, [{ component: 'StyleSheet', importPath: 'react-native' }]).get('StyleSheet')}.flatten([`, '])'] : ['[', ']'])
   const { given } = placesIn(mod).dresses.find((one) => one.attr === attr) ?? { given: new Set() }
   const isLater = (node) => given.has(bare(node)) || (!isLast && /^(Conditional|Logical)Expression$/.test(bare(node).type))
-  const put = (node) => {
+  const put = (node, list) => {
     const e = bare(node)
     if (/Function/.test(e.type)) {
       const back = e.body.type === 'BlockStatement' ? e.body.body.filter((line) => line.type === 'ReturnStatement') : [{ argument: e.body }]
       if (back.length !== 1 || !back[0].argument) throw worked()
       return put(back[0].argument)
     }
-    if (e.type !== 'ArrayExpression') return isLater(e) ? s.appendLeft(node.start, `[${text}, `).appendRight(node.end, ']') : s.appendLeft(node.start, '[').appendRight(node.end, `, ${text}]`)
+    if (isFlat(e)) return put(e.arguments[0], ['[', ']'])
+    if (e.type !== 'ArrayExpression') {
+      const [open, close] = list ?? around()
+      return isLater(e) ? s.appendLeft(node.start, `${open}${text}, `).appendRight(node.end, close) : s.appendLeft(node.start, open).appendRight(node.end, `, ${text}${close}`)
+    }
     const all = e.elements
     if (!all.length) return s.overwrite(e.start, e.end, `[${text}]`)
     let at = all.length
@@ -165,13 +174,14 @@ function wear(s, mod, element, prop, text, isLast) {
 /** Takes a style without any lines out of its tag. */
 function shed(s, mod, element, { node, prop }) {
   const attr = attrNode(element, prop)
-  const all = bare(attr.value.expression)
+  const whole = bare(attr.value.expression)
+  const all = isFlat(whole) ? bare(whole.arguments[0]) : whole
   if (all === node) return s.remove(attr.start - mod.code.slice(0, attr.start).match(/\s*$/)[0].length, attr.end)
   const at = all.type === 'ArrayExpression' ? all.elements.findIndex((one) => one && bare(one) === node) : -1
   if (at < 0) return s.overwrite(node.start, node.end, '{}')
   const { elements } = all
   // One that stays needs no list around it.
-  if (elements.length === 2 && elements[1 - at] && elements[1 - at].type !== 'SpreadElement') return s.remove(all.start, elements[1 - at].start).remove(elements[1 - at].end, all.end)
+  if (elements.length === 2 && elements[1 - at] && elements[1 - at].type !== 'SpreadElement') return s.remove(whole.start, elements[1 - at].start).remove(elements[1 - at].end, whole.end)
   return at ? s.remove(elements[at - 1].end, elements[at].end) : s.remove(elements[0].start, elements[1]?.start ?? elements[0].end)
 }
 

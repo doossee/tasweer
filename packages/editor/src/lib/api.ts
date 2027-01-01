@@ -402,7 +402,7 @@ export type Wish = { css: Record<string, string | null>; util?: string | null; c
  */
 export type NativeLooks = {
   places: Record<string, { file?: string; of?: string; id?: string; prop?: string; nth?: number; says: Record<string, 0 | 1>; by: string[]; isMade?: true }>
-  tags: Record<string, Partial<Record<string, { own: string[]; maybe?: string[]; of?: string[]; isGiven?: true; isCode?: true }>>>
+  tags: Record<string, Partial<Record<string, { own: string[]; maybe?: string[]; of?: string[]; isGiven?: true; isCode?: true; /** It adds the edges of the screen to the room that its style says. */ isSafe?: true }>>>
   takes: string[]
 }
 /** A rule in a stylesheet of the project. `nth` tells rules with the same selector apart, and `applies` are the classes that it takes from Tailwind. */

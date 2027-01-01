@@ -96,12 +96,14 @@ const oldPage = (at) => {
 /** Keeps where in the code each style of the app comes from, for the editor: the code tells of them as it makes them, see native/places.js. Runs in the page, so it may use nothing from this file. */
 function keepLooks() {
   const known = new WeakMap()
-  const keep = (key, style) => { if (style && typeof style === 'object') known.set(style, key) }
-  window.__tasweerLook = Object.assign((key, made, isTable) => {
-    if (isTable) for (const entry of Object.keys(made ?? {})) keep(`${key}.${entry}`, made[entry])
-    else keep(key, made)
-    return made
-  }, { of: (style) => known.get(style) })
+  /** The last style that has been made there. Some tags make one of all that they get, and then only the code tells what was in it. */
+  const made = new Map()
+  const keep = (key, style) => { if (style && typeof style === 'object') known.set(style, key), made.set(key, style) }
+  window.__tasweerLook = Object.assign((key, its, isTable) => {
+    if (isTable) for (const entry of Object.keys(its ?? {})) keep(`${key}.${entry}`, its[entry])
+    else keep(key, its)
+    return its
+  }, { of: (style) => known.get(style), by: (key) => made.get(key) })
 }
 
 /** Each edit is news for the app, and Expo would put its sign of that on the page every time. Runs in the page, so it may use nothing from this file. */
