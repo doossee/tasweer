@@ -2359,7 +2359,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
           />
         )
       case "skin":
-        return <SkinPanel model={model} page={frame} asked={tone} onTry={trySkin} onChange={(edit) => send("edit", { edit, title: edit.type === "token" ? `Цвета ${CALLED.of}` : edit.type === "font" ? "Шрифт" : edit.changes["/radius"] ? "Скругление" : "Стиль текста" })} onDrop={(uid) => send("unstage", { uid })} onLeave={() => setTone(null)} />
+        return <SkinPanel model={model} page={frame} screens={frames} asked={tone} onTry={trySkin} onChange={(edit) => send("edit", { edit, title: edit.type === "token" ? `Цвета ${CALLED.of}` : edit.type === "font" ? "Шрифт" : edit.changes["/radius"] ? "Скругление" : "Стиль текста" })} onDrop={(uid) => send("unstage", { uid })} onLeave={() => setTone(null)} />
       case "about":
         return (
           <AboutPanel

@@ -24,6 +24,7 @@ type Mirror = {
   photo(dom: Element): HTMLCanvasElement
   /** Shows the app in its dark theme, or in its light one, also when its `themeMode` says another. Null leaves it to the app. One that gives only the theme it has chosen stays as it is. */
   dark(is: boolean | null): void
+  readonly isDark: boolean | null
   seen: Seen
   /** Closes the menu that is open, when what has been pressed is not in it. */
   leave(dom: Element | null, at: { x: number; y: number }): void
@@ -64,9 +65,12 @@ export const mirrorOf = (doc: Document | null | undefined) => (doc?.defaultView 
 
 /** Whether the app is in its dark theme now, as it says itself, and an empty text before it has said that. */
 export const brightnessOn = (doc: Document) => doc.documentElement.style.getPropertyValue('--tasweer-brightness') as 'light' | 'dark' | ''
-/** The same on every open page. */
+/** The same on every open page. One that has been told so already is left alone. */
 export const turnDark = (is: boolean | null) => {
-  for (const { contentDocument } of document.querySelectorAll('iframe')) mirrorOf(contentDocument)?.dark(is)
+  for (const { contentDocument } of document.querySelectorAll('iframe')) {
+    const mirror = mirrorOf(contentDocument)
+    if (mirror && mirror.isDark !== is) mirror.dark(is)
+  }
 }
 
 /** Where these elements are. */

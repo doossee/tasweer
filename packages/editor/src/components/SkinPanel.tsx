@@ -26,6 +26,8 @@ type Props = {
   model: Model
   /** The page and what stands on it now. */
   page?: { doc: Document; tree: Tree }
+  /** This page on all screens that are open. Others than before when one of them has changed. */
+  screens: object
   /** A colour that was asked for in another place, a font, a style of text or some corners: `font Inter`, `type titleLarge`, `shape cardTheme`. */
   asked: { name: string } | null
   onTry(trial: Trial | null): void
@@ -67,7 +69,7 @@ const NONE: string[] = []
 const isOther = (name: string) => [FONT, TYPE, SHAPE].some((kind) => name.startsWith(kind))
 
 /** The colours of the whole site or app, the fonts and the styles of text of an app, and how round the corners are. Whatever is changed here changes on every page. */
-export function SkinPanel({ model, page, asked, onTry, onChange, onDrop, onLeave }: Props) {
+export function SkinPanel({ model, page, screens, asked, onTry, onChange, onDrop, onLeave }: Props) {
   const { skin } = model
   const doc = page?.doc
   /** The theme that the site shows now, and the one that was asked for here since. */
@@ -98,6 +100,8 @@ export function SkinPanel({ model, page, asked, onTry, onChange, onDrop, onLeave
     const timer = setTimeout(() => setLate(true), TURNS)
     return () => clearTimeout(timer)
   }, [chosen, doc])
+  // A screen that is opened beside the first one meanwhile shows the same theme.
+  useEffect(() => void (isApp && wanted.current && turnDark(wanted.current === "dark")), [screens])
   useEffect(() => () => void (isApp && turnDark(null)), [])
   const theme = skin.themes.find(({ id }) => id === (chosen ?? now)) ?? skin.themes[0]
   const [open, setOpen] = useState<string | null>(null)
