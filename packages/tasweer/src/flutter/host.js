@@ -236,7 +236,11 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     if (!problem) {
       isDue = isFrail = false
       tell('ran', { version })
-    } else if (shadow.stands.learn(problem, { isOpen: true })) return run(version, make(version) || isFull)
+      return problem
+    }
+    if (shadow.stands.learn(problem, { isOpen: true })) return run(version, make(version) || isFull)
+    // What the app is to begin anew for is still to come, whatever makes it whole again.
+    isDue ||= isFull
     return problem
   }
   /** What the files had for each other when the page has been told of the widgets in all of them. */
@@ -318,6 +322,7 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     const files = changed.filter(isPart)
     // Code that was wrong before says nothing about this edit.
     if (lost !== null || !runner.isOpen || project.showOriginal || project.problem) return
+    const wasDue = isDue
     await bringLetters(changed)
     const before = new Map(files.map((file) => [file, hadOf(project, file)]))
     const marks = new Map(shadow.marks)
@@ -327,6 +332,7 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     shadow.put(before, marks)
     places = { ...places, files: at, wears }
     gone = had
+    isDue = wasDue
     const as = (known, none) => Object.fromEntries(files.filter(isDart).map((file) => [file.slice(4), known[file.slice(4)] ?? none]))
     tell('places', { version: places.version, files: as(at, []), wears: as(wears, {}), gone: gone.told((pattern) => shadow.like(pattern)) })
     const [first] = problemsIn(problem)
@@ -393,9 +399,8 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     if (hasLetters) await bringLetters([PUBSPEC])
     const isNew = isFull || isOtherwise || (lacking.length > 0 && project.fonts().some(({ name }) => lacking.includes(name)))
     const problem = await run(places.version, isNew)
-    if (problem) isDue ||= isNew
     // Scripts of the page itself come only with another page.
-    else if (shadow.stands.tags !== tags) host.reload()
+    if (!problem && shadow.stands.tags !== tags) host.reload()
     host.icons.forget()
     report(problem)
     tellSoon()

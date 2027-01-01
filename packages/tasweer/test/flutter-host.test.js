@@ -518,6 +518,24 @@ test('начало, которое не удалось, не задержива�
   close()
 })
 
+test('приложение, которому пора начать сначала, начинает и тогда, когда его код собрался не сразу', async (t) => {
+  const lab = await openShop(t, { files: { 'lib/prices.dart': 'final prices = [120, 90];\n', 'lib/notes.dart': '// Заметки.\n' } })
+  const { problems, close } = await lab.page('one')
+  // As when a branch is switched: what was made at the beginning is another thing now, and some file is not whole yet.
+  lab.put('lib/notes.dart', '// BROKEN\n')
+  lab.put('lib/prices.dart', 'final prices = [120, 95];\n')
+  await lab.wait(() => problems().length)
+  lab.put('lib/notes.dart', '// Заметки.\n')
+  await lab.wait(() => problems().length > 1)
+  assert.equal(problems()[1], null)
+  assert.deepEqual(lab.asked(), ['run', 'restart', 'restart'])
+  // Once is enough.
+  lab.put('lib/notes.dart', '// Другие заметки.\n')
+  await lab.wait(() => lab.asked().length > 3)
+  assert.equal(lab.asked().at(-1), 'reload')
+  close()
+})
+
 test('пока приложение на странице ещё запускается, новая правка его ждёт, но не вечно', async (t) => {
   const lab = await openShop(t)
   /** A page of the app: it hears the news, and says when its app is there. */
