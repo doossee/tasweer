@@ -48,6 +48,18 @@ export function shortened(long) {
   return out + code.slice(at)
 }
 
+const OF_DART = /^[ \t]*(import|export)\s+(['"])dart:ui\2([^;'"]*);/gm
+/** What a plugin lays over the app, a map or a page, it tells the browser through this name. Flutter once had it in `dart:ui` and has it in a library of its own now, and plugins of some years ago still look for it there. */
+export function withViews(code) {
+  if (code.includes('dart:ui_web')) return code
+  return code.replace(OF_DART, (line, word, quote, told) => {
+    const [, prefix] = /\bas\s+(\w+)/.exec(told) ?? []
+    // A file that only gives the whole of that library on is how others get it.
+    const isWanted = word === 'export' ? !told.trim() : new RegExp(`${prefix ? `\\b${prefix}\\s*\\.\\s*` : '(?<![\\w.$])'}platformViewRegistry\\b`).test(code)
+    return isWanted ? `${line} ${word} 'dart:ui_web'${prefix ? ` as ${prefix}` : ''} show platformViewRegistry;` : line
+  })
+}
+
 const NOT_FOR = /throw UnsupportedError\(\s*(['"])DefaultFirebaseOptions (?:have not been configured for (\w+)|are not supported)[^;]*;/g
 /** The settings of Firebase are code too, which a program writes for the devices that it has been asked for. For all others there is an error in it, and here the ones for a phone do. */
 function withFirebase(code) {

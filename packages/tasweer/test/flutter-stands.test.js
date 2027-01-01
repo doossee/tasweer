@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
-import { forBrowser, shortened } from '../src/flutter/browser.js'
+import { forBrowser, shortened, withViews } from '../src/flutter/browser.js'
 import { ffiOf, isNative, withNative } from '../src/flutter/ffi.js'
 import { isForWeb, optionsIn } from '../src/flutter/firebase.js'
 import { packagesOf } from '../src/flutter/packages.js'
@@ -568,6 +568,16 @@ void write() {
   assert.match(made('tasweer_ffi/lib/structs.dart'), /^import 'package:isar_community\/src\/core\.dart' as part0;$/m)
   // One that is made for browsers too has the part for those.
   assert.equal(stands(t, isar, { others: ['isar_community'] }).all.put().size, 0)
+})
+
+test('плагины прошлых лет находят то, чем они кладут на экран карту или страницу, в новой библиотеке Flutter', () => {
+  const asks = (at) => `void show() => ${at}platformViewRegistry.registerViewFactory('map', (int id) => make());\n`
+  const moved = (word, as = '') => ` ${word} 'dart:ui_web'${as} show platformViewRegistry;`
+  assert.equal(withViews(`import 'dart:ui' as ui;\n${asks('ui.')}`), `import 'dart:ui' as ui;${moved('import', ' as ui')}\n${asks('ui.')}`)
+  assert.equal(withViews(`import "dart:ui";\n${asks('')}`), `import "dart:ui";${moved('import')}\n${asks('')}`)
+  // Some of them had a file that gives the whole library on, or another one on a phone.
+  assert.equal(withViews("export 'dart:ui';\n"), `export 'dart:ui';${moved('export')}\n`)
+  for (const same of ["import 'dart:ui' as ui;\nfinal a = ui.Color(1);\n", "export 'dart:ui' show Color;\n", `import 'dart:ui' as ui;\nimport 'dart:ui_web' as web;\n${asks('web.')}`, `import 'dart:ui' as ui;\nclass platformViewRegistry {}\n`]) assert.equal(withViews(same), same)
 })
 
 test('на страницу попадает то, что плагин просит туда вставить', (t) => {
