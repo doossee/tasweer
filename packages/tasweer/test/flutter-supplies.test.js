@@ -6,6 +6,7 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { assetsIn, familiesIn, lettersIn, lookIn, settingsIn, withFamilies, withLetters } from '../src/flutter/assets.js'
+import { readFiles, writeFiles } from '../src/flutter/manifest.js'
 import { movedIn, packagesOf } from '../src/flutter/packages.js'
 import { FlutterProject } from '../src/flutter/project.js'
 import { Supplies } from '../src/flutter/supplies.js'
@@ -260,4 +261,17 @@ test('пакеты другого Flutter – другие, хотя стоят 
   assert.deepEqual([...movedIn({ ...found, dirs }, found)], ['gap'])
   assert.equal(found.homeOf(path.join(found.dirs.get('gap').lib, 'src', 'gap.dart')), 'gap')
   assert.equal(found.homeOf(path.join(root, 'pubspec.yaml')), null)
+})
+
+test('список файлов приложения читается и пишется так же, как у Flutter', () => {
+  // Written by Flutter 3.50 itself, for a picture with finer ones beside it.
+  const said = '"DQEHE2Fzc2V0cy/Qp9Cw0LkgMC5wbmcMAw0BBwVhc3NldAcTYXNzZXRzL9Cn0LDQuSAwLnBuZw0CBwVhc3NldAcRYXNzZXRzLzIuMHgvMC5wbmcHA2RwcgYAAAAAAAAAAAAAAAAAAEANAgcFYXNzZXQHEGFzc2V0cy8zLjV4Ly5wbmcHA2RwcgYAAAAAAAAAAAAAAAAADEA="'
+  const files = readFiles(said)
+  assert.deepEqual([...files].map(([name, kinds]) => [name, kinds.map((one) => Object.fromEntries(one))]), [['assets/Чай 0.png', [{ asset: 'assets/Чай 0.png' }, { asset: 'assets/2.0x/0.png', dpr: 2 }, { asset: 'assets/3.5x/.png', dpr: 3.5 }]]])
+  assert.equal(writeFiles(files), said)
+  // With many of them the head of the list is longer, and so is the name of one.
+  for (const many of [253, 254, 70_000]) {
+    const all = new Map(Array.from({ length: many }, (_, i) => [`${'long/'.repeat(i % 60)}${i}.png`, [new Map([['asset', `${i}.png`], ['dpr', i / 2]])]]))
+    assert.deepEqual(readFiles(writeFiles(all)), all, String(many))
+  }
 })

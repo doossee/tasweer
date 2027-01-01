@@ -233,6 +233,8 @@ export const fontsNow = (project, fonts) =>
 /** The letters of an app, with those that the drafts bring. */
 export const lettersOf = (project) => ({
   families: familiesIn(project.pubspec()),
+  /** What they bring for a library of fonts, that finds its letters by the names of their files. */
+  files: project.edits.flatMap((edit) => (edit.type === 'font' && edit.takes) || []),
   /** Where the file is on the disk. */
   at(asset) {
     const text = project.pubspec()

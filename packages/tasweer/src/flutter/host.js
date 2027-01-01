@@ -16,10 +16,12 @@ import { portsFor } from '../registry.js'
 import { isPicture } from '../sources.js'
 import { watch } from '../watch.js'
 import { assetsIn, isTaken, PUBSPEC } from './assets.js'
+import { isTerms } from './google.js'
 import { FlutterIcons } from './icons.js'
 import { keep } from './keeper.js'
 import { Letters, LIST } from './letters.js'
 import { holdLine, LINE } from './lines.js'
+import { FILES } from './manifest.js'
 import { goOut, OUT } from './outside.js'
 import { codeIn, Gone, isMadeOf, onceInData } from './once.js'
 import { shelfOf } from './packages.js'
@@ -182,7 +184,7 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   }
   const isThere = (project, file) => project.exists(file) || project.created().includes(file)
   /** What the app is made of, and the data that it takes along. Pictures it asks for one by one. */
-  const isPart = (file) => file.startsWith('lib/') || isWords(file) || (isText(file) && !isPicture(file) && isTaken(assetsIn(desk.page.pubspec()), file))
+  const isPart = (file) => file.startsWith('lib/') || isWords(file) || (isText(file) && !isPicture(file) && !isTerms(file) && isTaken(assetsIn(desk.page.pubspec()), file))
   /** A file as the app has it. Null for one that is new. */
   const hadOf = (project, file) => (shadow.texts.has(file) ? shadow.texts.get(file) : isDart(file) && shadow.has(file) ? project.disk(file) : null)
   /** Words of the code that stand for a picture: `honey`, when the app shows `assets/$name.png`. They are remembered, because an edit of one may be taken back. */
@@ -303,11 +305,12 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     places = { version, files: { ...places.files, ...told }, wears: { ...places.wears, ...wears } }
     return run(version, changes.some((change) => isOther(project, ...change)) || isBegun)
   }
-  /** The page takes letters in that an edit has brought, before there are words in them. */
+  /** The page takes letters in that an edit has brought, before there are words in them. A library of fonts looks for its own once, when the app begins. */
   const bringLetters = async (files) => {
     if (!files.includes(PUBSPEC)) return
     await allHere()
     tell('letters')
+    if (desk.project.letters().files.length) isDue = true
   }
   /** Refuses an edit that the app cannot be made with: it would stand among the others and never be seen. */
   const compile = async (changed) => {
@@ -487,7 +490,7 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   const seen = (_, file) => {
     changed.add(file)
     clearTimeout(timer)
-    if (isUp) timer = setTimeout(takeIn, 60)
+    if (isUp) timer = setTimeout(() => takeIn().catch((error) => logger.error(error.stack)), 60)
   }
   const phrases = () => [...desk.page.phrases().files].filter(isPart)
   const watchers = new Map()
@@ -578,7 +581,8 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   /** What has to be said to the page in another way than the tool says it. */
   const otherWords = (address) => {
     if (NAMES.test(address)) return (said) => said.replaceAll(`${runner.address}/`, '/')
-    return address.split('?')[0] === LIST ? (said) => JSON.stringify(letters.among(taken.among(JSON.parse(said)))) : null
+    const [asked] = address.split('?')
+    return asked === LIST ? (said) => JSON.stringify(letters.among(taken.among(JSON.parse(said)))) : asked === FILES ? (said) => taken.withThose(said) : null
   }
   /** Gives what the tool of Flutter has at an address, or what `otherwise` does when it has nothing there. */
   const pass = (req, res, address = req.url, otherwise = null, tries = 3) => {

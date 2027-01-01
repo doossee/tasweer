@@ -59,12 +59,18 @@ async function fetched(address) {
 }
 const isFont = (bytes) => bytes.length > 4 && [0x00010000, 0x4f54544f, 0x74727565].includes(bytes.readUInt32BE(0))
 
+const TERMS = /^(OFL|LICENSE|UFL)\.txt$/i
+/** Whether a file is such a text, which came along with a font: `Lora-OFL.txt`. No app reads it. */
+export function isTerms(file) {
+  const [, name, terms] = /([^/]+)-([^/-]+)$/.exec(file) ?? []
+  return TERMS.test(terms) && [...families().keys()].some((family) => family.replaceAll(' ', '') === name)
+}
 /** Under which terms the font may be given to others: the text goes along with it. It is not worth doing without the font when there is none to be had. */
 async function termsOf(name) {
   try {
     const said = (await fetched(`${PAGES()}/download/list?family=${encodeURIComponent(name)}`)).toString()
     const { manifest } = JSON.parse(said.slice(said.indexOf('{')))
-    const found = manifest.files.find(({ filename }) => /^(OFL|LICENSE|UFL)\.txt$/i.test(filename))
+    const found = manifest.files.find(({ filename }) => TERMS.test(filename))
     return found?.contents ? { name: `${name.replace(/ /g, '')}-${found.filename}`, text: found.contents } : null
   } catch {
     return null

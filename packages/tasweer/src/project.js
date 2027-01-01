@@ -533,7 +533,10 @@ export class Project {
   /** Contents with drafts, for files that are not components. They may be put over what somebody else has made of the file. */
   text(rel, code = this.disk(rel)) {
     if (!this.exists(rel) && !this.edits.some((e) => e.file === rel)) return null
-    return foldText(rel, code, this.showOriginal ? [] : this.edits.filter((e) => e.file === rel)).code
+    // The terms of a font come as a whole, like a picture.
+    const kept = this.asset(rel) && this.drawing(rel)
+    if (kept) return this.assets.read(kept).toString()
+    return foldText(rel, code, this.showOriginal ? [] : this.edits.filter((e) => e.file === rel && e.type !== 'asset')).code
   }
 
   scan() {

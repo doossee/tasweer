@@ -2,6 +2,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { assetsIn, familiesIn, isTaken, lettersIn, PUBSPEC } from './assets.js'
+import { readFiles, writeFiles } from './manifest.js'
 
 const PLACE = '/assets/'
 const LETTERS = /\.(ttf|otf|ttc|woff2?)$/i
@@ -25,11 +26,13 @@ const settingsOf = (dir) => {
 }
 
 export class Taken {
-  /** @param {{ dir: string, name: string, packages(): Map<string, { root: string, lib: string }>, letters?(): { families: ReturnType<typeof familiesIn>, at(asset: string): string | null } }} about `dir` is the copy that the app runs from, `name` its own package, `packages` are all that it has now, and `letters` those of the drafts */
+  /** @param {{ dir: string, name: string, packages(): Map<string, { root: string, lib: string }>, letters?(): { families: ReturnType<typeof familiesIn>, files?: string[], at(asset: string): string | null } }} about `dir` is the copy that the app runs from, `name` its own package, `packages` are all that it has now, and `letters` those of the drafts */
   constructor(about) {
     Object.assign(this, about)
     /** The letters that come with packages, once others than at the beginning may be there. */
     this.ofPackages = []
+    /** Files that edits have brought for a library of fonts. */
+    this.come = new Set()
   }
 
   /**
@@ -68,6 +71,13 @@ export class Taken {
       const within = (asset) => (asset.startsWith('packages/') ? asset : `packages/${name}/${asset}`)
       return familiesIn(settingsOf(root)).map(({ family, fonts }) => ({ family: `packages/${name}/${family}`, fonts: fonts.map((font) => ({ ...font, asset: within(font.asset) })) }))
     })
+  }
+  /** The list of all files of the app, with those that a library of fonts has got since the tool has made it: it looks for its letters there. */
+  withThose(text) {
+    for (const file of this.letters?.().files ?? []) this.come.add(file)
+    const files = readFiles(text)
+    const fresh = [...this.come].filter((file) => !files.has(file) && this.#find(file))
+    return fresh.length ? writeFiles(new Map([...files, ...fresh.map((file) => [file, [new Map([['asset', file]])]])])) : text
   }
   /** The list of the app's letters with those that have come since the tool has made it. */
   among(list) {
