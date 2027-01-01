@@ -6,6 +6,7 @@ import { indentAt } from '../layout.js'
 import { setPhrase } from '../locales.js'
 import { children } from '../nodes.js'
 import { brokenBy } from './asserts.js'
+import { givenBy } from './built.js'
 import { contextFor } from './context.js'
 import { inForm, isMany, NOTHING, shownIn } from './forms.js'
 import { gapOf, kindOfBlock, listedAt, spacedFor } from './gaps.js'
@@ -37,7 +38,7 @@ import { unsure } from './sure.js'
 import { tint } from './tint.js'
 import { counted, countsOf, habitOf, sizedAs } from './units.js'
 import { argOf, bare, canBeConst, constAt, constsIn, fixedBy, fixPoints, hasUnsaid, isCounted, isUsual, madeIn, placesOf, saysConst, unfix, unready, unseen, valueOf } from './values.js'
-import { ways } from './ways.js'
+import { topOf, ways } from './ways.js'
 
 /**
  * A block on its way to a place.
@@ -420,6 +421,8 @@ function nameEmpty(s, mod, { way, listNode, thing, node }) {
   const own = librariesNow().libraries.sortOf(thing) === 'widget' ? 'Widget' : prefix ? `${prefix}.${name}` : name
   s.appendLeft(listNode.open, `<${/^\w+$/.test(asked) ? asked : own}>`)
 }
+/** What stands where there has to be something, and nobody sees it. In a page that scrolls that is a part of one as well. */
+const emptyFor = (element) => (isSliver(element) || element.slot?.attr.name === 'sliver' ? 'SliverToBoxAdapter()' : NOTHING)
 /** Leaves its place in the code. What has to hold something gets something that nobody sees. */
 function takeOut(s, mod, element, isNear = false, as = undefined) {
   const { whole, listNode, slot, way } = element
@@ -431,14 +434,13 @@ function takeOut(s, mod, element, isNear = false, as = undefined) {
   if (listNode) {
     const node = placedIn(element)
     checkGone(s, mod, way, node)
-    return void s.overwrite(node === whole ? startOf(mod, whole) : node.start, node.end, (fixedBy(above(way, node)) ? '' : 'const ') + NOTHING)
+    return void s.overwrite(node === whole ? startOf(mod, whole) : node.start, node.end, (fixedBy(above(way, node)) ? '' : 'const ') + emptyFor(element))
   }
   const { attr, holder } = slot
   const needs = holder.told.find((t) => t.name === attr.name)?.required || isFilling(holder) || (attr.name === 'child' && isForeign(holder))
   if (attr.name && !needs) return remove(s, mod, rowOf(holder.node.args), attr)
   checkGone(s, mod, way, attr.value)
-  const word = fixedBy(above(way, attr)) ? '' : 'const '
-  s.overwrite(attr.value.start, attr.value.end, word + (attr.name === 'sliver' ? 'SliverToBoxAdapter()' : NOTHING))
+  s.overwrite(attr.value.start, attr.value.end, (fixedBy(above(way, attr)) ? '' : 'const ') + emptyFor(element))
 }
 
 /**
@@ -464,6 +466,8 @@ function withHolders(mod, element) {
   const { slot, listNode } = element
   const { attr } = slot ?? {}
   const holder = standing(slot?.holder)
+  // Something else is shown in the same place at another time.
+  if (oneOf(element)) return element
   if (listNode || !holder || holder.thing.unit.path.startsWith(`${librariesNow().root}/`) || !holder.list || !holder.whole || holder.page) return element
   const [tag] = holder.tag.split('.')
   const isNeeded = holder.told.find((t) => t.name === attr.name)?.required
@@ -515,12 +519,21 @@ function negated(mod, test) {
   return ['Name', 'Member', 'Call', 'Index', 'Brackets'].includes(test.type) ? `!${text}` : `!(${text})`
 }
 
-/** One way of a condition goes, and the others stay. */
-function takeWay(s, mod, element, node) {
-  const { whole, way, listNode } = element
-  let home = whole
-  for (let next = whole; next && next !== node; next = ways(next).find((one) => one.start <= node.start && one.end >= node.end)) if (ways(next).length > 1) home = next
-  if (home.type === 'IfElement' && listNode && !isLone(mod, element)) {
+/**
+ * Where a block is only one of several things that are shown in its place: at the end of a way of a function, or of a condition. Null where it stands there for itself.
+ * @returns {{ way: object[], node: object } | null}
+ */
+function oneOf({ steps = [], whole, top, way }) {
+  const step = steps.find(({ fn, given }) => givenBy(fn).some((value) => shows(value, given)))
+  if (step) return { way: step.way, node: topOf(step.way) }
+  return shows(whole, top) ? { way, node: top } : null
+}
+/** One of these ways goes, and the others stay. */
+function takeWay(s, mod, element, { way, node }) {
+  const { whole, listNode } = element
+  let home = way === element.way ? whole : null
+  for (let next = home; next && next !== node; next = ways(next).find((one) => one.start <= node.start && one.end >= node.end)) if (ways(next).length > 1) home = next
+  if (home?.type === 'IfElement' && listNode && !isLone(mod, element)) {
     if (home.no && home.no.start <= node.start) return void s.remove(home.yes.end, home.no.end)
     if (home.no && !home.shape) {
       s.overwrite(home.test.start, home.test.end, negated(mod, home.test))
@@ -528,7 +541,7 @@ function takeWay(s, mod, element, node) {
     }
   }
   checkGone(s, mod, way, node)
-  s.overwrite(node.start, node.end, (fixedBy(above(way, node)) ? '' : 'const ') + NOTHING)
+  s.overwrite(node.start, node.end, (fixedBy(above(way, node)) ? '' : 'const ') + emptyFor(element))
 }
 
 /** Neighbours from the first to the last. */
@@ -699,12 +712,12 @@ const change = {
     return inSteps(mod, (s, now) => unshare(s, now, block.apart), (s, now) => takeOut(s, now, standing(need(now, id)), isNear, block.own?.as), (s, now) => put(s, now, { ...edit, isNear }, block))
   },
   remove(mod, edit) {
-    const element = movable(mod, edit.id)
-    const { top } = element
-    if (edit.was !== undefined && sourceOf(mod, element.whole) !== edit.was) throw new EditError('Блок в коде уже другой.')
-    if (!edit.to && shows(element.whole, top)) return inSteps(mod, (s) => takeWay(s, mod, element, top))
+    const block = movable(mod, edit.id)
+    if (edit.was !== undefined && sourceOf(mod, block.whole) !== edit.was) throw new EditError('Блок в коде уже другой.')
     // One that goes to another file takes all of the condition along, and leaves what it stood in.
-    return inSteps(mod, (s) => takeOut(s, mod, edit.to ? element : withHolders(mod, element)))
+    const element = edit.to ? block : withHolders(mod, block)
+    const spot = edit.to ? null : oneOf(element)
+    return inSteps(mod, (s) => (spot ? takeWay(s, mod, element, spot) : takeOut(s, mod, element)))
   },
   duplicate(mod, edit) {
     const first = movable(mod, edit.id)

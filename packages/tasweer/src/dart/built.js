@@ -1,5 +1,6 @@
 // A part of a screen may have a function of its own: what stands in a column is `_header()`, and the row that a person sees there is written further down, `Widget _header() => Row(…)`. Where only one
 // place of the code calls that function, the row stands in that place. There it is taken from, and there another block comes beside it.
+import { children } from '../nodes.js'
 import { callsOf, outerIn } from './context.js'
 import { leadsTo } from './ways.js'
 
@@ -16,6 +17,17 @@ const LINES = /^(Block|If|SwitchLine|CaseLines|Labeled|Try)$/
 function isGiven(way, node) {
   const i = way.findLastIndex(({ type }) => type === 'Gives' || type === 'Return')
   return i > 0 && !way[0].body.later && way.slice(1, i).every(({ type }) => LINES.test(type)) && leadsTo(way[i].value, node)
+}
+
+/** All that a function gives back, be it at the end of a loop or of a condition. @returns {object[]} */
+export function givenBy({ body }) {
+  const found = []
+  const visit = (node) => {
+    if (node.type === 'Gives' || node.type === 'Return') return node.value && found.push(node.value)
+    if (!/^(Named)?Function$/.test(node.type)) for (const child of children(node)) visit(child)
+  }
+  visit(body)
+  return found
 }
 
 /** So many functions may hand on what another one gives. */
