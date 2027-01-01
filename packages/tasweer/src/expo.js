@@ -12,6 +12,7 @@ import { addedAt, Copies } from './copies.js'
 import { openDesk } from './desk.js'
 import { preview } from './draft.js'
 import { StartError } from './errors.js'
+import { fillDocument } from './expo/document.js'
 import { named } from './expo/news.js'
 import { pageScript, waitScript } from './expo/page.js'
 import { pagesIn } from './expo/pages.js'
@@ -118,7 +119,10 @@ export async function openExpo(root, { port: given = FIRST, isOnly = false, env 
     if (!mod) return null
     project.follow(new Map([[file, mod]]))
     const shown = project.shown(mod)
-    return preview(shown, null, (s) => signLooks(s, shown)).code
+    return preview(shown, null, (s) => {
+      signLooks(s, shown)
+      fillDocument(s, shown, root)
+    }).code
   }
   const said = ({ id, file }) => {
     let text = null

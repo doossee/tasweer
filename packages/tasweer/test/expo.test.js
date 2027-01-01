@@ -6,11 +6,14 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
+import MagicString from 'magic-string'
 import { mistakeIn } from '../src/child.js'
 import { withContent, withSource } from '../src/expo/classes.js'
+import { fillDocument } from '../src/expo/document.js'
 import { HAS, named, tellAll } from '../src/expo/news.js'
 import { pageScript, waitScript } from '../src/expo/page.js'
 import { pagesIn } from '../src/expo/pages.js'
+import { parseModule } from '../src/parse.js'
 import { srcOf } from '../src/platforms/expo.js'
 import { temp } from './site.js'
 
@@ -25,6 +28,39 @@ test('страницы приложения стоят по адресам, ко
   assert.deepEqual(pageAt('/teas'), { path: '/teas', own: ['src/app/(tabs)/teas.tsx'], around: ['src/app/(tabs)/_layout.tsx', 'src/app/_layout.tsx'] })
   // Для браузера есть своя.
   assert.deepEqual(pageAt('/tea/:id').own, ['src/app/tea/[id].web.tsx'])
+})
+
+test('обёртка страниц, написанная до Expo 58, всё равно ставит на страницу вид и код приложения', () => {
+  const root = temp('document')
+  const router = path.join(root, 'node_modules/expo-router/package.json')
+  fs.mkdirSync(path.dirname(router), { recursive: true })
+  const shown = (version, code, file = 'app/+html.tsx') => {
+    fs.writeFileSync(router, JSON.stringify({ name: 'expo-router', version }))
+    const s = new MagicString(code)
+    fillDocument(s, parseModule(file, code), root)
+    return s.toString()
+  }
+  const html = (head, body, first = '') => `${first}import { ScrollViewStyleReset } from 'expo-router/html'
+
+export default function Root({ children }) {
+  return (
+    <html lang="en">
+      <head>
+        <ScrollViewStyleReset />
+      ${head}</head>
+      <body>{children}${body}</body>
+    </html>
+  )
+}
+`
+  const old = html('', '')
+  assert.equal(shown('58.1.2', old), html('{useTasweerDocument().headNodes}', '{useTasweerDocument().bodyNodes}', "import { useServerDocumentContext as useTasweerDocument } from 'expo-router/html'; "))
+  // Раньше их ставил сам Expo, а новая обёртка ставит их сама.
+  assert.equal(shown('57.0.9', old), old)
+  const own = html('{useServerDocumentContext().headNodes}', '{useServerDocumentContext().bodyNodes}', "import { useServerDocumentContext } from 'expo-router/html'\n")
+  assert.equal(shown('58.1.2', own), own)
+  // Других файлов это не касается.
+  assert.equal(shown('58.1.2', old, 'app/index.tsx'), old)
 })
 
 test('код приложения может лежать и в "src", и прямо в проекте', () => {
