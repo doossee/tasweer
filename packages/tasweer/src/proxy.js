@@ -9,15 +9,16 @@ const OF_LINE = ['connection', 'keep-alive', 'transfer-encoding', 'proxy-connect
 /**
  * @param {number} port
  * @param {(error: Error) => string} [failed] what to say when that server does not answer
+ * @param {(headers: import('node:http').IncomingHttpHeaders) => import('node:http').OutgoingHttpHeaders} [told] what to say to the browser in the place of its headers
  */
-export function proxyTo(port, failed = (error) => error.message) {
+export function proxyTo(port, failed = (error) => error.message, told = (headers) => headers) {
   return {
     /** @param {(error: Error) => void} [unheard] what to do with a question for a page that has not reached that server at all: it has just ended, or it has closed a line that was kept open */
     request(req, res, unheard) {
       const out = http.request({ host: HOST, port, method: req.method, path: req.url, headers: req.headers }, (answer) => {
         // Somebody else has answered meanwhile.
         if (res.writableEnded) return void answer.destroy()
-        const headers = { ...answer.headers }
+        const headers = { ...told(answer.headers) }
         for (const name of OF_LINE) delete headers[name]
         res.writeHead(answer.statusCode, answer.statusMessage, headers)
         // The first words of a page may come long before the last ones.

@@ -6,6 +6,7 @@ import net from 'node:net'
 import path from 'node:path'
 import { resolver } from '../resolve.js'
 import { ENDS } from './files.js'
+import { tellAll } from './news.js'
 
 const { root, port } = JSON.parse(process.env.TASWEER_SITE)
 const need = createRequire(path.join(root, 'package.json'))
@@ -52,6 +53,18 @@ let born = new Set()
 let drawn = new Map()
 /** The maps of all files that Metro works with. */
 const graphs = new Set()
+/** The editor writes its notes into a folder of the project at each edit, and those are no news for the app. */
+const isNote = ({ changes, rootDir, eventsQueue = [] }) => {
+  const files = changes ? ['addedFiles', 'modifiedFiles', 'removedFiles'].flatMap((kind) => [...(changes[kind] ?? [])].map(([file]) => path.resolve(rootDir, file))) : eventsQueue.map(({ filePath }) => filePath)
+  return files.length > 0 && files.every((file) => file.startsWith(path.join(root, '.tasweer') + path.sep))
+}
+function join(graph) {
+  if (!graph || graphs.has(graph)) return
+  graphs.add(graph)
+  const watcher = graph.getWatcher()
+  const { emit } = watcher
+  watcher.emit = (what, ...about) => (what === 'change' && isNote(about[0]) ? true : emit.call(watcher, what, ...about))
+}
 
 /** Tells Metro that these files are others now, as the system does when somebody has saved them. */
 function tell(files) {
@@ -77,7 +90,7 @@ process.on('message', ({ code, changed, added }) => {
 const Bundler = partOf('Bundler.js')
 const { transformFile } = Bundler.prototype
 Bundler.prototype.transformFile = async function (full, options, given) {
-  if (this._depGraph) graphs.add(this._depGraph)
+  join(this._depGraph)
   const file = given || options.type === 'asset' ? null : nameOf(full)
   const text = file && (await codeOf(file))
   return transformFile.call(this, full, options, typeof text === 'string' ? Buffer.from(text) : given)
@@ -87,7 +100,7 @@ const resolve = resolver(root, { isThere: (file) => born.has(posix(path.relative
 const Graph = partOf('node-haste/DependencyGraph.js')
 const { resolveDependency } = Graph.prototype
 Graph.prototype.resolveDependency = function (from, dependency, ...rest) {
-  graphs.add(this)
+  join(this)
   // In older ones it was the name alone.
   const name = dependency?.name ?? dependency
   const to = (born.size || drawn.size) && nameOf(from) !== null && /^(\.|@|~|#|[\w-]+\/)/.test(name) ? resolve(name, from) : null
@@ -96,6 +109,8 @@ Graph.prototype.resolveDependency = function (from, dependency, ...rest) {
   if (file && born.has(file)) return { type: 'sourceFile', filePath: to }
   return resolveDependency.call(this, from, dependency, ...rest)
 }
+
+tellAll(partOf('HmrServer.js'), partOf('IncrementalBundler.js'))
 
 /** It is only for us who stand in front of it, so it gets a place of its own. All that it tells others of itself is the one that we stand at. */
 const { listen } = net.Server.prototype

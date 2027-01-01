@@ -11,6 +11,7 @@ import { addedAt, Copies } from './copies.js'
 import { openDesk } from './desk.js'
 import { preview } from './draft.js'
 import { ENDS } from './expo/files.js'
+import { named } from './expo/news.js'
 import { pageScript, waitScript } from './expo/page.js'
 import { pagesIn } from './expo/pages.js'
 import { frontOf, launcher, scriptsOf } from './front.js'
@@ -63,7 +64,9 @@ export async function openExpo(root, { port: given = FIRST, isOnly = false, env 
   let watcher = null
 
   const front = frontOf({ base: () => BASE })
-  const lines = linesTo(() => {})
+  /** How many times something has been edited. Each page is told, see expo/page.js. */
+  let changes = 0
+  const lines = linesTo((event, _, answer) => event === 'changes' && answer(event, changes))
   const reload = () => lines.send('reload')
 
   /** Hands a question on to Expo. When that one ends by itself, it is known here a moment later, and the question goes to the one that takes its place. */
@@ -151,6 +154,7 @@ export async function openExpo(root, { port: given = FIRST, isOnly = false, env 
       resolve: async (source, importer) => resolve(source, importer),
       async refresh(files) {
         running?.say({ added: addedNow(), changed: files })
+        lines.send('changes', ++changes)
         // What the app gives out as it is goes by no news.
         if (files.some((file) => file.startsWith('public/'))) reload()
       },
@@ -170,9 +174,9 @@ export async function openExpo(root, { port: given = FIRST, isOnly = false, env 
   }
 
   /** What every page of the app runs before its own code. */
-  const head = () => {
+  const head = (at) => {
     const source = desk.dataSource()
-    return scriptsOf([{ children: pageScript(BASE) }, ...(source ? [{ children: shim(BASE, source, desk.sessions.data.writes) }] : []), { children: states(BASE) }, { children: launcher(BASE) }])
+    return scriptsOf([{ children: pageScript(BASE, at) }, ...(source ? [{ children: shim(BASE, source, desk.sessions.data.writes) }] : []), { children: states(BASE) }, { children: launcher(BASE) }])
   }
 
   /** Tells the desk that the app answers. It may take more than one start until then. */
@@ -202,8 +206,8 @@ export async function openExpo(root, { port: given = FIRST, isOnly = false, env 
     mine.say({ added: addedNow() })
     const at = await mine.ready
     arrived(url)
-    proxy = proxyTo(at, (error) => `Expo не отвечает. ${error.message}`)
-    front.opened({ desk, head })
+    proxy = proxyTo(at, (error) => `Expo не отвечает. ${error.message}`, named)
+    front.opened({ desk, head, turn: () => changes })
     return url
   })
   /** The same while somebody may be waiting for a page. */
