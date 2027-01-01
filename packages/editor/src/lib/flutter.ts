@@ -12,6 +12,9 @@ export const fileUrl = (file: string) => `${isApp ? '/assets' : ''}/${file}`
 /** An element that stands for something on the canvas, and the widgets that it is, the outer ones first. */
 type Stand = Element & { tasweer?: string[] }
 
+/** All colours that an app has painted its page with, and the fonts of the words there. Bars and switches of Flutter itself have no element of their own. */
+export type Seen = { grounds: string[]; inks: string[]; lines: string[]; fonts: string[] }
+
 type Mirror = {
   /** Shows another page of the app, as if its address had been written by hand. */
   go(path: string): void
@@ -21,8 +24,7 @@ type Mirror = {
   photo(dom: Element): HTMLCanvasElement
   /** Shows the app in its dark theme, or in its light one, also when its `themeMode` says another. Null leaves it to the app. One that gives only the theme it has chosen stays as it is. */
   dark(is: boolean | null): void
-  /** All colours that the app has painted its page with. Bars and switches of Flutter itself have no element there. */
-  seen: { grounds: string[]; inks: string[]; lines: string[] }
+  seen: Seen
   /** Closes the menu that is open, when what has been pressed is not in it. */
   leave(dom: Element | null, at: { x: number; y: number }): void
   /** Why the page does not show the code as it is, or what has failed in it. */

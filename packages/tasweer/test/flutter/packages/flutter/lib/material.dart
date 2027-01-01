@@ -42,11 +42,25 @@ class ColorScheme {
 }
 
 class TextTheme {
-  const TextTheme({this.headlineSmall, this.titleMedium, this.bodyLarge, this.bodyMedium});
+  const TextTheme({this.displayLarge, this.displayMedium, this.displaySmall, this.headlineLarge, this.headlineMedium, this.headlineSmall, this.titleLarge, this.titleMedium, this.titleSmall, this.bodyLarge, this.bodyMedium, this.bodySmall, this.labelLarge, this.labelMedium, this.labelSmall});
+  final TextStyle? displayLarge;
+  final TextStyle? displayMedium;
+  final TextStyle? displaySmall;
+  final TextStyle? headlineLarge;
+  final TextStyle? headlineMedium;
   final TextStyle? headlineSmall;
+  final TextStyle? titleLarge;
   final TextStyle? titleMedium;
+  final TextStyle? titleSmall;
   final TextStyle? bodyLarge;
   final TextStyle? bodyMedium;
+  final TextStyle? bodySmall;
+  final TextStyle? labelLarge;
+  final TextStyle? labelMedium;
+  final TextStyle? labelSmall;
+  TextTheme copyWith({TextStyle? displayLarge, TextStyle? displayMedium, TextStyle? displaySmall, TextStyle? headlineLarge, TextStyle? headlineMedium, TextStyle? headlineSmall, TextStyle? titleLarge, TextStyle? titleMedium, TextStyle? titleSmall, TextStyle? bodyLarge, TextStyle? bodyMedium, TextStyle? bodySmall, TextStyle? labelLarge, TextStyle? labelMedium, TextStyle? labelSmall}) => throw '';
+  TextTheme merge(TextTheme? other) => throw '';
+  TextTheme apply({String? fontFamily, double fontSizeFactor = 1.0, double fontSizeDelta = 0.0, Color? displayColor, Color? bodyColor}) => throw '';
 }
 
 abstract class ThemeExtension<T extends ThemeExtension<T>> {

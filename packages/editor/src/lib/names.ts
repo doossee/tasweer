@@ -202,8 +202,8 @@ function tintWords(token: string): string | null {
 
 /** A constant that is in no class has its file before the dot, `lib__ui__colors.kBrand`, and the code calls it `kBrand`. */
 export const codeName = (name: string) => name.replace(/(^|[-[,])lib_\w*\./g, "$1")
-/** The class that has a colour, or the file of one that is in no class. */
-const homeOfColor = (name: string) => name.match(/^((?:[A-Z]|lib_)\w*)\./)?.[1].split("__").at(-1)
+/** The class that has a colour or a style, or the file of one that is in no class. */
+const homeOf = (name: string) => name.match(/^((?:[A-Z]|lib_)\w*)\./)?.[1].split("__").at(-1)
 /** `AppColors.brand` is a colour by the name that a class has for it, and `AppTheme.colors.brand` has it in a part of that. */
 const unhomed = (token: string) => (/^([A-Z]|lib_)\w*\./.test(token) ? token.replace(/^\w+\./, "").replace(/^(colors?|palette)\./, "").replace(/\.shade/, " ") : token)
 /** The same without the letter that some put before all their constants: `kBrandColor`. */
@@ -226,13 +226,16 @@ export function colorWords(value: string) {
 }
 
 /** What each of several colours is called. The theme of an app and the project itself may both have one for the same thing, and then the second one says where it is from too: "Поверхность (AppColors)". */
-export function wordsAmong(names: string[]): (value: string) => string {
+export const wordsAmong = (names: string[]) => amongBy(names, colorWords)
+/** The same for styles of text: "title (AppText)". */
+export const typesAmong = (names: string[]) => amongBy(names, typeWords)
+function amongBy(names: string[], wordsOf: (value: string) => string): (value: string) => string {
   const times = new Map<string, number>()
-  for (const words of names.map(colorWords)) times.set(words, (times.get(words) ?? 0) + 1)
+  for (const words of names.map(wordsOf)) times.set(words, (times.get(words) ?? 0) + 1)
   return (value) => {
     const [name] = value.split("/")
-    const home = times.get(colorWords(name))! > 1 && homeOfColor(name)
-    return colorWords(value) + (home ? ` (${home})` : "")
+    const home = times.get(wordsOf(name))! > 1 && homeOf(name)
+    return wordsOf(value) + (home ? ` (${home})` : "")
   }
 }
 

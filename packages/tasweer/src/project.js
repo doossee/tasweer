@@ -1227,7 +1227,7 @@ export class Project {
     else if (at >= 0) {
       const old = mine[at]
       const joined = { ...old, ...edit, uid: old.uid, v: (old.v ?? 0) + 1 }
-      if (edit.type === 'class') Object.assign(joined, { changes: { ...old.changes, ...edit.changes }, was: old.was })
+      if (edit.type === 'class' || edit.type === 'style') Object.assign(joined, { changes: { ...old.changes, ...edit.changes }, was: old.was })
       if (['text', 'picture', 'icon'].includes(edit.type)) joined.was = old.was
       const without = mine.filter((e) => e !== old)
       const merged = mine.with(at, joined)
@@ -2365,8 +2365,11 @@ export class Project {
       : edit.type === 'class' ? e.target === edit.target
       : edit.type === 'picture' ? e.id === edit.id && e.name === edit.name && e.at === edit.at && e.way === edit.way
       : edit.type === 'icon' ? e.id === edit.id && e.way === edit.way
+      : edit.type === 'style' ? isSameWay(e.way, edit.way)
       : false)
     const at = edits.findLastIndex(same)
+    // What has been written over it since stands on it.
+    if (edit.type === 'style') return edits.slice(at).some((e) => e.type === 'patch') ? -1 : at
     // What all looks of a block have in common may have been changed in another one since.
     if (edit.type === 'class' && (![undefined, edit.alone].includes(edits[at]?.alone) || String(edits[at]?.picked ?? []) !== String(edit.picked ?? []))) return -1
     const rebuilt = edits.findLastIndex((e) => !['text', 'prop', 'phrase', 'class', 'variant', 'picture', 'icon'].includes(e.type) && (e.id === edit.id || e.id === edit.target || e.type === 'insert' || e.type === 'duplicate'))

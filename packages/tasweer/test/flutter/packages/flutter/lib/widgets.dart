@@ -63,6 +63,7 @@ enum BoxFit { fill, contain, cover, fitWidth, fitHeight, none, scaleDown }
 enum BlendMode { clear, src, srcOver, srcIn, modulate }
 enum BoxShape { rectangle, circle }
 enum FontStyle { normal, italic }
+enum Brightness { dark, light }
 enum TextAlign { left, right, center, justify, start, end }
 enum TextOverflow { clip, fade, ellipsis, visible }
 

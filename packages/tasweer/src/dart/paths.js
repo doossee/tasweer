@@ -40,6 +40,11 @@ function* partsOf(node) {
   }
   for (const key of Object.keys(node)) {
     if (SKIPPED.has(key)) continue
+    // What is laid over something else goes by that: `base.merge(const TextTheme(…))`.
+    if (key === 'args' && node.callee?.name === 'merge') {
+      for (const arg of node.args.list) yield [arg.name ?? nth('merge'), arg]
+      continue
+    }
     for (const child of Array.isArray(node[key]) ? node[key] : [node[key]]) if (typeof child?.type === 'string') yield [nameOf(node, key, child, nth), child]
   }
 }

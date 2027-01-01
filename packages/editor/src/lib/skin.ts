@@ -3,12 +3,16 @@ import { createContext } from "react"
 
 import type { Edit, Model, Skin, SkinColor, SkinPlace } from "@/lib/api"
 import { paint, rgbOf, writtenLike } from "@/lib/colors"
-import { brightnessOn, isApp, mirrorOf } from "@/lib/flutter"
+import { brightnessOn, isApp, type Seen } from "@/lib/flutter"
 import { isInk } from "@/lib/names"
 import type { Tree } from "@/lib/tree"
 
 /** Opens the colours of the whole site, at the one with this name. */
 export const SkinContext = createContext<((name?: string) => void) | null>(null)
+/** What that panel has in it. */
+export const IN_SKIN = isApp ? "Цвета и стили" : "Цвета"
+/** Styles of text stand there beside the colours, and some may be called the same: `type title`. */
+export const TYPE = "type "
 
 /** What is only tried on. `on` are the custom properties that it stands behind, each in one theme, or in every one, and corners that the code keeps go by their names. `text` is what a stylesheet would say. */
 export type Trial = { color?: string; text: string; on: { prop: string; theme: string | null }[] }
@@ -167,10 +171,10 @@ const GROUNDS = /surface|background|ground|container|card|canvas/i
 /**
  * Which of the colours of an app are on its page. The looks of its widgets name some, and others are only seen there: Flutter has painted a button with them, or a bar.
  * @param css what each of them is on the page now
+ * @param all what the page is painted with
  */
-export function shownOn({ doc, tree }: { doc: Document; tree: Tree }, { elements }: Pick<Model, "elements">, css: Map<string, string>): Set<string> {
+export function shownOn({ tree }: { tree: Tree }, { elements }: Pick<Model, "elements">, css: Map<string, string>, all: Seen | undefined): Set<string> {
   const named = namedIn(new Set([...tree.byId.keys()].flatMap((id) => elements[id]?.className?.classes.split(/\s+/) ?? [])), css.keys())
-  const all = mirrorOf(doc)?.seen
   const [grounds, inks, lines] = [all?.grounds, all?.inks, all?.lines].map((colors = []) => new Set(colors.map(paint)))
   // Two that look the same cannot be told from each other there, and then it is the one that a look names.
   const taken = new Set([...named].map((name) => `${isInk(name)} ${paint(css.get(name)!)}`))

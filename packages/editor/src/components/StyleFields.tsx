@@ -145,6 +145,7 @@ export function StyleFields({ title, slots, theme, colors, resolveColor, width, 
             faint={faint}
             shown={differ ? MIXED : keeps ? KEPT : when === null ? shownNow(property, style, own) : undefined}
             theme={own}
+            letters={stepBy("fontSize", first("fontSize")?.util ?? "", theme)?.px ?? (Number.parseFloat(style?.fontSize ?? "") || undefined)}
             colors={colors}
             resolveColor={resolveColor}
             now={def.color && style && !differ && !keeps && (when === null || !at) ? style[def.css![0] as "color"] : undefined}

@@ -14,7 +14,7 @@ const RARE = new Set([
   ...['primary', 'secondary', 'tertiary'].flatMap((name) => [`${name}Fixed`, `${name}FixedDim`].concat([`on${name[0].toUpperCase()}${name.slice(1)}Fixed`, `on${name[0].toUpperCase()}${name.slice(1)}FixedVariant`])),
 ])
 /** Styles of text of the same theme, with the sizes that they have unless the app says something else. */
-const STYLES = {
+export const STYLES = {
   displayLarge: 57, displayMedium: 45, displaySmall: 36, headlineLarge: 32, headlineMedium: 28, headlineSmall: 24, titleLarge: 22, titleMedium: 16, titleSmall: 14,
   bodyLarge: 16, bodyMedium: 14, bodySmall: 12, labelLarge: 14, labelMedium: 12, labelSmall: 11,
 }

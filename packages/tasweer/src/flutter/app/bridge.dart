@@ -2371,7 +2371,7 @@ class _Look {
       _tellOf(found, '--color-$name', () => _css(read(scheme)));
     }
     for (final MapEntry(key: String name, value: TextStyle? Function(dynamic) read) in styles.entries) {
-      _tellOf(found, '--type-$name', () => _fontOf(read(letters)));
+      _tellType(found, name, () => read(letters));
     }
     final Added ways = parts.isEmpty ? const {} : (added?.call() ?? const {});
     for (final Object? part in parts.values) {
@@ -2398,9 +2398,9 @@ class _Look {
     if (said != _saidOfPlain) _mirror?.theme((_saidOfPlain = said).toJS);
   }
 
-  /// All colours that are on the page now, whoever has painted them: grounds, words with icons, and lines. A bar, a chip or a switch of Flutter itself has no element there.
+  /// All colours that are on the page now, whoever has painted them: grounds, words with icons, and lines. A bar, a chip or a switch of Flutter itself has no element there. And all fonts that words there have.
   String seen() {
-    final ({Set<String> grounds, Set<String> inks, Set<String> lines}) found = (grounds: {}, inks: {}, lines: {});
+    final ({Set<String> grounds, Set<String> inks, Set<String> lines, Set<String> fonts}) found = (grounds: {}, inks: {}, lines: {}, fonts: {});
     void add(Iterable<Set<String>> kinds, Object? color) {
       if (color is! Color || color.a == 0) return;
       for (final Set<String> kind in kinds) {
@@ -2433,15 +2433,24 @@ class _Look {
       }
     }
 
+    void write(InlineSpan? span, TextStyle? around) {
+      if (span is! TextSpan) return;
+      final TextStyle? style = around?.merge(span.style) ?? span.style;
+      if (span.text?.isNotEmpty ?? false) {
+        add([found.inks], style?.color);
+        if (_fontOf(style) case final String font) found.fonts.add(font);
+      }
+      for (final InlineSpan inner in span.children ?? const []) {
+        write(inner, style);
+      }
+    }
+
     void look(Element e) {
       if (_isHidden(e) || (e is RenderObjectElement && _isLost(e.renderObject))) return;
       final Widget widget = e.widget;
       switch (e is RenderObjectElement ? e.renderObject : null) {
         case RenderParagraph(:final InlineSpan? text) || RenderEditable(:final InlineSpan? text):
-          text?.visitChildren((InlineSpan span) {
-            add([found.inks], span.style?.color);
-            return true;
-          });
+          write(text, null);
         case RenderDecoratedBox(:final Decoration decoration):
           ground(decoration);
         case RenderPhysicalModel(:final Color color) || RenderPhysicalShape(:final Color color):
@@ -2467,7 +2476,7 @@ class _Look {
     }
 
     WidgetsBinding.instance.rootElement?.visitChildElements(look);
-    return jsonEncode({'grounds': [...found.grounds], 'inks': [...found.inks], 'lines': [...found.lines]});
+    return jsonEncode({'grounds': [...found.grounds], 'inks': [...found.inks], 'lines': [...found.lines], 'fonts': [...found.fonts]});
   }
 
   /// What the painters of Flutter call the colours that they are told. A switch has some for each of its two ends.
@@ -2504,8 +2513,14 @@ class _Look {
     for (final MapEntry(key: String way, value: Object? Function(dynamic) read) in (ways[home] ?? const {}).entries) {
       final String name = '$home-${way.replaceAll('.', '-')}';
       _tellOf(found, '--color-$name', () => read(part) is Color ? _css(read(part)! as Color) : null);
-      _tellOf(found, '--type-$name', () => read(part) is TextStyle ? _fontOf(read(part)! as TextStyle) : null);
+      _tellType(found, name, () => read(part) is TextStyle ? read(part)! as TextStyle : null);
     }
+  }
+
+  /// A style of text. How far apart its letters are is no part of a font, and goes beside it.
+  void _tellType(Map<String, String> found, String name, TextStyle? Function() read) {
+    _tellOf(found, '--type-$name', () => _fontOf(read()));
+    _tellOf(found, '--tracking-$name', () => read()?.letterSpacing == null ? null : _px(read()!.letterSpacing!));
   }
 
   /// What the app keeps for its pages beside the theme of Flutter. Its classes are asked the way that its pages do it.

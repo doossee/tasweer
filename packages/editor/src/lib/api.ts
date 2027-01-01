@@ -368,6 +368,8 @@ export type EditInput =
   | { type: 'variant'; cva: string; group: string; name: string; classes: string }
   /** Another colour of the whole site, or other corners. `name` is what it is called there, and `also` are other places that say the same. */
   | { type: 'token'; file: string; way: string[]; value: string; name: string; /** The name of the theme, when the site has several. */ theme?: string; also?: { file: string; way: string[] }[] }
+  /** Another look for a style of text of a whole app. `name` is what its code calls it, and `also` are other places of the same style, for a theme that has one of its own. */
+  | { type: 'style'; file: string; way: string[]; changes: Changes; name: string; /** The name of the theme, when only that one gets it. */ theme?: string; also?: { file: string; way: string[] }[] }
   /** Another name, description, icon or picture of a link for the whole site. A `photo` that is null leaves it without one, `touch` is the same icon for a phone, and `site` the address of the site. */
   | { type: 'head'; name: 'title' | 'description' | 'linkTitle' | 'linkDescription' | 'lang'; value: string }
   | { type: 'head'; name: 'icon'; photo: Photo; touch?: string }
@@ -426,10 +428,15 @@ export type SkinPlace = { file: string; way: string[]; value: string }
 export type SkinValue = { color: string; of?: string; was?: string; isMade?: boolean; free?: Pick<SkinPlace, 'file' | 'way'>; at: SkinPlace[] }
 /** `prop` is the custom property that the page has it from, and `within` the function that takes its numbers there. Its values go by the theme. One that `isConst` is a name that the code of an app has for a colour, and its theme may go by that. */
 export type SkinColor = { name: string; prop: string; within: string | null; values: Record<string, SkinValue>; isConst?: boolean }
-/** The colours of the whole site, and how round its corners are. Those in `raw` are the ones that the others point at. */
+/** A style of text of an app in one of its themes. `classes` are what its code says, and one that `isMade` it says nothing of: then it is as Flutter has it. `of` is the constant that it goes by, and `at` is where a change is written. */
+export type StyleValue = Pick<Slot, 'classes' | 'units'> & { can: string[]; busy: string[]; of?: string; isMade?: boolean; at: Pick<SkinPlace, 'file' | 'way'>[] }
+/** A style of text of a whole app: one of those that Flutter has for a theme, `titleLarge`, or one that the code has a name for. */
+export type SkinStyle = { name: string; values: Record<string, StyleValue>; isConst?: boolean }
+/** The colours of the whole site, and how round its corners are. Those in `raw` are the ones that the others point at. Only an app has `styles`. */
 export type Skin = {
   themes: { id: string; name: string }[]
   colors: SkinColor[]
+  styles?: SkinStyle[]
   raw: (SkinPlace & { name: string; was?: string })[]
   corners: (SkinPlace & { name: string; prop: string | null; theme: string; was?: string })[]
 }

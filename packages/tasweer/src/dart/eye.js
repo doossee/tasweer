@@ -11,11 +11,14 @@ import { argOf, bare, colorOf, isRole, madeIn, numberOf, placesOf, solid } from 
  * @typedef {'light' | 'dark'} Mode
  * @typedef {{ color: string, spot: Spot, of?: string }} Paint a colour in CSS and the place where it is written. `of` is the name of the constant that has it there
  * @typedef {{ kind: 'theme' | 'cupertino' | 'scheme' | 'added', home?: string, spot: Spot, lines: [name: string, spot: Spot][] }} Table a thing that is told colours by their names. `spot` is the call that makes it
+ * @typedef {{ how: 'whole' | 'copy' | 'font' | 'sized' | 'other', spot: Spot, lines: [name: string, spot: Spot][] }} Words something that says the styles of text of a theme: all of them at once, `TextTheme(…)`, or what is changed in others, `….copyWith(…)`. A `font` brings
+ *   letters of its own, `GoogleFonts.interTextTheme(…)`, `sized` makes all of them larger, and nobody here knows what an `other` one does
  */
 
 const NOTHING = new Map()
 /** So many names may lead from one to another. */
 const DEEP = 24
+const LEAF = new Set(['Null', 'Bool', 'Number', 'String'])
 /** What is told colours of the theme, by the class. */
 const KINDS = { ThemeData: 'theme', CupertinoThemeData: 'cupertino', ColorScheme: 'scheme', FlexSchemeColor: 'scheme' }
 /** The other way round, for a call that leaves it out: `.fromSeed(…)`. */
@@ -24,6 +27,8 @@ const FUNCTIONS = new Set(['Function', 'Method', 'NamedFunction', 'Getter'])
 const isPrivate = (name) => !name || name.startsWith('_')
 /** Whether a name says that something is light or dark: `darkTheme`, `isDark`, `AppTheme.light`. */
 export const modeIn = (name) => (/dark|night/i.test(name) ? 'dark' : /light|day(?!s)/i.test(name) ? 'light' : null)
+/** Whether a name is for which of the two it is: `brightness`, `themeMode`. */
+const asksMode = (name) => /brightness|mode$/i.test(name)
 
 /** Everything that the code of an app says of its colours. */
 export class Eye {
@@ -32,9 +37,9 @@ export class Eye {
     this.libraries = libraries
     this.byPath = new Map(mods.map((mod) => [`${root}/${mod.file}`, mod]))
     this.mods = this.inOrder(mods, main)
-    /** The constants of the project that are colours, by the node of the value. */
+    /** The constants of the project, by the node of the value. */
     this.byNode = new Map()
-    /** @type {Map<string, { name: string, spot: Spot }>} */
+    /** @type {Map<string, { name: string, kind: string | null, spot: Spot }>} the `kind` of one is its type, where the code says that */
     this.constants = new Map()
     for (const mod of this.mods) this.meet(mod)
   }
@@ -57,8 +62,8 @@ export class Eye {
     const top = { mod, told: NOTHING, own: NOTHING }
     const head = this.libraries.host.headOf(mod.unit.path)
     const add = (name, kind, node, way) => {
-      if (!node || (kind && kind.name !== 'Color') || this.constants.has(name)) return
-      const found = { name, spot: { ...top, node, way } }
+      if (!node || this.constants.has(name)) return
+      const found = { name, kind: kind?.name ?? null, spot: { ...top, node, way } }
       this.constants.set(name, found)
       this.byNode.set(bare(node), found)
     }
@@ -100,7 +105,9 @@ export class Eye {
       if (home.type === 'Block' || home.type === 'CaseLines') return this.inBlock(at, home, name)
       const param = home.params?.list.find((p) => p.name === name)
       if (!param) return []
-      return at.told.has(name) ? [at.told.get(name)] : param.value ? [{ ...at, node: param.value }] : []
+      if (at.told.has(name)) return [at.told.get(name)]
+      // Without the call nobody knows whether it is light or dark there, and what such a word usually is does not say so: `{bool isDark = false}`.
+      return param.value && !modeIn(name) && !asksMode(name) ? [{ ...at, node: param.value }] : []
     }
     const thing = this.libraries.find(spot.mod.unit, name)
     const mod = this.modOf(thing)
@@ -170,6 +177,30 @@ export class Eye {
       return made ? this.inClass(made, name) : []
     })
   }
+  /**
+   * Where the code goes on from there to what it gives: through names, choices and functions of the project. Null for what makes something itself.
+   * @param {Mode} mode
+   * @returns {Spot[] | null}
+   */
+  leads(spot, mode) {
+    const e = bare(spot.node)
+    const at = { ...spot, node: e }
+    const given = (all) => {
+      const found = all.flatMap((one) => (FUNCTIONS.has(one.node.type) ? this.given(one, mode, e.type === 'Call' ? at : null) : one.node.type === 'Class' ? [] : [one]))
+      return found.length ? found : null
+    }
+    switch (e?.type) {
+      case 'Choice': {
+        const is = this.isSo(this.part(at, e.test), mode)
+        return [...(is !== false ? [this.part(at, e.yes)] : []), ...(is !== true ? [this.part(at, e.no)] : [])]
+      }
+      case 'Binary': return e.sign === '??' ? [this.part(at, e.left), this.part(at, e.right)] : null
+      case 'Switch': return this.ways(at, mode).map((one) => this.part(one, one.node.body))
+      case 'Name': case 'Member': return given(this.behind(at))
+      case 'Call': return given(this.asked(at))
+    }
+    return null
+  }
   /** What a name or a part of something leads to at once. */
   behind(spot) {
     const e = bare(spot.node)
@@ -181,7 +212,8 @@ export class Eye {
   madeOf(spot, deep = 0) {
     const e = bare(spot.node)
     if (deep > DEEP || !e) return null
-    if (e.type === 'Name' || e.type === 'Member') return this.behind(spot).filter(({ node }) => node.type !== 'Class' && !FUNCTIONS.has(node.type)).map((one) => this.madeOf(one, deep + 1)).find(Boolean) ?? null
+    if (e.type === 'Getter') return this.given(spot, null).map((one) => this.madeOf(one, deep + 1)).find(Boolean) ?? null
+    if (e.type === 'Name' || e.type === 'Member') return this.behind(spot).filter(({ node }) => node.type !== 'Class' && (node.type === 'Getter' || !FUNCTIONS.has(node.type))).map((one) => this.madeOf(one, deep + 1)).find(Boolean) ?? null
     const home = this.classOf({ ...spot, node: e })
     return home && this.thingOf(home, madeIn(e).way, { ...spot, node: e }, deep)
   }
@@ -294,7 +326,7 @@ export class Eye {
         const found = FUNCTIONS.has(one.node.type) ? this.given(one, mode).map((g) => this.brightOf(g, mode, deep + 1)).find(Boolean) : this.brightOf(one, mode, deep + 1)
         if (found) return found
       }
-      return /brightness|mode$/i.test(e.name) ? mode : null
+      return asksMode(e.name) ? mode : null
     }
     return e.type === 'Call' && /brightness/i.test(e.callee.name ?? '') ? mode : null
   }
@@ -435,9 +467,85 @@ export class Eye {
       if (home) return [this.added(spot, home)]
     }
     const given = asked.filter(({ node }) => node.type !== 'Class').flatMap((fn) => this.given(fn, mode, spot).flatMap(go))
-    // A package may make the theme in its own way, `FlexThemeData.light(colors: …)`.
-    return given.length || asked.length || kind !== 'theme' ? given : [{ kind, spot, lines }, ...inner()]
+    // A package may make the theme in its own way, `FlexThemeData.light(colors: …)`. Of a thing that the code does not lead to nobody knows what it makes: `controller.themeNow()`.
+    return given.length || asked.length || kind !== 'theme' || (!made?.name && e.callee.type === 'Member') ? given : [{ kind, spot, lines }, ...inner()]
   }
+  /**
+   * What makes the styles of text of a theme, `TextTheme(titleLarge: …)`. What counts more goes first.
+   * @param {Mode} mode
+   * @returns {Words[]}
+   */
+  words(spot, mode, deep = 0) {
+    const e = bare(spot.node)
+    if (!e || LEAF.has(e.type) || deep > DEEP) return []
+    const at = { ...spot, node: e }
+    const go = (one) => this.words(one, mode, deep + 1)
+    const lines = e.type === 'Call' ? e.args.list.flatMap((arg) => (arg.name ? [[arg.name, this.part(at, arg.value)]] : [])) : []
+    if (e.type === 'Call') {
+      const [made, [first], { callee }] = [madeIn(e), placesOf(e), e]
+      if (made?.name === 'TextTheme' && !made.way) return [{ how: 'whole', spot: at, lines }]
+      const from = callee.type === 'Member' && !/^[A-Z]/.test(bare(callee.value).name ?? '') ? callee.value : null
+      if (from && callee.name === 'copyWith') return [{ how: 'copy', spot: at, lines }, ...go(this.part(at, from))]
+      if (from && callee.name === 'merge' && first) return [...go(this.part(at, first.value)), ...go(this.part(at, from))]
+      if (from && callee.name === 'apply') return [{ how: lines.some(([name]) => /^fontSize/.test(name)) ? 'sized' : 'other', spot: at, lines: [] }, ...go(this.part(at, from))]
+      // `GoogleFonts.interTextTheme(base)`, or `GoogleFonts.getTextTheme('Inter', base)`.
+      const base = made?.name && /TextTheme$/.test(made.way) ? placesOf(e).find(({ value }) => bare(value).type !== 'String') : null
+      if (made?.name && /TextTheme$/.test(made.way) && !this.asked(at).length) return [{ how: 'font', spot: at, lines: [] }, ...(base ? go(this.part(at, base.value)) : [])]
+    }
+    const found = (this.leads(at, mode) ?? []).flatMap(go)
+    if (found.length) return found
+    // That of a theme which the project makes: `base.textTheme`.
+    const [own] = e.type === 'Member' && e.name === 'textTheme' ? this.tables(this.part(at, e.value), mode, 'theme').flatMap(({ kind, lines }) => (kind === 'theme' ? lines.filter(([name]) => name === 'textTheme') : [])) : []
+    const inner = own ? go(own[1]) : []
+    return inner.length ? inner : [{ how: 'other', spot: at, lines: [] }]
+  }
+  /** What is said of one of them, and how many things count more. @param {Words[]} all @returns {{ nth: number, spot: Spot } | null} */
+  saidOf(all, name) {
+    for (const [nth, { lines }] of all.entries()) {
+      const [, spot] = lines.find(([key]) => key === name) ?? []
+      if (spot && bare(spot.node).type !== 'Null') return { nth, spot }
+    }
+    return null
+  }
+
+  /**
+   * Where a style of text is written that a piece of code comes to, and the name of the constant that has it there.
+   * @param {Mode} mode
+   * @returns {{ spot: Spot, of?: string } | null}
+   */
+  style(spot, mode, deep = 0) {
+    const e = bare(spot.node)
+    if (!e || LEAF.has(e.type) || deep > DEEP) return null
+    const known = deep ? this.byNode.get(e) : null
+    if (known) {
+      const found = this.style(known.spot, mode)
+      return found && { ...found, of: found.of ?? known.name }
+    }
+    // What a function of the project is told for a style can be seen where it is called.
+    for (const one of e.type === 'Call' ? [] : (this.leads(spot, mode) ?? [])) {
+      const found = this.style(one, mode, deep + 1)
+      if (found) return found
+    }
+    const said = e.type === 'Member' ? this.saidOf(this.words(this.part({ ...spot, node: e }, e.value), mode, deep + 1), e.name) : null
+    return (said && this.style(said.spot, mode, deep + 1)) ?? { spot: { ...spot, node: e } }
+  }
+
+  /**
+   * What a thing that the code makes has by a name, or by the way to it: `typography.title`.
+   * @param {string} way
+   * @returns {Spot[]}
+   */
+  has(spot, way, mode) {
+    let all = [spot]
+    for (const name of way.split('.')) {
+      all = all.flatMap((one) => {
+        const made = this.madeOf(one)
+        return made ? this.inClass(made, name).flatMap((m) => (FUNCTIONS.has(m.node.type) ? this.given(m, mode) : [m])) : []
+      })
+    }
+    return all
+  }
+
   /** What `Palette(honey: …)` is told, by the names that a thing of that class has for it, and what the class says of itself. */
   added(spot, home) {
     const made = this.madeOf(spot)
@@ -482,6 +590,22 @@ export class Eye {
       if (about) yield { kind: KINDS[about.kind.name], how, spot: { node, way: way.slice(0, -1), mod, told: NOTHING, own: NOTHING } }
     }
   }
+  /** What an app is told of its theme, or the one that it puts around all of its pages itself: `builder: (context, child) => Theme(data: …)`. @returns {Spot | null} */
+  themeOf(spot) {
+    const told = argOf(spot.node, 'theme')
+    if (told) return this.part(spot, told.value)
+    const look = (node, way) => {
+      const data = node.type === 'Call' && /^(Cupertino)?Theme$/.test(madeIn(node)?.name) ? argOf(node, 'data') : null
+      if (data) return { ...spot, node: data.value, way: [...way, node] }
+      for (const child of children(node)) {
+        const found = look(child, [...way, node])
+        if (found) return found
+      }
+      return null
+    }
+    const builder = argOf(spot.node, 'builder')
+    return builder && look(builder, [...spot.way, spot.node])
+  }
   /** Every theme that the project makes, for an app that gets its own from somewhere where the code does not lead. */
   *themes() {
     for (const mod of this.mods) {
@@ -502,21 +626,20 @@ export class Eye {
    * @returns {{ tables: Record<Mode, Table[]>, bareApps: Partial<Record<Mode, { kind: Table['kind'], spot: Spot }>>, hasDark: boolean }}
    */
   ground(given) {
-    const apps = [...this.apps()]
+    const apps = [...this.apps()].map(({ kind, spot }) => ({ kind, spot, theme: this.themeOf(spot), dark: argOf(spot.node, 'darkTheme') }))
     const tables = { light: [], dark: [] }
     /** The app where a theme would be that there is none of. */
     const bareApps = {}
-    let hasDark = false
-    for (const { kind, spot } of apps) {
-      const [theme, dark] = ['theme', 'darkTheme'].map((name) => argOf(spot.node, name))
-      const at = (arg) => this.part(spot, arg.value)
-      if (!theme) bareApps.light ??= { kind, spot }
-      if (!theme && !dark) bareApps.dark ??= { kind, spot }
-      if (theme && !tables.light.length) tables.light = this.tables(at(theme), 'light', kind)
-      if ((dark ?? theme) && !tables.dark.length) tables.dark = this.tables(at(dark ?? theme), 'dark', kind)
-      hasDark ||= Boolean(dark)
+    // One page may show an app in the app, and there may be one that only says what has gone wrong. The one that the others are about has a theme.
+    const { kind, spot, theme, dark } = apps.find((app) => app.theme || app.dark) ?? apps[0] ?? {}
+    if (spot) {
+      if (theme) tables.light = this.tables(theme, 'light', kind)
+      else bareApps.light = { kind, spot }
+      if (theme || dark) tables.dark = this.tables(dark ? this.part(spot, dark.value) : theme, 'dark', kind)
+      else bareApps.dark = { kind, spot }
     }
-    if (!tables.light.length && !tables.dark.length && !(bareApps.dark && apps.length === 1)) {
+    const hasDark = Boolean(dark)
+    if (!tables.light.length && !tables.dark.length && !bareApps.dark) {
       for (const { kind, spot } of this.themes()) {
         const names = wayTo(spot.mod.ast, spot.node)
         const own = argOf(spot.node, 'brightness')

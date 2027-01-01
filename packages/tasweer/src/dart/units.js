@@ -6,22 +6,23 @@ const USUAL = { across: 'w', along: 'h', all: 'w', text: 'sp', radius: 'r', icon
 
 /** @typedef {Partial<Record<import('../classes.js').SizeKind, Record<string, number>>>} Counts how often each unit stands behind a size, by its kind */
 
+/** @param {string[]} looks @returns {Counts} */
+export function countsIn(looks) {
+  const counts = {}
+  for (const classes of looks) {
+    for (const cls of tokens(classes)) {
+      const count = countOf(cls)
+      // A share of the screen is meant for one place, and says nothing of the others.
+      const kind = count?.n && !isShare(count.unit) && sizeKind(classKey(cls)?.slice(1), classes)
+      if (kind) (counts[kind] ??= {})[count.unit] = (counts[kind][count.unit] ?? 0) + 1
+    }
+  }
+  return counts
+}
 const known = new WeakMap()
 /** @returns {Counts} what the looks of a file have */
 export function countsOf(mod) {
-  if (!known.has(mod)) {
-    const counts = {}
-    for (const { className } of mod.elements.values()) {
-      const classes = className?.classes ?? ''
-      for (const cls of tokens(classes)) {
-        const count = countOf(cls)
-        // A share of the screen is meant for one place, and says nothing of the others.
-        const kind = count?.n && !isShare(count.unit) && sizeKind(classKey(cls)?.slice(1), classes)
-        if (kind) (counts[kind] ??= {})[count.unit] = (counts[kind][count.unit] ?? 0) + 1
-      }
-    }
-    known.set(mod, counts)
-  }
+  if (!known.has(mod)) known.set(mod, countsIn([...mod.elements.values()].map(({ className }) => className?.classes ?? '')))
   return known.get(mod)
 }
 /** @param {Counts[]} all @returns {Counts} */

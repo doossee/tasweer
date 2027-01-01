@@ -28,7 +28,10 @@ test('вид текста пишется в его стиль, а стиль т�
   // What depends on the theme cannot be made once for the whole app.
   [`const Text('а')`, { '/color': 'text-primary' }, `Text('а', style: TextStyle(color: Theme.of(context).colorScheme.primary))`],
   [`const Text('а')`, { '/fontSize': 'text-20' }, `const Text('а', style: TextStyle(fontSize: 20))`],
-  [`Text('а', style: TextStyle(fontSize: 14))`, { '/fontSize': 'text-20', '/weight': 'font-semibold' }, `Text('а', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600))`],
+  // Each thing is changed where it stands, and what is new comes behind.
+  [`Text('а', style: TextStyle(fontSize: 14, height: 1.2))`, { '/fontSize': 'text-20', '/weight': 'font-semibold' }, `Text('а', style: TextStyle(fontSize: 20, height: 1.2, fontWeight: FontWeight.w600))`],
+  [`Text('а', style: TextStyle(fontSize: 14, height: 1.2))`, { '/fontSize': null, '/leading': null, '/weight': 'font-semibold' }, `Text('а', style: TextStyle(fontWeight: FontWeight.w600))`],
+  [`Text('а', style: TextStyle(fontSize: 14, height: 1.2))`, { '/fontSize': null, '/leading': null }, `Text('а')`],
   [`Text('а', style: TextStyle(fontSize: 14))`, { '/fontSize': null }, `Text('а')`],
   [`Text('а', style: Theme.of(context).textTheme.bodyMedium)`, { '/weight': 'font-bold' }, `Text('а', style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.bold))`],
   [`Text('а', style: Theme.of(context).textTheme.bodyMedium)`, { '/typo': 'textstyle-titleMedium' }, `Text('а', style: Theme.of(context).textTheme.titleMedium)`],

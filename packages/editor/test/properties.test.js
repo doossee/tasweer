@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import './alias.js'
 
-const { acting, describeChange, given, goOn, nearestTo, spotAt, stepBy, stepFor, stepsOf, stepsWith, stronger, themeFor, toCome } = await import('../src/lib/properties.ts')
+const { acting, describeChange, given, goOn, nearestTo, spotAt, stepBy, stepFor, stepsOf, stepsWith, stronger, themeFor, toCome, isTyped, shownNow } = await import('../src/lib/properties.ts')
 const { propertyOf } = await import('tasweer/classes')
 
 test('a size of its own is told the closest step, and only when it is close', () => {
@@ -72,6 +72,27 @@ test('each gap of a row in an app may have a size of its own', () => {
   assert.deepEqual([stepBy('gap', 'gap-[8.h,16.h]', tall).name, said('8, 24', tall)], ['8, 16', 'gap-[8.h,24.h]'], 'a new size is counted in the same way')
   const mixed = stepBy('gap', 'gap-[8,16.h,24.r]', tall)
   assert.deepEqual([stepFor('gap', '8, 4, 24', tall, mixed).util, stepFor('gap', '8, 4', tall, mixed).util], ['gap-[8,4.h,24.r]', 'gap-[8.h,4.h]'], 'and what is said as it was stays what it is')
+})
+
+test('how high the lines of an app are and how far its letters stand apart is typed the way a design tells it', () => {
+  const lettered = { ...app, leading: { 1: 1, 1.2: 1.2, 1.5: 1.5 }, tracking: { '[0px]': '0px', '[0.5px]': '0.5px' } }
+  const said = (property, typed, letters) => stepFor(property, typed, lettered, null, letters)?.util ?? null
+  // A share, per cent or pixels: a bare number is what it can only mean.
+  assert.deepEqual(['150%', '1,5', '150', '24', '24 px', '120%'].map((typed) => said('leading', typed, 16)), ['leading-1.5', 'leading-1.5', 'leading-1.5', 'leading-1.5', 'leading-1.5', 'leading-1.2'])
+  assert.deepEqual([said('leading', '22', 16), said('leading', '64', 57), said('leading', '90%', 57)], ['leading-1.375', 'leading-1.123', 'leading-0.9'])
+  assert.deepEqual([said('leading', '22'), said('leading', '22 px'), said('leading', '0', 16), said('leading', 'много', 16)], [null, null, null, null], 'pixels say nothing where nobody knows how large the letters are')
+  assert.deepEqual(['0.5', '-2%', '0,32px', '0'].map((typed) => said('tracking', typed, 16)), ['tracking-[0.5px]', 'tracking-[-0.32px]', 'tracking-[0.32px]', 'tracking-[0px]'])
+  assert.equal(said('tracking', '-2%'), null)
+  assert.deepEqual(['leading-1.375', 'leading-1.5'].map((util) => stepBy('leading', util, lettered).name), ['137.5%', '150%'])
+  const off = stepBy('tracking', 'tracking-[0.4px]', lettered)
+  assert.deepEqual([off.name, off.css, stepsWith(stepsOf('tracking', lettered), off).map(({ name }) => name).join()], ['0.4px', '0.4px', '0px,0.4px,0.5px'])
+  assert.equal(nearestTo('tracking', off, lettered), null, 'no design system of an app has steps for it')
+  // What the page has while the code says nothing. It tells the height in pixels.
+  const style = { fontSize: '20px', lineHeight: '25.4px', letterSpacing: 'normal' }
+  assert.deepEqual([shownNow('leading', style, lettered), shownNow('tracking', style, lettered), shownNow('leading', { ...style, lineHeight: 'normal' }, lettered)], ['127%', '0px', 'Обычная'])
+  const site = { ...lettered, plain: false }
+  assert.deepEqual([isTyped('leading', lettered), isTyped('leading', site), isTyped('fontSize', site), isTyped('italic', lettered)], [true, false, true, false])
+  assert.equal(shownNow('tracking', style, site), '')
 })
 
 test('what was chosen last is waited for, while the code comes past what was chosen before', () => {
