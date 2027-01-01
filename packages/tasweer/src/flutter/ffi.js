@@ -22,12 +22,15 @@ function prefixOf(file, code) {
   return own ? (own.as ? `${own.as}.` : '') : (/@(\w+\.)Native\b/.exec(code)?.[1] ?? '')
 }
 
-/** A function that is found by its name, as Dart code has it: `(P0 a0, P1 a1) => call(<Object?>[a0, a1]) as R`. Null for a type that is not written there. */
+/**
+ * A function that is found by its name, as Dart code has it: `(P0 a0, P1 a1) => call([a0, a1]) as R`. Null for a type that is not written there.
+ * What the list is of it does not say itself: where a function is told something by the name of `Object`, that is no type.
+ */
 function calls(type, file, textOf) {
   const { of: shape } = type.type === 'Type' ? file.list.find((one) => one.type === 'Alias' && one.name === type.name && !type.prefix) ?? {} : { of: type }
   if (shape?.type !== 'Shape' || shape.params.list.some(({ of, named }) => !of || named)) return null
   const kinds = shape.params.list.map(({ of }) => textOf(of))
-  const told = `<Object?>[${kinds.map((_, i) => `a${i}`).join(', ')}]`
+  const told = `[${kinds.map((_, i) => `a${i}`).join(', ')}]`
   const gives = shape.returns ? textOf(shape.returns) : 'dynamic'
   return `(call) => (${kinds.map((kind, i) => `${kind} a${i}`).join(', ')}) ${gives === 'void' ? `{ call(${told}); }` : `=> call(${told}) as ${gives}`}`
 }
@@ -43,7 +46,7 @@ function foundBy({ notes = [], name, params, returns, words, type }, at, textOf)
   if (type !== 'NamedFunction' && type !== 'Method') return null
   if (!kind || params.list.some(({ named }) => named)) return null
   const symbol = symbolOf(note, textOf) ?? `'${name}'`
-  const told = `_${name}\$(<Object?>[${params.list.map((one) => one.name).join(', ')}])`
+  const told = `_${name}\$([${params.list.map((one) => one.name).join(', ')}])`
   const gives = returns ? textOf(returns) : 'dynamic'
   return {
     before: `${words.has('static') ? 'static ' : ''}final _${name}\$ = ${at}tasweerFound<${textOf(kind)}>(${symbol}); `,

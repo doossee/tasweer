@@ -40,8 +40,8 @@ class _Addresses {
   const next = withNative(code)
   assert.match(next, /^import 'package:tasweer_ffi\/ffi\.dart' as ffi;$/m)
   assert.match(next, /^final _open\$ = ffi\.tasweerFound<ffi\.Int Function\(ffi\.Pointer<ffi\.Char>, ffi\.Int\)>\('sqlite3_open'\); @ffi\.Native<$/m)
-  assert.match(next, /^\) => _open\$\(<Object\?>\[name, flags\]\) as int;$/m)
-  assert.match(next, /^void sqlite3_reset_all\(\) \{ _sqlite3_reset_all\$\(<Object\?>\[\]\); \}$/m)
+  assert.match(next, /^\) => _open\$\(\[name, flags\]\) as int;$/m)
+  assert.match(next, /^void sqlite3_reset_all\(\) \{ _sqlite3_reset_all\$\(\[\]\); \}$/m)
   const place = "ffi.tasweerAt<ffi.Pointer<ffi.Char>>('sqlite3_temp_directory').value"
   assert.ok(next.includes(`ffi.Pointer<ffi.Char> get sqlite3_temp_directory => ${place}; set sqlite3_temp_directory(ffi.Pointer<ffi.Char> value) { ${place} = value; }`))
   // A place is asked for by the name that the library has for it.
@@ -70,11 +70,17 @@ final close = ffi.DynamicLibrary.open('libsqlite3.so')
     .lookupFunction<_close_C, _close_Dart>('sqlite3_close');
 final other = pointer.asFunction<_close_Dart>();
 final own = pointer.asFunction<Foreign>();
+
+class Factory {
+  int make(ffi.Pointer<ffi.Void> Object) => pointer.asFunction<int Function(ffi.Pointer<ffi.Void> Object)>()(Object);
+}
 `
   const next = withNative(code)
-  assert.match(next, /_errPtr\n {6}\.tasweerAs\(\(call\) => \(ffi\.Pointer<ffi\.Void> a0, int a1\) \{ call\(<Object\?>\[a0, a1\]\); \}\);/)
-  assert.match(next, /\n {4}\.lookup<ffi\.NativeFunction<_close_C>>\('sqlite3_close'\)\.tasweerAs\(\(call\) => \(ffi\.Pointer<ffi\.Void> a0\) => call\(<Object\?>\[a0\]\) as int\);/)
-  assert.match(next, /final other = pointer\.tasweerAs\(\(call\) => \(ffi\.Pointer<ffi\.Void> a0\) => call\(<Object\?>\[a0\]\) as int\);/)
+  // Whatever a function calls what it is told, `Object` too, is no type in there.
+  assert.match(next, /make\(ffi\.Pointer<ffi\.Void> Object\) => pointer\.tasweerAs\(\(call\) => \(ffi\.Pointer<ffi\.Void> a0\) => call\(\[a0\]\) as int\)\(Object\);/)
+  assert.match(next, /_errPtr\n {6}\.tasweerAs\(\(call\) => \(ffi\.Pointer<ffi\.Void> a0, int a1\) \{ call\(\[a0, a1\]\); \}\);/)
+  assert.match(next, /\n {4}\.lookup<ffi\.NativeFunction<_close_C>>\('sqlite3_close'\)\.tasweerAs\(\(call\) => \(ffi\.Pointer<ffi\.Void> a0\) => call\(\[a0\]\) as int\);/)
+  assert.match(next, /final other = pointer\.tasweerAs\(\(call\) => \(ffi\.Pointer<ffi\.Void> a0\) => call\(\[a0\]\) as int\);/)
   // What such a type says stands in another file, and there is nobody to ask.
   assert.match(next, /final own = pointer\.asFunction<Foreign>\(\);/)
   assert.equal(linesOf(next), linesOf(code))
