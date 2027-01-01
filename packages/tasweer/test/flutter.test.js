@@ -377,6 +377,7 @@ test('копия для запуска не трогает сам проект',
   // An app with plugins for browsers gives them their messages, and one that is told something at its start hears it.
   const config = JSON.parse(fs.readFileSync(path.join(root, '.dart_tool/package_config.json'), 'utf8'))
   put('.dart_tool/package_config.json', JSON.stringify({ ...config, packages: [...config.packages, { name: 'flutter_web_plugins', rootUri: 'file:///nowhere', packageUri: 'lib/' }] }))
+  shadow.renew()
   shadow.make({ takesArgs: true })
   assert.match(begins(), /import 'package:flutter_web_plugins\/flutter_web_plugins\.dart' as plugins;[^]*Future<void> main\(List<String> args\) async \{\n {2}await unpack\(\);\n {2}standIn\(phone: TargetPlatform\.iOS, isOnlyThere: false, town: \(.*\), pass: plugins\.webPluginRegistrar\.handleFrameworkMessage\);[^]*\n {2}run\(\(\) => \(app\.main as dynamic Function\(List<String>\)\)\(args\)\);/)
   put('ios/x', null)

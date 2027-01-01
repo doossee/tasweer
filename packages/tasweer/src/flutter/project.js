@@ -39,7 +39,7 @@ import { fileOf } from '../renames.js'
 import { isPicture } from '../sources.js'
 import { assetsIn, isTaken, PUBSPEC, withAssets, withOther } from './assets.js'
 import { FlutterImages } from './images.js'
-import { packagesOf } from './packages.js'
+import { movedIn, packagesOf } from './packages.js'
 import { sampleOf } from './samples.js'
 import { entryOf, usedOn } from './shadow.js'
 import { constantsOf, rareIn, rolesOf, rolesUsed, stockIn, themeOf } from './tokens.js'
@@ -134,14 +134,17 @@ export class FlutterProject extends Project {
     return MADE.test(file) || Boolean(this.lib?.isOfWords(file))
   }
 
-  /** Where the packages are is written down once more each time they are brought. */
+  /** Where the packages are is written down once more each time they are brought. Until that is done, those of before go on. */
   findPackages() {
-    const found = packagesOf(this.root)
+    const { packages: was } = this.lib
+    const found = packagesOf(this.root, was?.file)
+    if (!found && was) return
     const stamp = found && `${found.file} ${fs.statSync(found.file).mtimeMs}`
-    if (stamp === this.lib.stamp && this.lib.packages) return
+    if (stamp === this.lib.stamp && was) return
     Object.assign(this.lib, { packages: found, stamp, near: [...(found?.dirs ?? [])].filter(([name, { isNear }]) => isNear && name !== this.name).map(([, { root }]) => root + path.sep) })
-    for (const file of [...this.libraries.units.keys()]) this.libraries.forget(file)
-    for (const kept of [this.libraries.given, this.libraries.sorts]) kept.clear()
+    // Most often they are the same ones.
+    const moved = was && movedIn(was, found)
+    if (moved?.size) this.libraries.move(moved, was.homeOf)
   }
 
   /** Reads what the files of the project have for each other, with what Claude has made of them in the drafts. */

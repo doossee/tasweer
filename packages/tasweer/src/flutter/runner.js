@@ -1,6 +1,7 @@
 // Keeps the app running: `flutter run` is asked in lines of JSON, and tells in the same way what becomes of it.
 import { spawn } from 'node:child_process'
 import path from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 
 const isWindows = process.platform === 'win32'
 /**
@@ -15,6 +16,9 @@ exec 3<&- 4<&-
 wait $tool`
 /** Words of the tool that say nothing about the code. */
 const NOISE = /^(Woah! You appear|We strongly recommend running the flutter|\/$|📎|App failed to start|Waiting for|Launching|Performing|Recompile complete|Restarted|Reloaded|This app is linked|Debug service|lib[\\/]\S+ is being served|To hot|A Dart VM|The Flutter DevTools|For a more detailed|Flutter run key|Try again after|Failed to (re)?compile)/
+
+/** The tool answers in one line and says what is wrong in another, and the last of that may come a moment later. */
+const AFTER = 50
 
 /** A phrase that cannot be read, `[app_ru.arb:title] ICU Lexing Error: …`: the app goes on with the words that it had. */
 const PHRASE = /^\[(\S+\.arb):(\S+)\] (?:ICU )?(.+)$/gm
@@ -99,7 +103,7 @@ export class Runner {
         if (this.child === child) Object.assign(this, { child: null, app: null })
         for (const answer of this.asked.values()) answer({ error: 'closed' })
         this.asked.clear()
-        failed(new Error(this.heard()))
+        setTimeout(() => failed(new Error(this.heard())), AFTER)
       })
     })
   }
@@ -151,6 +155,7 @@ export class Runner {
     }
     const { result, error } = await this.#ask('app.restart', { appId: this.app, fullRestart: isFull, pause: false, reason: 'save' })
     if (!error && result?.code === 0) return this.phraseProblem
+    await sleep(AFTER)
     const problem = this.heard() || result?.message || String(error)
     // A page that was closed or is busy has not answered in time, or the engine of a page has stumbled over its own end. The code is there, and the page gets it when it is loaded again.
     if (/timed out - received \d+\/\d+ responses/.test(problem) || (isFull && /failed in some clients/.test(problem) && !problemsIn(problem).length)) return this.phraseProblem

@@ -29,6 +29,30 @@ export function stuck({ state, problem, files = [], said = [], hasPast = false }
   }
 }
 
+/** A file that the settings of the app name, and that is not there. */
+const namedIn = (said) => (/No file or variants found for asset: (.+?)\.?$/m.exec(said) ?? /unable to locate asset entry in pubspec\.yaml: "(.+?)"/.exec(said))?.[1] ?? null
+
+/** What the tool has against the settings of the app, when it cannot read them. In the line before it says only that there is something. */
+export const wrongIn = (said) => /^Error detected (?:in|while \w+) pubspec\.yaml:\s+(\S.*)$/m.exec(said)?.[1] ?? null
+
+/**
+ * What is to be done when an app that runs asks for a package or a file that is not there.
+ * @param {string} said all that the tool has said
+ * @param {(name: string) => boolean} has whether the project has a package
+ * @param {string} pubspec the text of `pubspec.yaml`
+ * @returns {string | null}
+ */
+export function lacks(said, has, pubspec) {
+  const asset = namedIn(said)
+  if (asset && !/This asset was included from package/.test(said)) return `В pubspec.yaml назван файл ${asset}, а в проекте его нет. Когда он появится, приложение соберётся само.`
+  // The tool writes down only once how the plugins begin.
+  if (/web_plugin_registrant\.dart:\d+:\d+: Error:/.test(said)) return 'Один из плагинов проекта теперь начинает работу по-другому. Откройте проект заново.'
+  const [, name] = /: Error: Not found: 'package:([^/']+)\//.exec(said) ?? []
+  if (!name || has(name)) return null
+  const [why, how] = new RegExp(`^\\s+${name}\\s*:`, 'm').test(pubspec) ? [`Пакет ${name} не установлен.`, 'flutter pub get'] : [`Код берёт пакет ${name}, а в pubspec.yaml его нет.`, `flutter pub add ${name}`]
+  return `${why} Выполните ${how} в папке проекта, и приложение соберётся само.`
+}
+
 /** Code that is made by a program out of other code. Many keep it out of git, and a project that has just been fetched has none. */
 const MADE = /\.(g|freezed|gr|config|gen|mapper|chopper|reflectable|mocks)\.dart$/
 /** Files with keys and addresses, which git is not to have either. */
@@ -40,7 +64,7 @@ const SECRET = /(^|\/)\.env|secret|credential|firebase_options|api_?keys?\b/i
  * @returns {{ text: string, code?: string } | null} with the `code` the window offers to do what the text says. Null when the first error says it best
  */
 export function unmade(said) {
-  const [, asset] = /No file or variants found for asset: (.+?)\.?$/m.exec(said) ?? /unable to locate asset entry in pubspec\.yaml: "(.+?)"/.exec(said) ?? []
+  const asset = namedIn(said)
   const [, lost] = /Error: Error when reading '(.+?)': No such file/.exec(said) ?? []
   const file = asset ?? lost
   if (file && MADE.test(file)) {

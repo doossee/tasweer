@@ -44,12 +44,13 @@ export function forPhone(code) {
 
 /**
  * The files that an app is made of in a browser, without those of Flutter itself: from its first one on, and from the parts of its plugins.
+ * @param {(file: string) => string | null} read the files of the app itself, with its drafts
  * @param {(name: string) => boolean} isAsThere which packages are to have what they have on a phone
  * @param {Map<string, { file: string }>[]} parts of plugins by the names of their packages, each with the name of its file in those
- * @returns {{ files: Map<string, { name: string, code: string, isOther: boolean, next: string[] }>, parts: Map<string, string>[] }} files by their places, each with the package that it is in, the
- *   code that it has here, whether that is not its own, and those files that it asks for. And the places of the parts
+ * @returns {{ files: Map<string, { name: string, text: string, code: string, next: string[] }>, parts: Map<string, string>[], isBehind(): boolean }} files by their places, each with the package that it is in, its own
+ *   code and the one that it has here, and those files that it asks for. And the places of the parts. `isBehind`: by now the code of the app asks for something of a package that is not among these files
  */
-function filesOf(start, own, packages, isAsThere, parts) {
+function filesOf(start, own, packages, read, isAsThere, parts) {
   const { sdk, dirs, resolve } = packages
   const has = librariesOf(sdk)
   const isOfFlutter = (name) => isWithin(sdk, dirs.get(name).root)
@@ -68,28 +69,46 @@ function filesOf(start, own, packages, isAsThere, parts) {
     const from = uri.slice(8).split('/')[0]
     return dirs.has(from) && !isOfFlutter(from) ? [resolve(uri), from] : null
   }
-  const takeFrom = (uri, file, name) => {
-    const place = placeOf(uri, file, name)
-    return place ? [take(...place)] : []
-  }
   /** The one of several files that the code gets. */
   const chosen = (plain, cases, isThere) => [...cases.matchAll(CASE)].find(([, library]) => isThere(library))?.[4] ?? plain
+  /** The places that a file asks for. */
+  const askedBy = (code, file, name) => [...code.matchAll(NEXT)].flatMap(([, , plain, cases]) => {
+    const place = placeOf(chosen(plain, cases, has.browser), file, name)
+    return place ? [place] : []
+  })
+  const textOf = (file, name) => (name === own ? read(file) : null) ?? (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null)
   take(start, own)
   const places = parts.map((some) => new Map([...some].map(([name, { file }]) => [name, take(resolve(`package:${name}/${file}`), name)])))
   while (todo.length) {
     const [file, name] = todo.pop()
-    if (!fs.existsSync(file)) continue
-    const text = fs.readFileSync(file, 'utf8')
+    const text = textOf(file, name)
+    if (text === null) continue
     const code = !isAsThere(name) ? text : forPhone(text).replace(NEXT, (whole, quote, plain, cases) => {
       const other = chosen(plain, cases, has.phone)
       const [there] = placeOf(other, file, name) ?? []
       if (other === chosen(plain, cases, has.browser) || !there || !fs.existsSync(there) || (!ON_MACHINE.has(name) && FOR_PHONES.test(fs.readFileSync(there, 'utf8')))) return whole
       return whole.slice(0, whole.length - cases.length).replace(`${quote}${plain}${quote}`, () => `${quote}${other}${quote}`)
     })
-    const next = [...code.matchAll(NEXT)].flatMap(([, , plain, cases]) => takeFrom(chosen(plain, cases, has.browser), file, name))
-    files.set(file, { name, code, isOther: code !== text, next })
+    const next = askedBy(code, file, name).map((place) => take(...place))
+    files.set(file, { name, text, code, next })
   }
-  return { files: new Map([...files].filter(([, about]) => about)), parts: places }
+  for (const [file, about] of files) if (!about) files.delete(file)
+  /** What the files of the app ask for, each as it was when somebody wanted to know that. */
+  const known = new Map()
+  const askedNow = (file) => {
+    const text = textOf(file, own) ?? ''
+    if (known.get(file)?.text !== text) known.set(file, { text, places: askedBy(text, file, own) })
+    return known.get(file).places
+  }
+  const isBehind = () => {
+    const reached = new Set([start])
+    for (const file of reached) for (const [next, name] of askedNow(file)) {
+      if (name === own) reached.add(next)
+      else if (!files.has(next) && fs.existsSync(next)) return true
+    }
+    return false
+  }
+  return { files, parts: places, isBehind }
 }
 const isWithin = (dir, file) => file.startsWith(dir + path.sep)
 /** All that some files bring along. */
@@ -107,6 +126,10 @@ function broughtBy(from, files) {
 const AS_THERE = new Set(['http', 'dio', 'dio_cookie_manager', 'cookie_jar', 'web_socket', 'web_socket_channel', 'socket_io_client', 'universal_io', 'grpc', 'sqflite_common', 'sembast', 'logger'])
 /** Those that call a library for processors by themselves, and have an engine here for it: see ffi.js. They do their work on other threads too. */
 const ON_MACHINE = new Set(['sqlite3', 'drift', 'drift_flutter', 'sqlite_async', 'sqflite_common_ffi'])
+
+/** Each thing that the compiler has found wrong begins with its place. Those in the code of the app itself, and not in what is added to it here. */
+const ERRORS = /^(?=\S.*?\.dart:\d+:\d+: Error:)/m
+const OWN_CODE = /^(?:org-dartlang-app:\/*)?lib[\\/](?!tasweer_bridge[\\/])/
 
 /** What stands behind that library in the page, and code that has use for it. */
 const PART = new URL('./app/native.dart', import.meta.url)
@@ -204,6 +227,10 @@ const MORE = {
   firebase_app_check_web: ({ isOnlyThere }) => isOnlyThere && { own: { FirebaseAppCheckWeb: silent('activate getToken getLimitedUseToken setTokenAutoRefreshEnabled onTokenChange') } },
 }
 
+/** The part of a plugin for browsers that does nothing. */
+const BEGINS = 'static void registerWith(Object registrar) {}'
+const silentPart = (made) => `class ${made} {\n  ${BEGINS}\n}\n`
+
 /** A folder like another one, with files of its own among links to what is in that. */
 function mirror(from, to, files) {
   fs.mkdirSync(to, { recursive: true })
@@ -232,11 +259,12 @@ function put(file, text) {
 export class Stands {
   /**
    * @param {string} dir the folder that they get theirs in
-   * @param {{ packages: ReturnType<typeof import('./packages.js').packagesOf>, start: string, own: string, phone?: 'ios' | 'android' | null, town: ReturnType<typeof import('./town.js').townOf>, firebase: { options: Record<string, string> | null, isOnlyThere: boolean } }} about
-   *   `start` is the first file of the app and `own` the package of it. `phone`: the app is for such ones, and nobody has ever built it for a browser
+   * @param {{ packages: ReturnType<typeof import('./packages.js').packagesOf>, start: string, own: string, read?(file: string): string | null, phone?: 'ios' | 'android' | null, begun?: Map<string, { file: string, made: string }> | null, town: ReturnType<typeof import('./town.js').townOf>, firebase: { options: Record<string, string> | null, isOnlyThere: boolean } }} about
+   *   `start` is the first file of the app, `own` the package of it, and `read` gives its files with their drafts. `phone`: the app is for such ones, and nobody has ever built it for a browser.
+   *   `begun`: the parts of plugins for browsers that the tool has begun the app with, when it runs already
    */
   constructor(dir, about) {
-    Object.assign(this, { phone: null }, about, { dir })
+    Object.assign(this, { phone: null, begun: null, read: () => null }, about, { dir })
     const { sdk, dirs } = this.packages
     this.plugins = new Plugins(dirs, { phone: this.phone, skip: (name) => name === this.own || isWithin(sdk, dirs.get(name).root) })
     /** Packages that stay as they are. */
@@ -277,6 +305,41 @@ export class Stands {
 
   get hasPages() {
     return this.plugins.hasPages
+  }
+
+  /** Parts for browsers that have come since the app runs. The tool writes down only once which ones there are, so the app has to begin these by itself. */
+  get late() {
+    const { begun, mute, plugins: { web } } = this
+    return new Map(begun ? [...web].filter(([name]) => !begun.has(name) && !mute.has(name)) : [])
+  }
+  /** The plugins whose parts have been there when the app began, and that are gone now. The tool goes on asking for them. */
+  get left() {
+    return [...(this.begun ?? [])].filter(([name]) => !this.packages.dirs.has(name))
+  }
+
+  /** What the app has taught of packages that are still the same goes on being true. */
+  after({ plain, mute, gone, packages: { dirs } }) {
+    const isSame = (name) => this.packages.dirs.get(name)?.root === dirs.get(name)?.root
+    for (const [names, known] of [[this.plain, plain], [this.mute, [...mute].filter((name) => this.plugins.web.has(name))], [this.gone, gone]]) for (const name of known) if (isSame(name)) names.add(name)
+    return this
+  }
+
+  /** The app may ask for more of the packages by now. */
+  again() {
+    this.whole = this.known = this.lists = null
+  }
+  /** What was in a file, by its whole place, when the app has been made of it. Null for one that is no part of the app. */
+  textOf(file) {
+    return this.whole.files.get(file)?.text ?? null
+  }
+  /** Whether the app asks for something of its packages by now that nobody has looked at yet. */
+  get isBehind() {
+    return !this.whole || this.whole.isBehind()
+  }
+  /** The packages beside the project that the app takes something from. What is in them may change as its own code does. */
+  get near() {
+    const { dirs } = this.packages
+    return [...new Set([...this.whole.files.values()].map(({ name }) => name))].filter((name) => name !== this.own && dirs.get(name).isNear).map((name) => dirs.get(name).lib)
   }
 
   /** Those of `mute` that would not go with the rest of the packages. */
@@ -332,7 +395,7 @@ export class Stands {
 
   /** What the app is made of, without the parts that are left out. */
   #used() {
-    this.whole ??= filesOf(this.start, this.own, this.packages, this.#asThere(), [this.plugins.web, this.there])
+    this.whole ??= filesOf(this.start, this.own, this.packages, this.read, this.#asThere(), [this.plugins.web, this.there])
     const { files, parts: [web, there] } = this.whole
     const used = broughtBy([this.start, ...[...web].flatMap(([name, file]) => (this.mute.has(name) ? [] : file)), ...there.values()], files)
     return new Map([...files].filter(([file]) => used.has(file)))
@@ -351,23 +414,22 @@ export class Stands {
     }
     let [needsNative, needsMachine] = [false, false]
     const used = this.#used()
-    for (const [file, { name, code, isOther }] of used) {
+    for (const [file, { name, text, code }] of used) {
       const native = isNative(code) && !plain.has(FFI)
       needsNative ||= native
       needsMachine ||= native && CALLS_AN_ENGINE.test(code)
       if (name === own) continue
-      if (isOther) this.changed.add(name)
+      if (code !== text) this.changed.add(name)
       const next = shortened(plain.has(name) ? code : this.#other(name, code, native))
-      if (next !== code || isOther) change(name, file, next)
+      if (next !== text) change(name, file, next)
     }
     for (const name of mute) {
       const { made } = this.plugins.web.get(name)
-      const begin = 'static void registerWith(Object registrar) {}'
       const itself = new RegExp(`\\bclass\\s+${made}\\b[^{]*\\{`)
       // The plugin itself may speak of that part. Then all of it stays, and is only not told to begin.
       const [at, { code } = {}] = [...used].find(([, one]) => one.name === name && itself.test(one.code)) ?? []
-      if (!at) change(name, this.whole.parts[0].get(name), `class ${made} {\n  ${begin}\n}\n`)
-      else if (!/\bregisterWith\b/.test(code)) change(name, at, code.replace(itself, (head) => `${head}\n  ${begin}`))
+      if (!at) change(name, this.whole.parts[0].get(name), silentPart(made))
+      else if (!/\bregisterWith\b/.test(code)) change(name, at, code.replace(itself, (head) => `${head}\n  ${BEGINS}`))
     }
     this.needsMachine = needsMachine
     fs.mkdirSync(dir, { recursive: true })
@@ -376,7 +438,8 @@ export class Stands {
       const files = new Map(fs.readdirSync(from).filter((name) => name.endsWith('.dart')).map((name) => [name, fs.readFileSync(path.join(from, name), 'utf8')]))
       for (const [name, code] of ffiOf(files, fs.readFileSync(PART, 'utf8'))) put(path.join(dir, FFI, 'lib', name), code)
     }
-    const known = new Set([...other.keys(), ...(needsNative ? [FFI] : [])])
+    for (const [name, { file, made }] of this.left) put(path.join(dir, name, 'lib', file), silentPart(made))
+    const known = new Set([...other.keys(), ...(needsNative ? [FFI] : []), ...this.left.map(([name]) => name)])
     for (const name of fs.readdirSync(dir)) if (!known.has(name)) fs.rmSync(path.join(dir, name), { recursive: true, force: true })
     for (const [name, files] of other) mirror(dirs.get(name).root, path.join(dir, name), files)
     return new Map([...known].map((name) => [name, path.join(dir, name)]))
@@ -385,10 +448,12 @@ export class Stands {
   /**
    * Packages come in many versions. What stands in the place of one may not fit it, and then the package itself does. And nobody has ever built the part of a plugin for browsers in an app that is made for
    * phones, so nobody knows either when that does not go with the rest of the packages: the app goes without it then, and without a part for phones that no browser takes.
-   * @param {string} said by the compiler
+   * @param {string} all said by the compiler
+   * @param {{ isOpen?: boolean }} [how] `isOpen`: the app has been made before. What is wrong in its own code then says nothing about its packages, though it may name them
    * @returns {boolean} whether something is to be other from now on, and the app is to be made once more
    */
-  learn(said) {
+  learn(all, { isOpen = false } = {}) {
+    const said = isOpen ? all.split(ERRORS).filter((one) => !OWN_CODE.test(one)).join('') : all
     const { plain, mute, gone, changed, packages: { dirs } } = this
     const count = () => plain.size + mute.size + gone.size
     const before = count()
@@ -408,7 +473,7 @@ export class Stands {
     }
     if (count() === before) return false
     // Other packages may bring other files along.
-    this.whole = this.known = null
+    this.again()
     this.#note()
     return true
   }

@@ -382,7 +382,9 @@ export function readCode(mod, whole) {
     if (node !== whole && node.openingElement.attributes.some((a) => a.type !== 'JSXAttribute' || /^(on[A-Z]\w*|ref|key)$/.test(tagName(a.name)) || !isFixed(mod, a.value))) return null
     for (const { name: { name }, value } of attributesOf(node)) {
       const inner = bare(value?.type === 'JSXExpressionContainer' ? value.expression : value)
-      if (LOOKS.has(name)) shape.attrs[name] = /^(String|Numeric)Literal$/.test(inner?.type) ? neat(String(inner.value)) : { code: mod.code.slice(inner.start, inner.end) }
+      // A name without a value, as in `<path fill />`, says nothing of the look.
+      if (!inner) continue
+      if (LOOKS.has(name)) shape.attrs[name] = /^(String|Numeric)Literal$/.test(inner.type) ? neat(String(inner.value)) : { code: mod.code.slice(inner.start, inner.end) }
       if (name === 'style' && inner.type === 'ObjectExpression') for (const { key, value } of inner.properties) if (LOOKS.has(key?.name) && value?.type === 'StringLiteral') shape.attrs[key.name] = value.value
       // Of the tag itself the page tells what its classes do.
       if (name === 'className' && node !== whole) for (const [, side, color] of plainOf(value).matchAll(/(?<!\S)(fill|stroke)-([a-z]\S*)/g)) shape.attrs[side] = color === 'current' ? AROUND : color

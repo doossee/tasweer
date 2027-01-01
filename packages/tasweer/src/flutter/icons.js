@@ -25,6 +25,11 @@ export class FlutterIcons {
     return this.families ?? new Set()
   }
 
+  /** The app may have got others. */
+  forget() {
+    this.families = null
+  }
+
   /** Names of a set by the letters that they stand for, the plainest one first. */
   byLetter(source, style = null) {
     const { libraries } = this.project()

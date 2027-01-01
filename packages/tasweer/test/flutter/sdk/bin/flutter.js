@@ -1,4 +1,5 @@
-// Stands for the tool of Flutter: it runs in the copy of an app, makes nothing of it, and writes down what it is asked for. A line with BROKEN in it is code that cannot be made into an app.
+// Stands for the tool of Flutter: it runs in the copy of an app, makes nothing of it, and writes down what it is asked for. A line with BROKEN in it is code that cannot be made into an app, and so is one that asks for a package
+// that is not there. Of what the app takes along it knows nothing but a list of letters as it was at the beginning, as an older Flutter does.
 import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
@@ -8,10 +9,14 @@ const args = process.argv.slice(2)
 const say = (message) => console.log(JSON.stringify([message]))
 const note = (what) => fs.appendFileSync(path.join('.dart_tool', 'asked.txt'), `${what}\n`)
 function broken() {
-  for (const name of fs.readdirSync('lib', { recursive: true })) {
+  const { packages } = JSON.parse(fs.readFileSync(path.join('.dart_tool', 'package_config.json'), 'utf8'))
+  const wrongIn = (line) => {
+    const [, uri, name] = /^import '(package:(\w+)\/[^']+)'/.exec(line) ?? []
+    return line.includes('BROKEN') ? 'BROKEN' : name && !packages.some((one) => one.name === name) ? uri : null
+  }
+  for (const name of fs.readdirSync('lib', { recursive: true }).filter((one) => one.endsWith('.dart'))) {
     const file = path.posix.join('lib', name)
-    const line = name.endsWith('.dart') ? fs.readFileSync(file, 'utf8').split('\n').findIndex((one) => one.includes('BROKEN')) : -1
-    if (line >= 0) return `${file}:${line + 1}:1: Error: Not found: 'BROKEN'.`
+    for (const [i, line] of fs.readFileSync(file, 'utf8').split('\n').entries()) if (wrongIn(line)) return `${file}:${i + 1}:1: Error: Not found: '${wrongIn(line)}'.`
   }
   return null
 }
@@ -19,7 +24,13 @@ function broken() {
 note('run')
 // The first build takes a while, and a test says when it is over.
 while (process.env.TOOL_WAITS && !fs.existsSync(process.env.TOOL_WAITS)) await new Promise((done) => setTimeout(done, 20))
-http.createServer((req, res) => res.end('app')).listen(Number(args[args.indexOf('--web-port') + 1]), '127.0.0.1', () => {
+const letters = JSON.stringify([{ family: 'MaterialIcons', fonts: [{ asset: 'fonts/MaterialIcons-Regular.otf' }] }])
+const answer = (req, res) => {
+  if (!req.url.startsWith('/assets/')) return res.end('app')
+  if (req.url !== '/assets/FontManifest.json') return res.writeHead(404).end()
+  res.writeHead(req.headers['if-none-match'] === 'one' ? 304 : 200, { etag: 'one' }).end(req.headers['if-none-match'] === 'one' ? '' : letters)
+}
+http.createServer(answer).listen(Number(args[args.indexOf('--web-port') + 1]), '127.0.0.1', () => {
   say({ event: 'app.start', params: { appId: 'app' } })
   say({ event: 'app.started', params: { appId: 'app' } })
 })

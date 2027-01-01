@@ -221,6 +221,25 @@ export class Libraries {
     for (const kept of [this.given, this.sorts, this.added]) for (const [key, { isFixed }] of kept) if (!isFixed) kept.delete(key)
   }
 
+  /**
+   * Some packages have come, are gone or stand elsewhere. Only what is in those is read anew, and what leads to them.
+   * @param {Set<string>} moved their names
+   * @param {(file: string) => string | null} homeOf the package that a file has been in until now
+   */
+  move(moved, homeOf) {
+    const homes = new Map([...this.units.keys()].map((file) => [file, homeOf(file)]))
+    /** By the name of a package: those that take something from it. */
+    const takers = new Map()
+    for (const [file, { imports, exports }] of this.units) for (const { uri } of [...imports, ...exports]) {
+      const [, name] = /^package:([^/]+)\//.exec(uri) ?? []
+      if (name) takers.set(name, (takers.get(name) ?? new Set()).add(homes.get(file)))
+    }
+    const stale = new Set(moved)
+    for (const name of stale) for (const taker of takers.get(name) ?? []) stale.add(taker)
+    for (const [file, home] of homes) if (home === null || stale.has(home)) this.forget(file)
+    for (const kept of [this.given, this.sorts, this.added]) kept.clear()
+  }
+
   /** Where the file is that a line of another one names. */
   where(uri, from) {
     if (/^(package|dart):/.test(uri)) return this.host.resolve(uri)
