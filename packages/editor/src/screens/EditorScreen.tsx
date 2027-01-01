@@ -71,7 +71,7 @@ import { fixedLook, isStaged, onlyIn, propsIn, rootOf, slotOf } from "@/lib/kind
 import type { Area, List } from "@/lib/list"
 import { CHAT, chosenModel, type Chat } from "@/lib/chat"
 import { attend, CLOSED, hide, inSight, show as put, toggle, type Dock, type Tab } from "@/lib/dock"
-import { CLOSED as SHUT, groundIn, isForeign, isMade, isTaken, lineOf, lookHome, useDesign, type At, type Open } from "@/lib/design"
+import { CLOSED as SHUT, groundIn, isForeign, isMade, isTaken, lineOf, lookHome, standsOut, useDesign, wears, type At, type Open } from "@/lib/design"
 import { giveLook, takeLook, type Taken } from "@/lib/look"
 import { bestMatch, samples, type Match } from "@/lib/match"
 import { seenOf } from "@/lib/asis"
@@ -80,7 +80,7 @@ import { ASK, aroundAll, bearerOf, blockOf, buttonAround, chainOf, HOLDS_PAGES, 
 import { fileName, holderOf, pictureIn, sourceOf, spotOf, usePhotos, type Goal, type Spot } from "@/lib/photos"
 import { askClipboard, canAsk, isOpen as isClipboardOpen, SVG } from "@/lib/pasted"
 import { keep, usePictures } from "@/lib/pictures"
-import { fullName, pathTo, pieceAt } from "@/lib/pieces"
+import { fullName, pathTo, pieceAt, pieceBy } from "@/lib/pieces"
 import { isShown, openersFor, press, startsOf } from "@/lib/openers"
 import { useOutcomes } from "@/lib/outcomes"
 import { usePaints } from "@/lib/paints"
@@ -93,7 +93,7 @@ import { paintSkin, SkinContext, type Trial } from "@/lib/skin"
 import { isGliding, useGlide, useMovingSite } from "@/lib/glide"
 import { hasLooks, standsApart, useStage, type Look } from "@/lib/stage"
 import { calledOf, itemOf, listEdit, nameOfThing, stepsOf, useThings } from "@/lib/things"
-import { canDetach, canMark, HERE, isWorn, reachIn, sayReach, SITEWIDE, wayTo } from "@/lib/twins"
+import { canDetach, canMark, HERE, isWorn, reachIn, sayReach, sharing, SITEWIDE, wayTo } from "@/lib/twins"
 import { keepState, ORDER, STATES, type PageState } from "@/lib/states"
 import { gist, isOver, isWorking, newsOf, requestsOf } from "@/lib/talks"
 import { cn } from "@/lib/utils"
@@ -651,7 +651,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       preview(doms, look, (dom, name) => isAbout(kept.get(dom)!, name) || keeps(dom, name))
     },
     open(key, options = {}) {
-      const { look, part, dom = touched, stage = false, from, mark } = options
+      const { look, part, dom = touched, stage = false, from, shared = false } = options
       seeking.current++
       setSought(null)
       hush()
@@ -660,16 +660,22 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
         return setAwaited([key, options])
       }
       const shown = frame ? frame.tree.all.filter((n) => n.doms.length && model.elements[n.id]) : []
-      const own = shown.filter((n) => model.elements[n.id].owner === key)
-      const copies = isFlutter(model) ? [] : shown.filter((n) => model.elements[n.id].component === key && !n.of && rectOf([n]))
+      const canStand = standsApart(model, key) && !bare.current.has(key)
+      const isCopy = (n: TreeNode) => model.elements[n.id].component === key
+      const isLikeOthers = (n: TreeNode) => !chainOf(n).some((one) => model.elements[one.id] && isCopy(one) && model.elements[one.id].mark)
+      const isForAll = shared && (canStand || shown.some((n) => isCopy(n) && isLikeOthers(n)))
+      const meant = isForAll ? shown.filter(isLikeOthers) : shown
+      const own = meant.filter((n) => model.elements[n.id].owner === key)
+      const copies = isFlutter(model) ? [] : meant.filter((n) => isCopy(n) && !n.of && rectOf([n]))
       const isHere = own.length > 0 || copies.length > 0
-      const isApart = standsApart(model, key) && (stage || (!isHere && !bare.current.has(key)))
+      const isApart = stage ? standsApart(model, key) : !isHere && canStand
       // One that is put together of others for some place is seen only there.
       if (!isHere && !isApart && frame && !isFlutter(model) && model.components[key].usages.length) return void actions.find(key)
       // It starts with the copy that was selected, and in it with what was pressed.
       const hit = dom && !isApart ? blockOf(frame?.tree, dom) : null
       const near = chosen ? copies.filter((n) => chainOf(n).includes(chosen) || chainOf(chosen).includes(n)) : []
-      const place = near.find((n) => chainOf(hit).includes(n)) ?? near[0] ?? copies[0]
+      const place = near.find((n) => chainOf(hit).includes(n)) ?? near[0] ?? copies.find((n) => chainOf(hit).includes(n)) ?? copies[0]
+      const mark = options.mark ?? (place && !isApart && !isForAll ? wayTo(model, frame!.tree, place, key, cameFrom?.open.key).flatMap((id) => model.elements[id].mark ?? [])[0] : undefined)
       const within = (n: TreeNode) => (place ? chainOf(n).includes(place) : !chosen || chainOf(n).includes(chosen))
       const inside = reachable(model, hit, key)
       const button = inside && buttonAround(model, inside)
@@ -697,12 +703,13 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       const node = frame?.tree.byId.get(id)?.[id === current ? copy : 0] ?? frame?.tree.byId.get(id)?.[0]
       if (!node) return
       stepInto(id)
-      setOpen({ key: null, block: id, stage: false })
+      const { mark } = model.elements[id]
+      setOpen({ key: null, block: id, stage: false, mark })
       if (tool === "view") setTool("select")
-      pickIn(node, dom)
+      pickIn(node, dom, { key: null, mark })
     },
     async find(key) {
-      const usages = model.components[key].usages.map((id) => model.elements[id])
+      const usages = sharing(model, model.components[key]).map((id) => model.elements[id])
       const files = [...new Set(usages.map((el) => el.file))].slice(0, FILES)
       const turn = ++seeking.current
       const from = onSite(path)
@@ -761,6 +768,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     const next = await send("detach", { ids: [id], inside, title: here(name), page: onSite(path) }, entrust(id, ask))
     if (!next?.alone) return
     const { key, mark, born, by } = next.alone
+    // A class that the place has had before is nothing to take back.
+    justMade.current = printOf(next.edits) === printOf(model.edits) ? undefined : { key, mark, edits: printOf(next.edits) }
     const nodes = frame?.tree.byId.get(at?.id ?? current ?? "") ?? []
     const near = nodes.filter((n) => chainOf(n).some((one) => one.id === id))
     setComing({ id, key, mark, look, was: isOn ? entered : null, part: at && { ...at, id: born?.[at.id] ?? at.id }, selected: current && (born?.[current] ?? current), copy: Math.max(0, near.indexOf(nodes[at?.copy ?? copy])), until: Date.now() + PATIENCE })
@@ -770,7 +779,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   }
   /** The place on the page of what is open, where a change would be seen in others too. */
   const aloneHere = () => {
-    if (!frame || open.stage || open.mark || frame.tree.samples || !design.scope) return undefined
+    if (!frame || open.stage || (open.mark && wearing.length < 2) || frame.tree.samples || !design.scope) return undefined
     const { block } = open
     if (block) return canMark(model, model.elements[block]) ? () => void detach([block]) : undefined
     if (!canDetach(model, entered)) {
@@ -787,6 +796,22 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       setEntered(null)
       setSelected(way[0], Math.max(0, frame.tree.byId.get(way[0])?.indexOf(design.scope!) ?? 0))
       letLoose(way[0])
+    }
+  }
+  /** The way from one place to what all the others show. Nothing where none of them can be seen from here. */
+  const sharedHere = () => {
+    if (!open.mark || !frame || !design.scope) return undefined
+    if (!component) return wearing.some((el) => el.mark) ? undefined : () => actions.openBlock(open.block!, design.piece?.[0])
+    const { key } = component
+    const others = component.usages.filter((id) => !model.elements[id].mark)
+    const isThere = others.some((id) => frame.tree.byId.get(id)?.some(({ doms }) => doms.length))
+    if (!others.length || (!isThere && !standsApart(model, key))) return undefined
+    return () => {
+      // What was selected is selected there too. As long as nothing is different yet about this place, it is one of them.
+      const alike = frame.tree.byId.get(design.node?.id ?? "")?.filter((n) => n.doms.length && !standsOut(model, n, { key })) ?? []
+      const part = alike.find((n) => n === design.node) ?? alike[0]
+      const dom = part && at?.path ? pieceBy(at.path, groundIn(model, frame.tree, part, { key }))?.[0] : part?.doms[0]
+      actions.open(key, { shared: true, part, dom })
     }
   }
   /** The copy of the open component that is looked at, and what it says itself of its look. */
@@ -972,7 +997,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       const { id, open: key, from } = sought
       if (!(key ? frame.tree.all.some((n) => n.doms.length && model.elements[n.id]?.component === key) : isShown(frame.tree, id))) return
       setSought(null)
-      return key ? actions.open(key, { from }) : reveal(id)
+      return key ? actions.open(key, { from, shared: !model.elements[id].mark }) : reveal(id)
     }
     const [said] = saidOn(model, frame, likeness(sought.text), 1)
     if (!said) return
@@ -1042,6 +1067,12 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     if (!coming) return
     const { id, key, mark, look, was, part, selected, copy, until } = coming
     const isThere = () => Boolean(mark ? frame?.doc.querySelector(`.${CSS.escape(mark)}`) : frame?.tree.all.some(({ id, doms }) => doms.length && [model.elements[id]?.component, model.elements[id]?.owner].includes(key)))
+    /** A block of a component that is still one for all is on the page with the other places too, and `copy` counts only those of this one. */
+    const nthOnPage = (id: string) => {
+      const all = (mark && frame?.tree.byId.get(id)) || []
+      const own = all.filter((n) => wears(n, mark))
+      return own.length ? all.indexOf(own[copy] ?? own[0]) : copy
+    }
     const open = () => {
       const last = trail.current.at(-1)
       // It takes the place of what was open, and the way back stays the same.
@@ -1049,12 +1080,12 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       else if (key === null) stepInto(id)
       if (key === null) {
         setOpen({ key, block: id, stage: false, mark })
-        return setPart(part ?? { id, copy, path: [0] })
+        return setPart(part ?? { id, copy: nthOnPage(id), path: [0] })
       }
       if (!was) return actions.open(key, { look, mark })
       setEntered(key, false, mark)
       // A block of the code is for all places, and for one of them it is taken like a part that a library has made.
-      if (part || (mark && selected)) setPart(part ? { ...part, copy } : { id: selected!, copy, path: [0] })
+      if (part || (mark && selected)) setPart({ ...(part ?? { id: selected!, path: [0] }), copy: nthOnPage(part?.id ?? selected!) })
       else setSelected(selected, copy)
     }
     // A class that has come to a tag changes nothing else there, and nobody tells of it.
@@ -1063,6 +1094,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       if (!isLate && !isThere()) return
       setComing(null)
       if (!isLate) return open()
+      justMade.current = undefined
       // A library that does nothing with the class leaves nothing to go by, and then the code is as it was.
       if (mark) void send("undo").then(() => say(`${nameOf(model, model.elements[id])} не берёт вид от своего места`, false, entrust(id, "Сделай так, чтобы вид в этом месте можно было менять отдельно от остальных.")))
     }, SOON)
@@ -1072,16 +1104,32 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   useEffect(() => {
     if (open.mark && chosen && frame && design.holds(frame.tree, chosen)) pickIn(chosen, null, open)
   }, [open.mark, chosen])
-  const wearerOf = (mark: string | undefined) => (mark ? Object.values(model.elements).find((el) => (tokens(el.className?.classes ?? "") as string[]).includes(mark)) : undefined)
-  /** The block of the code that has the class of the one place that is open. */
-  const wearer = useMemo(() => wearerOf(open.mark), [open.mark, model])
+  /** The place that has got a look of its own, and the edits of that moment. */
+  const justMade = useRef<{ key: string | null; mark?: string; edits: string }>(undefined)
+  const printOf = (edits: Edit[]) => edits.map((e) => `${e.uid} ${e.v ?? 0}`).join()
+  // Where nothing has been changed after that, nothing is left behind: there would be an edit that no one sees, and code that does nothing.
+  useEffect(() => {
+    const made = justMade.current
+    if (!made || coming || busy) return
+    const isIt = (one: Open) => (made.mark ? one.mark === made.mark : one.key === made.key)
+    if ([open, ...(isOn && cameFrom ? trail.current.map((step) => step.open) : [])].some(isIt)) return
+    // The last change may still be on its way.
+    const timer = setTimeout(() => {
+      justMade.current = undefined
+      if (printOf(latestModel.current.edits) === made.edits && !busyTasks.length) void send("undo")
+    }, LANDED)
+    return () => clearTimeout(timer)
+  }, [open, coming, busy])
+  const wearersOf = (mark: string | undefined) => (mark ? Object.values(model.elements).filter((el) => (tokens(el.className?.classes ?? "") as string[]).includes(mark)) : [])
+  /** The blocks of the code that have the class of the place that is open: a copy of it has the same one. */
+  const wearing = useMemo(() => wearersOf(open.mark), [open.mark, model])
   /** The class that has been taken back while its place was open. */
   const lost = useRef<string>(undefined)
   useEffect(() => void (lost.current = undefined), [open.key, open.block, open.stage])
   // Without its class there is no such place any more, and with the class it is there again.
   useEffect(() => {
     if (coming) return
-    if (open.mark ? wearer : !wearerOf(lost.current)) return
+    if (open.mark ? wearing.length : !wearersOf(lost.current).length) return
     const mark = open.mark ? undefined : lost.current
     lost.current = open.mark
     setOpen((now) => ({ ...now, mark }))
@@ -1807,12 +1855,14 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   })
   const core = component && (isStaged(model, entered) || apart) ? rootOf(model, component) : null
   const isOpened = Boolean(at && (design.label || component))
-  const partOfDesign = at && isOpened ? { id: core && model.elements[at.id]?.component ? core.id : at.id, name: [component?.name, design.label].filter(Boolean).join(": "), reach: open.mark ? HERE : component && component.usages.length > 1 ? `в ${places(component.usages.length)}` : null, where: { ...where(), ...(design.label && { piece: { name: design.label, code: design.selector } }) } } : null
-  const subject = partOfDesign ? partOfDesign : apart && core ? { id: core.id, name: apart.name, reach: apart.usages.length > 1 ? `в ${places(apart.usages.length)}` : null, where: where() } : current ? { id: current, name: thing?.inner || thing?.outer ? nameOfThing(thing, thing.index) : labelAll(model, picks), reach: (picks.length === 1 && !thing?.inner && part?.reach) || null, where: where() } : page ? { id: page, name: "Вся страница", reach: null, where: where() } : null
-  const reachOf = (c: ComponentInfo) => (c.usages.length ? reachIn(model, c.key, c.usages.length > 1 ? c.usages.length : undefined) : "пока нигде не стоит")
+  /** In so many places a change of what is open is seen. */
+  const seenIn = open.mark ? wearing.reduce((sum, { owner }) => sum + Math.max(1, timesSeen(model, owner)), 0) : component ? sharing(model, component).length : 1
+  const partOfDesign = at && isOpened ? { id: core && model.elements[at.id]?.component ? core.id : at.id, name: [component?.name, design.label].filter(Boolean).join(": "), reach: seenIn > 1 ? `в ${places(seenIn)}` : open.mark ? HERE : null, where: { ...where(), ...(design.label && { piece: { name: design.label, code: design.selector } }) } } : null
+  const subject = partOfDesign ? partOfDesign : apart && core ? { id: core.id, name: apart.name, reach: seenIn > 1 ? `в ${places(seenIn)}` : null, where: where() } : current ? { id: current, name: thing?.inner || thing?.outer ? nameOfThing(thing, thing.index) : labelAll(model, picks), reach: (picks.length === 1 && !thing?.inner && part?.reach) || null, where: where() } : page ? { id: page, name: "Вся страница", reach: null, where: where() } : null
+  const reachOf = (c: ComponentInfo) => (c.usages.length ? reachIn(model, c.key, c.usages.length > 1 ? sharing(model, c).length : undefined) : "пока нигде не стоит")
   /** Where a change of what is open will be seen. A rule that has nothing of the component to go by is for all parts of that kind. */
-  const reachNow = open.mark ? reachIn(model, wearer?.owner ?? null) : (design.look ? !design.isAnchored : !component) ? SITEWIDE : component ? reachOf(component) : HERE
-  const onAlone = aloneHere()
+  const reachNow = open.mark ? reachIn(model, null, seenIn) : (design.look ? !design.isAnchored : !component) ? SITEWIDE : component ? reachOf(component) : HERE
+  const ways = { onAlone: aloneHere(), onShared: sharedHere() }
   const askClaude = (text?: string) => {
     enter("chat")
     setPanels(true)
@@ -2036,7 +2086,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       onThing={onThing}
       clip={Boolean(clip) || canAsk()}
       look={Boolean(look)}
-      part={at && design.look ? { around: design.outer.map((piece) => ({ name: design.nameOf(piece), pick: () => onDesign.pickPiece(piece) })), code: model.elements[at.id] ? [model.elements[at.id].file, model.elements[at.id].line] : null, onAlone } : null}
+      part={at && design.look ? { around: design.outer.map((piece) => ({ name: design.nameOf(piece), pick: () => onDesign.pickPiece(piece) })), code: model.elements[at.id] ? [model.elements[at.id].file, model.elements[at.id].line] : null, onAlone: ways.onAlone } : null}
       actions={actions}
       doing={{ ...doing, ...clipboard, paste: () => void pasteAny(), ask: () => askClaude(), whole: onThing.leave, reload, startOver }}
       onSelect={pick}
@@ -2063,9 +2113,9 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
               {staged ? (
                 <ComponentInspector model={model} component={staged} look={cell} actions={actions} onSite={null} />
               ) : design.look ? (
-                <PieceInspector design={design} model={model} doing={onDesign} reach={sayReach(reachNow)} onAlone={onAlone} />
+                <PieceInspector design={design} model={model} doing={onDesign} reach={sayReach(reachNow)} {...ways} />
               ) : design.isReading ? null : component && !current && (design.isOpen || apart) ? (
-                <ComponentInspector model={model} component={component} look={design.dress?.variants ?? cell} actions={actions} onSite={design} reach={sayReach(reachNow)} onAlone={onAlone} onPreview={onDesign.previewIn} parts={<PartList design={design} onPick={onDesign.pick} />} />
+                <ComponentInspector model={model} component={component} look={design.dress?.variants ?? cell} actions={actions} onSite={design} reach={sayReach(reachNow)} {...ways} onPreview={onDesign.previewIn} parts={<PartList design={design} onPick={onDesign.pick} />} />
               ) : picks.length > 1 ? (
                 <SelectionInspector model={model} picks={picks} blocks={blocks} count={picks.length} dom={chosen?.doms[0]} width={devices.find((d) => d.id === barOn)!.width} actions={actions} doing={doing} onSelect={setSelected} />
               ) : current ? (
@@ -2170,7 +2220,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       case "system":
         return (
           <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
-            <ComponentList model={model} tree={ground.current} entered={entered} onOpen={(key) => actions.open(key)} onPull={(key) => putAnother(key, true)} />
+            <ComponentList model={model} tree={ground.current} entered={entered} onOpen={(key) => actions.open(key, { shared: true })} onPull={(key) => putAnother(key, true)} />
           </div>
         )
       case "keys":
@@ -2286,7 +2336,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                   onStage={toStage}
                   back={cameFrom?.title || null}
                   onBack={goBack}
-                  onAlone={onAlone}
+                  {...ways}
                   onInsert={component && frame && canOffer(model, component) ? () => putAnother(component.key) : undefined}
                 >
                   {!low && !staged && screenTools}

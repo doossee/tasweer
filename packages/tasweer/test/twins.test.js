@@ -162,6 +162,26 @@ test('блок библиотеки, который сам стоит на ст�
   await assert.rejects(p.detach({ ids: [idOf('Card.Head')] }), /Отдельного вида для этого места в коде не задать/)
 })
 
+test('о месте со своим видом говорит его класс, как только для него есть правило, а из двух классов тот, что стоит реже', async () => {
+  const PAGE = 'import { Form } from "some-library"\nimport { Modal } from "./ui/modal"\n\nexport const DashboardPage = () => <main><Modal title="1">1</Modal><Modal title="2">2</Modal><Form.Item label="3" /><Modal className="wide" title="4">4</Modal></main>\n'
+  const { p, root, idOf } = await project({ 'src/ui/modal.tsx': MODAL, 'src/DashboardPage.tsx': PAGE, 'src/app.css': '.wide { width: 90% }\n' })
+  const marks = async () => Object.values((await p.model()).elements).filter(({ file }) => file.endsWith('Page.tsx')).slice(1).map(({ mark }) => mark ?? null)
+  const rule = (name) => fs.appendFileSync(path.join(root, 'src/app.css'), `.${name} .title { color: red }\n`)
+  await p.detach({ ids: [idOf('Modal')] })
+  await p.detach({ ids: [idOf('Form.Item')] })
+  assert.deepEqual(await marks(), [null, null, null, null], 'nothing is different yet about them, and the class of the last one is none of ours')
+  rule('dashboard-form-item')
+  rule('dashboard-modal')
+  assert.deepEqual(await marks(), ['dashboard-modal', null, 'dashboard-form-item', null])
+  // A copy of it has the same class, until that gets one more.
+  await p.stage({ type: 'duplicate', id: idOf('Modal') })
+  assert.deepEqual(await marks(), ['dashboard-modal', 'dashboard-modal', null, 'dashboard-form-item', null])
+  const copy = Object.values((await p.model()).elements).filter(({ mark }) => mark === 'dashboard-modal')[1].id
+  assert.equal((await p.detach({ ids: [copy] })).alone.mark, 'dashboard-modal-2')
+  rule('dashboard-modal-2')
+  assert.deepEqual(await marks(), ['dashboard-modal', 'dashboard-modal-2', null, 'dashboard-form-item', null])
+})
+
 test('класс получает то, что видно на странице, а не обёртка, у которой нет своего блока', async () => {
   const files = {
     'src/ui.tsx': 'import { Popover as Primitive } from "some-library"\n\nexport const Popover = Primitive.Root\nexport const PopoverTrigger = Primitive.Trigger\nexport const PopoverContent = ({ className, ...props }: { className?: string }) => <Primitive.Portal><Primitive.Content className={className} {...props} /></Primitive.Portal>\n',

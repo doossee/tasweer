@@ -105,6 +105,8 @@ export function lookHome(model: Model, id: string) {
 
 /** Whether a copy stands in a place that has a class: it is on the copy, in it where a window hangs somewhere else, or on what is around it. */
 export const wears = ({ doms }: TreeNode, mark: string | undefined) => !mark || doms.some((dom) => dom.closest(`.${CSS.escape(mark)}`) ?? dom.querySelector(`.${CSS.escape(mark)}`))
+/** Whether a copy of what is open is one of those that change: where all of them are meant, one that has a look of its own is not. */
+const isMeant = (model: Model, copy: TreeNode, mark: string | undefined) => (mark ? wears(copy, mark) : !model.elements[copy.id]?.mark)
 
 /**
  * The same for what is open. A copy of another component that stands in it is changed as one everywhere. Where only some places are meant, what the code says
@@ -114,7 +116,7 @@ export function isTaken(model: Model, tree: Tree, node: TreeNode, { key, block, 
   const el = model.elements[node.id]
   const isMine = () => (mark ? isOpenIn(model, el?.owner ?? null, key) : el?.owner === key && !el.component)
   const isInside = block !== null ? node.id === block : key !== null && (el?.component === key || isMine())
-  return isInside && (mark ? wears(node, mark) : isMade(model, tree, node, written))
+  return isInside && (mark ? wears(node, mark) : !standsOut(model, node, { key }) && isMade(model, tree, node, written))
 }
 /** Whether the code of a component has made a block, itself or through others that it shows, and nobody has put it there from outside. */
 function isMadeFor(model: Model, node: TreeNode, key: string): boolean {
@@ -129,12 +131,17 @@ export function groundIn(model: Model, tree: Tree, node: TreeNode, { key, mark }
   const isMine = (one: TreeNode | undefined) => Boolean(one && chainOf(one).includes(node) && isMadeFor(model, one, key))
   return { ...ground, isIn: (dom) => ground.isIn(dom) || isMine(tree.byDom.get(dom)) }
 }
-/** What a press goes to in the component that is open: a block of its own, or its copy where none of them is on the page. Nothing where only some places are meant and this is another one. */
+/** Whether something stands in a copy of what is open that does not change together with it. */
+export function standsOut(model: Model, hit: TreeNode | null, { key, mark }: Pick<Open, "key" | "mark">): boolean {
+  const copy = key === null ? undefined : chainOf(hit).find((n) => model.elements[n.id]?.component === key)
+  return Boolean(copy && !isMeant(model, copy, mark))
+}
+/** What a press goes to in the component that is open: a block of its own, or its copy where none of them is on the page. Nothing where it is a place that does not change together with what is open. */
 export function ownAt(model: Model, hit: TreeNode | null, { key, block, mark }: Open): TreeNode | null {
   const chain = chainOf(hit)
   if (block !== null) return hit?.id === block ? hit : null
+  if (standsOut(model, hit, { key, mark })) return null
   const copy = key === null ? undefined : chain.find((n) => model.elements[n.id]?.component === key)
-  if (copy && !wears(copy, mark)) return null
   const part = copy && reachable(model, hit, key)
   return copy ? (part && chain.indexOf(part) < chain.indexOf(copy) ? part : copy) : null
 }
@@ -261,7 +268,7 @@ export function useDesign({ model, frame, open, at, chosen, soon, isAway }: Aske
   const scope = useMemo(() => {
     if (!isOpen || !tree) return null
     const inside = node ?? chosen
-    return inside ? scopeOf(model, inside, open) : (tree.all.find((n) => model.elements[n.id]?.component === key && n.doms[0]?.isConnected && wears(n, mark)) ?? null)
+    return inside ? scopeOf(model, inside, open) : (tree.all.find((n) => model.elements[n.id]?.component === key && n.doms[0]?.isConnected && isMeant(model, n, mark)) ?? null)
   }, [isOpen, tree, node, chosen, open, model])
   const written = useWritten(doc, scope, model, (isOpen || soon) && Boolean(frame) && !isFlutter(model))
   const holds = (tree: Tree, node: TreeNode) => isOpen && isTaken(model, tree, node, open, written)
@@ -304,7 +311,7 @@ export function useDesign({ model, frame, open, at, chosen, soon, isAway }: Aske
   const [outer, inner]: Piece[][] = useMemo(() => (piece && ground ? [around(piece, ground), inside(piece, ground)] : [[], []]), [piece?.[0], tree])
   const isAnchored = Boolean(look && written && scope && written.anchorFor(look.box, { tops: scope.doms, isOwn, mark }))
   /** All that a change goes to: the copies of the component, where the project tells them from others, or the same parts wherever they are. */
-  const within = useMemo(() => (isAnchored && tree ? tree.all.filter((n) => (block !== null ? n.id === block : model.elements[n.id]?.component === key)).filter((n) => wears(n, mark)).flatMap((n) => n.doms) : null), [isAnchored, tree, open, model])
+  const within = useMemo(() => (isAnchored && tree ? tree.all.filter((n) => (block !== null ? n.id === block : model.elements[n.id]?.component === key)).filter((n) => isMeant(model, n, mark)).flatMap((n) => n.doms) : null), [isAnchored, tree, open, model])
   /** It dresses itself by classes: which of them this copy has, and the few things that are changed in it most often. */
   const dress = useMemo(() => {
     const [dom] = node?.doms ?? []

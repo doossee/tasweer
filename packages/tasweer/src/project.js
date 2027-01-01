@@ -49,7 +49,7 @@ import { stillness } from './still.js'
 import { template } from './templates.js'
 import { readAs } from './sveltefile.js'
 import { stockOf, themeOf, withUsual } from './theme.js'
-import { detach } from './twins.js'
+import { detach, marksOf } from './twins.js'
 
 export const hash = (text) => createHash('sha1').update(text).digest('hex').slice(0, 12)
 export const newId = () => randomBytes(4).toString('hex')
@@ -968,10 +968,12 @@ export class Project {
     }
     /** How the project itself imports each component. */
     this.importedAs = new Map()
+    const dressed = []
     for (const mod of lives.values()) {
       for (const el of mod.elements.values()) {
         const info = await this.infoOf(el, mod, lives)
         elements[el.id] = info
+        if (info.className && /^[A-Z]/.test(el.tag) && !info.icon && !mod.sfc && !mod.dart) dressed.push({ el, name: info.component?.split('#')[1] ?? el.tag.replaceAll('.', '') })
         if (info.component) {
           components[info.component]?.usages.push(el.id)
           const [local, part] = el.tag.split('.')
@@ -980,6 +982,7 @@ export class Project {
         }
       }
     }
+    for (const [id, mark] of marksOf(this, dressed)) elements[id].mark = mark
     for (const c of Object.values(components)) {
       const looped = c.usages.some((id) => elements[id].loop)
       // Several ways may lead to a page, and it is one all the same.
