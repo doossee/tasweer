@@ -232,6 +232,8 @@ test('вместе с блоком не уходит то, что условие
     [`Column(children: [if (isOpen) Center(child: Padding(padding: EdgeInsets.zero, child: Text('а'))) else Card()])`, 'Column(children: [if (!isOpen) Card()])'],
     [`Card(child: Center(child: isOpen ? InkWell(child: Text('а')) : Text('б')))`, `Card(child: Center(child: isOpen ? const SizedBox.shrink() : Text('б')))`],
     [`Column(children: [isOpen ? Center(child: Text('а')) : const SizedBox.shrink(), Text('б')])`, `Column(children: [Text('б')])`],
+    // A page that scrolls stops at a box among its parts.
+    [`CustomScrollView(slivers: [isOpen ? SliverToBoxAdapter(child: Text('а')) : SliverMainAxisGroup(slivers: [])])`, 'CustomScrollView(slivers: [isOpen ? const SliverToBoxAdapter() : SliverMainAxisGroup(slivers: [])])'],
   ]) assert.equal(await shownBy(code, remove('Text'), { before }), left)
 })
 
