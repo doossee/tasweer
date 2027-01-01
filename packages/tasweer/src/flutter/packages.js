@@ -14,6 +14,21 @@ export function configOf(root) {
   }
 }
 
+/** What is in such a list. Null while it is being written. */
+export function listIn(file) {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'))
+  } catch {
+    return null
+  }
+}
+
+/** The names of the packages that do not stand where they stood. What is in those of another Flutter is different too. */
+export function movedIn(was, now) {
+  const isSame = (name) => was.version === now.version && was.dirs.get(name)?.lib === now.dirs.get(name)?.lib
+  return new Set([...was.dirs.keys(), ...now.dirs.keys()].filter((name) => !isSame(name)))
+}
+
 /** The version of a Flutter that stands in a folder. */
 function versionOf(sdk) {
   if (!sdk) return null
@@ -24,13 +39,13 @@ function versionOf(sdk) {
 
 /**
  * @param {string} root
- * @returns {{ file: string, sdk: string | null, version: string | null, dirs: Map<string, { root: string, lib: string, isNear: boolean }>, resolve(uri: string): string | null, libOf(file: string): string | null } | null} null when nobody has brought them yet.
- *   One that `isNear` is not brought from anywhere: it stands beside the project, and its files may change too
+ * @param {string | null} [file] the list of them, when it has been found already
+ * @returns {{ file: string, config: { packages: { name: string, rootUri: string }[] }, sdk: string | null, version: string | null, dirs: Map<string, { root: string, lib: string, isNear: boolean }>, resolve(uri: string): string | null, homeOf(file: string): string | null, libOf(file: string): string | null } | null}
+ *   null when nobody has brought them yet, or is doing it right now. `config` is the list as it is written. One that `isNear` is not brought from anywhere: it stands beside the project, and its files may change too
  */
-export function packagesOf(root) {
-  const file = configOf(root)
-  if (!file) return null
-  const config = JSON.parse(fs.readFileSync(file, 'utf8'))
+export function packagesOf(root, file = configOf(root)) {
+  const config = file && listIn(file)
+  if (!config) return null
   const base = path.dirname(file)
   const at = (uri, from) => (uri.startsWith('file:') ? fileURLToPath(uri) : path.resolve(from, decodeURIComponent(uri)))
   const dirs = new Map(config.packages.map(({ name, rootUri, packageUri = 'lib/' }) => {
@@ -41,18 +56,24 @@ export function packagesOf(root) {
   const sdk = config.flutterRoot ? at(config.flutterRoot, base) : dirs.has('flutter') ? path.resolve(dirs.get('flutter').root, '..', '..') : null
   /** The libraries of Dart itself come with one more package. */
   const core = dirs.get('sky_engine')?.lib
-  let own = null
+  let [own, homes] = [null, null]
   const coreOf = (name) => {
     own ??= new Map([...(fs.existsSync(path.join(core, '_embedder.yaml')) ? fs.readFileSync(path.join(core, '_embedder.yaml'), 'utf8') : '').matchAll(/"dart:([\w.]+)"\s*:\s*"([^"]+)"/g)].map(([, lib, where]) => [lib, where]))
     return path.join(core, own.get(name) ?? path.join(name, `${name}.dart`))
   }
   return {
-    file, dirs, sdk, version: config.flutterVersion ?? versionOf(sdk),
+    file, config, dirs, sdk, version: config.flutterVersion ?? versionOf(sdk),
     resolve(uri) {
       if (uri.startsWith('dart:')) return core ? coreOf(uri.slice(5)) : null
       const [, name, rest] = uri.match(/^package:([^/]+)\/(.+)$/) ?? []
       const dir = dirs.get(name)
       return dir ? path.join(dir.lib, decodeURIComponent(rest)) : null
+    },
+    /** The package that a file is in. */
+    homeOf(file) {
+      homes ??= new Map([...dirs].map(([name, { lib }]) => [lib, name]))
+      for (let dir = path.dirname(file); dir !== path.dirname(dir); dir = path.dirname(dir)) if (homes.has(dir)) return homes.get(dir)
+      return null
     },
     /** The folder of a package with all that others may take from it, by any file in there. An address like `/pages/home.dart` begins in it. */
     libOf: (file) => [...dirs.values()].find(({ lib }) => file.startsWith(lib + path.sep))?.lib ?? null,
