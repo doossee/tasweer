@@ -4,15 +4,15 @@ import { pageScroll } from '../phrases.js'
 import { HAS } from './news.js'
 
 /**
- * What an edit brings back into the app is still in the page. Metro would run all of it again, and it gives up where packages need each other in a circle:
- * the page would be loaded anew. Runs in the page, so it may use nothing from this file.
+ * What an edit brings into the app may be in the page already: another part of it uses the same, or it was there before. Metro would run all of a package again. Two parts of the page would not
+ * know each other then, and it gives up where packages need each other in a circle. What Expo makes up by itself has a name with a zero in front. Runs in the page, so it may use nothing from this file.
  */
 function unchanged(line) {
   line.addEventListener('message', (event) => {
     if (event.isHeld || event.isSifted || !/"added":\[\{/.test(event.data)) return
     const modules = window.__r?.getModules?.()
     const news = JSON.parse(event.data)
-    const isNew = ({ module: [id], sourceURL }) => !/\/node_modules\//.test(sourceURL) || !modules.has(id) || modules.get(id).hasError
+    const isNew = ({ module: [id], sourceURL }) => !/\/node_modules\/|\/%00/.test(sourceURL) || !modules.has(id) || modules.get(id).hasError
     if (news.type !== 'update' || !modules || news.body.added.every(isNew)) return
     event.stopImmediatePropagation()
     news.body.added = news.body.added.filter(isNew)
@@ -34,21 +34,37 @@ const knowing = (mark) => (line) => {
   }
 }
 
+/**
+ * An error while the app draws itself takes all of it from the page. React brings that back with the next change of the code, but not where the server had written the page:
+ * then it has to be loaded anew. Runs in the page, so it may use nothing from this file.
+ */
+function mended(line, reload) {
+  const isGone = () => [document, ...document.querySelectorAll('body, body > *')].some((one) => {
+    const top = one[Object.keys(one).find((key) => key.startsWith('__reactContainer$'))]?.stateNode?.current
+    return top && !top.child
+  })
+  let wasGone = false
+  line.addEventListener('message', ({ data }) => {
+    if (/^\{"type":"update-start"/.test(data)) wasGone = isGone()
+    if (wasGone && /^\{"type":"update-done"/.test(data)) setTimeout(() => isGone() && reload(), 200)
+  })
+}
+
 /** Runs in the page, so it may use nothing from this file. `ways` are those to take care of the line on which Metro tells of changes. */
 function pageLine(address, isOld, ...ways) {
   const Own = window.WebSocket
-  window.WebSocket = new Proxy(Own, {
-    construct(target, given, made) {
-      const line = Reflect.construct(target, given, made)
-      if (/\/hot\b/.test(line.url)) for (const way of ways) way(line)
-      return line
-    },
-  })
-  let isReady = false
   const reload = async () => {
     await window.tasweerTyping
     location.reload()
   }
+  window.WebSocket = new Proxy(Own, {
+    construct(target, given, made) {
+      const line = Reflect.construct(target, given, made)
+      if (/\/hot\b/.test(line.url)) for (const way of ways) way(line, reload)
+      return line
+    },
+  })
+  let isReady = false
   const open = () => {
     const own = new Own(Object.assign(new URL(address, location.href), { protocol: location.protocol.replace('http', 'ws') }))
     own.onopen = () => {
@@ -115,7 +131,7 @@ function noSigns() {
 
 const lineAt = (base) => JSON.stringify(base.replace(/\/$/, '') + LINE)
 /** @param {number} at how many edits the page has in it */
-export const pageScript = (base, at) => `(${pageLine})(${lineAt(base)}, (${oldPage})(${at}), (${knowing})(${JSON.stringify(HAS)}), ${unchanged}, ${patient});
+export const pageScript = (base, at) => `(${pageLine})(${lineAt(base)}, (${oldPage})(${at}), (${knowing})(${JSON.stringify(HAS)}), ${unchanged}, ${patient}, ${mended});
 (${keepLooks})();
 (${noSigns})();
 (${pageScroll})((save) => addEventListener('pagehide', save))`

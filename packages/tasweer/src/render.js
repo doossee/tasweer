@@ -355,7 +355,7 @@ const change = {
     const { branch } = element.node
     const node = edit.last ? run(mod, element, need(mod.elements, edit.last)) : branch?.by && !branch.single ? branch.whole : element.node
     const seat = langOf(mod) === 'astro' ? (element.node.seat?.raw ?? null) : null
-    const tag = isInParagraph(mod, element) ? 'span' : 'div'
+    const tag = edit.needs ? addImports(s, mod, edit.needs, { after: edit.id }).get(edit.needs[0].component) : isInParagraph(mod, element) ? 'span' : 'div'
     const holder = mod.elements.get(element.parent)
     if (isDrawn(mod, element)) throw new EditError('Часть рисунка в ряд или колонку не обернуть: браузер её там не покажет.')
     if (isStray(tagIn(element), tag) || (holder && isStray(tag, tagIn(holder)))) throw new EditError('Части таблицы в ряд или колонку не обернуть: в таблице место только для её строк и ячеек.')

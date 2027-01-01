@@ -184,19 +184,26 @@ function cutName(s, code, list, gone, x) {
   s.remove(next ? x.start : list.findLast((y) => !gone.includes(y)).end, next ? next.start : x.end)
 }
 
-/** Remove imports that the drafts left without use, and pictures that they brought for a block that has gone since. Imports that were already unused stay. */
+/** What JSX itself is made with: a file may need it though nothing there speaks of it. */
+const MAKERS = /^(react|preact|solid-js)(\/|$)/
+/** Remove imports that the drafts left without use, and pictures and components that they brought for a block that has gone since. Imports that were already unused stay. */
 export function dropImports(s, mod, before) {
   const { code } = mod
   const [was, now] = [used(before.ast), used(mod.ast)]
   const own = new Set(before.imports.map((i) => i.local))
+  const goneOf = ({ source: { value }, specifiers }) => {
+    const isNew = ({ local: { name } }) => !own.has(name) && (isPicture(value) || (!mod.sfc && /^[A-Z]/.test(name) && !MAKERS.test(value)))
+    return specifiers.filter((x) => (was.has(x.local.name) || isNew(x)) && !now.has(x.local.name))
+  }
+  // The line behind the imports is theirs too, where the file had none.
+  const isAll = !own.size && mod.importNodes.every((node) => node.specifiers.length && goneOf(node).length === node.specifiers.length)
   for (const node of mod.importNodes) {
     const all = node.specifiers
-    const isNew = (x) => !own.has(x.local.name) && isPicture(node.source.value)
-    const gone = all.filter((x) => (was.has(x.local.name) || isNew(x)) && !now.has(x.local.name))
+    const gone = goneOf(node)
     if (!gone.length) continue
     if (gone.length === all.length) {
       const from = lineStart(code, node.start)
-      const rest = code.slice(node.end).match(/^[ \t]*(\/\/.*)?(\r?\n|$)/)
+      const rest = code.slice(node.end).match(isAll && node === mod.importNodes.at(-1) ? /^[ \t]*(\/\/.*)?(\r?\n){1,2}/ : /^[ \t]*(\/\/.*)?(\r?\n|$)/)
       // Other code on the same line stays.
       if (rest && !code.slice(from, node.start).trim()) s.remove(from, node.end + rest[0].length)
       else s.remove(node.start, node.end + code.slice(node.end).match(/^[ \t]*/)[0].length)

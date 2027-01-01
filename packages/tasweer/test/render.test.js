@@ -13,6 +13,7 @@ import { Project } from '../src/project.js'
 import { rebase } from '../src/rebase.js'
 import { apply, EditError } from '../src/render.js'
 import { detect } from '../src/config.js'
+import { bornId } from '../src/ids.js'
 import { addImports } from '../src/imports.js'
 import { slug } from '../src/slug.js'
 import { readWith } from '../src/sveltefile.js'
@@ -1361,7 +1362,7 @@ test('код и примечания вокруг правки остаются'
   assert.equal(drop('import W, { X } from "./x"\nW()\n'), 'import W from "./x"\nW()\n')
   assert.equal(drop('import X, { W } from "./x"\nW()\n'), 'import { W } from "./x"\nW()\n')
 
-  const add = (head) => run(head + page('<b />'), 'insert', 'p', (mod) => ({ place: { after: at(mod, 'p') }, code: '<X />', needs: [{ component: 'X', importPath: './x' }, { component: 'Y', importPath: './y' }] })).split('export function')[0]
+  const add = (head) => run(head + page('<b />'), 'insert', 'p', (mod) => ({ place: { after: at(mod, 'p') }, code: '<X><Y /></X>', needs: [{ component: 'X', importPath: './x' }, { component: 'Y', importPath: './y' }] })).split('export function')[0]
   const both = 'import { X } from "./x"\nimport { Y } from "./y"\n\n'
   assert.equal(add(''), both)
   assert.equal(add('\uFEFF'), `\uFEFF${both}`)
@@ -1371,6 +1372,25 @@ test('код и примечания вокруг правки остаются'
 
   assert.match(run(page('<div>\n        {/* keep the box */}\n      </div>'), 'move', 'p', (mod) => ({ place: { into: at(mod, 'div') } })), /<div>\n {8}\{\/\* keep the box \*\/\}\n {8}<p>1<\/p>\n {6}<\/div>/)
   assert.match(run(page('<b\n        // why\n        id="b"\n      />'), 'prop', 'b', () => ({ name: 'title', value: 'x' })), /<b\n {8}title="x"\n {8}\/\/ why\n {8}id="b"\n/)
+})
+
+test('import, который пришёл со вставленным блоком, уходит вместе с ним', () => {
+  const page = (head, inside) => `${head}export function A() {\n  return (\n    <main>${inside}</main>\n  )\n}\n`
+  const back = (head, needs) => {
+    const code = page(head, '<p>1</p>')
+    const mod = parseModule('a.tsx', code)
+    const { id } = [...mod.elements.values()].find(({ tag }) => tag === 'p')
+    const tag = needs.at(-1).component
+    const [put, gone] = [{ type: 'insert', uid: 'aa', place: { after: id }, code: `<${tag} />`, needs }, { type: 'remove', uid: 'bb', id: bornId('a.tsx', 'aa') }]
+    assert.match(render(mod, [put]).code, new RegExp(`import .*\\b${tag}\\b.* from`))
+    return [render(mod, [put, gone]).code, code]
+  }
+  for (const head of ['', 'import { Text } from "ui"\n\n', 'import { Card } from "./card"\n\n']) assert.equal(...back(head, [{ component: 'X', importPath: 'ui' }]))
+  // One that nobody has used before was there for a reason that is not ours.
+  assert.equal(...back('import { Y } from "./y"\n\n', [{ component: 'X', importPath: './x' }]))
+  // JSX may need React by its name, though nothing speaks of it.
+  const [code] = back('', [{ component: 'React', imported: 'default', importPath: 'react' }, { component: 'X', importPath: './x' }])
+  assert.match(code, /^import React from "react"\n/)
 })
 
 test('блок из нескольких строк встаёт среди слов ровно, а пробелы между словами остаются', () => {

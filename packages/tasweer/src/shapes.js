@@ -19,6 +19,8 @@ import { finder, homeOf, nameOf, reader, typeIn } from './settings.js'
 /** Names of types that come with the language or a library, which are too far to read. */
 const KNOWN = [
   [/^(ReactNode|ReactElement|Element|VNode|ReactPortal)$/, () => ({ is: 'block' })],
+  // The address of a page, as expo-router has it.
+  [/^Href$/, () => ({ is: 'text' })],
   [/^(FC|FunctionComponent|ElementType|ComponentClass|ForwardRefExoticComponent|SVGR?Icon|\w*ComponentType|\w*Icon(Type)?)$/, () => ({ is: 'drawing' })],
   [/^Date$/, () => ({ is: 'date' })],
   [/^TFunction$/, () => ({ is: 'words' })],
@@ -106,6 +108,9 @@ export async function shapesOf({ file, ast, name }, read) {
     const of = await types.open(type)
     // A row may have rows of its own, and so on.
     if (!of?.node || above.includes(of.node)) return null
+    // `string & { brand: 'Id' }` is still a text.
+    const plain = of.node.type === 'TSIntersectionType' && of.node.types.find(({ type }) => /^TS(String|Number|BigInt|Boolean)Keyword$/.test(type))
+    if (plain) return shapeOf({ ...of, node: plain }, deep + 1, above)
     const under = [...above, of.node]
     if (of.node.type === 'TSArrayType' || of.node.type === 'TSTupleType') {
       const partOf = async (i) => shapeOf(await types.elementOf(of, i), deep + 1, under)

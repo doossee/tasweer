@@ -37,6 +37,8 @@ import { isSfc, looksIn, looksOf, namedIn, oneMore, ownKeys, parseModule, parseS
 import { hasMarkup, isMarkup } from './react.js'
 import { alongWith, checkGuards, doesAnswer, functionOf, handsOwn, hooksIn, lostNames, reach } from './reach.js'
 import { freeNames, madeBy, topNames } from './names.js'
+import { boxFor, plainBlock, wordsInTexts } from './native/blocks.js'
+import { isOnPhones, plainly } from './native/files.js'
 import { openersOf } from './openers.js'
 import { outcomesOf } from './outcomes.js'
 import { calledAs, namesTogether } from './ownnames.js'
@@ -1276,6 +1278,7 @@ export class Project {
       [...new Set(mod.exports.values())].flatMap((name) => {
         const key = `${mod.file}#${name}`
         const system = mod.file.startsWith(`${this.uiDir}/`)
+        if (this.known.native && !isOnPhones(key, lives)) return []
         if (!system && !(components[key]?.kind === 'reused' && mod.components.get(name)?.plain)) return []
         const family = this.familyOf(mod, lives)
         const made = template(name, family, this.buttonFor(mod.file, lives), langOf(mod))
@@ -1732,7 +1735,7 @@ export class Project {
         if (!exported && (live.sfc || live.dart)) throw new EditError('Часть этого блока есть только на прежнем месте, поэтому сам он не переносится.')
         // What is known only thanks to another copy goes with that one, unless this one asks for it as well.
         if (!exported || !(mods.get(live.file)?.exports.has(exported) ?? true)) shares.push(name)
-        needs.push({ component: name, imported: exported ?? name, importPath: relativeImport(target, live.file), typeOnly })
+        needs.push({ component: name, imported: exported ?? name, importPath: relativeImport(target, this.asImported(live.file)), typeOnly })
       }
     }
     const brings = isAngular ? bringing(helps ?? helpsIn(live, element), node, there, goal.owner) : null
@@ -2053,9 +2056,10 @@ export class Project {
       const ast = /\.[jt]sx?$/.test(file) && !modOf(file)?.sfc ? treeOf(file) : null
       return [key, ast && (await shapesOf({ file, ast, name }, read))]
     })
+    const all = this.known.native && this.scan().mods
     const parts = keys.filter((key) => {
       const [file, name] = key.split('#')
-      return modOf(file)?.elements && isPart(modOf(file), name)
+      return modOf(file)?.elements && (isPart(modOf(file), name) || (all && !isOnPhones(key, all)))
     })
     return { shapes: Object.fromEntries(await Promise.all(found)), parts }
   }
@@ -2824,7 +2828,7 @@ export class Project {
     if (edit.type === 'wrap') {
       if (!Object.hasOwn(WRAPS, edit.direction)) throw new EditError('Неизвестное направление.')
       const [classes, style] = WRAPS[edit.direction]
-      Object.assign(edit, this.theme().mute ? { style } : { classes })
+      Object.assign(edit, this.theme().native ? boxFor(this, edit.direction, live) : this.theme().mute ? { style } : { classes })
     }
     if (edit.type === 'replace') {
       const [file, name] = edit.componentKey.split('#')
@@ -2857,7 +2861,8 @@ export class Project {
         edit.code = tagOf(name, props)
         called.set(name, `${source}#${name}`)
         if (isOfReact(source)) theirs.add(name)
-      } else if (edit.block) edit.code = Object.hasOwn(BLOCKS, edit.block) ? BLOCKS[edit.block](this.theme().mute) : null
+      } else if (edit.block && this.theme().native) Object.assign(edit, await plainBlock(this, edit.block, live, mods, edit.place))
+      else if (edit.block) edit.code = Object.hasOwn(BLOCKS, edit.block) ? BLOCKS[edit.block](this.theme().mute) : null
       else {
         const [file, name] = edit.componentKey.split('#')
         const home = mods.has(file) ? this.familyOf(mods.get(file), mods) : null
@@ -2880,6 +2885,11 @@ export class Project {
         const all = [...keys, ...(made?.button ? [button.key] : [])]
         for (const key of all) called.set(key.split('#')[1], key)
         if (langOf(live) === 'angular') Object.assign(edit, bringingNew(all))
+        if (made && this.theme().native) {
+          const { code, needs } = await wordsInTexts(this, edit.code, called, live, mods, edit.place)
+          edit.code = code
+          edit.needs.push(...needs)
+        }
       }
       if (!edit.code) throw new EditError('Этот компонент нельзя вставить сам по себе.')
       edit.code = dialectOf(live).markup(edit.code, theirs, called)
@@ -2929,6 +2939,11 @@ export class Project {
     return null
   }
 
+  /** A file as others call it: on React Native one for a certain platform goes by the same name as that for all. */
+  asImported(file) {
+    return this.known.native ? plainly(file) : file
+  }
+
   /** How to import a component into this module. */
   async wanted(key, live, mods) {
     const [file, name] = key.split('#')
@@ -2952,18 +2967,19 @@ export class Project {
     const known = said
     // Without an example in the project: the alias it uses for the folder next door, or a relative path.
     const cousin = [...this.importedAs].find(([k]) => path.posix.dirname(k.split('#')[0]) === path.posix.dirname(file))
+    const given = this.asImported(file)
     const base = (f) => path.posix.basename(f).replace(/\.[jt]sx?$/, '')
-    const alias = this.options.alias && file.startsWith(`${this.uiDir}/`) && this.options.alias + file.slice(this.uiDir.length).replace(/\.[jt]sx$/, '')
+    const alias = this.options.alias && given.startsWith(`${this.uiDir}/`) && this.options.alias + given.slice(this.uiDir.length).replace(/\.[jt]sx$/, '')
     const exports = mods.get(file).exports
     const imported = known?.imported ?? (exports.get(name) === name ? name : [...exports].find(([, local]) => local === name)?.[0]) ?? name
-    const guesses = [known?.source, cousin && `${path.posix.dirname(cousin[1].source)}/${base(file)}`, cousin && `${cousin[1].source}/${base(file)}`, alias]
+    const guesses = [known?.source, cousin && `${path.posix.dirname(cousin[1].source)}/${base(given)}`, cousin && `${cousin[1].source}/${base(given)}`, alias]
     // The folder of a component of Vue or Svelte gives all its parts by their names.
     const index = this.indexOf(file, mods)
     if (index && known?.imported !== name) {
       for (const source of this.waysTo(path.posix.dirname(file), index, live)) if ((await this.exported(await this.resolveFile(source, live.file), name, mods, true)) === key) return { component: name, imported: name, importPath: source, resolved }
     }
-    const near = relativeImport(live.file, file)
-    let importPath = (near.startsWith('../') && this.shortest(file)?.replace(/\.[jt]sx?$/, '')) || near
+    const near = relativeImport(live.file, given)
+    let importPath = (near.startsWith('../') && this.shortest(given)?.replace(/\.[jt]sx?$/, '')) || near
     // A guess counts only if it leads to this very component.
     for (const source of guesses.filter(Boolean)) {
       if ((await this.exported(await this.resolveFile(source, live.file), imported, mods, true)) !== key) continue

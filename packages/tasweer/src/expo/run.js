@@ -5,7 +5,7 @@ import http from 'node:http'
 import net from 'node:net'
 import path from 'node:path'
 import { resolver } from '../resolve.js'
-import { ENDS } from './files.js'
+import { ENDS } from '../native/files.js'
 import { tellAll } from './news.js'
 
 const { root, port } = JSON.parse(process.env.TASWEER_SITE)

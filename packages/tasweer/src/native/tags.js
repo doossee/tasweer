@@ -24,7 +24,7 @@ export const isLaidOver = (mod, { parent }) => Boolean(mod.elements.get(parent) 
 export const isLost = (mod, element, prop) => isLaidOver(mod, element) && /Function/.test(bare(attrNode(element, prop)?.value?.expression ?? {})?.type)
 
 /** What a tag is called in the library that it comes from: `Animated.View` is a "View". */
-function calledThere({ imports }, tag) {
+export function calledThere({ imports }, tag) {
   const [root, ...rest] = tag.split('.')
   const from = imports.find(({ local }) => local === root)
   return { from, name: rest.at(-1) ?? from?.imported }
