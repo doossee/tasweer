@@ -1,10 +1,11 @@
 import type { ReactNode } from "react"
-import { AppWindow, ArrowLeft, LayoutGrid, MapPin, Plus } from "lucide-react"
+import { AppWindow, ArrowLeft, Component, LayoutGrid, MapPin, Plus } from "lucide-react"
 
+import type { Reaching } from "@/components/ReachNote"
 import { Button } from "@/components/ui/button"
 import { Segmented, SegmentedItem } from "@/components/ui/segmented"
 import { CALLED, capital } from "@/lib/called"
-import { ALONE } from "@/lib/twins"
+import { ALONE, SHARED } from "@/lib/twins"
 
 type Props = {
   name: string
@@ -16,15 +17,13 @@ type Props = {
   /** The component that this one was opened in. */
   back: string | null
   onBack(): void
-  /** Has only the place that is looked at change, and not all of them. Nothing where there is no other. */
-  onAlone?(): void
   /** Puts one more of it on the page. Nothing for one that is no block by itself. */
   onInsert?(): void
   children?: ReactNode
-}
+} & Reaching
 
 /** Stands in the middle of the top line while a component is open: what it is, where to see it, and the way back. */
-export function ComponentHead({ name, reach, stage, back, onStage, onBack, onAlone, onInsert, children }: Props) {
+export function ComponentHead({ name, reach, stage, back, onStage, onBack, onAlone, onShared, onInsert, children }: Props) {
   return (
     <div data-head="" className="app-no-drag flex min-w-0 items-center gap-2">
       <Button variant="component" size="sm" onClick={onBack}>
@@ -39,6 +38,12 @@ export function ComponentHead({ name, reach, stage, back, onStage, onBack, onAlo
         <Button variant="component" size="sm" aria-label="Изменить только здесь" title={ALONE} onClick={onAlone}>
           <MapPin />
           <span className="@max-[860px]:hidden">Только здесь</span>
+        </Button>
+      )}
+      {onShared && (
+        <Button variant="component" size="sm" aria-label="Изменить везде" title={SHARED} onClick={onShared}>
+          <Component />
+          <span className="@max-[860px]:hidden">Везде</span>
         </Button>
       )}
       {stage !== null && (
