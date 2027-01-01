@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import './alias.js'
 
-const { dresserOf, groundIn, isForeign, isMade, isTaken, lineOf, ownAt, standsOut } = await import('../src/lib/design.ts')
+const { dresserOf, groundIn, isForeign, isMade, isTaken, lineOf, mayBeMade, ownAt, placesOf, reachFor, standsOut } = await import('../src/lib/design.ts')
 const { slotFor, slotsFor, variantsOn, wearers } = await import('../src/lib/dress.ts')
 const { hasClasses } = await import('../src/lib/kinds.ts')
 const { homeOfPiece, linesOf, nameOf } = await import('../src/lib/words.ts')
@@ -32,6 +32,17 @@ test('what a library has made is told from the blocks of the project', () => {
   assert.equal(isMade(model, { byDom: new Map([[button, { id: 'inner', doms: [button] }]]) }, node, written), false)
 })
 
+test('a plain tag of Angular may be dressed by a directive, and then it has parts of a library too', () => {
+  const [cell, plain, classed] = [dom('mat-mdc-cell'), dom('note'), dom('mat-mdc-cell wide')]
+  const model = { ...modelOf([element('cell', { tag: 'td' }), element('plain', { tag: 'td' }), element('classed', { tag: 'td', className: { target: 'classed', classes: 'wide' } }), element('bound', { tag: 'td', hasClassName: true })]), platform: 'angular' }
+  const written = { nameOf: (one) => [...one.classList][0], theirName: (one) => [...one.classList].find((name) => name.startsWith('mat-')) ?? null }
+  const is = (id, one, from = model) => isMade(from, treeOf({ id, doms: [one] }), { id, doms: [one] }, written)
+  assert.deepEqual([is('cell', cell), is('plain', plain), is('classed', classed), is('bound', cell)], [true, false, false, false])
+  // Anywhere else nobody but the code gives a plain tag its classes.
+  assert.equal(is('cell', cell, { ...model, platform: 'vite' }), false)
+  assert.deepEqual([mayBeMade(model, model.elements.cell), mayBeMade(model, model.elements.classed), mayBeMade(model, undefined)], [true, false, false])
+})
+
 test('in an open component its own parts are changed one by one, and copies of other components as copies', () => {
   const [form, field, send, bars] = ['ant-form', 'ant-input', 'ant-btn', 'chart'].map(dom)
   const model = modelOf(
@@ -50,6 +61,48 @@ test('in an open component its own parts are changed one by one, and copies of o
   assert.deepEqual([taken('EditForm'), taken('Button'), taken(null)], [['form', 'field', 'given'], ['send'], []])
   // The look of a chart is what its code says, and classes that only a copy is given are no look of a component.
   assert.deepEqual(['bars', 'send'].map((id) => isMade(model, tree, tree.all.find((node) => node.id === id), written)), [false, true])
+})
+
+test('a class is only of what is open when nothing else on the site has it', () => {
+  const slot = (classes, ...parts) => ({ target: 'x', classes, parts })
+  const model = modelOf(
+    [
+      element('row', { owner: 'Row', className: slot('row', [null, 'row-on', 'shared']) }),
+      element('mark', { owner: 'Row', className: slot('mark') }),
+      element('page', { owner: 'Page', className: slot('page price'), props: { popupClassName: 'pop wide', title: 'mark' } }),
+      element('table', { tag: 'Table', owner: 'Page', className: slot('row-table') }),
+      element('copy', { tag: 'Row', component: 'Row', owner: 'Page' }),
+    ],
+    { Row: { key: 'Row', file: 'row.tsx', usages: ['a', 'b'] }, Page: { key: 'Page', file: 'page.tsx', usages: [] }, Chip: { key: 'Chip', file: 'chip.tsx', usages: [], cva: { base: slot('chip mark'), groups: { tone: { new: slot('chip-new shared') } } } } }
+  )
+  const own = (key, block, names) => names.filter((name) => reachFor(model, { key, block }, { id: 'row', doms: [dom()] }).isOwn(name))
+  assert.deepEqual(own('Row', null, ['row', 'row-on', 'shared', 'mark', 'page', 'nowhere']), ['row', 'row-on'], 'what a condition gives counts too, and so do the looks of a component')
+  assert.deepEqual(own('Page', null, ['page', 'price', 'pop', 'wide', 'row', 'chip']), ['page', 'price', 'pop', 'wide'])
+  assert.deepEqual(own(null, 'mark', ['row', 'mark']), [])
+  assert.deepEqual(own('Chip', null, ['chip', 'chip-new', 'mark']), ['chip', 'chip-new'])
+  // Where styles are only about the tags of one component, others may have the same class.
+  assert.equal(reachFor(model, { key: 'Row', block: null }, { id: 'row', doms: [dom()] }).isOwn('mark', true), true)
+
+  // A table puts `price` on its cells, which the code only says among its settings.
+  const [row, table, page, cell, away] = [dom('row'), dom('row-table'), dom('page price'), dom('price row'), dom('pop')]
+  cell.parentElement = table
+  const all = [row, table, page, cell, away]
+  for (const one of all) one.ownerDocument = { getElementsByClassName: (name) => all.filter(({ classList }) => classList.contains(name)) }
+  const nodes = { page: { id: 'page', doms: [page], parent: null } }
+  Object.assign(nodes, { row: { id: 'row', doms: [row], parent: nodes.page }, table: { id: 'table', doms: [table], parent: null } })
+  const seen = (key, names) => names.filter((name) => reachFor(model, { key, block: null }, nodes.row, treeOf(...Object.values(nodes))).isOwn(name))
+  assert.deepEqual([seen('Row', ['row', 'row-on']), seen('Page', ['page', 'price', 'pop'])], [['row-on'], ['page', 'price', 'pop']])
+})
+
+test('how far a change of one block goes is told by the places that it is in', () => {
+  const model = modelOf([element('item', { owner: 'List' }), element('one', { owner: 'Page' })], { List: { name: 'List', usages: ['a'] }, Card: { name: 'Card', usages: ['a', 'b', 'c'] }, Page: { name: 'Page', usages: [] } })
+  model.elements.item.owner = 'List'
+  const tree = { byId: new Map([['item', [1, 2, 3, 4]], ['one', [1]]]) }
+  const told = (id) => placesOf(model, tree, id)
+  assert.deepEqual([told('item'), told('one')], ['изменится во всех 4 копиях этого блока', 'только в этом месте'])
+  // A block of a component is in all of its places.
+  model.elements.item.owner = 'Card'
+  assert.equal(told('item'), 'изменится в 3 местах, где стоит Card')
 })
 
 test('words that a component only puts into a line are changed by that line', () => {

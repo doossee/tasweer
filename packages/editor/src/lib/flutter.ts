@@ -43,8 +43,8 @@ export type Behind = 'opens' | 'closes'
  */
 export type Start = { state: 'comes' | 'builds' | 'failed' | 'waits' | 'unbuilt'; problem: string | null; isLack?: boolean; files: string[]; said: string[]; hasPast?: boolean }
 /** How an app gets to its page, as long as it is on its way there. */
-export type Coming = 'comes' | 'builds'
-export const comingOf = (mirror: Mirror | null): Coming | null => {
+export type Wait = 'comes' | 'builds'
+export const comingOf = (mirror: Mirror | null): Wait | null => {
   const state = mirror?.start?.state
   return state === 'comes' || state === 'builds' ? state : null
 }

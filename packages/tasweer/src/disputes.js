@@ -71,7 +71,7 @@ const isThing = ({ kind, isShell }) => kind === 'item' && !isShell
 /** A block by its tag and its first words, for when it is not on the page. A thing of a list has only words, or a name in the code. */
 const blockOf = (d, side, unit, say) => {
   const inside = [...unitsOf(unit)]
-  const element = isThing(unit) ? null : inside.find((u) => u.kind === 'element')
+  const element = isThing(unit) || unit.isRaw ? null : inside.find((u) => u.kind === 'element')
   if (!element && unit.kind !== 'item') return null
   const { said, ids } = wordsAt(d, side, element ?? unit)
   const written = inside.find((u) => u.kind === 'text')?.own ?? inside.find((u) => u.isWords && u.said)?.said
@@ -131,8 +131,8 @@ function lookIn(d, side) {
  * @param {(text: string) => string | null} say what a string of the code says to a person, if it says anything
  */
 export function plainDisputes(disputes, at, authors, isUnseen, say) {
-  // In the order they stand in their files.
-  const placeOf = (d) => d.line ?? [d.mine, d.theirs].flatMap(listOf)[0]?.start ?? 0
+  // In the order they stand in their files. Lines stand among the rest where styles are a part of a component.
+  const placeOf = (d) => (d.line ? (d.texts.mine ?? '').split('\n').slice(0, d.line - 1).join('\n').length : ([d.mine, d.theirs].flatMap(listOf)[0]?.start ?? 0))
   const files = [...new Set(disputes.map((d) => d.file))]
   const sorted = disputes.toSorted((a, b) => files.indexOf(a.file) - files.indexOf(b.file) || placeOf(a) - placeOf(b))
   const seen = new Map()

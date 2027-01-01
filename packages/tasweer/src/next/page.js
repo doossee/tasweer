@@ -1,11 +1,9 @@
 // What a page of Next runs before the site: a line to the editor's server, and some patience with news about the code.
+import { LINE, patient } from '../apart.js'
 import { pageScroll } from '../phrases.js'
 
-/** The address of the line, after that of the site. */
-export const LINE = '/__tasweer/line'
-
 /** Runs in the page, so it may use nothing from this file. */
-function pageLine(address) {
+function pageLine(address, patient) {
   const Own = window.WebSocket
   let own
   const say = (event) => {
@@ -30,22 +28,6 @@ function pageLine(address) {
         say('listening')
       })
     })
-  /** Nothing changes under the hands of somebody who types right on the page. The editor says when it is over. */
-  const patient = (line) => {
-    const held = []
-    let isWaiting = false
-    line.addEventListener('message', (event) => {
-      if (event.isHeld || (!isWaiting && !window.tasweerTyped)) return
-      event.stopImmediatePropagation()
-      held.push(event.data)
-      if (isWaiting) return
-      isWaiting = true
-      Promise.resolve(window.tasweerTyped).then(() => {
-        isWaiting = false
-        for (const data of held.splice(0)) line.dispatchEvent(Object.assign(new MessageEvent('message', { data }), { isHeld: true }))
-      })
-    })
-  }
   window.WebSocket = new Proxy(Own, {
     construct(target, given, made) {
       const line = Reflect.construct(target, given, made)
@@ -140,13 +122,5 @@ function pageFault() {
 }
 
 export const pageScript = (base) => `(${pageFault})();
-(${pageLine})(${JSON.stringify(base.replace(/\/$/, '') + LINE)});
+(${pageLine})(${JSON.stringify(base.replace(/\/$/, '') + LINE)}, ${patient});
 (${pageScroll})((save) => addEventListener('pagehide', save))`
-
-const plainly = (text) => text.replace(/[&<>]/g, (sign) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[sign])
-/** What stands in the place of a page when there is none. */
-export const notePage = (title, text) => `<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>${plainly(title)}</title><style>
-body{margin:0;min-height:100vh;display:grid;place-content:center;gap:8px;padding:32px;box-sizing:border-box;font:15px/22px system-ui;text-align:center;color:#666;background:#fff}
-b{color:#222;font-weight:600}p{margin:0;max-width:56ch;white-space:pre-wrap}
-@media(prefers-color-scheme:dark){body{background:#1c1c1c;color:#aaa}b{color:#eee}}
-</style></head><body data-tasweer-note><b>${plainly(title)}</b><p>${plainly(text)}</p></body></html>`

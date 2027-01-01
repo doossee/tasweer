@@ -1,6 +1,7 @@
 // A framework that keeps nothing of its page to read, such as Svelte or Astro, leaves marks on it instead: each element carries its id, and
-// around what a component has drawn stand two comments. They are read into the same shape as the tree of React.
-import type { ElementInfo } from './api'
+// around what a component has drawn stand two comments. They are read into the same shape as the tree of React. In Angular a component stands in
+// its own tag, and that one carries the mark.
+import type { ElementInfo, Model } from './api'
 import type { Fiber } from './tree'
 import { vueRootIn } from './vue'
 
@@ -25,8 +26,27 @@ export function reactIn(at: Node): Fiber | null {
   return key ? (at as unknown as Record<string, { stateNode: { current: Fiber } }>)[key].stateNode.current.child : null
 }
 
+/** Says which block of the code is the look of a component at its own tag, for the tag that stands on the page. */
+type HostOf = (dom: Element, id: string | undefined) => string | undefined
+type Known = Partial<Pick<Model, 'elements' | 'components'>>
+type Component = { constructor: { ɵcmp?: { debugInfo?: { className: string; filePath?: string } } } }
+
+/** A page of the router or a window has no tag in the code that would say what it is. Angular knows it by its class. */
+function hostsOf({ elements = {}, components = {} }: Known): HostOf | undefined {
+  const hosts = Object.values(components).flatMap(({ name, host }) => (host ? [[`${host.replace(/:\d+:\d+$/, '')}#${name}`, host] as const] : []))
+  if (!hosts.length) return undefined
+  const byClass = new Map(hosts)
+  return (dom, id) => {
+    if (id) return components[elements[id]?.component ?? '']?.host
+    if (!dom.localName.includes('-')) return undefined
+    const { ng } = dom.ownerDocument.defaultView as unknown as { ng?: { getComponent?(dom: Element): Component | null } }
+    const said = ng?.getComponent?.(dom)?.constructor.ɵcmp?.debugInfo
+    return said && byClass.get(`${said.filePath}#${said.className}`)
+  }
+}
+
 /** All that stands in a node, with what a component has drawn under the component. */
-function readIn(dom: Node, parent: Fiber | null): Fiber[] {
+function readIn(dom: Node, parent: Fiber | null, hostOf?: HostOf): Fiber[] {
   const top: Fiber[] = []
   const last = new Map<Fiber | null, Fiber>()
   const open: Fiber[] = []
@@ -59,9 +79,14 @@ function readIn(dom: Node, parent: Fiber | null): Fiber[] {
         return (holder = fiber)
       }
       for (const name of makers) hold(made(holder, {}, OTHER, node, { [ID]: props[name] }))
+      const host = hostOf?.(node as Element, props[ID])
+      if (host) {
+        if (props[ID]) hold(made(holder, {}, OTHER, node, { [ID]: props[ID] }))
+        props[ID] = host
+      }
       const fiber = hold(made(holder, localName, isDoorway(node) ? OTHER : HOST, node, props))
       known.set(node, fiber)
-      if (localName !== 'head' && !isDoorway(node)) fiber.child = readIn(node, fiber)[0] ?? null
+      if (localName !== 'head' && !isDoorway(node)) fiber.child = readIn(node, fiber, hostOf)[0] ?? null
     }
   }
   return top
@@ -137,15 +162,15 @@ const isWaiting = (doc: Document) => !(doc.defaultView as unknown as { __svelte?
 
 /**
  * What a page with such marks shows. Null for a page that has none, or is not awake yet.
- * @param elements what the code says of the blocks
+ * @param model what the code says of the blocks
  */
-export function markedRoot(doc: Document, elements: Record<string, ElementInfo> = {}): Fiber | null {
+export function markedRoot(doc: Document, model: Known = {}): Fiber | null {
   const marks = (doc.defaultView as unknown as { tasweerMarks?: boolean | 'page' } | null)?.tasweerMarks
   // A page of Astro is all there from the beginning, and its frame has marks too.
   const isPage = marks === 'page'
   if (!marks || !doc.body || (!isPage && isWaiting(doc))) return null
-  const [first] = readIn(isPage ? doc : doc.body, null)
-  return first ? bringBack(first, elements) : null
+  const [first] = readIn(isPage ? doc : doc.body, null, hostsOf(model))
+  return first ? bringBack(first, model.elements ?? {}) : null
 }
 
 /** What the marks tell of an element, as of the last time that the page was read. */

@@ -32,6 +32,8 @@ type Props = {
   /** Open from the start. */
   fresh?: boolean
   colors: string[]
+  /** The site has names for some colours, and nothing in it asks for no others. */
+  isFree?: boolean
   /** What the chosen name stands for can be another colour, for all who go by it. */
   onTurn?: { label: string; color: string; onTry(color: Rgb): void; onChange(color: Rgb): void }
   resolveColor(token: string): string
@@ -47,11 +49,12 @@ const loose = (color: Rgb) => `[${hexOf(color)}]`
 
 /**
  * Picks a colour token. A site that has names for its colours gets no free input on purpose: what a token looks like is changed for the whole site at once.
- * One that has none would have nothing to choose from.
+ * One that has none would have nothing to choose from, and one of plain CSS has not decided on them.
  */
-export function ColorField({ label, title, look = "field", ink = false, value, now, shown, kept, fresh, colors, onTurn, resolveColor, onPreview, onChange }: Props) {
+export function ColorField({ label, title, look = "field", ink = false, value, now, shown, kept, fresh, colors, isFree = false, onTurn, resolveColor, onPreview, onChange }: Props) {
   const openSkin = useContext(SkinContext)
   const [turning, setTurning] = useState(false)
+  const [mixing, setMixing] = useState(false)
   const token = colorName(value)
   const known = colors.includes(token)
   // What it has from the blocks around goes by the name of its token too.
@@ -63,16 +66,17 @@ export function ColorField({ label, title, look = "field", ink = false, value, n
   /** `Colors.teal` is a colour of Flutter, and no app can make another one of it. */
   const whole = chosen && /^(Cupertino)?Colors\./.test(chosen) ? undefined : chosen
   const wordsOf = wordsAmong(colors)
-  const taken = same ? wordsOf(same) : seen === NOTHING ? "нет" : colors.length ? "не из дизайн-системы" : hexOf([red, green, blue, alpha])
+  const isDrawn = /gradient\(/.test(value || now || "")
+  const taken = isDrawn || same ? wordsOf(same ?? (value || now!)) : seen === NOTHING ? "нет" : colors.length && !isFree ? "не из дизайн-системы" : hexOf([red, green, blue, alpha])
   return (
-    <Popover defaultOpen={fresh} onOpenChange={(open) => (setTurning(false), open || onPreview?.(null))}>
+    <Popover defaultOpen={fresh} onOpenChange={(open) => (setTurning(false), setMixing(false), open || onPreview?.(null))}>
       <PopoverTrigger asChild>
         {look === "bare" ? (
           <Button variant="ghost" size="icon-sm" aria-label={label} title={title}>
             {value || seen !== NOTHING ? <Swatch color={color} /> : <Palette />}
           </Button>
         ) : (
-          <RowButton aria-label={label} title={inCode(value ? wordsOf(value) : taken, value || same || taken)} className={cn("justify-between border bg-input px-2.5 text-foreground", value && colors.length > 0 && !isToken(value, colors) && "border-custom")}>
+          <RowButton aria-label={label} title={inCode(value ? wordsOf(value) : taken, value || same || taken)} className={cn("justify-between border bg-input px-2.5 text-foreground", value && colors.length > 0 && !isFree && !isDrawn && !isToken(value, colors) && "border-custom")}>
             <Swatch color={color} />
             <span className={cn("flex-1 truncate", !value && "text-muted-foreground")}>{value ? wordsOf(value) : shown || taken}</span>
             <ChevronDown className="text-muted-foreground" />
@@ -91,7 +95,7 @@ export function ColorField({ label, title, look = "field", ink = false, value, n
             </div>
           </>
         )}
-        {!turning && colors.map((c) => (
+        {!turning && !mixing && colors.map((c) => (
           <PopoverClose asChild key={c}>
             <RowButton aria-selected={c === token} title={inCode(wordsOf(c), c)} onPointerEnter={() => onPreview?.(c)} onFocus={() => onPreview?.(c)} onClick={() => onChange(c)}>
               <Swatch color={resolveColor(c)} />
@@ -99,13 +103,19 @@ export function ColorField({ label, title, look = "field", ink = false, value, n
             </RowButton>
           </PopoverClose>
         ))}
-        {!colors.length && (
+        {isFree && colors.length > 0 && (
+          <RowButton onClick={() => setMixing(!mixing)}>
+            {mixing ? <ArrowLeft className="text-muted-foreground" /> : <Palette className="text-muted-foreground" />}
+            Другой цвет
+          </RowButton>
+        )}
+        {(mixing || !colors.length) && (
           <div className="p-1.5">
             {/* What is not seen yet is seen from the first colour on. */}
             <ColorPicker color={[red, green, blue, alpha || 1]} onTry={(next) => onPreview?.(loose(next))} onChange={(next) => onChange(loose(next))} />
           </div>
         )}
-        {value && !kept && (
+        {value && !kept && !mixing && (
           <PopoverClose asChild>
             <RowButton onClick={() => onChange(null)}>Убрать цвет</RowButton>
           </PopoverClose>
@@ -118,7 +128,7 @@ export function ColorField({ label, title, look = "field", ink = false, value, n
             </RowButton>
           </div>
         )}
-        {openSkin && colors.length > 0 && !onTurn && (
+        {openSkin && colors.length > 0 && !onTurn && !mixing && (
           <div className="sticky -bottom-1.5 -mx-1.5 mt-1 -mb-1.5 border-t bg-popover p-1.5" onPointerEnter={() => onPreview?.(null)}>
             <PopoverClose asChild>
               <RowButton title={whole && `Изменить «${colorWords(whole)}» сразу везде`} onFocus={() => onPreview?.(null)} onClick={() => openSkin(whole)}>

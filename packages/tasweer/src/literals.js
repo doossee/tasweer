@@ -2,8 +2,9 @@
 // `<Header title="Orders" />`. Finds them in the code and puts other words in their place.
 import { isDart } from './dart/module.js'
 import { stringsInDart, writeString } from './dart/words.js'
-import { dialects, givenTo, noBraces, quotedIn } from './dialect.js'
+import { dialects, givenTo, noBraces, noSigns, quotedIn } from './dialect.js'
 import { children, parseSource } from './parse.js'
+import { inQuotes } from './pen.js'
 
 /** Attributes and calls whose strings are never read by a visitor. */
 export const TECHNICAL = new Set(['className', 'class', 'id', 'key', 'type', 'href', 'to', 'src', 'role', 'htmlFor', 'variant', 'size', 'rel', 'target', 'method', 'path'])
@@ -15,6 +16,8 @@ const HANDS_ON = /^(ArrayExpression|AssignmentPattern|ConditionalExpression|Logi
 
 export const plainText = (text) => text.replace(/\s+/g, ' ').trim()
 const nameOf = (node) => node?.name?.name ?? node?.name ?? node?.value ?? null
+/** What is no sign of its own between the quotes of a tag. */
+const PLAIN = { svelte: noBraces, angular: noSigns }
 
 /**
  * Every string of the code that a visitor may read, in order.
@@ -22,6 +25,7 @@ const nameOf = (node) => node?.name?.name ?? node?.name ?? node?.value ?? null
  * `loose` are such words in a block of Svelte: `{#if isNew}Новый{/if}`. No tag has them as its own.
  * `own` is the value of that property itself, and not what is handed to a function on the way to it.
  * `aside` are the hints and labels of a plain tag, which never become words on the page.
+ * `outer` are the quotes that the markup itself stands between, in a class of Angular.
  */
 export function stringsIn(file, code) {
   if (isDart(file)) return stringsInDart(code)
@@ -36,8 +40,8 @@ export function stringsIn(file, code) {
   /** The words are for a component of Astro. */
   let isGiven = false
   // Code of a template of Vue stands between quotes itself.
-  const inside = ({ start, end }) => ast.sfc.quoted.some((q) => q.start <= start && q.end >= end)
-  const add = (node, value, more) => found.push({ value, ...(ast.sfc && { lang: ast.sfc.lang, quoted: inside(node), given: isGiven }), start: node.start, end: node.end, line: node.loc.start.line, aside, ...more })
+  const around = (all, { start, end }) => all?.find((q) => q.start <= start && q.end >= end)
+  const add = (node, value, more) => found.push({ value, ...(ast.sfc && { lang: ast.sfc.lang, quoted: Boolean(around(ast.sfc.quoted, node)), given: isGiven, outer: around(ast.sfc.strings, node)?.quote }), start: node.start, end: node.end, line: node.loc.start.line, aside, ...more })
   const visit = (node, name, attribute, own) => {
     if (/^(Import|ExportAll)/.test(node.type) || /^TS(?!AsExpression|SatisfiesExpression|NonNullExpression)/.test(node.type)) return
     if (node.type === 'JSXText') return add(node, node.value, { name: null, attribute: false, own: true, ...(node.loose ? { loose: true } : { markup: true }) })
@@ -67,11 +71,11 @@ export function stringsIn(file, code) {
       }
       return
     }
-    if (node.type === 'CallExpression' && CLASSES.has(nameOf(node.callee))) return
+    if ((node.type === 'CallExpression' && CLASSES.has(nameOf(node.callee))) || (node.type === 'ClassProperty' && TECHNICAL.has(nameOf(node.key)))) return
     const value = node.type === 'StringLiteral' ? node.value : node.type === 'TemplateLiteral' && !node.expressions.length ? node.quasis[0].value.cooked : null
     if (value !== null) add(node, value, { name, attribute, own })
     const on = node.type === 'JSXExpressionContainer' || (own && HANDS_ON.test(node.type))
-    for (const child of children(node)) visit(child, node.type === 'ArrayExpression' ? name : nameOf(node.id) ?? name, false, on)
+    for (const child of children(node)) visit(child, node.type === 'ArrayExpression' ? name : nameOf(node.id ?? (node.type === 'ClassProperty' && node.key)) ?? name, false, on)
   }
   visit(ast.program, null, false, false)
   return found
@@ -114,19 +118,19 @@ export function literalsBy(file, code) {
 }
 
 /** Written with the quotes and the blanks at both ends that were there: `{"Total: "}{sum}`. */
-export function writeLiteral(code, { start, end, attribute, value: was, lang = 'jsx', quoted, given, loose, dart }, words) {
+export function writeLiteral(code, { start, end, attribute, value: was, lang = 'jsx', quoted, given, loose, outer, dart }, words) {
   if (dart) return writeString(code, { start, end, value: was, dart }, words)
-  const quote = code[start]
+  const quote = code[start] === '\\' ? code[start + 1] : code[start]
   const value = was.match(/^\s*/)[0] + words + was.match(/\s*$/)[0]
   let text
   if (loose) text = dialects[lang].words(value)
-  else if (attribute && lang === 'svelte') text = noBraces(quotedIn(value, quote))
-  else if (attribute && lang !== 'jsx' && !given) text = quotedIn(value, quote)
+  else if (attribute && lang !== 'jsx' && !given) text = (PLAIN[lang] ?? String)(quotedIn(value, quote))
   else if (attribute && given) text = givenTo(value, quote)
   else if (attribute) text = /["'&\\\n]/.test(value) ? `{${JSON.stringify(value)}}` : quote + value + quote
   else if (quote === '`') text = `\`${value.replace(/[`\\]|\$(?=\{)/g, '\\$&')}\``
   else text = quote + JSON.stringify(value).slice(1, -1).replace(/\\"/g, '"').replaceAll(quote, `\\${quote}`) + quote
   // The quotes around the code would end there.
   if (quoted && !attribute) text = quote + text.slice(1, -1).replace(/"/g, '&quot;') + quote
+  if (outer) text = inQuotes(text.replace(/\\/g, '\\\\'), outer, code[end])
   return code.slice(0, start) + text + code.slice(end)
 }

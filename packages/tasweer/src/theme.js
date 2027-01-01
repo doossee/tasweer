@@ -104,13 +104,15 @@ function fromConfig({ require, config }, css) {
 }
 
 /**
+ * @param {string} root
  * @param {string} css the stylesheet that brings Tailwind in
+ * @param {string[]} [homes] the folders that the config of Tailwind 3 may be in
  * @returns {{ any: boolean, max: boolean, pair: boolean, signLast: boolean } & Record<string, Record<string, number | string>>} steps by kind, a number is pixels or a plain number; `any`: every number is a step of spacing; `max`: there are classes for screens up to a width; `pair`: one class for a width and a height; `signLast`: a class that wins over all others is `mb-0!`, and not `!mb-0`
  */
-export function themeOf(root, css) {
+export function themeOf(root, css, homes = [root]) {
   let theme
   try {
-    const old = tailwind3(root)
+    const old = tailwind3(homes)
     theme = old && fromConfig(old, css)
   } catch {} // A config that does not load has no colours either.
   theme ??= fromCss(root, css)
