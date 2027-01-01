@@ -13,6 +13,7 @@ import { asked } from './packages.js'
  * @property {string[]} [wrap] providers the components need around them, as "file#Export", outermost first
  * @property {string} [alias] import path of the ui folder, from components.json
  * @property {string} [platform] what opens a folder that has the settings of several platforms, when its scripts do not tell
+ * @property {string} [project] which of the sites in angular.json is meant, when its scripts do not tell
  * @property {{ url: string, mode: string }[]} [urls] addresses besides localhost the project may be edited on
  * @property {{ name?: string, url: string, paths?: string[] }[]} [data] servers the page can take real data from; paths are sent there, "/api" by default
  */
@@ -30,6 +31,8 @@ const readJson = (file) => {
 export const ASTRO = ['mjs', 'js', 'ts', 'mts', 'cjs', 'cts'].map((end) => `astro.config.${end}`)
 /** Whether a folder holds a site on Astro. It may do without any settings. */
 export const isOnAstro = (root) => 'astro' in asked(root) && [...ASTRO, 'src/pages'].some((name) => fs.existsSync(path.join(root, name)))
+/** Whether a folder holds a site on Angular. One for several of them may have others beside it, and its settings tell. */
+export const isOnAngular = (root, all = asked(root)) => '@angular/core' in all && (fs.existsSync(path.join(root, 'angular.json')) || !['react', 'vue', 'svelte'].some((name) => name in all))
 /**
  * How the components of a project are written. One that has React too is one of React. Nuxt brings its own Vue, and a site on Astro may have components of all kinds in its own.
  * @returns {import('./dialect.js').Lang}
@@ -38,6 +41,7 @@ export function writtenIn(root) {
   const all = asked(root)
   if ('nuxt' in all) return 'vue'
   if (isOnAstro(root)) return 'astro'
+  if (isOnAngular(root, all)) return 'angular'
   return 'react' in all ? 'jsx' : 'vue' in all ? 'vue' : 'svelte' in all ? 'svelte' : 'jsx'
 }
 const isDir = (dir) => fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory() ?? false
@@ -58,11 +62,12 @@ const namesIn = (dir) => {
 /** Folder with the most primitives. "ui/button.tsx" and "ui/button/button.tsx" both count for "ui". */
 function findUi(root, src) {
   const found = new Map()
+  const ends = writtenIn(root) === 'angular' ? /(\.(component|directive))?(?<!\.(spec|d))\.ts$/ : /\.([jt]sx|vue|svelte|astro)$/
   const visit = (dir, depth) => {
     for (const entry of namesIn(dir)) {
       if (entry.name.startsWith('.') || entry.name === 'node_modules' || (dir === root && [...RESULTS, 'public'].includes(entry.name))) continue
-      const kebab = entry.name.replace(/\.([jt]sx|vue|svelte|astro)$/, '').replace(/([a-z])([A-Z])/g, '$1-$2').toLowerCase()
-      const primitive = PRIMITIVES.test(kebab) && (entry.isDirectory() || /\.([jt]sx|vue|svelte|astro)$/.test(entry.name))
+      const kebab = entry.name.replace(ends, '').replace(/([a-z])([A-Z])/g, '$1-$2').toLowerCase()
+      const primitive = PRIMITIVES.test(kebab) && (entry.isDirectory() || ends.test(entry.name))
       if (primitive) found.set(dir, (found.get(dir) ?? 0) + 1)
       else if (entry.isDirectory() && depth < 6) visit(path.join(dir, entry.name), depth + 1)
     }

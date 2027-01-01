@@ -9,8 +9,8 @@ import { ALONE, SHARED } from "@/lib/twins"
 
 type Props = {
   name: string
-  /** In how many places it stands. */
-  reach: string
+  /** Where a change of it is seen. Null as long as nobody knows. */
+  reach: string | null
   /** It is looked at apart from the page. Null where there is no such view of it. */
   stage: boolean | null
   onStage(on: boolean): void
@@ -30,9 +30,9 @@ export function ComponentHead({ name, reach, stage, back, onStage, onBack, onAlo
         <ArrowLeft />
         <span className="max-w-40 truncate">{back ?? capital(CALLED.to)}</span>
       </Button>
-      <span className="min-w-0 truncate" title={`${name} · ${reach}`}>
+      <span className="min-w-0 truncate" title={[name, reach].filter(Boolean).join(" · ")}>
         {name}
-        <span className="text-muted-foreground"> · {reach}</span>
+        {reach && <span className="text-muted-foreground"> · {reach}</span>}
       </span>
       {onAlone && (
         <Button variant="component" size="sm" aria-label="Изменить только здесь" title={ALONE} onClick={onAlone}>

@@ -13,11 +13,13 @@ import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/u
 import type { Changes, Slot, Theme } from "@/lib/api"
 import type { Own } from "@/lib/copies"
 import type { Look } from "@/lib/preview"
-import { addable, conditionLabel, listOf, nearestTo, PROPERTIES, propertiesOf, splitKey, stepBy, stepFor, stepsOf, stepsWith, themeFor, type Step } from "@/lib/properties"
+import { addable, conditionLabel, isOfLetters, letterStep, listOf, nearestTo, PROPERTIES, propertiesOf, splitKey, stepBy, stepFor, stepsOf, stepsWith, themeFor, type Step } from "@/lib/properties"
 import { cn } from "@/lib/utils"
 
 /** The component says one thing of it, and the copy that is looked at another. */
 export const KEPT = "своё у копии"
+/** The same for a block that goes by a rule with others. */
+export const OWN = "своё"
 const HERE = "на этом экране"
 const ALWAYS = "всегда"
 
@@ -59,7 +61,7 @@ export function ClassControl({ property, util, shown, faint, now, fresh, kept, n
   }
   if (def.color)
     return (
-      <ColorField label={def.label} fresh={fresh} title={look === "bare" ? title : undefined} look={look} ink={property === "color"} value={util.replace(/^[a-z]+-/, "")} now={now} shown={shown} kept={kept} colors={colors} resolveColor={resolveColor} onPreview={onPreview && ((c) => paint(c ? resolveColor(c) : undefined))} onChange={(c) => onChange(c && `${def.color}-${c}`)} />
+      <ColorField label={def.label} fresh={fresh} title={look === "bare" ? title : undefined} look={look} ink={property === "color"} value={util.replace(/^[a-z]+-/, "")} now={now} shown={shown} kept={kept} colors={colors} isFree={theme.mute} resolveColor={resolveColor} onPreview={onPreview && ((c) => paint(c ? resolveColor(c) : undefined))} onChange={(c) => onChange(c && `${def.color}-${c}`)} />
     )
   if (def.icons)
     return (
@@ -102,12 +104,12 @@ export function ClassControl({ property, util, shown, faint, now, fresh, kept, n
         />
       </Popover>
     )
-  return <StepField label={def.label} title={title} fresh={fresh} step={step} steps={steps} shown={shown} kept={kept} find={def.sized ? (typed) => stepFor(property, typed, theme, step) : undefined} onPreview={show} onChange={onChange} />
+  return <StepField label={def.label} title={title} fresh={fresh} step={step} steps={steps} shown={shown} kept={kept} find={def.sized ? (typed) => stepFor(property, typed, theme, step) : isOfLetters(property) && !theme.plain ? (typed) => letterStep(property, typed, theme) : undefined} onPreview={show} onChange={onChange} />
 }
 
-/** Said under a size that the design system does not have. A press takes the closest one of those it has. */
+/** Said under a size that the design system does not have, where the site has one. A press takes the closest one of those it has. */
 export function OffScale({ property, util, theme, side, onPick }: { property: string; util: string; theme: Theme; /** Which of several fields it is about. */ side?: string; onPick(util: string): void }) {
-  const near = nearestTo(property, stepBy(property, util, theme), theme)
+  const near = theme.mute ? null : nearestTo(property, stepBy(property, util, theme), theme)
   if (!near) return null
   return (
     <PanelNote data-off="">
@@ -119,16 +121,17 @@ export function OffScale({ property, util, theme, side, onPick }: { property: st
   )
 }
 
+type OwnNoteProps = { own: Own; slot: Pick<Slot, "can" | "busy">; /** It is a block of its own, and no copy of a component. */ isBlock?: boolean; /** It is what is changed now, and not what others have. */ isHere?: boolean; className?: string; onReset?(): void }
 /** Said where a component is changed that the copy on the screen looks different from: some of the changes are seen on the others only. */
-export function OwnNote({ own, slot, className, onReset }: { own: Own; slot: Pick<Slot, "can" | "busy">; className?: string; onReset?(): void }) {
+export function OwnNote({ own, slot, isBlock, isHere, className, onReset }: OwnNoteProps) {
   const properties = Object.keys(own)
   if (!properties.length) return null
   return (
     <PanelNote data-own="" className={className}>
-      У этой копии своё: {listOf(properties, slot)}. Здесь меняется общее, оно видно на остальных.{" "}
+      У {isBlock ? "этого блока" : "этой копии"} своё: {listOf(properties, slot)}.{!isHere && " Здесь меняется общее, оно видно на остальных."}{" "}
       {onReset && (
         <button type="button" className="rounded-sm underline decoration-border underline-offset-4 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" onClick={onReset}>
-          Сделать как в компоненте
+          {isBlock ? "Сделать как у всех" : "Сделать как в компоненте"}
         </button>
       )}
     </PanelNote>
