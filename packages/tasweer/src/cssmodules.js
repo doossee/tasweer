@@ -1,18 +1,39 @@
 // Stylesheets that code takes by a name, `import styles from './card.module.css'`. It asks for their classes by it, `styles.card`, and on the page each of them is called in another way.
+// A component of Vue may have such ones in its own file: `<style module>`, and `$style.card`.
+import { dialectOf, langOf } from './dialect.js'
+import { EditError } from './errors.js'
 import { itemsOf, JOINS } from './looks.js'
 import { bare, children } from './nodes.js'
+import { sheetsIn } from './sheets.js'
 
 /** Whether the classes of a sheet are names in the code. */
 export const isByName = (file) => /\.module\.(css|scss|sass|less)$/i.test(file.replace(/[?#].*$/s, ''))
 
 /**
- * @typedef {{ local: string, imported: string, source: string }} Taken what the code calls such a sheet, or one class of it
+ * @typedef {{ local: string, imported: string, source: string }} Taken what the code calls such a sheet, or one class of it. `?$style` is the source of one that stands in the same file
  * @typedef {{ source: string, name: string | null, isMaybe?: true }} Ask a class that the code asks for. Null where only the running page knows which one: `styles[tone]`. With `isMaybe` it is
  *   not there at all times
  */
 
 /** The names that a file has for such sheets. */
-const takenBy = (mod) => new Map(mod.imports.filter(({ source, typeOnly }) => !typeOnly && isByName(source)).map((one) => [one.local, one]))
+const takenBy = (mod) => new Map([...mod.imports.filter(({ source, typeOnly }) => !typeOnly && isByName(source)), ...(langOf(mod) === 'vue' ? ownOf(mod) : [])].map((one) => [one.local, one]))
+/** Whether the script of a component of Vue takes a sheet by a name here: `const look = useCssModule()`. */
+const isNaming = ({ type, init }) => type === 'VariableDeclarator' && Boolean(init) && bare(init).type === 'CallExpression' && bare(init).callee.name === 'useCssModule'
+/** What a component of Vue calls those in its own file. Its script may have one more name for each of them, `const look = useCssModule()`, or names for single classes. */
+function ownOf(mod) {
+  const own = sheetsIn(mod.file, mod.code).flatMap(({ called }) => called ?? [])
+  const found = own.map((called) => ({ local: called, imported: 'default', source: `?${called}` }))
+  const visit = (node) => {
+    if (isNaming(node)) {
+      const called = bare(node.init).arguments[0]?.value ?? '$style'
+      const names = node.id.type === 'Identifier' ? [[node.id, 'default']] : (node.id.properties ?? []).map(({ key, value }) => [value, key?.name ?? key?.value])
+      if (own.includes(called)) for (const [id, imported] of names) if (id?.type === 'Identifier') found.push({ local: id.name, imported, source: `?${called}` })
+    }
+    for (const child of children(node)) visit(child)
+  }
+  if (own.length) visit(mod.ast.program)
+  return found
+}
 /** What it calls each sheet as a whole. @returns {Taken[]} */
 export const sheetsTaken = (mod) => [...takenBy(mod).values()].filter(isWhole)
 const isWhole = ({ imported }) => /^(default|\*)$/.test(imported)
@@ -31,10 +52,11 @@ export function classesAsked(mod) {
   const found = { blocks: new Map(), loose: new Map() }
   known.set(mod, found)
   if (!by.size) return found
+  const isVue = langOf(mod) === 'vue'
   const ids = new Map([...mod.elements.values()].map(({ id, node }) => [node, id]))
   const names = new Map([...mod.components.values()].map(({ fn, name }) => [fn, name]))
   const visit = (node, at) => {
-    if (node.type === 'ImportDeclaration' || isType(node)) return
+    if (node.type === 'ImportDeclaration' || isType(node) || isNaming(node)) return
     const here = { ...at, ...(names.has(node) && { owner: names.get(node) }), isMaybe: at.isMaybe || CASES.test(node.type) }
     const add = ({ source }, name) => {
       const [all, key] = here.block ? [found.blocks, here.block] : [found.loose, here.owner]
@@ -59,6 +81,8 @@ export function classesAsked(mod) {
       else visit(object, here)
       return void (computed && visit(property, here))
     }
+    // `setup() { return { look } }` only hands a name on to the template.
+    if (isVue && node.type === 'ReturnStatement' && node.argument?.type === 'ObjectExpression') return void node.argument.properties.forEach((one) => one.shorthand || visit(one, here))
     // A name before a colon is only a name.
     const label = /^Object(Property|Method)$/.test(node.type) && !node.computed ? node.key : null
     for (const child of children(node)) if (child !== label) visit(child, here)
@@ -111,4 +135,19 @@ export function putWord(s, mod, { value }, { text, ask, isSaid }) {
     else put(join ? `${join}(${code.slice(e.start, e.end)}, ${word})` : `[${code.slice(e.start, e.end)}, ${word}].filter(Boolean).join(${quote} ${quote})`)
   }
   return true
+}
+
+/** The same in a tag of Vue, which takes a list: `:class="$style.card"` becomes `:class="[$style.card, $style.title]"`. Words that are there at all times stay in their own attribute. */
+export function putAsked(s, mod, { node: { openingElement } }, local, name) {
+  const { code } = mod
+  const all = openingElement.attributes.filter((one) => one.type === 'JSXAttribute' && one.name.name === 'className')
+  const bound = all.find(({ value }) => value?.type === 'JSXExpressionContainer')
+  if (!bound) return void s.appendLeft(all.at(-1).end, ` ${dialectOf(mod).bound('className', askFor(local, name, "'"))}`)
+  const quote = code[bound.end - 1]
+  if (!/["']/.test(quote)) throw new EditError('Вид этого элемента собирается в коде, здесь его не изменить. Попросите Claude.')
+  const ask = askFor(local, name, quote === "'" ? '"' : "'")
+  const e = bare(bound.value.expression)
+  const last = e.type === 'ArrayExpression' ? e.elements.at(-1) : null
+  if (last) s.appendLeft(last.end, `, ${ask}`)
+  else s.overwrite(e.start, e.end, e.type === 'ArrayExpression' ? `[${ask}]` : `[${code.slice(e.start, e.end)}, ${ask}]`)
 }

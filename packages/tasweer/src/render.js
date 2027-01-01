@@ -4,7 +4,7 @@ import { keyIn, writtenAs } from './angularfile.js'
 import { attrNode, setAttr } from './attrs.js'
 import { become, rename } from './become.js'
 import { changeClasses, classKey, layoutClasses, tokens } from './classes.js'
-import { askFor, classesAsked, putWord, quoteOf, sheetsTaken } from './cssmodules.js'
+import { askFor, classesAsked, putAsked, putWord, quoteOf, sheetsTaken } from './cssmodules.js'
 import { applyDart } from './dart/change.js'
 import { dialectOf, isInCode, langOf } from './dialect.js'
 import { changeDrawing } from './drawings.js'
@@ -308,6 +308,7 @@ const change = {
     const its = !sheet && look && ownOf(look, element.node.openingElement)
     // Words that are always there take one more, and so do all of those that the code picks from.
     if (its && (its.spare || its.parts.some((part) => !part.ways) || its.parts.find(({ ways }) => ways.some(Boolean))?.ways.every(Boolean))) return redress(s, its, { changes: { [name]: name } })
+    if (sheet && langOf(mod) === 'vue') return putAsked(s, mod, element, sheet.local, name)
     const attr = attrNode(element, 'className')
     const isSaid = Boolean(look?.parts.length) && look.parts.every(({ ways }) => !ways)
     if (mod.sfc || !attr?.value || !putWord(s, mod, attr, { isSaid, ...(sheet ? { ask: askFor(sheet.local, name, quoteOf(mod.code)) } : { text: name }) })) throw new EditError('Вид этого элемента собирается в коде, здесь его не изменить.')

@@ -311,8 +311,11 @@ test('в файле с несколькими стилями место для �
   assert.deepEqual(await vue(' scoped', ''), [{ sheet: 0 }, ['title', null]])
   assert.deepEqual(await vue('', ' lang="scss" scoped'), [{ sheet: 1 }, [null, 'title']])
   assert.deepEqual(await vue(''), [{ sheet: 0, isOpen: true }, ['card-title']])
-  // Классы модуля на странице зовутся иначе, а в Sass без скобок правило не написать: стили появляются рядом.
-  assert.deepEqual(await vue(' module'), [undefined, [null, 'title']])
+  // Модуль в том же файле годится там, где других стилей у компонента нет, а общие на весь сайт хуже его.
+  assert.deepEqual(await vue(' module'), [{ sheet: 0, isByName: true }, ['title']])
+  assert.deepEqual(await vue(' module', ' scoped'), [{ sheet: 1 }, [null, 'title']])
+  assert.deepEqual(await vue('', ' module'), [{ sheet: 1, isByName: true }, [null, 'title']])
+  // В Sass без скобок правило не написать: стили появляются рядом.
   assert.deepEqual(await vue(' lang="sass" scoped'), [undefined, [null, 'title']])
 
   const { project, idOf, stage } = await projectWith({ 'src/Card.svelte': '<h1>Кофе</h1>\n\n<style lang="sass">\n.a\n  gap: 0\n</style>\n', 'src/App.tsx': "import './a.sass'\nexport const App = () => <h1>Кофе</h1>\n", 'src/a.sass': '.a\n  gap: 0\n' })
@@ -430,4 +433,47 @@ test('a rule for a new class stays behind the one that it is like, where others 
   assert.equal(await put(sheet('.card'), { at: [phone] }), sheet('.card').replace('margin: 0;\n  }', 'margin: 0;\n  }\n\n  .new {\n    color: #ff0000;\n  }'))
   const layered = (rule = '') => `@layer parts {\n  .btn {\n    padding: 8px;\n  }\n${rule}\n  .btn:hover {\n    color: gold;\n  }\n}\n`
   assert.equal(await put(layered(), { isInside: true }), layered('\n  .new {\n    color: #ff0000;\n  }\n'))
+})
+
+test('компонент Vue берёт классы из своего же файла по имени: `$style.note`', async () => {
+  const file = 'src/Card.vue'
+  const script = "<script setup>\nimport { useCssModule } from 'vue'\n\nconst look = useCssModule()\nconst { note: words } = useCssModule()\n</script>\n\n"
+  const sheet = '<style module>\n.card { gap: 0 }\n.note { color: navy }\n</style>\n'
+  const template = (...tags) => `<template>\n  <div :class="$style.card">\n${tags.map((tag) => `    ${tag}\n`).join('')}  </div>\n</template>\n\n`
+  const from = (tag, css = sheet) => `${script}${template(tag)}${css}`
+  const byName = async (code) => {
+    const { project, idOf } = await projectWith({ [file]: code })
+    return [(await project.model()).elements[idOf(file, 'p')].byName, sheetsOf(project).rules.map(({ selector, isByName }) => [selector, isByName])]
+  }
+  const named = [['.card', true], ['.note', true]]
+  for (const [tag, names] of [
+    ['<p :class="$style.note">А</p>', ['note']], ['<p :class="look.note">А</p>', ['note']], ['<p :class="words">А</p>', ['note']], ["<p :class=\"$style['note']\">А</p>", ['note']],
+    ['<p :class="[look.card, { [$style.note]: on }]">А</p>', ['card', 'note?']], ['<p :class="$style[tone]">А</p>', ['*']], ['<p class="note">А</p>', undefined],
+  ]) assert.deepEqual(await byName(from(tag)), [names?.map((name) => `${file}#${name}`), named], tag)
+  // Имя самого модуля в скрипте ещё никому класса не даёт.
+  const { project: plain } = await projectWith({ [file]: from('<p>А</p>') })
+  assert.equal((await plain.model()).components[`${file}#Card`].byName, undefined)
+
+  // Новый класс встаёт в тот же лист, а блок спрашивает его так же.
+  const put = async (code, ...more) => {
+    const { project, idOf, stage } = await projectWith({ [file]: code })
+    await stage(idOf(file, 'p'), size(20, own(file, '&', ...more)))
+    return project.current(file)
+  }
+  const title = (code, css = sheet) => `${code}${css.replace('</style>', '\n.text {\n  font-size: 20px;\n}\n</style>')}`
+  for (const [tag, next] of [
+    ['<p>А</p>', '<p :class="$style.text">А</p>'], ['<p class="plain">А</p>', '<p class="plain" :class="$style.text">А</p>'], ['<p :class="$style.note">А</p>', '<p :class="[$style.note, $style.text]">А</p>'],
+    ['<p class="plain" :class="[look.note, on && words]">А</p>', '<p class="plain" :class="[look.note, on && words, $style.text]">А</p>'], ["<p :class='on ? $style.note : \"\"'>А</p>", "<p :class='[on ? $style.note : \"\", $style.text]'>А</p>"],
+    ['<p :class="{ [$style.note]: on }">А</p>', '<p :class="[{ [$style.note]: on }, $style.text]">А</p>'],
+  ]) assert.equal(await put(from(tag)), title(`${script}${template(next)}`), tag)
+  // У листа может быть своё имя, а рядом с обычными стилями компонента класс остаётся словом.
+  const box = '<style module="box">\n.card { gap: 0 }\n</style>\n'
+  assert.match(await put(from('<p>А</p>', box)), /<p :class="box\.text">А<\/p>[^]*<style module="box">[^]*\.text \{\n {2}font-size: 20px;/)
+  assert.match(await put(from('<p>А</p>', `<style scoped>\na { gap: 0 }\n</style>\n\n${sheet}`)), /<p class="text">А<\/p>[^]*<style scoped>\na \{ gap: 0 \}\n\n\.text \{/)
+  // Черновик уходит в код целиком и ещё раз к тому же блоку добавляется в то же правило.
+  const { project, idOf, stage } = await projectWith({ [file]: from('<p>А</p>') })
+  await stage(idOf(file, 'p'), size(20, own(file)))
+  await stage(idOf(file, 'p'), red(own(file)))
+  assert.match(project.current(file), /\.text \{\n {2}font-size: 20px;\n {2}color: #ff0000;\n\}/)
+  assert.deepEqual(project.edits.map(({ type, from }) => [type, from]), [['dub', '?$style'], ['rule', undefined]])
 })

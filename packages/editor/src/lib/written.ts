@@ -77,8 +77,8 @@ export const classesIn = (selector: string) => [...selector.matchAll(CLASSES)].m
 /** What a selector asks to be there, without what it asks to be missing. */
 const asked = (selector: string) => selector.replace(/:not\((?:[^()]|\([^()]*\))*\)/g, "")
 const escaped = (name: string) => CSS.escape(name)
-/** The names of its classes are for the code alone, and the page has other ones. */
-export const isByName = (file: string) => /\.module\.\w+$/.test(file)
+/** The names of its classes are for the code alone, and the page has other ones. A component of Vue may have such a sheet in its own file, and then it is its rules that tell. */
+export const isByName = (one: string | Pick<SheetRule, "file" | "isByName">): boolean => (typeof one === "string" ? /\.module\.\w+$/.test(one) : Boolean(one.isByName) || isByName(one.file))
 /** How those who make the names of the page put them together: `_card_1a2b3_1`, `page-module__x1y2z__card` and `page_card__x1y2z`. */
 const MANGLED = [/^_(.+)_[\da-z]{5,}_\d+$/i, /-module__[\w-]+?__(.+)$/, /^[^_]+_(.+)__[\w-]{5}$/]
 /** Which of the names in the code a name on the page is made from. The longest of them are asked first. */
@@ -236,9 +236,13 @@ export function writtenOn(doc: Document, { rules, library, homes = [], held = {}
   const madeOf = (file: string) => [...(parts[file] ?? []), file]
   const ofFile = new Map<string, SheetRule[]>()
   for (const rule of rules) ofFile.set(rule.file, [...(ofFile.get(rule.file) ?? []), rule])
-  for (const file of ofFile.keys()) if (isByName(file)) moduleClasses.set(file, [...new Set(madeOf(file).flatMap((one) => ofFile.get(one) ?? []).flatMap(({ selector }) => classesIn(selector)))].sort((a, b) => b.length - a.length))
+  for (const [file, its] of ofFile) {
+    const all = isByName(file) ? madeOf(file).flatMap((one) => ofFile.get(one) ?? []) : its.filter(isByName)
+    if (all.length) moduleClasses.set(file, [...new Set(all.flatMap(({ selector }) => classesIn(selector)))].sort((a, b) => b.length - a.length))
+  }
   const named = (page: string, selector: string) => {
-    const names = moduleClasses.get(fileOf(page) ?? "")
+    // Beside that one a component may have styles whose classes are the same on the page.
+    const names = /\.module\.\w+/.test(page) ? moduleClasses.get(fileOf(page) ?? "") : undefined
     return names
       ? selector.replace(CLASSES, (all, name: string) => {
           const own = nameFrom(name.replace(/\\(.)/g, "$1"), names)
@@ -310,7 +314,7 @@ export function writtenOn(doc: Document, { rules, library, homes = [], held = {}
   /** The rule of the code that a rule of the page is made from. Null for one of a library, and for a class of Tailwind. */
   const sourceOf = (rule: PageRule | null | undefined) => (rule && sources.get(rule)) ?? null
   /** In the styles of a component the same words are about something else. */
-  const wordsOf = (rule: SheetRule) => (isByName(rule.file) || !(holdersOf(rule) ?? [""]).includes("") ? `${rule.file} ${rule.selector}` : rule.selector)
+  const wordsOf = (rule: SheetRule) => (isByName(rule) || !(holdersOf(rule) ?? [""]).includes("") ? `${rule.file} ${rule.selector}` : rule.selector)
   const told = new Map<string, Set<string>>()
   for (const rule of rules) for (const [name] of rule.says) told.set(wordsOf(rule), (told.get(wordsOf(rule)) ?? new Set()).add(name))
   /** The names of all lines that rules in the same words have, for whatever screens. */
@@ -471,7 +475,7 @@ export function writtenOn(doc: Document, { rules, library, homes = [], held = {}
   /** The first of those that say the same. */
   const distinct = (some: Place[]) => some.filter((one, i) => some.findIndex((other) => other.file === one.file && other.mark === one.mark) === i)
   /** Whether a sheet is there wherever what is open stands. One that another component has brought may be missing on the next page, and in a CSS module every class is another one. */
-  const isThere = (rule: Pick<SheetRule, "file" | "sheet">, { home, file }: Pick<Reach, "home" | "file">) => !isByName(rule.file) && (holdersOf(rule)?.some((one) => one === "" || one === home || one === file) ?? (!homes.length || homes.includes(rule.file)))
+  const isThere = (rule: Pick<SheetRule, "file" | "sheet" | "isByName">, { home, file }: Pick<Reach, "home" | "file">) => !isByName(rule) && (holdersOf(rule)?.some((one) => one === "" || one === home || one === file) ?? (!homes.length || homes.includes(rule.file)))
   /** The sheets for a new rule about such a class, the best one first: where others are about it, then those for all of the site, and at last those of single components. Of those for all it is the one that has the most about the same library. */
   const placesFor = (name: string, selector: string, reach: Reach, isAnchored: boolean): Place[] => {
     const about = rules.filter((rule) => classesIn(rule.selector).includes(name)).reverse()

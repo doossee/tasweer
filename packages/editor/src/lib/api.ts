@@ -395,11 +395,11 @@ export type Way =
 export type Wish = { css: Record<string, string | null>; util?: string | null; color?: string; /** It is about the left or the right of a text that goes from the right to the left. */ isTurned?: true; ways: Way[] }
 
 /** A rule in a stylesheet of the project. `nth` tells rules with the same selector apart, and `applies` are the classes that it takes from Tailwind. */
-export type SheetRule = { file: string; /** Which one of them in this file, where that has several. */ sheet?: number; line: number; selector: string; at: string[]; /** Those conditions and the layers, from the outside in, where it is in any layer. */ around?: string[]; nth: number; says: [name: string, value: string, important?: true][]; applies: string }
+export type SheetRule = { file: string; /** Which one of them in this file, where that has several. */ sheet?: number; /** Its classes are names for the code alone, in styles that a component of Vue has in its own file. */ isByName?: true; line: number; selector: string; at: string[]; /** Those conditions and the layers, from the outside in, where it is in any layer. */ around?: string[]; nth: number; says: [name: string, value: string, important?: true][]; applies: string }
 /** The theme of a library of components. `global` are its names for all of them, and `said` is what the project says there, with the name of a colour of the site where it goes by those. */
 export type Library = { name: string; global: string[]; components: Record<string, string[]>; file: string | null; said: { /** Empty for all of them. */ component: string; token: string; text: string; color?: string; px?: number }[] }
 /** Which sheet of a component the rules about its own blocks go to, where there is one, or a place for one. */
-export type Room = { sheet: number; /** Its rules are for all of the site. */ isOpen?: true } | { isNone: true }
+export type Room = { sheet: number; /** Its rules are for all of the site. */ isOpen?: true; /** Its classes are names for the code alone. */ isByName?: true } | { isNone: true }
 /**
  * `homes` are the stylesheets for all of the site, the main one first: a new rule goes into one of them. `held` tells who has a sheet, by its name: components, by their keys
  * or their files, and `""` for all of the site. `card.ts?1` is the second sheet in the file of a class. `takes` is the other way round, with those alone that a file names itself,

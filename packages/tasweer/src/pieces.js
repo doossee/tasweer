@@ -110,11 +110,13 @@ function isTaken(project, selector) {
  * @param {{ ids: string[], born: object[] }} [together] blocks that are changed at once
  */
 export async function stagePiece(project, { name, piece, id, changes }, together) {
-  const homes = new Set(Object.values(changes).flatMap(({ ways }) => ways.flatMap((way) => (way.to === 'own' ? way.file : []))))
-  const live = homes.size ? project.find(id).live : null
+  const roomOf = (way) => (isSfc(way.file) ? roomIn(way.file, project.current(way.file)) : null)
+  const homes = Object.values(changes).flatMap(({ ways }) => ways.filter((way) => way.to === 'own')).map((way) => ({ file: way.file, sheet: way.sheet ?? roomOf(way)?.sheet }))
+  const live = homes.length ? project.find(id).live : null
   /** What the code of the block calls these sheets. */
   const sources = new Map()
-  for (const file of live ? homes : []) sources.set(file, await sourceOf(project, live, file))
+  const homeIn = ({ file, sheet = 0 }) => `${file} ${sheet}`
+  for (const home of homes) if (!sources.has(homeIn(home))) sources.set(homeIn(home), await sourceOf(project, live, home.file, home.sheet))
   const before = project.edits
   const colors = project.colors()
   const told = { name, piece, ...(id && { id }) }
@@ -138,9 +140,10 @@ export async function stagePiece(project, { name, piece, id, changes }, together
     return selectors.every((one) => others.some((name) => !mine.includes(name) && isAbout(one.split(' ').at(-1), name)))
   }
   const ownPlace = (way) => {
-    const room = isSfc(way.file) ? roomIn(way.file, project.current(way.file)) : null
+    const room = roomOf(way)
     if (room?.isNone) return null
-    if (!dubbed) [dubbed, worn] = [live && classFor(project, id, { file: way.file, sheet: way.sheet ?? room?.sheet, source: sources.get(way.file), busy: way.busy, together }), null]
+    const home = { file: way.file, sheet: way.sheet ?? room?.sheet }
+    if (!dubbed) [dubbed, worn] = [live && classFor(project, id, { ...home, source: sources.get(homeIn(home)), busy: way.busy, together }), null]
     if (!dubbed) return null
     const { file, sheet } = dubbed
     return { to: 'new', selector: way.selector.replaceAll('&', `.${dubbed.name}`), ...(way.at && { at: way.at }), file, ...(sheet !== undefined && { sheet }), ...(file === way.file && spotOf({ after: way.after, behind: way.behind, isInside: way.isInside })) }

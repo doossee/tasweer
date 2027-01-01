@@ -147,7 +147,10 @@ const isTemplate = (file) => /\.html?$/i.test(file)
 export const hasStyles = (file, code) => (isTemplate(file) ? /<style\b/i.test(code) : /\.[cm]?ts$/.test(file) && /@Component\s*\(/.test(code) && /\bstyles\s*:|\btemplate\s*:[^]*?<style\b/i.test(code))
 /** Whose the styles of a component are, by what its `<style>` says. */
 function ownIn(file, said) {
-  if (/\.vue$/i.test(file)) return /\smodule\b/.test(said) ? { isByName: true } : /\sscoped\b/.test(said) ? {} : { isOpen: true }
+  if (/\.vue$/i.test(file)) {
+    const [isByName, name] = said.match(/\smodule\b(?:\s*=\s*["']?([^\s"'>]+))?/) ?? []
+    return isByName ? { isByName: true, called: name ?? '$style' } : /\sscoped\b/.test(said) ? {} : { isOpen: true }
+  }
   // One that is `is:inline` comes to the page as it is, and nobody makes it one of this component alone.
   return isAstro(file) && /\sis:(global|inline)\b/.test(said) ? { isOpen: true } : {}
 }
@@ -164,8 +167,8 @@ function* wordsFrom(code, at) {
 const besideIn = (code, more) => [...code.matchAll(BESIDE)].flatMap(({ 0: all, 2: said, 3: css, index }) => (css === undefined || /\s(src\s*=|set:(html|text)\b)/.test(said) ? [] : { css, start: index + '<style'.length + said.length + 1, ...more(said) }))
 /**
  * The sheets that a file has: it is one, or it is a component with its own styles beside its markup, or between quotes in its class.
- * @returns {{ css: string, start: number, isPlain: boolean, quote?: string, isOpen?: boolean, isByName?: boolean, isLined?: boolean }[]} `isOpen` for styles in a component that are for all
- *   of the site, `isByName` for those whose classes only its code knows by their names, and `isLined` for those that go by their lines and have no braces
+ * @returns {{ css: string, start: number, isPlain: boolean, quote?: string, isOpen?: boolean, isByName?: boolean, called?: string, isLined?: boolean }[]} `isOpen` for styles in a component that
+ *   are for all of the site, `isByName` for those whose classes only its code knows by their names, where `called` is what it calls all of them, `$style`, and `isLined` for those that go by their lines and have no braces
  */
 export function sheetsIn(file, code) {
   if (isSfc(file)) {
@@ -188,13 +191,13 @@ export function sheetsIn(file, code) {
 }
 /**
  * Where in the file of a component a rule about one of its own blocks goes: into its last sheet that nobody else has a say in, or else into one that is for all of the site.
- * @returns {{ sheet: number, isOpen?: true } | { isNone: true } | null} null when it has no styles yet and gets some with the rule, and `isNone` when there is no place for any
+ * @returns {{ sheet: number, isOpen?: true, isByName?: true } | { isNone: true } | null} null when it has no styles yet and gets some with the rule, and `isNone` when there is no place for any
  */
 export function roomIn(file, code) {
   const all = sheetsIn(file, code).map((one, sheet) => ({ ...one, sheet }))
-  const free = all.filter((one) => !one.isByName && !one.isLined)
-  const own = free.findLast((one) => !one.isOpen) ?? free.at(-1)
-  if (own) return { sheet: own.sheet, ...(own.isOpen && { isOpen: true }) }
+  const free = all.filter((one) => !one.isLined)
+  const own = free.findLast((one) => !one.isOpen && !one.isByName) ?? free.findLast((one) => one.isByName) ?? free.at(-1)
+  if (own) return { sheet: own.sheet, ...(own.isOpen && { isOpen: true }), ...(own.isByName && { isByName: true }) }
   // Svelte has room for no more than one.
   return all.some((one) => one.isLined) && /\.svelte$/i.test(file) ? { isNone: true } : null
 }
@@ -314,11 +317,12 @@ export const alikeIn = (rules, { selector, at = [], sheet }) => rules.filter((ru
 /** The rules of a file the way the editor hears of them. @returns {import('./pieces.js').SheetRule[]} */
 export function toldIn(file, code) {
   const met = new Map()
+  const sheets = /\.vue$/i.test(file) ? sheetsIn(file, code) : []
   return rulesIn(file, code).map((rule) => {
     const selector = selectorOf(rule)
     const key = [selector, ...rule.at].join('\n')
     met.set(key, (met.get(key) ?? -1) + 1)
-    return { file, ...(rule.sheet && { sheet: rule.sheet }), line: rule.line, selector, at: rule.at, ...(rule.around && { around: rule.around }), nth: met.get(key), says: rule.says.map(({ name, value, important }) => [name, value, ...(important ? [true] : [])]), applies: rule.applies.map(({ classes }) => classes.replace(/\s*!important$/, '')).join(' ') }
+    return { file, ...(rule.sheet && { sheet: rule.sheet }), ...(sheets[rule.sheet ?? 0]?.isByName && { isByName: true }), line: rule.line, selector, at: rule.at, ...(rule.around && { around: rule.around }), nth: met.get(key), says: rule.says.map(({ name, value, important }) => [name, value, ...(important ? [true] : [])]), applies: rule.applies.map(({ classes }) => classes.replace(/\s*!important$/, '')).join(' ') }
   })
 }
 /** Whether the code of the component works out what a rule says of these lines: `color: v-bind(tone)`. */

@@ -28,7 +28,8 @@ const tagOf = ({ tag, component }: ElementInfo): string | null => {
   return component ? null : (PUTS[name.toLowerCase()] ?? (/^[a-z]/.test(name) ? name.toLowerCase() : null))
 }
 /** What a class goes by here: in every CSS module the same name is another one. */
-const keyOf = (file: string, name: string) => (isByName(file) ? `${file}#${name}` : name)
+type Home = Pick<SheetRule, "file" | "isByName">
+const keyOf = (home: Home, name: string) => (isByName(home) ? `${home.file}#${name}` : name)
 
 const busy = new WeakMap<PageRule[], string[] | true>()
 /** Words that the styles of the page have rules about wherever they stand, `.nav` and `.row` of Bootstrap: a new class that is called so would get that look. */
@@ -108,18 +109,18 @@ function readCode({ elements, components }: Pick<Model, "elements" | "components
     return own.has(name) || own.has(name.replace(/#.*$/, "#*"))
   }
   const wearers = (name: string) => [...(byClass.get(name) ?? []), ...(name.includes("#") ? (byClass.get(name.replace(/#.*$/, "#*")) ?? []) : [])]
-  const fits = (el: ElementInfo, step: Step, file: string) => {
+  const fits = (el: ElementInfo, step: Step, home: Home) => {
     const tag = tagOf(el)
     const isNamed = step.classes.length > 0 || step.ids.length > 0
     if (step.tag !== null && step.tag !== tag && (tag !== null || !isNamed)) return false
-    return (!step.isHost || hosts.has(el.id)) && step.ids.every((id) => el.props.id === id || el.dynamic.includes("id")) && step.classes.every((name) => wears(el, keyOf(file, name)))
+    return (!step.isHost || hosts.has(el.id)) && step.ids.every((id) => el.props.id === id || el.dynamic.includes("id")) && step.classes.every((name) => wears(el, keyOf(home, name)))
   }
   /** Something that no block of the code is: a script or a library may put it anywhere around, `.dark`. */
-  const isBeyond = ({ tag, ids: wanted, classes, isHost }: Step, file: string) =>
-    /^(html|body)$/.test(tag ?? "") || (!tag && !wanted.length && !classes.length && !isHost) || wanted.some((id) => !ids.has(id)) || classes.some((name) => !wearers(keyOf(file, name)).length)
+  const isBeyond = ({ tag, ids: wanted, classes, isHost }: Step, home: Home) =>
+    /^(html|body)$/.test(tag ?? "") || (!tag && !wanted.length && !classes.length && !isHost) || wanted.some((id) => !ids.has(id)) || classes.some((name) => !wearers(keyOf(home, name)).length)
 
   /** The blocks that a selector may be about. `scope` are the files or the keys of the components that it goes for, where those are not all. */
-  const about = (selector: string, file: string, scope: string[] | null): ElementInfo[] => {
+  const about = (selector: string, home: Home, scope: string[] | null): ElementInfo[] => {
     const steps = stepsOf(selector)
     const last = steps.at(-1)
     if (!last) return []
@@ -131,16 +132,16 @@ function readCode({ elements, components }: Pick<Model, "elements" | "components
       if (!known.has(key)) {
         known.set(key, false)
         // Of what stands beside it only that is asked which is around them both.
-        const isSkipped = /[+~]/.test(steps[i + 1].by) || isBeyond(steps[i], file)
-        known.set(key, isSkipped ? stands(el, i - 1) : (steps[i + 1].by === ">" ? parents(el) : around(el)).some((one) => fits(one, steps[i], file) && stands(one, i - 1)))
+        const isSkipped = /[+~]/.test(steps[i + 1].by) || isBeyond(steps[i], home)
+        known.set(key, isSkipped ? stands(el, i - 1) : (steps[i + 1].by === ">" ? parents(el) : around(el)).some((one) => fits(one, steps[i], home) && stands(one, i - 1)))
       }
       return known.get(key)!
     }
-    const some = last.classes.length ? wearers(keyOf(file, last.classes[0])) : last.tag ? (byTag.get(last.tag) ?? []) : all
-    return some.filter((el) => (!scope || scope.includes(el.file) || scope.includes(el.owner ?? "")) && fits(el, last, file) && stands(el, steps.length - 2))
+    const some = last.classes.length ? wearers(keyOf(home, last.classes[0])) : last.tag ? (byTag.get(last.tag) ?? []) : all
+    return some.filter((el) => (!scope || scope.includes(el.file) || scope.includes(el.owner ?? "")) && fits(el, last, home) && stands(el, steps.length - 2))
   }
   /** Whether the code says in words that a block may have such a class, and not only that some name of a CSS module comes there: `styles[tone]`. */
-  const isSure = ({ id }: ElementInfo, classes: string[], file: string) => classes.every((name) => names.get(id)!.has(keyOf(file, name)))
+  const isSure = ({ id }: ElementInfo, classes: string[], home: Home) => classes.every((name) => names.get(id)!.has(keyOf(home, name)))
   return { about, wearers, isSure, hasId: (id: string) => ids.has(id), inFile: (file: string) => all.filter((el) => el.file === file).flatMap((el) => [...names.get(el.id)!]) }
 }
 
@@ -187,8 +188,8 @@ export function ownOn(written: Written, model: Model, block: Block, domsOf: Doms
   const copies = new Set(together.flatMap(({ doms }) => doms))
   const ids = new Set(together.map(({ el }) => el.id))
   /** Whether a block may have such classes. Where the code does not say them in words, `styles[tone]`, the page knows whether it has. */
-  const mayWear = (one: ElementInfo, classes: string[], file: string, isSeen: (dom: Element) => boolean) => {
-    const doms = ids.has(one.id) || code.isSure(one, classes, file) ? [] : domsOf(one.id)
+  const mayWear = (one: ElementInfo, classes: string[], home: Home, isSeen: (dom: Element) => boolean) => {
+    const doms = ids.has(one.id) || code.isSure(one, classes, home) ? [] : domsOf(one.id)
     return !doms.length || doms.some(isSeen)
   }
   /** Whether a rule is about something on the page, in whatever state that is. */
@@ -212,9 +213,9 @@ export function ownOn(written: Written, model: Model, block: Block, domsOf: Doms
       const { tag, ids, classes, isHost } = steps.at(-1)!
       if (/^(html|body)$/.test(tag ?? "")) return tag !== el.tag
       if (tag === null && !ids.length && !classes.length && !isHost) return true
-      return !scope && !steps.some((step) => step.isHost || step.ids.some(code.hasId) || step.classes.some((name) => code.wearers(keyOf(source.file, name)).length))
+      return !scope && !steps.some((step) => step.isHost || step.ids.some(code.hasId) || step.classes.some((name) => code.wearers(keyOf(source, name)).length))
     }
-    return all.some(isWide) ? null : new Set(all.flatMap((one) => code.about(one, source.file, scope).flatMap((its) => (mayWear(its, stepsOf(one).at(-1)!.classes, source.file, (dom) => isOn(dom, rule)) ? its.id : []))))
+    return all.some(isWide) ? null : new Set(all.flatMap((one) => code.about(one, source, scope).flatMap((its) => (mayWear(its, stepsOf(one).at(-1)!.classes, source, (dom) => isOn(dom, rule)) ? its.id : []))))
   }
   /** The page shows more than what the code has a block for: an article, or what a library makes. */
   const isElsewhere = ({ each }: PageRule) =>
@@ -272,12 +273,12 @@ export function ownOn(written: Written, model: Model, block: Block, domsOf: Doms
     const isOnly = (key: string) => {
       const [file, name] = key.split("#")
       const worn = name ? [...dom.classList].filter((cls) => nameFrom(cls, [name]) === name) : []
-      return code.wearers(key).every((one) => ids.has(one.id) || (worn.length > 0 && !mayWear(one, [name], file, (its) => worn.some((cls) => its.classList.contains(cls)))))
+      return code.wearers(key).every((one) => ids.has(one.id) || (worn.length > 0 && !mayWear(one, [name], { file, isByName: true }, (its) => worn.some((cls) => its.classList.contains(cls)))))
     }
     const plain = (tokens(el.className?.classes ?? "") as string[]).filter((name) => !isWord(name) && !/^js-/.test(name) && [...written.doc.querySelectorAll(`.${CSS.escape(name)}`)].every((one) => copies.has(one)))
     const own = [...plain.map((name) => ({ name, key: name, file: null as string | null })), ...(el.byName ?? []).filter((one) => !/[*?]$/.test(one)).map((key) => ({ name: key.slice(key.indexOf("#") + 1), key, file: key.slice(0, key.indexOf("#")) }))].filter(({ key }) => isOnly(key))
     // Styles that this page does not have change nothing here.
-    const about = (one: (typeof own)[number]) => written.rules.filter(({ file, selector }) => (one.file === null ? !isByName(file) : file === one.file) && classesIn(selector).includes(one.name) && written.endOf(file) >= 0)
+    const about = (one: (typeof own)[number]) => written.rules.filter((rule) => (one.file === null ? !isByName(rule) : isByName(rule) && rule.file === one.file) && classesIn(rule.selector).includes(one.name) && written.endOf(rule.file) >= 0)
     const orderOf = (rule: SheetRule) => written.placeAfter(rule)?.order ?? -1
     return own.map((one) => ({ ...one, last: about(one).toSorted((a, b) => orderOf(a) - orderOf(b)).at(-1) ?? null })).toSorted((a, b) => Number(b.last !== null) - Number(a.last !== null))
   })()
@@ -289,7 +290,7 @@ export function ownOn(written: Written, model: Model, block: Block, domsOf: Doms
     if (/\.(vue|svelte|astro)$/.test(file)) {
       const room = rooms[file]
       if (room && "isNone" in room) return []
-      return [{ ...at(file), mark: room?.isOpen ? null : (written.markOf({ file }) ?? MARK) }]
+      return [{ ...at(file, room?.sheet), mark: room?.isOpen || room?.isByName ? null : (written.markOf({ file }) ?? MARK) }]
     }
     const common = written.homes.map((one) => at(one))
     if (isSigned) return [...(takes[owner ?? ""] ?? []).map((one) => { const [, name, sheet] = one.match(/^(.*?)(?:\?(\d+))?$/)!; return { ...at(name, Number(sheet ?? 0)), mark: MARK } }), ...common]
@@ -297,14 +298,16 @@ export function ownOn(written: Written, model: Model, block: Block, domsOf: Doms
     // Code that brings no styles along has them from a sheet that others bring.
     const words = new Set(code.inFile(file))
     const counts = new Map<string, number>()
-    for (const { file: sheet, selector } of written.rules) if (classesIn(selector).some((name) => words.has(keyOf(sheet, name)))) counts.set(sheet, (counts.get(sheet) ?? 0) + 1)
+    for (const rule of written.rules) if (classesIn(rule.selector).some((name) => words.has(keyOf(rule, name)))) counts.set(rule.file, (counts.get(rule.file) ?? 0) + 1)
     const often = (list: string[]) => list.toSorted((a, b) => (counts.get(b) ?? 0) - (counts.get(a) ?? 0))
     const near = often([...counts.keys()].filter((sheet) => written.isThere({ file: sheet }, { home: owner, file })))
     return [...new Set([...often(its.filter(isByName)), ...often(its.filter((sheet) => !isByName(sheet))), ...near, ...written.homes])].map((one) => at(one))
   }
 
+  /** Whether the code asks by name for the classes of a place. */
+  const isNamed = ({ file = "", sheet = 0 }: Place) => { const room = rooms[file]; return isByName(file) || Boolean(room && "isByName" in room && room.sheet === sheet) }
   /** Words for a rule about a class, the simplest first. `rival` is what it has to win over, and what that names around the block may help. */
-  function* wordings(base: string, { file }: Place, rival: Said | null, isAll: boolean) {
+  function* wordings(base: string, at: Place, rival: Said | null, isAll: boolean) {
     yield base
     if (isAll) {
       // Everybody that goes by it has to go by the new one too.
@@ -315,7 +318,7 @@ export function ownOn(written: Written, model: Model, block: Block, domsOf: Doms
     yield dom.localName + base
     yield base + base
     const source = rival && sourceOf(rival.rule)
-    if (source && (source.file === file || (!isByName(source.file) && !isByName(file ?? "")))) {
+    if (source && (isNamed(at) ? isByName(source) && source.file === at.file : !isByName(source))) {
       const outer = split(asInCode(split(source.selector)[0]), " >+~").slice(0, -1)
       for (const one of [...outer.filter((one) => one.includes("#")), ...outer.slice(-1)]) yield `${one} ${base}`
       if (outer.length > 1) yield `${outer.join(" ")} ${base}`
@@ -492,11 +495,11 @@ export function ownOn(written: Written, model: Model, block: Block, domsOf: Doms
       const base = [`.${CSS.escape(name)}`]
       // What is about it there by a word for blocks of others, `:slotted(.note)`, says nothing of a rule without that.
       const near = last ? madeAt(base, [behind(last)].filter(({ mark }) => !mark || dom.matches(mark))) : []
-      return near.length ? near : madeAt(base, file ? rooms.filter((at) => at.file === file) : rooms.filter((at) => !isByName(at.file!)))
+      return near.length ? near : madeAt(base, rooms.filter((at) => (file ? at.file === file && isNamed(at) : !isNamed(at))))
     })
     const own = madeAt(["&"], rooms).flatMap((one): Way[] => {
       if (one.to !== "new") return []
-      const way: Way = { to: "own", selector: one.selector, ...(one.at && { at: one.at }), ...(one.after && { after: one.after, ...(one.behind && { behind: one.behind }), ...(one.isInside && { isInside: one.isInside }) }), file: one.file!, ...(one.sheet && { sheet: one.sheet }), ...forced, ...(!isByName(one.file!) && { busy: busyOn(written.doc, cascade.all) }) }
+      const way: Way = { to: "own", selector: one.selector, ...(one.at && { at: one.at }), ...(one.after && { after: one.after, ...(one.behind && { behind: one.behind }), ...(one.isInside && { isInside: one.isInside }) }), file: one.file!, ...(one.sheet && { sheet: one.sheet }), ...forced, ...(!isNamed({ ...one, order: 0 }) && { busy: busyOn(written.doc, cascade.all) }) }
       weights.set(way, weights.get(one)!)
       return [way]
     })

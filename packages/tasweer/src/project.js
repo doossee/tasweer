@@ -1261,7 +1261,7 @@ export class Project {
   async askedIn(mod, asks) {
     const found = []
     for (const { source, name, isMaybe } of asks) {
-      const file = await this.resolveFile(source, mod.file)
+      const file = source.startsWith('?') ? mod.file : await this.resolveFile(source, mod.file)
       if (file) found.push(`${file}#${name ?? '*'}${isMaybe ? '?' : ''}`)
     }
     return found

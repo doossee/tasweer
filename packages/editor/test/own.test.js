@@ -300,6 +300,36 @@ test('the page is asked which class of a CSS module a block has where the code d
   assert.equal(siteOf(dom('body', [box, warm]), { [file]: css((name) => name) }, [blocks[0], block('one', 'h3', { byName: [`${file}#head`, `${file}#warm`] })], { onPage: { [file]: css(made) }, stands: { box: [box] } })(['one', warm]).places, 2)
 })
 
+test('a component of Vue has styles in its own file whose classes only its code knows by their names', () => {
+  const file = 'src/Card.vue'
+  const made = (name) => `_${name}_1a2b3_1`
+  const css = (name) => `.${name('card')} { padding-top: 18px } .${name('note')} { color: #112233; font-style: italic } .${name('card')} .${name('note')} { opacity: 0.9 }`
+  const code = (...more) => `<template></template>\n<style module>\n${css((name) => name)}\n</style>\n${more.join('')}`
+  const [one, two, last] = [dom(`p.${made('note')}`), dom(`p.${made('note')}`), dom('p.note')]
+  const box = dom(`div.${made('card')}`, [one, two, last])
+  const its = (id, tag, more) => block(id, tag, { file, owner: `${file}#Card`, ...more })
+  const blocks = [its('box', 'div', { byName: [`${file}#card`] }), its('one', 'p', { byName: [`${file}#note`], parent: 'box' }), its('two', 'p', { byName: [`${file}#note`], parent: 'box' }), its('last', 'p', { cls: 'note', parent: 'box' })]
+  const page = (index, more) => `${file}?vue&type=style&index=${index}&lang${more}.css`
+  const rooms = { [file]: { sheet: 0, isByName: true } }
+  const own = siteOf(dom('body', [box]), { [file]: code() }, blocks, { onPage: { [page(0, '.module')]: css(made) }, rooms, homes: [] })
+  // Two of them go by the class, and the one that only has such a word does not.
+  const look = own(['one', one])
+  assert.deepEqual([look.places, look.hasOwn, look.alike(), own(['last', last]).places], [2, false, [two], 0])
+  assert.equal(look.read(true).slot.classes.includes('text-[#112233]'), true)
+  assert.equal(placesOf(look.read(true), 'text-[#ff0000]')[0], `rule .note in ${file}`)
+  assert.deepEqual(placesOf(look.read(false), 'text-[#ff0000]')[0], `own & in ${file}`)
+  // A class that only one block has goes on being its own.
+  assert.equal(placesOf(own(['box', box]).read(false), 'rounded-lg')[0], `rule .card in ${file}`)
+
+  // The same words in the styles beside it are about the word itself.
+  const scoped = '.note { color: #445566 }'
+  const mark = (code) => code.replace('.note', '.note[data-v-7a]')
+  const [named, plain] = [dom(`p.${made('note')}[data-v-7a]`), dom('p.note[data-v-7a]')]
+  const both = siteOf(dom('body', [dom(`div.${made('card')}[data-v-7a]`, [named, plain])]), { [file]: code('<style scoped>\n', scoped, '\n</style>\n') }, [blocks[0], blocks[1], blocks[3]], { onPage: { [page(0, '.module')]: css(made), [page(1, '')]: mark(scoped) }, rooms: { [file]: { sheet: 1 } }, homes: [] })
+  const ways = (its) => its.read(false).editOf({ '/color': 'text-[#ff0000]' }, about).changes['/color'].ways[0]
+  assert.deepEqual([both(['one', named]), both(['last', plain])].map(ways).map(({ to, selector, nth }) => [to, selector, nth]), [['rule', '.note', 0], ['rule', '.note', 1]])
+})
+
 test('a colour takes the place of a gradient', () => {
   const image = 'linear-gradient(90deg, rgb(255, 0, 102), rgb(102, 0, 255))'
   const [one, two, veil] = [dom('div.hero'), dom('div.plain'), dom('div.veil')]

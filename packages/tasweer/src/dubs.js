@@ -102,7 +102,11 @@ function nameFor(project, live, element, { file, sheet, source, busy = [] }) {
 }
 
 /** What the code of a file calls a sheet that has other names on the page. Null for one that everybody knows by its classes, and undefined for one that the file does not take. */
-export async function sourceOf(project, live, file) {
+export async function sourceOf(project, live, file, sheet = 0) {
+  if (langOf(live) === 'vue' && file === live.file) {
+    const { called } = sheetsIn(file, project.current(file))[sheet] ?? {}
+    return called ? `?${called}` : null
+  }
   if (!isByName(file)) return null
   if (langOf(live) !== 'jsx' && langOf(live) !== 'astro') return undefined
   for (const { source } of sheetsTaken(live)) if ((await project.resolveFile(source, live.file)) === file) return source
