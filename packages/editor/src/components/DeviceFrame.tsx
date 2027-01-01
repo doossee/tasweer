@@ -1,6 +1,6 @@
 import * as React from "react"
 import type { ReactNode } from "react"
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { flushSync } from "react-dom"
 import { cva, type VariantProps } from "class-variance-authority"
 import { LoaderCircle, MessageSquare } from "lucide-react"
@@ -38,12 +38,12 @@ import { hasMenu, isPressable, leaveOpen, pressAt } from "@/lib/press"
 import { GUARD, ONE } from "@/lib/samples"
 import { seamAt, textAround } from "@/lib/seams"
 import { seenAt } from "@/lib/seen"
-import { ASK, besides, blockOf, chainOf, findDropsFrom, FROM_DATA, homeOf, isAsleep, isInFrame, isOpen, isProse, line, linesOf, lookOf, meant, partAt, pulledBy, readTree, rectOf, sameTree, sentFrom, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
+import { ASK, besides, blockOf, chainOf, findDropsFrom, FROM_DATA, homeOf, isAsleep, isOpen, isProse, line, linesOf, lookOf, meant, partAt, pulledBy, readTree, rectOf, sameTree, sentFrom, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
 import { carry, judge, pullOf } from "@/lib/drag"
 import { areaOf, gapAmong, isAt, isAtOthers, itemOf, nameOfThing, placeAt, rectOfThing, type Among, type Thing, type ThingDoing } from "@/lib/things"
 import { isOn, partsOf, rangeOf, saidBy, typeOver, wordsAt, type Part, type Words } from "@/lib/typing"
 import { cn } from "@/lib/utils"
-import { EVERYWHERE, isComponent, labelOf, nameOf } from "@/lib/words"
+import { isComponent, labelOf, nameOf, spreadSaid } from "@/lib/words"
 import { dropFrame, keepFrame, onZoomWheel, showIn, useZoom } from "@/lib/zoom"
 
 /** The first screen is always the same frame: another width does not load the site anew. */
@@ -110,7 +110,7 @@ type Props = {
   pulled: boolean
   onPut(place: Place | null): void
   /** What is carried would be on all pages there. */
-  onWide(isWide: boolean): void
+  onWide(spread: string | null): void
   /** Why a block, a copy of it, or what is carried cannot go to a place, or null. */
   onTry(id: string | null, place: Place, copies?: boolean): Promise<string | null>
   onCopy(id: string, place: Place): void
@@ -1140,8 +1140,8 @@ export function DeviceFrame(props: Props) {
   const onCanvas = (r: Rect): Rect => ({ left: r.left * shown + zoom.x, top: r.top * shown + zoom.y, right: r.right * shown + zoom.x, bottom: r.bottom * shown + zoom.y })
   /** Its place is in the frame of the site, and not on this page. */
   const goal = drop?.place && !entered ? tree?.byId.get(addressOf(drop.place))?.[0] : null
-  const isWide = Boolean(goal && isInFrame(model, tree!, goal))
-  useEffect(() => props.onWide(isWide && Boolean(props.carried)), [isWide, props.carried])
+  const spread = useMemo(() => (goal ? spreadSaid(model, tree!, goal) : null), [goal, tree, model])
+  useEffect(() => props.onWide(props.carried ? spread : null), [spread, props.carried])
   const place = (r: Rect) => {
     const { left, top, right, bottom } = onCanvas(r)
     return { left, top, width: right - left, height: bottom - top }
@@ -1257,9 +1257,9 @@ export function DeviceFrame(props: Props) {
                   {aimed}
                   {drop && (
                     <div className={cn("pointer-events-none absolute min-h-1 min-w-1", drop.into ? "rounded-md border-2 border-mark bg-mark/20" : "rounded-full bg-mark")} style={place(drop.line)}>
-                      {isWide && !props.carried && (
+                      {spread && !props.carried && (
                         <Badge variant="component" className={cn("absolute shadow-lg", onCanvas(drop.line).top < NOTE ? "top-full mt-1" : "bottom-full mb-1", onCanvas(drop.line).left > (device.width * scale) / 2 ? "right-0" : "left-0")}>
-                          {EVERYWHERE}
+                          {spread}
                         </Badge>
                       )}
                     </div>

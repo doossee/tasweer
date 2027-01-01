@@ -103,7 +103,7 @@ import { hiddenCorners } from "@/lib/corners"
 import { zoomOut, zoomStep, zoomToSelected } from "@/lib/zoom"
 import { isForAll } from "@/lib/ways"
 import { checkWidths, problemKey, readWidth, type Problem } from "@/lib/widths"
-import { domOf, EVERYWHERE, homeOfPiece, isComponent, isPieceEdit, knowPage, labelAll, labelOf, madeIn, nameOf, partOf, places, plural, seenAt, type PieceEdit } from "@/lib/words"
+import { domOf, homeOfPiece, isComponent, isPieceEdit, knowPage, labelAll, labelOf, madeIn, nameOf, partOf, places, plural, seenAt, spreadSaid, type PieceEdit } from "@/lib/words"
 
 const DESKTOP: Device = { id: "main", name: "Компьютер", width: 1280 }
 const PHONE: Device = { id: "main", name: "Телефон", width: 390 }
@@ -788,7 +788,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   /** What is held on its way out of a list, by its name. It goes where the button is let go, and not at all when that is beside the site. */
   const [pulled, setPulled] = useState<string | null>(null)
   const isLeft = useRef(false)
-  const [isEverywhere, setEverywhere] = useState(false)
+  /** On which other pages it would be seen where it is held now. */
+  const [goalSpread, setGoalSpread] = useState<string | null>(null)
   const hold = (name: string) => {
     isLeft.current = false
     setPulled(name)
@@ -1619,6 +1620,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   }
   /** What the selected block is a part of. */
   const part = useMemo(() => (chosen && frame ? partOf(model, frame.tree, chosen) : null), [chosen, frame?.tree, model])
+  const spread = useMemo(() => (chosen && frame ? spreadSaid(model, frame.tree, chosen) : null), [chosen, frame?.tree, model])
   /** The copy of a component that it is in. */
   const standsIn = chosen && homesOf(model, chosen, null)[0]?.place
   const files = chosen ? [...new Set(chainOf(chosen).flatMap((n) => model.elements[n.id]?.file ?? []))] : []
@@ -1992,7 +1994,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
               ) : picks.length > 1 ? (
                 <SelectionInspector model={model} picks={picks} blocks={blocks} count={picks.length} dom={chosen?.doms[0]} width={devices.find((d) => d.id === barOn)!.width} own={several} isReading={isReading} onOwn={onSeveral} actions={actions} doing={doing} onSelect={setSelected} />
               ) : current ? (
-                <ElementInspector key={current} model={model} id={current} block={blocks[0]} made={made} own={own} isReading={!design.written} onOwn={onOwn} match={matches[current] ?? null} dom={chosen?.doms[0]} copies={times.length} width={devices.find((d) => d.id === barOn)!.width} shown={shown} files={files} page={words} parts={design.isOpen && <PartList design={design} picked={current} onPick={onDesign.pick} />} part={entered ? null : part} onCopy={standsIn && (() => revealNode(standsIn))} picture={picture} tree={frame?.tree} icon={iconDoing} paints={paints} outcomes={outcomes} things={things} onThing={onThings} actions={actions} doing={doing} send={send} onSelect={pick} onSwap={swapPicture} onMove={movePicture} onUnbend={() => unbend([picture!])} onLighten={(src, file) => void photos.lighten([{ src, file }])} onTake={() => photos.take([picture!])} />
+                <ElementInspector key={current} model={model} id={current} block={blocks[0]} made={made} own={own} isReading={!design.written} onOwn={onOwn} match={matches[current] ?? null} dom={chosen?.doms[0]} copies={times.length} width={devices.find((d) => d.id === barOn)!.width} shown={shown} files={files} page={words} parts={design.isOpen && <PartList design={design} picked={current} onPick={onDesign.pick} />} part={entered ? null : part} spread={entered ? null : spread} onCopy={standsIn && (() => revealNode(standsIn))} picture={picture} tree={frame?.tree} icon={iconDoing} paints={paints} outcomes={outcomes} things={things} onThing={onThings} actions={actions} doing={doing} send={send} onSelect={pick} onSwap={swapPicture} onMove={movePicture} onUnbend={() => unbend([picture!])} onLighten={(src, file) => void photos.lighten([{ src, file }])} onTake={() => photos.take([picture!])} />
               ) : (
                 <div className="flex flex-col gap-2 p-2">
                   <PanelNote className="p-2">{tool === "view" ? `Включите правку${hint("edit")} и нажмите на элемент ${CALLED.of}.` : `Нажмите на элемент ${CALLED.of}, и здесь будут его свойства.`}</PanelNote>
@@ -2320,7 +2322,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                         <SelectionBar model={model} blocks={blocks} count={picks.length} doing={doing} full={seen("props")} onFull={() => toggleTab("props")} />
                       ) : (
                         <SkinContext value={openSkin}>
-                          <QuickBar key={current} model={model} id={current} dom={chosen?.doms[0]} copies={times.length} width={device.width} match={matches[current] ?? null} made={made} own={own} onOwn={onOwn} full={seen("props")} part={entered ? null : part} thing={thing?.own ? thing : null} onThing={onThing} onWhole={onThing.leave} actions={actions} outside={outside} onSelect={pick} picture={picture} icon={iconDoing} paints={paints} outcomes={outcomes} onSwap={swapPicture} onMove={movePicture} onFull={() => toggleTab("props")} />
+                          <QuickBar key={current} model={model} id={current} dom={chosen?.doms[0]} copies={times.length} width={device.width} match={matches[current] ?? null} made={made} own={own} onOwn={onOwn} full={seen("props")} part={entered ? null : part} spread={entered ? null : spread} thing={thing?.own ? thing : null} onThing={onThing} onWhole={onThing.leave} actions={actions} outside={outside} onSelect={pick} picture={picture} icon={iconDoing} paints={paints} outcomes={outcomes} onSwap={swapPicture} onMove={movePicture} onFull={() => toggleTab("props")} />
                         </SkinContext>
                       ))
                     }
@@ -2348,7 +2350,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                     }}
                     carried={piece}
                     pulled={pulled !== null}
-                    onWide={setEverywhere}
+                    onWide={setGoalSpread}
                     onPut={putDown}
                     onTry={(id, place, copies) => (id ? tryMove(id, place, copies) : tryPiece(place))}
                     onCopy={copyTo}
@@ -2489,7 +2491,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                 )}
               </CanvasNote>
             )}
-            {(piece || pulled) && !staged && <CarriedName name={pulled ?? ("key" in piece! ? piece.name : nameOfPiece(model, piece!))} note={isEverywhere ? EVERYWHERE : undefined} />}
+            {(piece || pulled) && !staged && <CarriedName name={pulled ?? ("key" in piece! ? piece.name : nameOfPiece(model, piece!))} note={goalSpread ?? undefined} />}
             {carried && !staged && (
               <CanvasNote data-carried="">
                 <span>

@@ -7,7 +7,7 @@ import { colorWords, cornerName, paintName, propName, rawName, valueName, valueO
 import { wordForTag } from "@/lib/pieces"
 import { changedBy, describeChange, propertyLabel } from "@/lib/properties"
 import { TONGUES } from "@/lib/tongues"
-import { blockOf as blockAt, chainOf, firstWords, homesOf, isInFrame, type Tree, type TreeNode } from "@/lib/tree"
+import { blockOf as blockAt, chainOf, firstWords, homesOf, isInFrame, spreadOf, type Tree, type TreeNode } from "@/lib/tree"
 import { called } from "tasweer/called"
 import { tokens } from "tasweer/classes"
 
@@ -141,7 +141,12 @@ export function timesSeen(model: Model, key: string | null): number {
   return known.get(key!)!
 }
 
-export const EVERYWHERE = "на всех страницах"
+const SPREAD = { all: "на всех страницах", some: "и на других страницах" }
+/** On which other pages a block is seen, or one that is put beside it. */
+export function spreadSaid(model: Model, tree: Tree, node: TreeNode): string | null {
+  const spread = spreadOf(model, tree, node)
+  return spread && SPREAD[spread]
+}
 /** The component that a block belongs to, where it stands on this page, and where else a change of the block is seen. */
 export type Part = { name: string; place: TreeNode; reach: string }
 export function partOf(model: Model, tree: Tree, node: TreeNode): Part | null {
@@ -149,7 +154,7 @@ export function partOf(model: Model, tree: Tree, node: TreeNode): Part | null {
   if (!homes.length) return null
   const [{ home, place }] = homes
   const times = timesSeen(model, home)
-  const reach = isInFrame(model, tree, node) ? EVERYWHERE : times > 1 ? `в ${places(times)}` : null
+  const reach = isInFrame(model, tree, node) ? SPREAD.all : times > 1 ? `в ${places(times)}` : null
   return reach ? { name: model.components[home].name, place, reach } : null
 }
 

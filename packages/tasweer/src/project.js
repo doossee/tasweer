@@ -1141,6 +1141,7 @@ export class Project {
           ...((c.hands || c.passes?.length > 0) && c.takes.length > 0 && { takes: c.takes }),
           ...(c.face && { face: c.face }),
           ...(c.page && { page: true }),
+          ...(c.frame && { frame: true }),
         }
       }
       // What stands in no tag of a file may come to any of its components.

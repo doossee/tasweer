@@ -198,6 +198,8 @@ export type ComponentInfo = {
   face?: string
   /** A whole page, however many ways lead to it. */
   page?: boolean
+  /** Pages of the site are shown in it: it is the root of the site, or a layout. */
+  frame?: true
   /** Classes of such sheets that stand in its code outside of any tag, and may come to each of them. */
   byName?: string[]
 }

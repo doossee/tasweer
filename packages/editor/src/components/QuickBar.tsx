@@ -193,6 +193,8 @@ type Props = {
   onOwn: OwnDoing
   /** The component that it is a part of, when that is not only here. */
   part: Part | null
+  /** On which other pages it is seen, when it is a part of no such component. */
+  spread: string | null
   /** The thing of a list that is selected: a part of the element, all of it, or what it is the name of. */
   thing: Thing | null
   onThing: ThingDoing
@@ -217,7 +219,7 @@ type Props = {
 }
 
 /** The few properties an element of this kind is usually opened for. The rest is one press away. */
-export function QuickBar({ model, id, dom, copies, width, match, made, own: worn, onOwn, part, thing, onThing, onWhole, full, actions, onFull, outside, onSelect, picture, icon, paints, outcomes, onSwap, onMove }: Props) {
+export function QuickBar({ model, id, dom, copies, width, match, made, own: worn, onOwn, part, spread, thing, onThing, onWhole, full, actions, onFull, outside, onSelect, picture, icon, paints, outcomes, onSwap, onMove }: Props) {
   const el = model.elements[id]
   const instance = isComponent(model, el) ? model.components[el.component!] : null
   const style = useStyle(dom, model)
@@ -306,6 +308,11 @@ export function QuickBar({ model, id, dom, copies, width, match, made, own: worn
               <Button variant="ghost" size="sm" className="px-1.5 text-xs text-component" onClick={() => onSelect(part.place)}>
                 {part.reach}
               </Button>
+            </Tooltip>
+          )}
+          {spread && !part && !thing?.outer && !worn?.places && (
+            <Tooltip label={`Вид изменится ${spread}: этот блок для них общий`}>
+              <span className="px-1.5 text-xs whitespace-nowrap text-component">{spread}</span>
             </Tooltip>
           )}
 

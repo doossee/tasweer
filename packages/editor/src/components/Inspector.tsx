@@ -167,6 +167,8 @@ type ElementProps = {
   page: string[]
   /** The component that it is a part of, when that is not only here. */
   part: Part | null
+  /** On which other pages it is seen, when it is a part of no such component. */
+  spread: string | null
   /** The other parts of the component that is open. */
   parts?: ReactNode
   /** The picture that it is, or only frames, on this page. */
@@ -200,7 +202,7 @@ type ElementProps = {
   onCopy?: (() => void) | null
 }
 
-export function ElementInspector({ model, id, block, match, dom, copies, width, shown, files, page, part, parts, onCopy, picture, tree, made, own, isReading, onOwn, icon, paints, outcomes, things, onThing, actions, doing, send, onSelect, onSwap, onMove, onUnbend, onLighten, onTake }: ElementProps) {
+export function ElementInspector({ model, id, block, match, dom, copies, width, shown, files, page, part, spread, parts, onCopy, picture, tree, made, own, isReading, onOwn, icon, paints, outcomes, things, onThing, actions, doing, send, onSelect, onSwap, onMove, onUnbend, onLighten, onTake }: ElementProps) {
   const keyName = useKeyName()
   const el = model.elements[id]
   const { stage } = actions
@@ -246,6 +248,11 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
               {part.name}
             </button>
           </p>
+        </PanelSection>
+      )}
+      {spread && !part && !own?.isAll && (
+        <PanelSection className="mx-2 rounded-xl bg-component-muted px-2">
+          <p className="text-component">Вид изменится {spread}: этот блок для них общий</p>
         </PanelSection>
       )}
 

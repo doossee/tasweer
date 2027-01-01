@@ -374,6 +374,42 @@ export function isInFrame(model: Model, tree: Tree, node: TreeNode): boolean {
   return Boolean(last) && isFrame(model, tree, last!.place)
 }
 
+/** A router shows it, or what it stands in. */
+const isRouted = (model: Model, id: string | null): boolean => id !== null && (Boolean(model.elements[id].page) || isRouted(model, model.elements[id].parent))
+/** Whether a page is open in the place for pages: a site may have a place for them, and all that it shows beside that place. */
+const hasPage = (model: Model, tree: Tree) =>
+  tree.all.some(({ id }) => {
+    const el = model.elements[id]
+    const home = model.components[el?.owner ?? '']
+    return Boolean(el?.page || (home && !home.usages.length && !home.frame))
+  })
+const depthOf = (file: string) => file.split('/').length
+/** On which other pages a block is seen that stands beside the place for pages: on all of them, or on some. Null for what the page brings itself. */
+export function spreadOf(model: Model, tree: Tree, node: TreeNode): 'all' | 'some' | null {
+  if (isInFrame(model, tree, node)) return 'all'
+  if (tree.samples || !hasPage(model, tree)) return null
+  const chain = chainOf(node)
+  // The way up goes through the tags that have put its component on the page.
+  for (let at = 0; at >= 0 && model.elements[chain[at].id] && !isRouted(model, chain[at].id); ) {
+    const { owner, pages } = model.elements[chain[at].id]
+    const home = model.components[owner ?? '']
+    if (!home) return null
+    const tag = chain.findIndex((n, i) => i > at && model.elements[n.id]?.component === owner)
+    if (home.frame) {
+      // The tag of a router has the look of the page in it.
+      if (!at && pages && isSeeThrough(model, node)) return null
+      const isShown = tag >= 0 && isRouted(model, chain[tag].id)
+      // A page that puts a layout around itself does not tell which others do.
+      if (tag >= 0 && home.takesChildren && !isShown) return null
+      // The root of a site lies above its layouts.
+      const isRoot = !isShown && !home.page && Object.values(model.components).every((other) => !other.frame || other === home || depthOf(other.file) > depthOf(home.file))
+      return isRoot ? 'all' : 'some'
+    }
+    at = tag
+  }
+  return null
+}
+
 /**
  * What a press on this node is about. The insides of a component are closed, but not those of one whose part is selected already, while the pointer
  * stays in it. A frame gives way to its own parts, and what lies beside the component that is open is the page again.

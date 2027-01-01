@@ -1639,6 +1639,25 @@ const App = () => <div><Top /><section><Routes><Route path="/" element={<Home />
   assert.equal(held('App.vue', '<template><div><Top /><main><RouterView /></main></div></template>'), 'div main RouterView')
   assert.equal(held('src/layouts/default.vue', '<template><div><slot /></div></template>'), 'div slot')
   assert.equal(held('src/Card.vue', '<template><div><slot /></div></template>'), '')
+  // What goes to a slot with a name is a part of the page, and not all of it.
+  assert.equal(held('src/layouts/default.vue', '<template><div><main><slot name="default" /></main><footer><slot name="foot" /></footer></div></template>'), 'div main slot')
+
+  // Next.js gives the pages to its layouts as `children`. Other components of the file take blocks like any other does.
+  const layout = `const Row = ({ children }) => <p>{children}</p>
+export default function Root({ children }: { children: React.ReactNode }) { return <html><body><Row>Меню</Row><main>{children}</main></body></html> }`
+  assert.equal(held('src/app/layout.tsx', layout), 'html body main')
+  assert.equal(held('src/app/(shop)/cart/template.tsx', layout), 'html body main')
+  assert.equal(held('src/shell/layout.tsx', layout), '')
+  assert.equal(held('pages/_app.tsx', 'export default function App({ Component, pageProps }) { return <Theme><Top /><Component {...pageProps} /></Theme> }'), 'Theme Component')
+  assert.equal(held('src/Poly.tsx', 'export const Poly = ({ as: Component }) => <b><Component /></b>'), '')
+
+  // The component is known too: its place for the pages may stand in no block at all.
+  const frames = (file, code) => [...parseModule(file, code).components.values()].filter((c) => c.frame).map((c) => c.name).join(' ')
+  assert.equal(frames('src/app/layout.tsx', layout), 'Root')
+  assert.equal(frames('src/app/shop/layout.tsx', 'export default ({ children }) => children'), '')
+  assert.equal(frames('src/app/shop/layout.tsx', 'export default function Shop({ children }) { return <><Tabs />{children}</> }'), 'Shop')
+  assert.equal(frames('App.vue', '<template><Top /><RouterView /></template>'), 'App')
+  assert.equal(frames('main.tsx', 'createRoot(at).render(<App />)'), '')
 })
 
 test('в другом файле блок сохраняет всё, что значили его имена', async () => {
