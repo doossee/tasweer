@@ -32,7 +32,7 @@ const radii = (body) => `\nabstract final class AppRadius {\n  ${body}\n}\n`
 /** A project with such a file. */
 async function opened(files) {
   const lab = await shop(typeof files === 'string' ? { [MAIN]: files } : files)
-  const shapeOf = async (name) => (await lab.project.model()).skin.shapes.find((one) => one.name === name)
+  const shapeOf = async (name) => (await lab.project.model()).skin.shapes.flatMap((one) => [one, ...(one.parts ?? [])]).find((one) => one.name === name)
   return Object.assign(lab, {
     /** `rounded-16 = AppRadius.card, main.dart: AppRadius > card` */
     async of(name, theme) {
@@ -96,13 +96,28 @@ test('о чём тема молчит, то скругляет сам Flutter, �
   for (const [name, files, title] of cases) assert.equal(await (await opened(files)).of(name), title, files[MAIN])
 })
 
-test('известно, какие блоки так скругляются: о каких видах кнопок тема говорит, те и меняются', async () => {
-  const page = { 'lib/pages/cart_page.dart': "import 'package:flutter/material.dart';\n\nclass CartPage extends StatelessWidget {\n  const CartPage({super.key});\n\n  @override\n  Widget build(BuildContext context) {\n    return Column(children: [OutlinedButton(onPressed: () {}, child: const Text('Назад')), const TextField()]);\n  }\n}\n" }
-  const outlined = `outlinedButtonTheme: OutlinedButtonThemeData(style: OutlinedButton.styleFrom(shape: const ${rounded(8)}))`
-  const tagsOf = async (told) => Object.fromEntries((await (await opened({ [MAIN]: themed(told), ...page })).project.model()).skin.shapes.map(({ name, tags }) => [name, tags]))
-  assert.deepEqual(await tagsOf('colorSchemeSeed: AppColors.brand'), { buttons: ['FilledButton', 'OutlinedButton'] })
-  assert.deepEqual(await tagsOf(outlined), { buttons: ['OutlinedButton'] })
-  assert.deepEqual((await tagsOf('inputDecorationTheme: const InputDecorationTheme(border: OutlineInputBorder())')).inputDecorationTheme, ['TextField'])
+test('кнопки всех видов вместе: меняются и те, о которых тема молчала, а у кого скругление своё, тот не в счёт', async () => {
+  const page = (style = '') => ({ 'lib/pages/cart_page.dart': `import 'package:flutter/material.dart';\n\nclass CartPage extends StatelessWidget {\n  const CartPage({super.key});\n\n  @override\n  Widget build(BuildContext context) {\n    return Column(children: [OutlinedButton(onPressed: () {}, ${style}child: const Text('Назад')), const TextField()]);\n  }\n}\n` })
+  const filled = `filledButtonTheme: const FilledButtonThemeData(style: ButtonStyle(shape: WidgetStatePropertyAll(${rounded(8)})))`
+  const [one, other] = ['filled', 'outlined'].map((kind) => `main.dart: ${THEME} > ${kind}ButtonTheme > style > shape`)
+  const lab = await opened({ [MAIN]: lined(filled), ...page() })
+  assert.equal(await lab.of('buttons'), `mixed, ${one} и ${other}`)
+  assert.equal(await lab.of('filledButtonTheme'), `rounded-8, ${one}`)
+  assert.equal(await lab.of('outlinedButtonTheme'), `Flutter full, ${other}`)
+  const { shapes } = (await lab.project.model()).skin
+  assert.deepEqual(shapes.map(({ name, tags, parts }) => [name, tags, parts?.map((part) => part.tags)]), [['buttons', ['FilledButton', 'OutlinedButton'], [['FilledButton'], ['OutlinedButton']]]])
+  // A field goes by the theme only where that gives it an outline.
+  const outline = `inputDecorationTheme: const InputDecorationTheme(border: OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(8))))`
+  const fields = (await (await opened({ [MAIN]: lined(filled, outline), ...page() })).project.model()).skin.shapes.find(({ name }) => name === 'inputDecorationTheme')
+  assert.deepEqual(fields.tags, ['TextField'])
+  // One kind gets what it is asked for, and all of them together too.
+  await lab.round('outlinedButtonTheme', 'rounded-full')
+  assert.match(lab.code(MAIN), /\n {8}outlinedButtonTheme: OutlinedButtonThemeData\(\n {10}style: OutlinedButton\.styleFrom\(\n {12}shape: const StadiumBorder\(\),\n/)
+  await lab.round('buttons', 'rounded-12')
+  assert.equal(await lab.of('buttons'), `rounded-12, ${one} и ${other}`)
+  // Here the other ones say it themselves.
+  const own = await opened({ [MAIN]: lined(filled), ...page(`style: OutlinedButton.styleFrom(shape: const ${rounded(4)}), `) })
+  assert.equal(await own.of('buttons'), `rounded-8, ${one}`)
 })
 
 test('меняется само число, а форма, линия вокруг и остальные строки остаются', async () => {

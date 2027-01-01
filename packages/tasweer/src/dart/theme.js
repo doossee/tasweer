@@ -116,7 +116,7 @@ export function skinIn({ mods, libraries, root, main = null, roles, given, rare 
     themes: ids.map((id) => ({ id, name: WORDS[id] })),
     colors: colors.filter(({ values }) => Object.keys(values).length).sort((a, b) => order(a.name) - order(b.name) || (order(a.name) === -1 ? roles.indexOf(a.name) - roles.indexOf(b.name) : 0)),
     styles: styles.map((one) => ({ ...one, values: byTheme(one.values) })),
-    shapes: shapes.map((one) => ({ ...one, values: byTheme(one.values) })),
+    shapes: shapes.map((one) => ({ ...one, values: byTheme(one.values), ...(one.parts && { parts: one.parts.map((part) => ({ ...part, values: byTheme(part.values) })) }) })),
     raw: [],
     corners: [],
   }

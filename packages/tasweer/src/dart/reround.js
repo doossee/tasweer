@@ -20,6 +20,8 @@ const DATA = {
 }
 /** A sheet comes from below, so it is round only at its top. */
 const AT_TOP = 'bottomSheetTheme'
+/** All buttons, or those of one kind. */
+const OF_BUTTONS = /^(buttons|(filled|elevated|outlined|text)ButtonTheme)$/
 const numberIn = (value) => (value === WHOLE ? '999' : value === 'none' ? '0' : sizeIn(value))
 
 /**
@@ -93,7 +95,7 @@ function begin(mod, way, name, util) {
   const made = madeIn(home)
   const shape = value === WHOLE && name !== AT_TOP ? { text: 'StadiumBorder()', isConst: true } : { text: `RoundedRectangleBorder(borderRadius: ${corners.text})`, isConst: corners.isConst }
   // A style that is not made of plain values says for each state of a button what it is then.
-  const isEach = name === 'buttons' && rest.length === 1 && made?.way !== 'styleFrom'
+  const isEach = OF_BUTTONS.test(name) && rest.length === 1 && made?.way !== 'styleFrom'
   let told = pen.settled(isEach ? { ...shape, text: `WidgetStatePropertyAll(${shape.text})` } : shape)
   for (let i = rest.length - 2; i >= 0; i--) {
     const isStyle = rest[i] === 'style'

@@ -150,6 +150,7 @@ const CORNERS: Record<string, string> = {
 /** What the theme of Material has corners for. */
 const SHAPES: Record<string, string> = {
   cardTheme: "Карточки", buttons: "Кнопки", inputDecorationTheme: "Поля", chipTheme: "Метки", dialogTheme: "Окна", bottomSheetTheme: "Нижние окна", floatingActionButtonTheme: "Плавающие кнопки", popupMenuTheme: "Меню", listTileTheme: "Строки списков", snackBarTheme: "Сообщения", checkboxTheme: "Галочки",
+  filledButtonTheme: "Кнопки с заливкой", elevatedButtonTheme: "Кнопки с тенью", outlinedButtonTheme: "Кнопки с рамкой", textButtonTheme: "Кнопки без фона",
 }
 
 const known = (list: Record<string, string>, name: string) => (Object.hasOwn(list, name) ? list[name] : null)

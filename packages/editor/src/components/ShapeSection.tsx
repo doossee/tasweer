@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react"
+import { Fragment, useMemo, useRef, useState, type ReactNode } from "react"
 import { ChevronDown } from "lucide-react"
 
 import { ClassControl } from "@/components/ClassFields"
@@ -9,7 +9,7 @@ import { RowButton } from "@/components/ui/row-button"
 import type { Edit, Model, ShapeValue, SkinShape } from "@/lib/api"
 import { inCode, rawName, shapesAmong } from "@/lib/names"
 import { themeFor } from "@/lib/properties"
-import { numbersOf, ownAmong, roundOf, shapesOn, spotsOf, usualOf } from "@/lib/shapes"
+import { editsOn, numbersOf, ownAmong, roundOf, shapesOn, spotsOf, usualOf } from "@/lib/shapes"
 import type { Tree } from "@/lib/tree"
 import { cn } from "@/lib/utils"
 import { plural } from "@/lib/words"
@@ -27,6 +27,8 @@ type Props = {
   title(words: string): ReactNode
 }
 
+/** Under «Кнопки» there is no need to say so again: "с рамкой". */
+const ofKind = (words: string) => words.replace(/^Кнопки /, "")
 /** What a person should know before some corners are changed. */
 function hintOn(words: string, { name, isConst }: SkinShape, { isMade, of }: ShapeValue) {
   if (isMade) return "Сейчас так скругляет сам Flutter. Что вы поменяете, запишется в тему приложения."
@@ -39,7 +41,10 @@ export function ShapeSection({ model, page, theme, open, onChange, back, title }
   // A size that the theme goes by is there once, as what has it.
   const led = new Set(shapes.flatMap(({ values, isConst }) => (isConst ? [] : (values[theme.id].of ?? []))))
   const all = shapes.filter(({ name, isConst }) => !(isConst && led.has(name)))
-  const opened = all.find(({ name }) => name === open) ?? all.find(({ values }) => open && values[theme.id].of === open)
+  const opened = all.flatMap((shape) => [shape, ...(shape.parts ?? [])]).find(({ name }) => name === open) ?? all.find(({ values }) => open && values[theme.id].of === open)
+  /** Where kinds of one thing have differed they can be told apart from then on: what a person is changing does not go away under their hands. */
+  const apart = useRef(new Set<string>())
+  for (const { name, parts, values } of all) if (parts && (values[theme.id].isMixed || parts.includes(opened!))) apart.current.add(name)
   const named = useMemo(() => (page ? shapesOn(page.tree, model, all, theme.id) : new Set<string>()), [page, model, theme.id])
   const numbers = useMemo(() => numbersOf(model.theme), [model.theme])
   const [more, setMore] = useState(false)
@@ -48,11 +53,12 @@ export function ShapeSection({ model, page, theme, open, onChange, back, title }
   if (!all.length) return null
 
   const wordsOf = shapesAmong(all.map(({ name }) => name))
-  const row = (shape: SkinShape) => {
+  const isOpen = (shape: SkinShape) => shape === opened || Boolean(shape.parts?.includes(opened!))
+  const field = (shape: SkinShape, isPart = false) => {
     const value = shape.values[theme.id]
     const util = roundOf(value)
     const words = wordsOf(shape.name)
-    const mine = model.edits.filter((e) => e.type === "style" && value.at.some(({ file, way }) => file === e.file && String(way) === String(e.way)))
+    const mine = editsOn(model, shape, theme.id)
     const { all, own } = ownAmong(model, shape)
     const change = (next: string) => {
       const { spots, isAlone } = spotsOf(shape, theme.id)
@@ -61,8 +67,8 @@ export function ShapeSection({ model, page, theme, open, onChange, back, title }
     }
     const scale = themeFor(shape.isConst || value.of ? numbers : model.theme, "radius", util, value)
     return (
-      <div key={shape.name} data-shape={shape.name} className={cn("rounded-lg px-2 py-0.5", shape === opened && "bg-accent")}>
-        <Field label={words} title={hintOn(words, shape, value)} note={own > 0 && <span title="Эти блоки говорят о своём скруглении сами, и здесь оно не поменяется.">{own === all ? "у всех своё" : `у ${own} из ${all} своё`}</span>}>
+      <div key={shape.name} data-shape={shape.name} className={cn("rounded-lg px-2 py-0.5", isPart && "[&>*>:first-child]:pl-2", shape === opened && "bg-accent")}>
+        <Field label={isPart ? ofKind(words) : words} title={hintOn(words, shape, value)} note={own > 0 && <span title="Эти блоки говорят о своём скруглении сами, и здесь оно не поменяется.">{own === all ? "у всех своё" : `у ${own} из ${all} своё`}</span>}>
           <div className="flex items-center gap-1">
             <div className="min-w-0 flex-1">
               {value.can.includes("radius") ? (
@@ -77,6 +83,12 @@ export function ShapeSection({ model, page, theme, open, onChange, back, title }
       </div>
     )
   }
+  const row = (shape: SkinShape) => (
+    <Fragment key={shape.name}>
+      {field(shape)}
+      {apart.current.has(shape.name) && shape.parts?.map((part) => part.values[theme.id] && field(part, true))}
+    </Fragment>
+  )
   return (
     <section data-shapes="">
       {title(others.length ? "Скругление на этой странице" : "Скругление углов")}
@@ -87,7 +99,7 @@ export function ShapeSection({ model, page, theme, open, onChange, back, title }
           <ChevronDown className={cn("text-muted-foreground transition-transform", more && "rotate-180")} />
         </RowButton>
       )}
-      {(more || (opened && others.includes(opened))) && others.map(row)}
+      {(more || others.some(isOpen)) && others.map(row)}
     </section>
   )
 }

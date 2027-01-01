@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import './alias.js'
 
 globalThis.document = { createElement: () => ({ getContext: () => null }) }
-const { numbersOf, ownAmong, roundOf, shapeOf, shapesOn, spotsOf, usualOf } = await import('../src/lib/shapes.ts')
+const { editsOn, numbersOf, ownAmong, roundOf, shapeOf, shapesOn, spotsOf, usualOf } = await import('../src/lib/shapes.ts')
 const { linesOf } = await import('../src/lib/words.ts')
 const { shapesAmong, shapeWords } = await import('../src/lib/names.ts')
 const { stepsOf } = await import('../src/lib/properties.ts')
@@ -44,6 +44,34 @@ test('what differs between the themes is changed in the one that is looked at', 
   const named = shape('buttons', { light: value('', ['AppRadius.button', 'light.text'], { isMixed: true }), dark: value('rounded-8', 'AppRadius.button') }, ['FilledButton', 'TextButton'])
   assert.deepEqual(ways(named, 'light'), ['AppRadius.button', 'light.text'])
   assert.deepEqual(ways(shape('cardTheme', { '': value('rounded-16', 'theme.card') }, ['Card']), ''), ['theme.card'])
+})
+
+test('buttons of several kinds are changed together, and each of them as if it was alone', () => {
+  const kind = (name, light, dark) => shape(`${name}ButtonTheme`, { light: light(`light.${name}`), dark: dark(`dark.${name}`) }, [`${name[0].toUpperCase()}${name.slice(1)}Button`])
+  const [twelve, full] = [(way) => value('rounded-12', way), (way) => made('full', way)]
+  const buttons = (...parts) => {
+    const of = (id) => value('', parts.flatMap(({ values }) => values[id].at.map(({ way }) => way.join('.'))), { isMixed: true })
+    return { ...shape('buttons', { light: of('light'), dark: of('dark') }, parts.flatMap(({ tags }) => tags)), parts }
+  }
+  // Those with a filling are another thing in the dark theme, and stay so. Those with a frame are the same in both.
+  assert.deepEqual(ways(buttons(kind('filled', twelve, full), kind('outlined', full, full)), 'light'), ['light.filled', 'light.outlined', 'dark.outlined'])
+  assert.deepEqual(ways(buttons(kind('filled', twelve, full), kind('outlined', twelve, full)), 'dark'), ['dark.filled', 'dark.outlined', 'alone'])
+  const all = buttons(kind('filled', twelve, full), kind('outlined', full, full))
+  assert.equal(shapeOf([all], { tag: 'OutlinedButton' }, ''), 'buttons')
+  assert.deepEqual(['filledButtonTheme', 'outlinedButtonTheme'].map(shapeWords), ['Кнопки с заливкой', 'Кнопки с рамкой'])
+})
+
+test('a kind that was changed together with others is not taken back alone', () => {
+  const [filled, outlined] = ['filled', 'outlined'].map((name) => shape(name, { light: value('rounded-8', `light.${name}`), dark: value('rounded-8', `dark.${name}`) }, []))
+  const both = shape('buttons', { light: value('rounded-8', ['light.filled', 'light.outlined']), dark: value('rounded-8', ['dark.filled', 'dark.outlined']) }, [])
+  const edits = (...all) => ({ edits: all.map(([way, pair], uid) => ({ uid: String(uid), type: 'style', file: FILE, way: way.split('.'), pair })) })
+  const on = (model) => [both, filled, outlined].map((one) => editsOn(model, one, 'light').map(({ uid }) => uid).join())
+  // The same kind in both themes goes back with its own button, and with that of all.
+  assert.deepEqual(on(edits(['light.filled', 'a'], ['dark.filled', 'a'])), ['0', '0', ''])
+  assert.deepEqual(on(edits(['light.filled', 'a'], ['light.outlined', 'a'])), ['0,1', '', ''])
+  assert.deepEqual(on(edits(['light.filled'], ['light.outlined'])), ['0,1', '0', '1'])
+  // Of the theme that nobody looks at there is nothing to take back here.
+  assert.deepEqual(on(edits(['dark.filled'])), ['', '', ''])
 })
 
 test('the field says how round they are, also where the code says nothing or several things', () => {

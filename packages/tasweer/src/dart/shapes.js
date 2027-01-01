@@ -38,10 +38,15 @@ const STATES = ['enabledBorder', 'border', 'focusedBorder', 'errorBorder', 'focu
  */
 
 /**
+ * `tags` are the widgets of the project that go by it, unless they say something else themselves. What is one thing for a person and several in the code has those as its `parts`.
+ * @typedef {{ name: string, tags?: string[], isConst?: boolean, values: Partial<Record<import('./eye.js').Mode, Value>>, parts?: Shape[] }} Shape
+ */
+
+/**
  * @param {import('./eye.js').Eye} eye
  * @param {ReturnType<import('./eye.js').Eye['ground']>} ground
  * @param {Iterable<string>} names the constants of the project that say with a number how round something is
- * @returns {{ name: string, tags?: string[], isConst?: boolean, values: Partial<Record<import('./eye.js').Mode, Value>> }[]} `tags` are the widgets of the project that go by it, unless they say something else themselves
+ * @returns {Shape[]}
  */
 export function shapesIn(eye, { tables, bareApps }, names) {
   const { libraries } = eye
@@ -135,13 +140,16 @@ export function shapesIn(eye, { tables, bareApps }, names) {
     return at.length ? { classes: '', can: ['radius'], busy: [], isMade: true, usual: isOld(mode) ? before : now, at } : null
   }
 
-  const all = [...new Set(eye.mods.flatMap((mod) => [...mod.elements.values()].map(({ tag }) => tag)))]
-  const like = (on) => all.filter((tag) => on.test(tag))
+  const elements = eye.mods.flatMap((mod) => [...mod.elements.values()])
+  const like = (on) => [...new Set(elements.map(({ tag }) => tag).filter((tag) => on.test(tag)))]
+  const isOwn = ({ className }) => Boolean(className?.busy?.includes('radius') || /(^|\s)rounded-/.test(className?.classes ?? ''))
+  /** Whether some of these are as round as the theme says, and not as they say themselves. */
+  const isWorn = (on) => elements.some((one) => on.test(one.tag) && !isOwn(one))
   const valuesBy = (find) => Object.fromEntries(['light', 'dark'].map((mode) => [mode, find(mode)]).filter(([, value]) => value))
 
   const ofTheme = Object.entries(KINDS).map(([name, { on, isIn, usual }]) => {
     const tags = like(on)
-    const isUsed = usual && !tags.includes(LINED) && (tags.length > 0 || (isIn && eye.mods.some(({ code }) => isIn.test(code))))
+    const isUsed = usual && !tags.includes(LINED) && (isWorn(on) || (isIn && eye.mods.some(({ code }) => isIn.test(code))))
     return {
       name,
       tags,
@@ -151,17 +159,29 @@ export function shapesIn(eye, { tables, bareApps }, names) {
       }),
     }
   })
-  const told = valuesBy((mode) => BUTTONS.map((kind) => ({ kind, ...ofKind(mode, `${kind}ButtonTheme`, ['style', 'shape']) })))
-  // Many say it of one kind only, and mean the others as they are.
-  const meant = BUTTONS.filter((kind) => Object.values(told).some((all) => all.some((one) => one.kind === kind && one.corners)))
-  const worn = meant.length ? meant : BUTTONS.filter((kind) => like(ofButton(kind)).length)
+  /** What several kinds come to for a person, for whom they are one thing. @param {Value[]} values */
+  const together = (values) => {
+    const known = values.filter(({ busy }) => !busy.length)
+    if (!known.length) return values[0] ?? null
+    const at = unique(known.flatMap((value) => value.at))
+    if (known.every((value) => value.isMade)) return { ...known[0], at }
+    const sizes = new Set(known.map(({ classes, usual, isMixed }) => (isMixed ? '' : classes || `rounded-${usual}`)))
+    const [size] = sizes
+    const of = known.every((value) => value.of === known[0].of) && known[0].of
+    return { classes: sizes.size > 1 ? '' : size, can: ['radius'], busy: [], ...((sizes.size > 1 || !size) && { isMixed: true }), ...(of && { of }), at }
+  }
+  const kinds = BUTTONS.flatMap((kind) => {
+    const [name, on] = [`${kind}ButtonTheme`, ofButton(kind)]
+    const told = valuesBy((mode) => ofKind(mode, name, ['style', 'shape']))
+    // The corners of one that is only a text are seen while it is pressed.
+    const isMeant = Object.values(told).some(({ corners }) => corners) || (kind !== 'text' && isWorn(on))
+    return isMeant ? [{ name, tags: like(on), values: valuesBy((mode) => (told[mode]?.corners ? valueOf(told[mode].corners) : made(mode, ROUND, [told[mode]?.free]))) }] : []
+  })
   const buttons = {
     name: 'buttons',
-    tags: worn.flatMap((kind) => like(ofButton(kind))),
-    values: valuesBy((mode) => {
-      const corners = told[mode].flatMap(({ corners = [] }) => corners)
-      return corners.length ? valueOf(corners) : made(mode, ROUND, told[mode].map(({ kind, free }) => (worn.includes(kind) ? free : null)))
-    }),
+    tags: kinds.flatMap(({ tags }) => tags),
+    values: valuesBy((mode) => together(kinds.flatMap(({ values }) => values[mode] ?? []))),
+    ...(kinds.length > 1 && { parts: kinds }),
   }
   const fields = {
     name: 'inputDecorationTheme',
