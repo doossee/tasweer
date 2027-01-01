@@ -83,10 +83,21 @@ export const rarest = (text) => text.match(/[\p{L}\p{N}]+/gu)?.sort((a, b) => b.
 /** The markup has its own way of changing its words. */
 const isOwn = (s) => !s.markup && !s.aside
 
-/** Every string of the code that can put exactly these words on the page, in order. */
-export function findLiterals(file, code, text) {
+/** Words in one kind of letters: they are the same whether they are large or small. */
+export const inAnyCase = (text) => text.toUpperCase().toLowerCase()
+const firstLarge = (text, words = /^\p{L}/u) => text.replace(words, (letter) => letter.toUpperCase())
+/** Whether code makes the one of the other, the way that it turns letters: all of them large or small, or the first ones large. */
+const isTurnedTo = (said, shown) => inAnyCase(said) === inAnyCase(shown) && [said, said.toLowerCase()].some((text) => [text.toUpperCase(), text, firstLarge(text), firstLarge(text, /(?<=^|[\s-])\p{L}/gu)].includes(shown))
+/** What puts words into other letters on their way to the page: `title.toUpperCase()`, `name.capitalize()`. */
+const TURNS = /\b\w*(?:upper|lower|title|sentence)_?case|\b\w*capitali[sz]e|\w*(?:In|All)Caps\b/i
+export const turnsLetters = (code) => TURNS.test(code)
+
+/** Every string of the code that can put exactly these words on the page, in order. With `isTurned` those as well that the code puts into other letters first. */
+export function findLiterals(file, code, text, isTurned = false) {
   const word = rarest(text)
-  return word && code.includes(word) ? stringsIn(file, code).filter((s) => isOwn(s) && plainText(s.value) === text) : []
+  const isThere = Boolean(word) && (isTurned ? inAnyCase(code).includes(inAnyCase(word)) : code.includes(word))
+  const isIt = (words) => (isTurned ? isTurnedTo(words, text) : words === text)
+  return isThere ? stringsIn(file, code).filter((s) => isOwn(s) && isIt(plainText(s.value))) : []
 }
 
 /** The same the other way round, by the place in the code: the words, and which of the strings with them this one is. */

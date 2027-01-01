@@ -8,6 +8,7 @@ import { isDart } from './dart/module.js'
 import { stringLike } from './dart/words.js'
 import { firstForm, formsIn, withForm } from './icu.js'
 import { isLocale, keyOf, phrasesOf, propertyAt, readModule, textOf, unwrap, valueAt } from './laid.js'
+import { inAnyCase } from './literals.js'
 import { isTelling, piecesOf } from './slots.js'
 
 const HOME = /^(locales?|i18n|l10n|langs?|languages?|translations?|messages|intl|dictionar(y|ies))$/i
@@ -276,9 +277,10 @@ function lookOf(value) {
   }
   return look
 }
-/** "Привет, {{name}}" fits "Привет, Анна", and "Читайте <1>здесь</1>" fits "Читайте здесь". */
-export function fits(value, text) {
+/** "Привет, {{name}}" fits "Привет, Анна", and "Читайте <1>здесь</1>" fits "Читайте здесь". With `isTurned` the code may put the words into other letters, "ПРИВЕТ, АННА". */
+export function fits(value, text, isTurned = false) {
   const { plain, pattern } = lookOf(value)
+  if (isTurned) return Boolean(plain) && (inAnyCase(plain) === inAnyCase(text) || Boolean(pattern && new RegExp(pattern.source, 'iu').test(text)))
   return Boolean(plain) && (plain === text || Boolean(pattern?.test(text)))
 }
 /** Whether these words are among others: "Свободно {{count}}" in "Парковка · Свободно 5". */
@@ -338,10 +340,12 @@ export const isAsked = (p, raw) => keysOf(raw).some((key) => means(p, key) || ne
 /**
  * Phrases an element shows: by the keys in its code, or else by what is on screen. Of the forms for one, few and many it is the one that goes with the number there.
  * `named` is true for those the code asks for by name, `shown` for those whose words are among the texts.
+ * With `isTurned` they may be there in other letters, large ones in place of small.
  */
-export function findPhrases(locales, keys, texts, locale = null) {
+export function findPhrases(locales, keys, texts, locale = null, isTurned = false) {
   const { phrases: all } = locales
-  const shows = (p) => Object.values(p.layers).some((places) => places.some(({ value }) => texts.some((t) => fits(value, t))))
+  const isIt = (value) => texts.some((t) => fits(value, t, isTurned))
+  const shows = (p) => Object.values(p.layers).some((places) => places.some(({ value }) => isIt(value)))
   const named = keys.flatMap((raw) => {
     const own = keysOf(raw)
     const among = (fits) => all.filter((p) => own.some((key) => fits(p, key)))
@@ -363,7 +367,7 @@ export function findPhrases(locales, keys, texts, locale = null) {
   }
   return [...found].map((p) => {
     // What is on screen tells which of the layers the page has taken.
-    const places = Object.entries(p.layers).map(([locale, list]) => [locale, list.findLast(({ value }) => texts.some((t) => fits(value, t))) ?? list.at(-1)])
+    const places = Object.entries(p.layers).map(([locale, list]) => [locale, list.findLast(({ value }) => isIt(value)) ?? list.at(-1)])
     return {
       key: p.key, path: p.path, named: named.length > 0, shown: shows(p),
       values: Object.fromEntries(places.map(([locale, { value }]) => [locale, value])),

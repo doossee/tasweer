@@ -7,7 +7,7 @@ const { partsOf } = await import('../src/lib/typing.ts')
 const { asShown, likeness } = await import('../src/lib/search.ts')
 
 /** What a person may write in, with the parts of the code in brackets. */
-const written = (phrase, shown) => partsOf(phrase, shown)?.map((part) => (typeof part === 'string' ? part : `[${part.code}=${part.shown}]`)).join('|') ?? null
+const written = (phrase, shown, isTurned) => partsOf(phrase, shown, isTurned)?.map((part) => (typeof part === 'string' ? part : `[${part.code}=${part.shown}]`)).join('|') ?? null
 
 test('what the code puts into a phrase stays apart from its words', () => {
   assert.equal(written('Осталось {{n}} мест', 'Осталось 5 мест'), 'Осталось |[{{n}}=5]| мест')
@@ -18,6 +18,12 @@ test('what the code puts into a phrase stays apart from its words', () => {
   assert.equal(written('Товаров: %s', 'Товаров: 25'), 'Товаров: |[%s=25]')
   assert.equal(written('%1$s, %.2f км', 'Чорсу, 2.50 км'), '[%1$s=Чорсу]|, |[%.2f=2.50]| км')
   assert.equal(written('Привет, @name', 'Здравствуйте, Анна'), null)
+})
+
+test('a phrase that the code puts into large letters keeps its own', () => {
+  assert.equal(written('Осталось {{n}} мест', 'ОСТАЛОСЬ 5 МЕСТ'), null)
+  assert.equal(written('Осталось {{n}} мест', 'ОСТАЛОСЬ 5 МЕСТ', true), 'Осталось |[{{n}}=5]| мест')
+  assert.equal(written('Привет, {name}', 'ПРИВЕТ, АННА', true), 'Привет, |[{name}=АННА]')
 })
 
 test('a sign that only looks like it is a word', () => {

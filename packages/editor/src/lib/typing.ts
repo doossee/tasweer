@@ -51,10 +51,10 @@ export type Part = string | { code: string; shown: string }
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
-/** "Осталось {{n}} мест" where the page says "Осталось 5 мест". Nothing where the page says something else. */
-export function partsOf(phrase: string, shown: string): Part[] | null {
+/** "Осталось {{n}} мест" where the page says "Осталось 5 мест". Nothing where the page says something else. With `isTurned` it may say so in other letters, "ОСТАЛОСЬ 5 МЕСТ". */
+export function partsOf(phrase: string, shown: string, isTurned = false): Part[] | null {
   const pieces = piecesOf(line(phrase))
-  const found = pieces.join('') ? shown.match(new RegExp(`^${pieces.map((piece, i) => (i % 2 ? '(.+)' : escape(piece))).join('')}$`)) : null
+  const found = pieces.join('') ? shown.match(new RegExp(`^${pieces.map((piece, i) => (i % 2 ? '(.+)' : escape(piece))).join('')}$`, isTurned ? 'iu' : '')) : null
   // What the page says as it is written was no name for something else: "Пишите @tasweer".
   const isWords = (piece: string, i: number) => i % 2 === 0 || found![(i + 1) / 2] === piece
   return found && pieces.reduce((parts: Part[], piece, i) => {
@@ -62,6 +62,18 @@ export function partsOf(phrase: string, shown: string): Part[] | null {
     if (!isWords(piece, i)) return [...parts, { code: piece, shown: found[(i + 1) / 2] }]
     return typeof last === 'string' ? [...parts.slice(0, -1), last + piece] : piece ? [...parts, piece] : parts
   }, [])
+}
+
+const wordOf = (part: Part) => (typeof part === 'string' ? part : part.shown)
+/** How the page turns the letters of words that the code puts there: as large ones in `title.toUpperCase()`. Nothing where it shows them as they are written. */
+function lettersOf(parts: Part[], shown: string) {
+  const said = parts.map(wordOf).join('')
+  if (said === shown) return ''
+  if (said.toUpperCase() === shown) return 'uppercase'
+  if (said.toLowerCase() === shown) return 'lowercase'
+  const large = (letter: string) => letter.toUpperCase()
+  if (said.replace(/^\p{L}/u, large) === shown) return 'first'
+  return said.replace(/(?<=^|[\s-])\p{L}/gu, large) === shown ? 'capitalize' : ''
 }
 
 /** Lays the box over the page. In a window it has to be inside: many of them take the keyboard back. */
@@ -142,6 +154,11 @@ export function typeOver(words: Words, parts: Part[], onDone: (next: string | nu
   box.contentEditable = 'plaintext-only'
   // What lies over the words would take the presses.
   box.style.cssText = 'position:relative;z-index:1;outline:none;cursor:text;white-space:pre-wrap;min-width:1ch;user-select:text'
+  // They are written the way that the code has them, and look as they are going to.
+  const letters = lettersOf(parts, saidBy(words))
+  if (letters) box.dataset.letters = letters
+  // A style cannot say that only the first letter is a large one.
+  if (letters !== 'first') box.style.textTransform = letters
   for (const part of parts) {
     if (typeof part === 'string') {
       box.append(part)

@@ -46,6 +46,29 @@ test('фразы перевода узнаются в коде, как бы он
   assert.deepEqual(keys, ['title', 'hello', 'back', 'next', 'next', 'nav.title', 'hello', 'nav.close', 'nav.close', 'status.*', 'nav.open', 'nav.back', '', 'press', '', '', ''])
 })
 
+test('слова, которые код сам пишет заглавными, находятся такими, какие они в коде', async () => {
+  const WORDS = 'lib/words.dart'
+  const said = (words) => `class Words {\n  static const save = '${words}';\n  static const drink = 'tea';\n}\n`
+  const lab = await shop({ ...files, [WORDS]: said('Сохранить'), [PAGE]: page(["Text('Готово'.toUpperCase())", 'Text(Words.save.toUpperCase())', "Text('добрый день'.capitalize())", 'Text(words.title.toUpperCase())', "Text(['ДА'].first)", "Text('Да'.toUpperCase())"]).replace("material.dart';", "material.dart';\n\nimport '../words.dart';") })
+  const { project, code } = lab
+  const find = async (text, keys = [], files = [PAGE]) => {
+    const { phrases, literals } = await project.findWords({ text, keys, files, page: ['Базар'] })
+    return [...phrases.map((p) => `${p.key}: ${p.values.ru}`), ...literals.map(({ file, line, name, index, was }) => [file, line, name, index, was])]
+  }
+  assert.deepEqual(await find('ГОТОВО'), [[PAGE, 17, null, 0, 'Готово']])
+  assert.deepEqual(await find('СОХРАНИТЬ'), [[WORDS, 2, 'save', 0, 'Сохранить']])
+  assert.deepEqual(await find('Добрый День'), [[PAGE, 19, null, 0, 'добрый день']])
+  assert.deepEqual(await find('БАЗАР', ['title']), ['title: Базар'])
+  assert.deepEqual(await find('ПРИВЕТ, АННА!'), ['hello: Привет, {name}!'])
+  // Words that are written so come first, and no code makes such letters of others.
+  assert.deepEqual(await find('ДА'), [[PAGE, 21, null, 0, undefined]])
+  assert.deepEqual(await find('ГотОво'), [])
+  // Where nothing around turns letters, words of some data are not those of the code.
+  assert.deepEqual([await find('TEA', [], [WORDS]), await find('TEA')], [[], [[WORDS, 3, 'drink', 0, 'tea']]])
+  await project.stage({ type: 'literal', file: WORDS, index: 0, was: 'Сохранить', value: 'Отправить' })
+  assert.equal(code(WORDS), said('Отправить'))
+})
+
 test('фразу меняют на одном языке, и она знает, где ещё стоит', async () => {
   const { project, at, code } = await shop(files)
   const ids = [at(PAGE, 'Text', 0)]
