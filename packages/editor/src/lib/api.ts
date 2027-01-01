@@ -391,9 +391,20 @@ export type Way =
   | { to: 'own'; selector: string; at?: string[]; after?: string; behind?: { at: string[]; nth: number }; isInside?: true; file: string; sheet?: number; /** Words that it cannot go by, as other styles of the page have rules about them. True where some of those cannot be read. */ busy?: string[] | true; isImportant?: true }
   /** The tag of the block itself: `style="gap: 8px"`. */
   | { to: 'style' }
+  /** A style of an app on React Native: one with a name in a file, `styles.card`, or the n-th one in an attribute of a tag. Without a number it is a new one for that tag. */
+  | { to: 'look'; file?: string; of?: string; id?: string; prop?: string; nth?: number; /** Behind all that the code puts on for a while. */ isLast?: true; /** Right in the tag, where it wins over more on the web. */ isInTag?: true; /** Lines that count only when a name of their own says them. */ exact?: string[] }
 /** What a property is to be: `css` has the lines for it, `util` is the class that means the same, and `color` a colour of the site that goes into the lines. The first of the places that has words for it gets it. */
 export type Wish = { css: Record<string, string | null>; util?: string | null; color?: string; /** It is about the left or the right of a text that goes from the right to the left. */ isTurned?: true; ways: Way[] }
 
+/**
+ * How the blocks of an app on React Native look, see `looksFor` in packages/tasweer/src/native/looks.js. `places` are the styles of its code: `says` has the names in each, with 0 where the code works the value out, `by` the blocks that have it,
+ * and `isMade` stands for one of a sheet. `tags` tell what an attribute of a block names: `own` styles, `maybe` those of them that are there only for a while, and tables that it takes any one from. `takes` are the components that put a style on their outermost tag.
+ */
+export type NativeLooks = {
+  places: Record<string, { file?: string; of?: string; id?: string; prop?: string; nth?: number; says: Record<string, 0 | 1>; by: string[]; isMade?: true }>
+  tags: Record<string, Partial<Record<string, { own: string[]; maybe?: string[]; of?: string[]; isGiven?: true; isCode?: true }>>>
+  takes: string[]
+}
 /** A rule in a stylesheet of the project. `nth` tells rules with the same selector apart, and `applies` are the classes that it takes from Tailwind. */
 export type SheetRule = { file: string; /** Which one of them in this file, where that has several. */ sheet?: number; /** Its classes are names for the code alone, in styles that a component of Vue has in its own file. */ isByName?: true; line: number; selector: string; at: string[]; /** Those conditions and the layers, from the outside in, where it is in any layer. */ around?: string[]; nth: number; says: [name: string, value: string, important?: true][]; applies: string }
 /** The theme of a library of components. `global` are its names for all of them, and `said` is what the project says there, with the name of a colour of the site where it goes by those. */
@@ -405,7 +416,7 @@ export type Room = { sheet: number; /** Its rules are for all of the site. */ is
  * or their files, and `""` for all of the site. `card.ts?1` is the second sheet in the file of a class. `takes` is the other way round, with those alone that a file names itself,
  * and `rooms` tells where in the file of a component the rules about its own blocks go: one that is not in there gets its first styles with them.
  */
-export type Sheets = { rules: SheetRule[]; library: Library | null; homes?: string[]; held?: Record<string, string[]>; takes?: Record<string, string[]>; parts?: Record<string, string[]>; rooms?: Record<string, Room>; /** The page is told by the server which file each of its rules is from. */ isSigned?: boolean }
+export type Sheets = { rules: SheetRule[]; library: Library | null; homes?: string[]; held?: Record<string, string[]>; takes?: Record<string, string[]>; parts?: Record<string, string[]>; rooms?: Record<string, Room>; /** An app on React Native has its looks in its code. */ native?: NativeLooks; /** The page is told by the server which file each of its rules is from. */ isSigned?: boolean }
 
 /** Edits the server makes itself: a block that was copied, or came from another file as one of a pair, and code written by Claude. */
 type ServerEdit =
@@ -430,6 +441,8 @@ type ServerEdit =
   | { type: 'library'; name: string; piece: string; id?: string; key: string; file: string; component: string; token: string; value: string | null; css: Record<string, string | null>; util: string | null }
   /** The same for a block whose own tag says it. */
   | { type: 'inline'; id: string; name: string; piece: string; changes: Record<string, Pick<Wish, 'css' | 'util' | 'isTurned'>> }
+  /** The same for a style of an app on React Native. One that is `born` has come into the tag `id` with it. */
+  | { type: 'look'; id?: string; of?: string; prop?: string; nth?: number; born?: { table?: string; entry?: string; isLast?: true }; name: string; piece: string; changes: Record<string, Pick<Wish, 'css' | 'util' | 'isTurned'>> }
   /** A block has got a class, so that a rule can be about it alone. */
   | { type: 'dub'; id: string; name: string; sheet: string; nth?: number; from?: string }
 
@@ -546,7 +559,7 @@ export type Branch = { name: string; remote: string | null }
 export type Change = { id: string; title: string; name: string | null; at: string }
 
 /** Steps of the design system by kind. A number is pixels, or a number without a unit. */
-export type Theme = { /** Every number is a step of spacing. */ any: boolean; /** There are classes for screens up to a width: `max-sm:p-4`. */ max: boolean; /** One class says how wide and how high: `size-4`. */ pair: boolean; /** A class that wins over all others is `mb-0!`, and not `!mb-0`. */ signLast?: boolean; /** The site has Tailwind at all. */ on: boolean; /** So many pixels are one `rem` on the page, where it is not 16. */ rem?: number; /** Nothing on the site makes styles out of classes, so they are not what its look is changed by. */ mute?: boolean; /** A look has nothing but numbers and words: no shares of a width, no `auto`, and no other look for another screen. */ plain?: boolean; /** Styles of text that have a name, with their sizes, or how they look where only the page knows it. */ typo?: Record<string, number | string>; /** What some of the sizes that have a name are counted in, when that is not pixels. */ units?: Record<string, string>; /** The same for all sizes without a name: a theme for one property of one element has it. */ unit?: string } & Record<'spacing' | 'text' | 'radius' | 'leading' | 'tracking' | 'weight' | 'maxW' | 'shadow' | 'font' | 'screens', Record<string, number | string>>
+export type Theme = { /** Every number is a step of spacing. */ any: boolean; /** There are classes for screens up to a width: `max-sm:p-4`. */ max: boolean; /** One class says how wide and how high: `size-4`. */ pair: boolean; /** A class that wins over all others is `mb-0!`, and not `!mb-0`. */ signLast?: boolean; /** The site has Tailwind at all. */ on: boolean; /** So many pixels are one `rem` on the page, where it is not 16. */ rem?: number; /** Nothing on the site makes styles out of classes, so they are not what its look is changed by. */ mute?: boolean; /** A look has nothing but numbers and words: no shares of a width, no `auto`, and no other look for another screen. */ plain?: boolean; /** It is an app on React Native: its styles know less than CSS, and nothing of states and screens. */ native?: boolean; /** Styles of text that have a name, with their sizes, or how they look where only the page knows it. */ typo?: Record<string, number | string>; /** What some of the sizes that have a name are counted in, when that is not pixels. */ units?: Record<string, string>; /** The same for all sizes without a name: a theme for one property of one element has it. */ unit?: string } & Record<'spacing' | 'text' | 'radius' | 'leading' | 'tracking' | 'weight' | 'maxW' | 'shadow' | 'font' | 'screens', Record<string, number | string>>
 
 /** What an edit does, and to what. `mark` is the language of words. */
 export type Told = { text: string; mark?: string; about: string }

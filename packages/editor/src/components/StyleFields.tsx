@@ -203,7 +203,7 @@ export function StyleFields({ title, slots, theme, colors, resolveColor, width, 
     <>
       <div className="flex items-center justify-between gap-2">
         <PanelTitle>{title}</PanelTitle>
-        {!theme.plain && <WhenSelect theme={theme} value={when} whens={whens} usual={whens && !limitOf(width, theme) ? "обычный вид" : undefined} others={others} onChange={look} />}
+        {!theme.plain && !theme.native && <WhenSelect theme={theme} value={when} whens={whens} usual={whens && !limitOf(width, theme) ? "обычный вид" : undefined} others={others} onChange={look} />}
       </div>
       {when === null && hidden.length > 0 && (
         <p className="-mt-1 text-xs text-pretty text-muted-foreground">

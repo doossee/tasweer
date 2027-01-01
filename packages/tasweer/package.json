@@ -11,6 +11,7 @@
     "./hues": "./src/hues.js",
     "./apps": "./src/apps.js",
     "./legacy": "./src/legacy.js",
+    "./native": "./src/native/styles.js",
     "./platforms": "./src/platforms/index.js",
     "./keys": "./src/keys.js",
     "./registry": "./src/registry.js",

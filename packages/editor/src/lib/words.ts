@@ -217,8 +217,8 @@ export function seenAt(model: Model, e: Edit): { id?: string; key?: string; look
 }
 
 /** Another look that no class of the code says. */
-type RuleEdit = Extract<Edit, { type: "rule" | "library" | "inline" }>
-const isRuleEdit = (e: Edit): e is RuleEdit => e.type === "rule" || e.type === "library" || e.type === "inline"
+type RuleEdit = Extract<Edit, { type: "rule" | "library" | "inline" | "look" }>
+const isRuleEdit = (e: Edit): e is RuleEdit => ["rule", "library", "inline", "look"].includes(e.type)
 /** One for a part that no tag of the code shows: it is known by its name in the component that holds it. */
 export type PieceEdit = RuleEdit & { piece: string }
 export const isPieceEdit = (e: Edit): e is PieceEdit => isRuleEdit(e) && e.piece !== ""
@@ -332,6 +332,7 @@ function describe(model: Model, e: Edit): string {
       return `Свой вид: ${name(e.id)}`
     case "rule":
     case "inline":
+    case "look":
       return changesOf(Object.fromEntries(Object.entries(e.changes).map(([key, { util, css }]) => [key, util ?? linesLabel(css)])))
         .map(([key, value]) => (e.changes[key].util || !value ? describeChange(key, value, model.theme) : `${propertyLabel(key, model.theme)}: ${value}`))
         .join(", ") + (e.type === "rule" ? windowsLabel(e.at) : "")

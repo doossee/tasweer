@@ -214,7 +214,7 @@ export const place = ({ file, selector, at, nth }: SheetRule): Way => ({ to: "ru
 export type SaidBy = { line: Said; source: SheetRule | null; theme: Library["said"][number] | null }
 export type Written = ReturnType<typeof writtenOn>
 /** Reads the page together with the code that dresses it. Once one of them has changed, it has to be read anew. */
-export function writtenOn(doc: Document, { rules, library, homes = [], held = {}, takes = {}, parts = {}, rooms = {}, isSigned = false }: Sheets) {
+export function writtenOn(doc: Document, { rules, library, homes = [], held = {}, takes = {}, parts = {}, rooms = {}, native, isSigned = false }: Sheets) {
   const cascade = cascadeOn(doc)
   const win = doc.defaultView!
   const bySelector = new Map<string, SheetRule[]>()
@@ -726,6 +726,6 @@ export function writtenOn(doc: Document, { rules, library, homes = [], held = {}
   const markOf = (sheet: Pick<SheetRule, "file" | "sheet">) => marks.get(componentIn(sheet)) ?? null
   return {
     cascade, sourceOf, componentAt, componentOf, nameOf, theirName, wordsFor, saidBy, without, waysTo, isCommon, isUtility, prefix, own,
-    doc, rules, homes, takes, rooms, isSigned, turns, holdersOf, saysOf, isThere, endOf, markOf, coming, wins, unitFor, conditionFor, placeAfter: (rule: SheetRule): Place | null => (places.has(rule) ? placeAfter(rule) : null),
+    doc, rules, homes, takes, rooms, native, isSigned, turns, holdersOf, saysOf, isThere, endOf, markOf, coming, wins, unitFor, conditionFor, placeAfter: (rule: SheetRule): Place | null => (places.has(rule) ? placeAfter(rule) : null),
   }
 }

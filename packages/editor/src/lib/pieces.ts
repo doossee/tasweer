@@ -346,18 +346,20 @@ type Site = {
   isBlock?: boolean
   /** Others get the same line with it, and their letters may be of another size. */
   isShared?: boolean
+  /** The element that the room inside is given to where none has any. */
+  room?: HTMLElement
   /** On a narrow screen: the condition for such ones, and whether what is said of some lines there is for them alone. */
   narrow?: { name: string; isOnly(names: string[]): boolean } | null
 }
 /** The look of a part, in the same words as that of any block, and how to write another one. */
 export function readPiece(piece: Piece, written: Written, site: Site) {
-  const { theme, colorValues, reach, copy = null, but: apart = [], isBlock = false, isShared = false, narrow = null } = site
-  const can = isBlock ? [...CAN, ...MORE] : CAN
+  const { theme, colorValues, reach, copy = null, but: apart = [], isBlock = false, isShared = false, room, narrow = null } = site
+  const can = (isBlock ? [...CAN, ...MORE] : CAN).filter((property) => PROPERTIES[property].isIn?.(theme) ?? true)
   const looks = new Map(piece.map((dom) => [dom, lookOf(dom)]))
   const styleOf = (dom: HTMLElement) => looks.get(dom)!
   const [outer, inner] = [piece[0], piece.at(-1)!]
   const box = piece.find((dom) => hasFrame(styleOf(dom))) ?? piece.find((dom) => Number.parseFloat(styleOf(dom).borderTopLeftRadius) > 0) ?? outer
-  const roomy = piece.reduce((best, dom) => (roomIn(styleOf(dom)) > roomIn(styleOf(best)) ? dom : best), box)
+  const roomy = piece.reduce((best, dom) => (roomIn(styleOf(dom)) > roomIn(styleOf(best)) ? dom : best), room ?? box)
   const row = piece.findLast((dom) => /flex|grid/.test(styleOf(dom).display)) ?? null
   /** What is high because it is told so, at least so much. */
   const tall = piece.find((dom) => ["height", "min-height"].some((name) => { const line = written.cascade.said(dom, name); return line && !/^(auto|0|0px|100%|none|initial)$/.test(line.value) })) ?? outer

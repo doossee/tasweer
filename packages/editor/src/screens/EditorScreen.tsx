@@ -734,7 +734,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     alone(id) {
       if (!model.elements[id].component) return void detach([id])
       const home = lookHome(model, id)
-      if (!home.way.length && isWorn(model, id, chosen?.doms[0])) return letLoose(id)
+      if (own?.isCopy || (!home.way.length && isWorn(model, id, chosen?.doms[0]))) return letLoose(id)
       void detach([id, ...home.way], home.look)
     },
     swap(id, match) {
@@ -1755,7 +1755,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   /** Its look comes from a library, and is changed part by part. */
   const made = Boolean(chosen && frame && picks.length === 1 && isMade(model, frame.tree, chosen, design.written))
   /** Its look comes from a stylesheet, and no classes that are known here say it. */
-  const own = useOwn({ model, tree: frame?.tree, chosen, written: design.written, isOn: picks.length === 1 && !made })
+  const own = useOwn({ model, tree: frame?.tree, chosen, written: design.written, isOn: picks.length === 1 && !made, isFree: loose !== null && loose === current })
   /** The same for several that are selected. */
   const several = useOwnAll({ model, tree: frame?.tree, picks, written: design.written, isOn: picks.length > 1 })
   const onSeveral = {

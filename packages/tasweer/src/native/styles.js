@@ -98,15 +98,25 @@ export function keyFor(style, line) {
 /** What CSS says for where things stand in a row, in the words that phones know. */
 const ENDS = { start: 'flex-start', end: 'flex-end' }
 /** Signs that a phone does not know: lengths that go by the window or by the letters, and sums. */
-const UNKNOWN = /\d(r?em|[sdl]?v[whib]|vmin|vmax|ch|ex|cap|ic|lh|cq\w+|pt|cm|mm|in)\b|\b(calc|min|max|clamp|var|env|fit-content|color-mix|url)\b|(min|max)-content|^(inherit|initial|unset|revert|currentcolor)/i
+const UNKNOWN = /\d(r?em|[sdl]?v[whib]|vmin|vmax|ch|ex|cap|ic|lh|cq\w+|pt|cm|mm|in)\b|\b(calc|min|max|clamp|var|env|fit-content|color-mix|oklch|oklab|lch|lab|color|url)\b|(min|max)-content|^(inherit|initial|unset|revert|currentcolor)/i
+/** All the words that a name can have there, where CSS has more of them. */
+const WORDS = [
+  [/^display$/, /^(flex|none|contents)$/], [/^position$/, /^(static|relative|absolute)$/], [/^overflow$/, /^(visible|hidden|scroll)$/], [/^borderStyle$/, /^(solid|dashed|dotted)$/],
+  [/^textAlign$/, /^(auto|left|right|center|justify)$/], [/^textDecorationLine$/, /^(none|underline|line-through|underline line-through)$/], [/^fontStyle$/, /^(normal|italic)$/],
+  [/^alignItems$/, /^(flex-start|flex-end|center|stretch|baseline)$/], [/^alignSelf$/, /^(auto|flex-start|flex-end|center|stretch|baseline)$/], [/^justifyContent$/, /^(flex-start|flex-end|center|space-between|space-around|space-evenly)$/],
+  [/^((min|max)?(Width|Height)|width|height|flexBasis|margin.*|inset.*|top|right|bottom|left|start|end)$/i, /^(auto|-?[\d.]+%)$/], [/^(padding.*|.*Radius|.*[gG]ap)$/, /^-?[\d.]+%$/], [/^(fontSize|lineHeight|letterSpacing|border\w*Width|outlineWidth|outlineOffset)$/, /^$/],
+]
 /** The value that a line of CSS has in a style: a number, or words. Undefined for what phones have no words for. */
 export function valueFor(key, css) {
   const [, digits, unit] = css.match(/^(-?\d*\.?\d+)(px)?$/) ?? []
   if (digits !== undefined && key !== 'fontWeight') return unit || BARE.test(key) || Number(digits) === 0 ? Number(digits) : undefined
   if (key === 'boxShadow') return css === 'none' ? css : css.replace(/\brgba?\(\s*(\d+)\s+(\d+)\s+(\d+)\s*(?:\/\s*([\d.]+%?)\s*)?\)/g, (_, r, g, b, a = '1') => `rgba(${r}, ${g}, ${b}, ${/%$/.test(a) ? Number.parseFloat(a) / 100 : a})`)
   if (UNKNOWN.test(css)) return undefined
-  return /^(align|justify)/.test(key) ? (ENDS[css] ?? css) : css
+  const word = /^(align|justify)/.test(key) ? (ENDS[css] ?? css) : css
+  return WORDS.every(([keys, all]) => !keys.test(key) || all.test(word)) ? word : undefined
 }
+/** Whether a line of CSS can be said of a block on a phone. */
+export const isOnPhones = (line, css) => { const key = camel(line); return isKey(key) && (isShare(key, css) || (key === 'flex' ? /^([\d.]+ [\d.]+ (auto|0%|0px|[\d.]+px)|none|auto|[\d.]+)$/.test(css) : valueFor(key, css) !== undefined)) }
 /** A share of two numbers is written as one: `16 / 9`. */
 export const isShare = (key, css) => key === 'aspectRatio' && /^[\d.]+ ?\/ ?[\d.]+$/.test(css)
 

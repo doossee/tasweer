@@ -240,7 +240,8 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
   /** The words of a button or a row in an app are blocks of their own, and are changed here too. */
   const texts = [el, ...Object.values(model.elements).filter((one) => one.grip === id)].flatMap((one) => one.texts.map((t) => ({ ...t, id: one.id })))
   const isOwn = !instance || free || hasOwnLook(model, el)
-  const isAlone = !canDetach(model, home?.key)
+  // A component that takes a style can be given one right in its tag.
+  const isAlone = !canDetach(model, home?.key) && !own?.isCopy
   const wraps = block.moves && !isAfloat(dom) && !isInChart(model, block)
 
   return (

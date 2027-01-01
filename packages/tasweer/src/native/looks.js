@@ -2,6 +2,7 @@
 import { entryFor } from '../dubs.js'
 import { placesIn } from './places.js'
 import { sizesAt } from './sizes.js'
+import { dressesOf } from './tags.js'
 import { saysOf } from './write.js'
 
 const livesOf = (project) => new Map([...project.scan().mods].map(([file, mod]) => [file, project.showOriginal ? mod : project.live(mod)]))
@@ -11,8 +12,10 @@ const addressOf = ({ key, id, prop }, file) => (id === undefined ? { file, of: k
 /**
  * @typedef {{ file?: string, of?: string, id?: string, prop?: string, nth?: number, says: Record<string, 0 | 1>, by: string[], isMade?: true }} PlaceTold `says` has the names in a style, each with 0 where the code works the value out, and `by` the blocks that
  *   have this style. `isMade` where it is one of a sheet
- * @typedef {{ own: string[], of?: string[], isGiven?: true, isCode?: true }} DressTold what an attribute of a tag names: styles by their keys, tables that it takes any one from, whether something comes from outside, and whether there is more that only the code knows
- * @returns {Promise<{ places: Record<string, PlaceTold>, tags: Record<string, Record<string, DressTold>> }>}
+ * @typedef {{ own: string[], maybe?: string[], of?: string[], isGiven?: true, isCode?: true }} DressTold what an attribute of a tag names: styles by their keys, `maybe` those that the code only puts on for a while, tables that it takes any one from, whether something comes from
+ *   outside, and whether there is more that only the code knows. A tag that could have a style but has none names nothing
+ * `takes` are the components that put a style which they are given on their own outermost tag.
+ * @returns {Promise<{ places: Record<string, PlaceTold>, tags: Record<string, Record<string, DressTold>>, takes: string[] }>}
  */
 export async function looksFor(project) {
   const lives = livesOf(project)
@@ -30,10 +33,10 @@ export async function looksFor(project) {
   }
   for (const [file, { dresses }] of all)
     for (const { id, prop, parts } of dresses) {
-      const [own, of] = [new Set(), new Set()]
+      const [own, of, always] = [new Set(), new Set(), new Set()]
       const told = { own: [] }
-      const take = (key) => (places[key] ? own.add(key) : (told.isCode = true))
       for (const part of parts) {
+        const take = (key) => { if (!places[key]) told.isCode = true; else if (own.add(key) && !part.isMaybe) always.add(key) }
         if (part.key) take(part.key)
         else if (part.any) of.add(part.any)
         else if (part.given) told.isGiven = true
@@ -46,10 +49,40 @@ export async function looksFor(project) {
       }
       for (const key of [...own, ...[...of].flatMap((table) => [...(all.get(table.slice(0, table.indexOf('#')))?.places.values() ?? [])].flatMap((one) => (one.table === table && places[one.key] ? [one.key] : [])))]) if (!places[key].by.includes(id)) places[key].by.push(id)
       told.own = [...own]
+      if (always.size < own.size) told.maybe = told.own.filter((key) => !always.has(key))
       if (of.size) told.of = [...of].filter(tableIn)
       ;(tags[id] ??= {})[prop] = told
     }
-  return { places, tags }
+  for (const mod of lives.values()) for (const { id, tag } of mod.elements?.values() ?? []) for (const prop of dressesOf(mod, tag)) (tags[id] ??= {})[prop] ??= { own: [] }
+  return { places, tags, takes: await takersIn(project, lives, all) }
+}
+
+/** Components whose outermost tag gets the style that they are given: by its name, or together with all else that they are told. */
+async function takersIn(project, lives, all) {
+  const takes = new Set()
+  const handing = []
+  for (const [file, { dresses }] of all) {
+    const mod = lives.get(file)
+    for (const component of mod.components.values()) {
+      const key = `${file}#${component.name}`
+      const isOuter = (id) => component.shown?.some((el) => el.id === id) ?? component.root === id
+      if (dresses.some(({ id, prop, parts }) => prop === 'style' && isOuter(id) && parts.some(({ given }) => given === 'style'))) takes.add(key)
+      const outer = component.hands && !component.takes.includes('style') ? mod.elements.get(component.hands) : null
+      // `{...props}` and then a style of its own: that one is all that is left.
+      if (outer && !outer.node.openingElement.attributes.slice(outer.node.openingElement.attributes.findIndex(({ type }) => type === 'JSXSpreadAttribute')).some(({ name }) => name?.name === 'style')) handing.push({ key, mod, tag: outer.tag })
+    }
+  }
+  const to = new Map()
+  for (const { key, mod, tag } of handing) {
+    if (dressesOf(mod, tag).length) takes.add(key)
+    else to.set(key, await project.componentKey(tag, mod, lives))
+  }
+  // One may hand it on to another one that does the same.
+  for (let size = -1; size !== takes.size; ) {
+    size = takes.size
+    for (const [key, next] of to) if (takes.has(next)) takes.add(key)
+  }
+  return [...takes]
 }
 
 /** The table of a file that new styles go to: the one that its tags have the most of theirs from. */
@@ -64,10 +97,11 @@ export const targetOf = ({ file, of, id, prop, nth, born }) => `${file} ${of ?? 
 
 /**
  * An edit for a place that the editor has found: a style of the code, or a new one for a block.
- * @param {{ file?: string, of?: string, id?: string, prop?: string, nth?: number, isLast?: boolean, exact?: string[] }} way without a number it is a new one for the block `id`. With `isLast` it has to stand behind all that the code puts on for a while
+ * @param {{ file?: string, of?: string, id?: string, prop?: string, nth?: number, isLast?: boolean, isInTag?: boolean, exact?: string[] }} way without a number it is a new one for the block `id`. With `isLast` it has to stand behind all that the code puts on for a while,
+ *   and with `isInTag` in the tag itself, where it wins over more on the web
  * @param {Record<string, string | null>} css
  */
-export async function lookEdit(project, { file, of, id, prop = 'style', nth, isLast, exact }, css) {
+export async function lookEdit(project, { file, of, id, prop = 'style', nth, isLast, isInTag, exact }, css) {
   const { live, element } = of === undefined ? project.find(id) : { live: project.isModule(file) ? project.live(project.read(file)) : null }
   if (!live || (of === undefined && !element)) return null
   const { places, dresses } = placesIn(live)
@@ -78,7 +112,7 @@ export async function lookEdit(project, { file, of, id, prop = 'style', nth, isL
   }
   const home = homeOf(live)
   const last = isLast && { isLast }
-  if (!home) return { file: live.file, id, prop, nth: dresses.find((one) => one.id === id && one.prop === prop)?.parts.filter((part) => part.key?.startsWith(`${id}/${prop}/`)).length ?? 0, born: { ...last }, ...(await sizes(null)) }
+  if (!home || isInTag) return { file: live.file, id, prop, nth: dresses.find((one) => one.id === id && one.prop === prop)?.parts.filter((part) => part.key?.startsWith(`${id}/${prop}/`)).length ?? 0, born: { ...last }, ...(await sizes(null)) }
   const names = new Map()
   for (const one of dresses) for (const { key } of one.parts) { const place = places.get(key); if (place?.entry) names.set(one.id, [...(names.get(one.id) ?? []), place.entry]) }
   const taken = new Set(home.node.properties.flatMap((p) => p.key?.name ?? p.key?.value ?? []))
