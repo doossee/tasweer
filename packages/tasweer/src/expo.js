@@ -14,8 +14,10 @@ import { preview } from './draft.js'
 import { StartError } from './errors.js'
 import { fillDocument } from './expo/document.js'
 import { named } from './expo/news.js'
+import { outsideScript } from './expo/outside.js'
 import { pageScript, waitScript } from './expo/page.js'
 import { pagesIn } from './expo/pages.js'
+import { Cookies, goOut, OUT } from './flutter/outside.js'
 import { frontOf, launcher, scriptsOf } from './front.js'
 import { IconBook } from './iconbook.js'
 import { ENDS } from './native/files.js'
@@ -47,6 +49,8 @@ const MOMENT = 2000
 const SETTINGS = /^(app\.json|app\.config\.\w+|(metro|babel|tailwind|postcss)\.config\.\w+|\.babelrc(\.\w+)?|package\.json)$/
 /** What Expo says of itself: where it stands is no place for anybody else. How far it has come would fill the whole window, where each word of that gets a line. */
 const OWN_WORDS = /^(Starting project at |Starting Metro Bundler|Skipping TypeScript setup|Waiting on |Logs for your project will appear below|› |.*[░▓]{9,} +[\d.]+% )/
+/** What an app on a phone says of itself to servers when it says nothing. */
+const BY = 'okhttp/4.12.0'
 /** Folders that are made of the app, and none of its code. */
 const MADE = ['ios', 'android', 'dist', 'web-build', '.expo']
 
@@ -89,11 +93,15 @@ export async function openExpo(root, { port: given = FIRST, isOnly = false, env 
     res.writeHead(503, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
     res.end(notePage('Приложение не запустилось', failure?.why ?? '', waitScript(BASE)))
   }
-  const answer = (req, res) =>
+  const cookies = new Cookies()
+  const answer = (req, res) => {
+    // The app asks another server.
+    if (req.url.startsWith(OUT)) return void (desk?.allowed(req.headers.host) ? goOut(req, res, { by: BY, cookies }) : res.writeHead(403).end())
     front.handle(req, res, async () => {
       await there()
       if (!res.destroyed) proxy ? hand(req, res) : noApp(res)
     })
+  }
   const upgrade = async (req, socket, head) => {
     // Whoever is gone before anybody listens to the line would end all of this.
     socket.on('error', () => {})
@@ -211,7 +219,7 @@ export async function openExpo(root, { port: given = FIRST, isOnly = false, env 
   /** What every page of the app runs before its own code. */
   const head = (at) => {
     const source = desk.dataSource()
-    return scriptsOf([{ children: pageScript(BASE, at) }, ...(source ? [{ children: shim(BASE, source, desk.sessions.data.writes) }] : []), { children: states(BASE) }, { children: launcher(BASE) }])
+    return scriptsOf([{ children: pageScript(BASE, at) }, { children: outsideScript }, ...(source ? [{ children: shim(BASE, source, desk.sessions.data.writes) }] : []), { children: states(BASE) }, { children: launcher(BASE) }])
   }
 
   /** Tells the desk that the app answers. It may take more than one start until then. */

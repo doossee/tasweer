@@ -1,10 +1,12 @@
 // Приложение на Expo с редактором перед ним. Вместо самого Expo здесь то, что от него видно с этой стороны.
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import http from 'node:http'
 import path from 'node:path'
 import { test } from 'node:test'
 import { addedAt } from '../src/copies.js'
 import { openExpo } from '../src/expo.js'
+import { HEAD, OUT } from '../src/flutter/outside.js'
 import { platformOf } from '../src/platforms/index.js'
 import { temp } from './site.js'
 
@@ -188,6 +190,20 @@ test('приложение на Expo открывается с редактор�
 })
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADUlEQVR4nGNgYGD4DwABBAEAX+XDSwAAAABJRU5ErkJggg==', 'base64')
+test('приложение спрашивает чужие серверы через Tasweer, а другой сайт в браузере так не может', async (t) => {
+  const { url, page } = await open(t)
+  const heard = []
+  const server = http.createServer((req, res) => (heard.push(`${req.method} ${req.url} ${req.headers['user-agent']}`), res.end('[1]')))
+  await new Promise((done) => server.listen(0, '127.0.0.1', done))
+  t.after(() => (server.close(() => {}), server.closeAllConnections()))
+  const html = await page()
+  assert.ok(html.includes(OUT) && html.indexOf(OUT) < html.indexOf('tasweer-state'), 'сначала путь наружу, а состояния страницы поверх него')
+  const ask = (more) => fetch(`${url.slice(0, -1)}${OUT}${encodeURIComponent(`http://127.0.0.1:${server.address().port}/orders`)}`, { headers: { [HEAD]: encodeURIComponent(JSON.stringify({ method: 'GET', headers: [] })), ...more } })
+  assert.equal(await (await ask()).text(), '[1]')
+  assert.equal((await ask({ 'sec-fetch-site': 'cross-site' })).status, 403)
+  assert.deepEqual(heard, ['GET /orders okhttp/4.12.0'])
+})
+
 test('новая картинка видна на странице, пока её файла в проекте ещё нет', async (t) => {
   const code = "import { Image, View } from 'react-native'\n\nexport default function App() {\n  return <View><Image source={require('./assets/tea.png')} /></View>\n}\n"
   const { root, api, page } = await open(t, { 'App.tsx': code, 'assets/tea.png': PNG })

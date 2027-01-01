@@ -1,5 +1,6 @@
 // What the app asks of other servers. A page may read an answer only when the server has agreed to that, and many of them have never heard of
 // it, because nobody asks on a phone. So such requests come here from the page (see app/phone.js), and go out the way they do from a phone.
+// An app on React Native has its own half of this in the page (see ../expo/outside.js).
 import http from 'node:http'
 import https from 'node:https'
 import net from 'node:net'
@@ -8,9 +9,14 @@ import tls from 'node:tls'
 /** The address follows it. */
 export const OUT = '/__tasweer/flutter/out/'
 /** What the page has to say of a request, and what it hears of the answer, apart from the bodies. Another site cannot send it. */
-const HEAD = 'x-tasweer-out'
+export const HEAD = 'x-tasweer-out'
 const pack = (data) => encodeURIComponent(JSON.stringify(data))
 const unpack = (text) => JSON.parse(decodeURIComponent(text))
+async function read(stream) {
+  const all = []
+  for await (const part of stream) all.push(part)
+  return Buffer.concat(all)
+}
 
 /** By these names an emulator of Android knows the computer that it runs on. */
 const HOME = new Set(['10.0.2.2', '10.0.3.2'])
@@ -32,6 +38,32 @@ export const isNear = (url) =>
     socket.once(isSecure(url) ? 'secureConnect' : 'connect', () => end(true)).once('error', () => end(false))
   })
 
+/** A page says these things without asking first, and sends what has such a type. */
+const [PLAIN, PLAIN_TYPE] = [/^(accept|accept-language|content-language|range)$/, /^(application\/x-www-form-urlencoded|multipart\/form-data|text\/plain)\b/i]
+const listIn = (said = '') => said.toLowerCase().split(',').map((one) => one.trim())
+/** Whether a server lets a page at `origin` have its answers. It is asked in the very words that a browser has for that, and those change nothing there. */
+async function isOpen(url, { method, headers, isKnown }, origin) {
+  const names = headers.flatMap(([name, value]) => (PLAIN.test(name.toLowerCase()) || (/^content-type$/i.test(name) && PLAIN_TYPE.test(value)) ? [] : [name.toLowerCase()])).sort()
+  const asked = [['origin', origin], ['access-control-request-method', method], ...(names.length ? [['access-control-request-headers', names.join(',')]] : [])]
+  let upstream
+  const timer = setTimeout(() => upstream.destroy(new Error('no answer')), PATIENCE)
+  try {
+    const answer = await send(url, { method: 'OPTIONS', headers: asked }, { begun: (one) => (upstream = one) })
+    answer.on('error', () => {}).resume()
+    const said = (what) => answer.headers[`access-control-allow-${what}`]
+    const takes = (what, one) => listIn(said(what)).some((name) => name === one || (name === '*' && !isKnown && one !== 'authorization'))
+    const isForUs = said('origin') === origin ? !isKnown || said('credentials') === 'true' : said('origin') === '*' && !isKnown
+    return answer.statusCode >= 200 && answer.statusCode < 300 && isForUs && (/^(GET|HEAD|POST)$/.test(method) || takes('methods', method.toLowerCase())) && names.every((name) => takes('headers', name))
+  } finally {
+    clearTimeout(timer)
+  }
+}
+/** Which way a request goes: the browser does all by itself where a server is `open` to pages. One that is not may be `near`, and is asked from here. */
+async function wayTo(url, asked, origin) {
+  if (!HOME.has(url.hostname) && (await isOpen(url, asked, origin).catch(() => false))) return 'open'
+  return (await isNear(url)) ? 'near' : 'far'
+}
+
 /** An answer with such a number is another address. */
 const MOVED = new Set([301, 302, 303, 307, 308])
 const MOST = 5
@@ -48,6 +80,32 @@ const isWithin = (one, other) => one === other || one.endsWith(`.${other}`)
  * @property {boolean} [stays] whether another address is the answer, and nobody goes there
  */
 
+/** What servers have given an app on a phone to show it again. The phone keeps that, and the app never sees to it. */
+export class Cookies {
+  #all = new Map()
+
+  keep({ hostname, pathname }, lines = []) {
+    for (const line of lines) {
+      const [[name, value], ...more] = line.split(';').map((part) => { const [key, ...its] = part.split('='); return [key.trim(), its.length ? its.join('=').trim() : null] })
+      const told = Object.fromEntries(more.map(([key, its]) => [key.toLowerCase(), its ?? '']))
+      const domain = told.domain?.replace(/^\./, '').toLowerCase()
+      if (!name || value === null || (domain && !isWithin(hostname, domain))) continue
+      const path = told.path?.startsWith('/') ? told.path : pathname.slice(0, pathname.lastIndexOf('/')) || '/'
+      const [age, date] = [Number(told['max-age'] || NaN), Date.parse(told.expires)]
+      const until = !Number.isNaN(age) ? Date.now() + age * 1000 : Number.isNaN(date) ? Infinity : date
+      const key = JSON.stringify([domain || hostname, path, name])
+      if (until <= Date.now()) this.#all.delete(key)
+      else this.#all.set(key, { name, value, host: domain || hostname, isWide: Boolean(domain), path, isSecure: 'secure' in told, until })
+    }
+  }
+  /** What goes along with a request there. */
+  for(url) {
+    const isHere = ({ host, isWide, path, isSecure: needs, until }) =>
+      (isWide ? isWithin(url.hostname, host) : url.hostname === host) && (url.pathname === path || url.pathname.startsWith(path.replace(/\/?$/, '/'))) && (!needs || isSecure(url)) && until > Date.now()
+    return [...this.#all.values()].filter(isHere).sort((a, b) => b.path.length - a.path.length).map(({ name, value }) => `${name}=${value}`).join('; ')
+  }
+}
+
 /** Sends one request. @returns {Promise<http.IncomingMessage>} */
 const send = (url, { method, headers }, { body = null, size, begun }) =>
   new Promise((done, failed) => {
@@ -59,24 +117,29 @@ const send = (url, { method, headers }, { body = null, size, begun }) =>
     if (size) upstream.setHeader('content-length', size)
     upstream.once('response', done)
     upstream.once('error', (error) => (!body && upstream.reusedSocket && error.code === 'ECONNRESET' ? send(url, { method, headers }, { begun }).then(done, failed) : failed(error)))
-    if (body) body.pipe(upstream)
-    else upstream.end()
+    if (body?.pipe) body.pipe(upstream)
+    else upstream.end(body ?? undefined)
   })
 
-/** Goes to other addresses the way `dart:io` does. */
-async function answerOf(url, asked, sent) {
+/** Goes to other addresses the way `dart:io` does. With `cookies` it is the phone that does it, and then what has been sent goes along, or something is only to be read there. */
+async function answerOf(url, asked, sent, cookies) {
   let { method, headers } = asked
   for (let step = 0; ; step++) {
-    const answer = await send(url, { method, headers }, sent)
-    const { statusCode: status, headers: { location } } = answer
-    const goes = location && !asked.stays && (/^(GET|HEAD)$/.test(method) ? MOVED.has(status) : method === 'POST' && status === 303)
+    const kept = headers.some(([name]) => /^cookie$/i.test(name)) ? '' : cookies?.for(url)
+    const answer = await send(url, { method, headers: kept ? [...headers, ['cookie', kept]] : headers }, sent)
+    const { statusCode: status, headers: { location, 'set-cookie': given } } = answer
+    cookies?.keep(url, given)
+    const goes = location && !asked.stays && (cookies || /^(GET|HEAD)$/.test(method) ? MOVED.has(status) : method === 'POST' && status === 303)
     if (!goes) return { answer, url }
     answer.resume()
     if (step === MOST) throw new Error('too many addresses')
     const next = new URL(location, url)
     if (!isWithin(next.hostname, url.hostname)) headers = headers.filter(([name]) => !SECRET.test(name))
-    if (status === 303) method = 'GET'
-    ;[url, sent] = [next, { begun: sent.begun }]
+    url = next
+    if (cookies && (method === 'HEAD' || (status !== 303 && !(method === 'POST' && /^30[12]$/.test(status))))) continue
+    if (cookies) headers = headers.filter(([name]) => !/^content-/i.test(name))
+    if (cookies || status === 303) method = 'GET'
+    sent = { begun: sent.begun }
   }
 }
 
@@ -84,8 +147,8 @@ async function answerOf(url, asked, sent) {
 const KEPT = ['content-type', 'content-encoding', 'content-length', 'etag', 'last-modified', 'expires']
 const pairsOf = (list) => Array.from({ length: list.length / 2 }, (_, i) => [list[i * 2].toLowerCase(), list[i * 2 + 1]])
 
-/** Gives an answer of another server to the page. `by` is what an app says of itself when it says nothing. */
-export async function goOut(req, res, { by }) {
+/** Gives an answer of another server to the page. `by` is what an app says of itself when it says nothing, and `cookies` are kept for one that leaves that to the phone. */
+export async function goOut(req, res, { by, cookies }) {
   const refuse = (status) => void res.writeHead(status, { 'content-type': 'text/plain' }).end()
   const site = req.headers['sec-fetch-site']
   if (site && site !== 'same-origin') return refuse(403)
@@ -95,7 +158,8 @@ export async function goOut(req, res, { by }) {
     const to = at.searchParams.get('to')
     url = new URL(to ?? decodeURIComponent(at.pathname.slice(OUT.length)))
     if (!/^https?:$/.test(url.protocol)) return refuse(400)
-    if (to !== null) return void res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(await isNear(url)))
+    const way = async () => (req.headers[HEAD] ? wayTo(url, unpack(req.headers[HEAD]), `http://${req.headers.host}`) : isNear(url))
+    if (to !== null) return void res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(await way()))
     if (!req.headers[HEAD]) return refuse(403)
     asked = unpack(req.headers[HEAD])
   } catch {
@@ -114,7 +178,9 @@ export async function goOut(req, res, { by }) {
   let upstream
   res.once('close', () => upstream?.destroy())
   try {
-    const found = await answerOf(url, { ...asked, headers: all }, { ...(hasBody && { body: req, size: req.headers['content-length'] }), begun: (one) => (upstream = one) })
+    // A phone may have to send it once more, to another address.
+    const body = !hasBody ? null : cookies ? await read(req) : req
+    const found = await answerOf(url, { ...asked, headers: all }, { ...(body && { body, size: cookies ? body.length : req.headers['content-length'] }), begun: (one) => (upstream = one) }, cookies)
     const { answer } = found
     const { statusCode: status, statusMessage: said } = answer
     const isSame = status === 304 && again.length > 0
