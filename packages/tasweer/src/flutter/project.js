@@ -168,6 +168,12 @@ export class FlutterProject extends Project {
     this.introduce()
   }
 
+  /** Goes by these files as they are now, when one of them may have something else for the others. */
+  hear(files) {
+    const { units } = this.libraries
+    if (files.some((file) => /\.dart$/.test(file) && units.get(path.join(this.root, file))?.code !== (this.drafts(file) ?? this.disk(file)))) this.learn()
+  }
+
   /** A file that the drafts have rewritten as a whole, by Claude for one, that has a picture or a colour with a name for all of the app, or a widget more. Any other edit changes nothing that the rest of the project knows of. */
   drafts(file) {
     if (!this.edits.some((e) => e.file === file && (['patch', 'token', 'twin'].includes(e.type) || (e.type === 'picture' && !e.id)))) return null
