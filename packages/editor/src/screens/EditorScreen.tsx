@@ -89,7 +89,7 @@ import { acting, limitOf, listOf, splitKey, stronger, turnsOf, worksOn } from "@
 import { isAmong, learnPages, learnRoutes, likeness, pageName, pageOf, placeName, saidOn, type Item, type Said } from "@/lib/search"
 import { shootPage } from "@/lib/shot"
 import { withRoom } from "@/lib/sides"
-import { IN_SKIN, paintSkin, SHAPE, SkinContext, TYPE, type Trial } from "@/lib/skin"
+import { askedBy, IN_SKIN, paintSkin, SkinContext, type Trial } from "@/lib/skin"
 import { isGliding, useGlide, useMovingSite } from "@/lib/glide"
 import { hasLooks, standsApart, useStage, type Look } from "@/lib/stage"
 import { calledOf, itemOf, listEdit, nameOfThing, stepsOf, useThings } from "@/lib/things"
@@ -1160,8 +1160,9 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   /** The block of an edit, on the page where it was made. */
   const showEdit = (e: Edit) => {
     if (e.type === "head") return showTab("about")
-    if (e.type === "style" || (e.type === "token" && isApp)) return openSkin((e.type === "token" ? "" : e.changes["/radius"] ? SHAPE : TYPE) + e.name)
     if (isPieceEdit(e)) return showPiece(e)
+    const asked = askedBy(e)
+    if (asked !== null) return openSkin(asked)
     const { id, key, look } = seenAt(model, e)
     if (key) return actions.open(key, { look, stage: true })
     if (id && isShown(frame?.tree, id)) return reveal(id)

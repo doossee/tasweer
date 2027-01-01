@@ -22,7 +22,7 @@ globalThis.MutationObserver = class {
 }
 globalThis.CSS = { supports: (_, value) => /^(#|rgb)/.test(value) }
 
-const { groundUnder, namedOn, paintSkin, shownOn, turnOf } = await import('../src/lib/skin.ts')
+const { askedBy, groundUnder, namedOn, paintSkin, shownOn, turnOf } = await import('../src/lib/skin.ts')
 const { linesOf } = await import('../src/lib/words.ts')
 
 class Style {
@@ -102,6 +102,13 @@ test('an edit of the skin is said in words, with its colours before and after', 
   assert.deepEqual(turnOf(SKIN, edit), ['#edba00', '#edba00'])
   assert.equal(linesOf({ skin: SKIN }, { ...edit, way: ['palette', 'yellow-500'], name: 'yellow-500', theme: undefined })[0].text, 'Цвет палитры «Жёлтый 500»')
   assert.equal(linesOf({ skin: SKIN }, { ...edit, way: ['radii', 'card'], name: 'card', theme: undefined })[0].text, 'Скругление углов «Карточки» на всём сайте')
+})
+
+test('an edit of a whole app leads back to its row in the panel', () => {
+  assert.equal(askedBy({ type: 'style', changes: { '/fontSize': 'text-22' }, name: 'titleLarge' }), 'type titleLarge')
+  assert.equal(askedBy({ type: 'style', changes: { '/radius': 'rounded-16' }, name: 'AppRadius.card' }), 'shape AppRadius.card')
+  // On a site a colour is no such edit, and a look of one block is none anywhere.
+  for (const edit of [{ type: 'token', name: 'primary' }, { type: 'class', target: 'a', changes: { '/radius': 'rounded-16' } }]) assert.equal(askedBy(edit), null)
 })
 
 test('colours of a page are those that its classes name', () => {
