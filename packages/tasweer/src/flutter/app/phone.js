@@ -224,8 +224,17 @@
 
   /** What is done as soon as all that goes on now is done. Timers would do as well, but a browser makes those wait that are set by others, and threads that have much to tell each other took long for it then. */
   const turns = []
-  const { port1: bell, port2: cord } = new MessageChannel()
-  bell.onmessage = () => turns.shift()()
+  /** @type {MessagePort} */
+  let cord
+  function soon(run) {
+    if (!cord) {
+      const { port1: bell, port2 } = new MessageChannel()
+      bell.onmessage = () => turns.shift()()
+      cord = port2
+    }
+    turns.push(run)
+    cord.postMessage(null)
+  }
 
   const libraryOf = (name) => window.dartDevEmbedder?.importLibrary(name)
   /** Gives Dart another member of something that the browser has itself. Each start of the app has marks of its own for these, and those of the last one are still there. */
@@ -267,10 +276,7 @@
       return hasPast
     },
     sayBriefly,
-    soon(run) {
-      turns.push(run)
-      cord.postMessage(null)
-    },
+    soon,
     get isOnline() {
       return navigator.onLine
     },
