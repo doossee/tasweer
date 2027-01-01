@@ -97,12 +97,12 @@ function unshare(s, mod, row) {
   const gone = new Set()
   for (const element of inRow(mod, row)) {
     const share = shareOf(element)
-    if (share) pen.unwrap(share, bare(argOf(share, 'child').value))
+    if (share) pen.unwrap(share, argOf(share, 'child').value)
     if (!isShare(element)) continue
     // What it holds may be no block for the editor, `Expanded(child: _top())`, and stays all the same.
     const held = argOf(element.node, 'child')?.value
     if (held) {
-      pen.unwrap(element.node, bare(held))
+      pen.unwrap(element.node, held)
       continue
     }
     const isAll = element.listNode && (element.whole === element.node || (element.whole?.type === 'IfElement' && !element.whole.no && element.whole.yes === element.node))

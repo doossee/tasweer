@@ -10,7 +10,7 @@ import { besides, breadth, byProperty, cast, corner, frame, height, insets, isFr
 import { alien, apiece, elsewhere, follow, isPlain, Pen } from './pen.js'
 import { isApart, readGaps, writeGaps } from './spacing.js'
 import { isTold, real } from './told.js'
-import { argOf, bare, chosenIn, madeIn, numberOf, sizeIn, sizeOf, textOf } from './values.js'
+import { argOf, chosenIn, madeIn, numberOf, sizeIn, sizeOf, textOf } from './values.js'
 
 /**
  * @typedef {import('./parts.js').Part} Part
@@ -249,9 +249,10 @@ const share = {
     const util = look.get('stretch')
     const name = !util || /^flex-(none|initial)$/.test(util) ? null : util === 'flex-auto' ? 'Flexible' : 'Expanded'
     const n = util?.match(/^flex-(\d+)$/)?.[1]
-    if (!name) return own && pen.unwrap(own, bare(argOf(own, 'child').value))
+    if (!name) return own && pen.unwrap(own, argOf(own, 'child').value)
     if (!own) return pen.wrap(cover, name, n && n !== '1' ? `flex: ${n}, ` : '')
     const { start, end } = pen.classIn(own)
+    pen.letIn(own, name)
     pen.s.overwrite(start, end, name)
     // Where copies are told the share, the code goes on asking for it.
     const isAsked = isTold(argOf(own, 'flex')?.value)
