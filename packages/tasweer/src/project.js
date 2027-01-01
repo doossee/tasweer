@@ -1339,8 +1339,8 @@ export class Project {
     const pair = newId()
     const shared = await this.share(mod.file, shares, pair)
     // What is changed in it here later has not gone there, so it has to stay then.
-    const was = sourceOf(live, standing(live.elements.get(input.id)).whole)
-    const gone = await this.stage({ type: 'remove', id: input.id, name: input.name, pair, was, ...goes, to: fileOf(addressOf(input.place)) })
+    const { whole } = standing(live.elements.get(input.id))
+    const gone = await this.stage({ type: 'remove', id: input.id, name: input.name, pair, ...(whole && { was: sourceOf(live, whole) }), ...goes, to: fileOf(addressOf(input.place)) })
     const born = await this.stage({ type: 'insert', place: input.place, ...ready, name: input.name, pair, from: mod.file })
     return { files: [...new Set([...shared, ...gone.files, ...born.files])], select: born.select }
   }

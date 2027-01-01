@@ -82,8 +82,9 @@ test('выбранная константа пишется в код вмест�
     ["Container(child: const Text('а'))", { '/bg': 'bg-c.kPrimaryColor' }, ["Container(color: kPrimaryColor, child: const Text('а'))", ALL]],
     ["const Padding(padding: EdgeInsets.all(8), child: Text('а'))", { '/p': 'p-c.kDefaultPadding' }, ["const Padding(padding: EdgeInsets.all(kDefaultPadding), child: Text('а'))", ALL]],
     ["const Padding(padding: EdgeInsets.all(kDefaultPadding), child: Text('а'))", { '/p': null, '/px': 'px-c.kDefaultPadding', '/py': 'py-8' }, ["const Padding(padding: EdgeInsets.symmetric(horizontal: kDefaultPadding, vertical: 8), child: Text('а'))", ALL], KNOWN],
-    // A line that names what it takes gets one name more.
-    ['Container(color: accentColor)', { '/bg': 'bg-c.kPrimaryColor/40' }, ['Container(color: kPrimaryColor.withValues(alpha: 0.4))', `${ALL} show accentColor, kPrimaryColor`], { imports: "import 'ui/constants.dart' show accentColor;" }],
+    // A line that names what it takes gets one name more, and loses the one that nobody asks for any more.
+    ['Container(color: accentColor, child: Card(color: accentColor))', { '/bg': 'bg-c.kPrimaryColor/40' }, ['Container(color: kPrimaryColor.withValues(alpha: 0.4), child: Card(color: accentColor))', `${ALL} show accentColor, kPrimaryColor`], { imports: "import 'ui/constants.dart' show accentColor;" }],
+    ['Container(color: accentColor)', { '/bg': 'bg-c.kPrimaryColor/40' }, ['Container(color: kPrimaryColor.withValues(alpha: 0.4))', `${ALL} show kPrimaryColor`], { imports: "import 'ui/constants.dart' show accentColor;" }],
     ['Container(color: k.accentColor)', { '/bg': 'bg-c.kPrimaryColor' }, ['Container(color: k.kPrimaryColor)', `${ALL} as k`], { imports: "import 'ui/constants.dart' as k;" }],
     ["const Text('а')", { '/typo': 'textstyle-c.kTitleStyle' }, ["const Text('а', style: kTitleStyle)", ALL]],
     ["const Text('а')", { '/typo': 'textstyle-c.kTitleStyle', '/color': 'text-c.accentColor' }, ["Text('а', style: kTitleStyle.copyWith(color: accentColor))", ALL]],

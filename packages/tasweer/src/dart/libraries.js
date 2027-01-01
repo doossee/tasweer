@@ -173,6 +173,7 @@ export class Libraries {
     this.given = new Map()
     this.sorts = new Map()
     this.added = new Map()
+    this.found = new WeakMap()
     this.contexts = new WeakMap()
     this.styles = new WeakMap()
     this.palettes = new WeakMap()
@@ -295,6 +296,13 @@ export class Libraries {
    */
   find(scope, name, prefix = null) {
     const unit = this.unit(scope.path)
+    let known = this.found.get(scope)
+    if (known?.version !== this.version) this.found.set(scope, (known = { version: this.version, things: new Map() }))
+    const key = prefix ? `${prefix}.${name}` : name
+    if (!known.things.has(key)) known.things.set(key, this.lookUp(scope, unit, name, prefix))
+    return known.things.get(key)
+  }
+  lookUp(scope, unit, name, prefix) {
     const own = unit ? this.libraryOf(unit) : []
     if (!prefix) {
       const thing = scope.things?.get(name) ?? own.map(({ things }) => things.get(name)).find(Boolean)

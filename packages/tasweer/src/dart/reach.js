@@ -128,8 +128,8 @@ const lineOf = ({ list = [] }, name) => list.find((line) => madeByLine(line).inc
  * @param {object} to the file of the other place
  * @param {{ into?: string, before?: string, after?: string }} place
  * @param {object[]} [own] functions that the block is to have for itself, though its new place knows them as well
- * @returns {{ uses: Map<string, boolean>, hooks: [], names: Map<string, string>, open: Set<string>, along: Along[] }} what the block takes from its file, what stands there for names that are not known in the other place, which of these may be nothing,
- * and the lines that have to come along
+ * @returns {{ uses: Map<string, boolean>, hooks: [], names: Map<string, string>, values: object[], open: Set<string>, along: Along[] }} what the block takes from its file, what stands there for names that are not known in the other
+ * place, those of it that are written out there, which of the names may be nothing, and the lines that have to come along
  */
 export function reach(from, node, to, place, own = []) {
   const { libraries } = librariesNow()
@@ -139,6 +139,7 @@ export function reach(from, node, to, place, own = []) {
   const goal = elementAt(to, place)
   const uses = new Map()
   const names = new Map()
+  const values = []
   const open = new Set()
   const along = []
   const missing = []
@@ -205,6 +206,7 @@ export function reach(from, node, to, place, own = []) {
         continue
       }
       for (const r of references(same.node)) if (!isLocal(homeOf(outer, r.name))) take(r.name)
+      values.push(same.node)
       names.set(name, context && context !== 'context' ? same.text.replace(/\bcontext\b/g, context) : same.text)
       if (isDoubted(home, name)) open.add(name)
     }
@@ -219,7 +221,7 @@ export function reach(from, node, to, place, own = []) {
   }
   // `Shelf._title` is known in no other file, though the class before it is.
   const brought = new Set(along.flatMap(({ way }) => [...madeByLine(way.at(-1)), ...(way.at(-1).type === 'Class' ? membersOf(way.at(-1)) : [])]))
-  const asked = [node, ...along.map(({ way }) => way.at(-1))].flatMap((piece) => [...askedOf(piece).keys()])
+  const asked = [node, ...values, ...along.map(({ way }) => way.at(-1))].flatMap((piece) => [...askedOf(piece).keys()])
   if (!isNear) missing.push(...asked.filter((name) => name.startsWith('_') && !brought.has(name)))
   if (missing.length) throw new EditError('Этот блок показывает данные, которых здесь нет.')
 
@@ -232,5 +234,5 @@ export function reach(from, node, to, place, own = []) {
       throw new EditError(`Этот блок виден, только когда есть ${thing}, а здесь этого никто не проверяет.`)
     }
   }
-  return { uses, hooks: [], names, open, along }
+  return { uses, hooks: [], names, values, open, along }
 }
