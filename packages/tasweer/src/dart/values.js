@@ -2,7 +2,7 @@
 import { isOwn, isShare } from '../classes.js'
 import { EditError } from '../errors.js'
 import { children } from '../nodes.js'
-import { isCounting } from './asserts.js'
+import { isComparing, isCounting } from './asserts.js'
 import { contextAt, contextFor } from './context.js'
 import { comesTo, freeNames, homeOf, knowsItself, madeBy } from './names.js'
 import { read } from './syntax.js'
@@ -199,7 +199,7 @@ export function calledIn(path, at) {
   const { libraries, scope, way, home } = at
   if (!libraries || isTaken(path[0], way)) return path
   if (home?.fixed.has(path[0])) return [home.name, ...path]
-  const prefix = scope.imports?.some(({ as }) => as === path[0]) ? path[0] : null
+  const prefix = libraries.isPrefix(scope, path[0]) ? path[0] : null
   const names = prefix ? path.slice(1) : path
   const thing = names.length ? libraries.find(scope, names[0], prefix) : null
   if (thing?.sort !== 'value') return thing ? names : path
@@ -760,7 +760,7 @@ export function canBeConst(node, at) {
       const made = madeIn(e)
       const thing = made?.name && at.libraries.find(at.scope, made.name, made.prefix)
       const way = thing?.ways?.get(made.way)
-      return e.word !== 'new' && Boolean(way?.isConst) && all(e.args.list.map((a) => a.value)) && !isCounting(e, way, at)
+      return e.word !== 'new' && Boolean(way?.isConst) && all(e.args.list.map((a) => a.value)) && !isCounting(e, way, at) && !isComparing(e, at)
     }
   }
   return false

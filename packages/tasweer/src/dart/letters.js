@@ -2,7 +2,7 @@
 // `GoogleFonts.inter(fontSize: 16)`, and what is changed in it on the way to the text, `titleLarge?.copyWith(fontSize: 20)`.
 import { isOwn } from '../classes.js'
 import { children } from '../nodes.js'
-import { typeAround } from './names.js'
+import { homeOf, typeAround } from './names.js'
 import { givenIn } from './narrow.js'
 import { elsewhere, follow, isPlain, needed } from './pen.js'
 import { isPicked, isTold, markOf, placed, real } from './told.js'
@@ -97,11 +97,23 @@ function isMaybe(node, at) {
   // Only what an app has added itself may be there for sure.
   return /^[a-z]/.test(path[1]) || Boolean(addedAs(path.slice(1).join('.'), at)?.maybe)
 }
+/** The type of what a class has from another one: from the one that it is made of, or that it adds something to, `extension Loud on Text`. */
+function typeFrom(name, { way, libraries, scope }) {
+  const home = way.find((one) => one.type === 'Class')
+  if (!home || !libraries || homeOf(way, name)) return null
+  for (const from of [...home.on, home.parent]) {
+    for (let thing = from && libraries.find(scope, from.name, from.prefix), n = 0; thing && n < 20; thing = libraries.parentOf(thing), n++) {
+      const kind = libraries.fieldOf(thing, name)
+      if (kind) return kind
+    }
+  }
+  return null
+}
 /** One that a widget may be told or not, `final TextStyle? style;`, and what is changed in it has to be seen without it too. */
 function isOpen(node, at) {
   const e = bare(node)
   if (e !== node) return false
-  if (e.type === 'Name') return Boolean(typeAround(e.name, at)?.maybe)
+  if (e.type === 'Name') return Boolean((typeAround(e.name, at) ?? typeFrom(e.name, at))?.maybe)
   if (e.type !== 'Member' || e.value.type !== 'Name' || e.value.name !== 'widget') return false
   const [widget] = at.way.findLast((one) => one.type === 'Class')?.parent?.args?.list ?? []
   return Boolean(widget && at.libraries?.find(at.scope, widget.name)?.fields?.get(e.name)?.kind.maybe)

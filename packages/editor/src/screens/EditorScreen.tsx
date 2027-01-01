@@ -66,7 +66,7 @@ import { useWindow } from "@/lib/heard"
 import { commandOf, COMMANDS, isTyping, lettersFor, nameKeys, PRESS, pressOf, useKeyName, type CommandId, type Keys } from "@/lib/keys"
 import { faceOf, iconIn, rowOf, sizesIcons, swapsFor, told as toldTo, tryIcon, unsized, useIcon } from "@/lib/icons"
 import { useKept } from "@/lib/kept"
-import { type Condition, conditionNow, forgetPast, isApp, isFlutter, isHolder, mirrorOf, plainTrouble, smallName, spotWords, WELL } from "@/lib/flutter"
+import { type Condition, conditionNow, forgetPast, isApp, isFlutter, isHolder, isPiece, mirrorOf, plainTrouble, smallName, spotWords, WELL } from "@/lib/flutter"
 import { codeName, isOfDart } from "@/lib/glyphs"
 import { fixedLook, isStaged, onlyIn, propsIn, rootOf, slotOf } from "@/lib/kinds"
 import type { Area, List } from "@/lib/list"
@@ -1191,6 +1191,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const target = current ? model.elements[current] : null
   /** On another page it would go where nobody sees it, and beside the title of a page it would be on all of them: then its place is asked for. */
   const place = target && frame?.tree.byId.has(target.id) && (entered || !isInFrame(model, frame.tree, frame.tree.byId.get(target.id)![0])) ? placeBy(target) : null
+  /** Beside a piece of a text there is room only for words, and everything else goes beside the whole text. */
+  const placeOfBlock = place && isPiece(model, target!) ? (target!.grip ? placeBy(model.elements[target!.grip]) : null) : place
   const insert = (piece: Piece, isPulled = false) => {
     if (isPulled) {
       hold(nameOfPiece(model, piece))
@@ -1198,7 +1200,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     }
     const row = target ? rowOf(model, chosen, smallName(piece)) : null
     if (row) return void putInto({ into: row, first: true }, "icon" in piece && !isFlutter(model) && sizesIcons(chosen!.doms[0]) ? { icon: { ...piece.icon, props: unsized(piece.icon.props) } } : piece)
-    void (place ? putInto(place, piece) : setCarried(piece))
+    const to = "block" in piece && (piece.block === "text" || piece.block === "heading") ? place : placeOfBlock
+    void (to ? putInto(to, piece) : setCarried(piece))
   }
   /** A component that cannot do without data gets made-up ones, if anything is seen of it with them. */
   const insertMade = async (key: string, needs: Shapes | null | Promise<Shapes | null>, isPulled = false, put: (piece: Piece) => void = insert) => {
@@ -1244,7 +1247,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const outcomes = useOutcomes(model, free && picks.length === 1 && chosen ? chosen : null)
   const paste = (from: Clip) => {
     if (!target || !frame?.tree.byId.has(target.id)) return setCarried(from)
-    const to = isBeside(from, model, blocks[0]) ? { after: blocks[0].id } : place
+    const to = isBeside(from, model, blocks[0]) ? { after: blocks[0].id } : placeOfBlock
     if (to) putInto(to, from)
     else setCarried(from)
   }
@@ -2174,7 +2177,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     const dom = picture ?? (svg && canReplace(model, tree, svg, entered) ? svg : null)
     const over = dom && !added ? spotOf(dom, tree) : null
     const row = photo.icon && target ? rowOf(model, chosen) : null
-    const to: Place | null = thing?.inner ? null : row ? { into: row, first: true } : place
+    const to: Place | null = thing?.inner ? null : row ? { into: row, first: true } : placeOfBlock
     if (over || to) void putPictures([file], over ? { over } : { place: to! }, tree)
     else setCarried({ files: [file] })
   }
@@ -2242,7 +2245,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
           ...(model.git.server ? [{ id: "send", label: "Отправить на проверку", words: "запрос слияние merge request pull ветка", icon: GitPullRequestArrow, run: () => void tryApply("send") }] : []),
         ]
       : []),
-    ...(!takesPictures ? [] : [{ id: "picture", label: "Вставить картинку", words: "поставить добавить сайт приложение фото изображение логотип файл с компьютера из проекта", icon: ImagePlus, run: () => (pickTool("select"), void photos.pick(place)) }]),
+    ...(!takesPictures ? [] : [{ id: "picture", label: "Вставить картинку", words: "поставить добавить сайт приложение фото изображение логотип файл с компьютера из проекта", icon: ImagePlus, run: () => (pickTool("select"), void photos.pick(placeOfBlock)) }]),
     { id: "new", label: "Начать новый набор правок", words: "ветка сначала", icon: Plus, run: () => (leave(), void send("session-new")) },
   ]
   const tabs: Record<Tab, TabInfo> = {
@@ -2463,7 +2466,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
           onInsert={insert}
           onInsertMade={(key, shapes, isPulled) => void insertMade(key, shapes, isPulled)}
           onFind={(key) => (model.components[key].usages.length ? void showCopy(key) : void insertMade(key, null))}
-          onPicture={takesPictures ? () => photos.pick(place) : undefined}
+          onPicture={takesPictures ? () => photos.pick(placeOfBlock) : undefined}
           onPaste={(file) => (takesPictures ? void putHere(file, true) : pictures.add([file]))}
           ref={plus}
         />

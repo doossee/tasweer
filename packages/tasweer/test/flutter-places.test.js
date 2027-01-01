@@ -88,6 +88,12 @@ test('функция, которая обещает колонку, после �
   assert.equal(await put(page('AnimatedBuilder(animation: hand, builder: (context, child) => _top(context))', "Text _top(BuildContext context) {\n    return Text('а');\n  }"), wrap('Text', 0, 'row')), boxed(page('AnimatedBuilder(animation: hand, builder: (context, child) => _top(context))', "Widget _top(BuildContext context) {\n    return Row(mainAxisSize: MainAxisSize.min, spacing: AppSpacing.md, children: [Text('а')]);\n  }")))
   assert.equal(await put(page('AnimatedBuilder(animation: hand, builder: _top)', "Text _top(BuildContext context, Widget? child) => Text('а');"), wrap('Text', 0, 'row')), boxed(page('AnimatedBuilder(animation: hand, builder: _top)', "Widget _top(BuildContext context, Widget? child) => Row(mainAxisSize: MainAxisSize.min, spacing: AppSpacing.md, children: [Text('а')]);")))
   assert.equal(await put(page('Center(child: _top)', "Text? get _top => Text('а');"), wrap('Text', 0, 'row')), boxed(page('Center(child: _top)', "Widget? get _top => Row(mainAxisSize: MainAxisSize.min, spacing: AppSpacing.md, children: [Text('а')]);")))
+  // A share of the row may be what is promised, and then it goes or becomes another one.
+  const shared = (one) => page("Row(children: [_top(), Text('б')])", one)
+  const share = shared("Expanded _top() => Expanded(child: Text('а'));")
+  assert.equal(await put(share, dress('Text', { '/stretch': null }, 1)), shared("Widget _top() => Text('а');"))
+  assert.equal(await put(share, dress('Text', { '/stretch': 'flex-auto' }, 1)), shared("Widget _top() => Flexible(child: Text('а'));"))
+  assert.equal(await put(share, dress('Text', { '/stretch': 'flex-2' }, 1)), shared("Expanded _top() => Expanded(flex: 2, child: Text('а'));"))
   const inside = (type, value) => page('_top()', `Widget _top() {\n    ${type} line() => ${value};\n    return Center(child: line());\n  }`)
   assert.equal(await put(inside('Column', 'Column()'), turn()), inside('Widget', 'Row()'))
   // Whoever takes it may count on what it is, and what others can ask for is asked for in other files too.
@@ -201,7 +207,7 @@ test('условие идёт за блоком и пишется так, как
 })
 
 test('чего может не быть, то в списке стоит под условием', async () => {
-  const files = { 'lib/item.dart': `import 'package:flutter/material.dart';\n\nclass Item {\n  const Item({this.badge, required this.title, this.more = const {}});\n  final Widget? badge;\n  final Widget title;\n  final Map<String, Widget> more;\n}\n` }
+  const files = { 'lib/item.dart': `import 'package:flutter/material.dart';\n\nclass Item {\n  const Item({this.badge, required this.title, this.more = const {}, this.next});\n  final Widget? badge;\n  final Widget title;\n  final Map<String, Widget> more;\n  final Item? next;\n  Widget card(BuildContext context) => title;\n  Widget? stamp(BuildContext context) => badge;\n}\n` }
   const page = (value) => `import 'package:flutter/material.dart';\n\nimport 'item.dart';\n\nclass Page extends StatelessWidget {\n  const Page({super.key, required this.item, required this.items, this.child});\n  final Item item;\n  final List<Item> items;\n  final Widget? child;\n\n  @override\n  Widget build(BuildContext context) {\n    final Widget? own = child;\n    return Column(children: [Center(child: ${value}), Text('а')]);\n  }\n}\n`
   for (const [value, inside] of [
     // Dart follows what is said of a name that only this function has, and not of what others may change.
@@ -211,6 +217,13 @@ test('чего может не быть, то в списке стоит под 
     ['items[0].badge', 'if (items[0].badge != null) items[0].badge!'],
     ['item.title', 'item.title'],
     ["item.more['а']", "item.more['а'] ?? const SizedBox.shrink()"],
+    ['item.card(context)', 'item.card(context)'],
+    ['item.stamp(context)', 'item.stamp(context) ?? const SizedBox.shrink()'],
+    // Without the next one nothing is left of all that comes behind it, however sure that is by itself.
+    ['item.next?.card(context)', 'item.next?.card(context) ?? const SizedBox.shrink()'],
+    ['item.next?.title', 'item.next?.title ?? const SizedBox.shrink()'],
+    ['item.next?.next!.title', 'item.next?.next!.title ?? const SizedBox.shrink()'],
+    ['(item.next?.next)!.title', '(item.next?.next)!.title'],
   ]) assert.equal(await shownBy(page(value), move('Text', 0, (at) => ({ into: at('Center') })), { files }), `Column(children: [Center(child: Column(mainAxisSize: MainAxisSize.min, children: [${inside}, Text('а')]))])`, value)
   // A builder tells no types, and may be handed no child.
   const built = (code) => page(`AnimatedBuilder(animation: null, builder: (context, child) => Center(child: ${code}), child: Icon(Icons.home))`)
@@ -328,6 +341,29 @@ test('что считают до запуска, то не может быть �
   assert.equal(await shownBy(`Column(children: [const Center(child: Row(children: [Text('а')])), Section(header: const Text('б'))])`, move('Section', 0, (at) => ({ after: at('Text') }))), `Column(children: [const Center(child: Row(children: [Text('а'), Section(header: Text('б'))]))])`)
 })
 
+test('в коде до Dart 3 ряд собирается только на экране, и вокруг него ничего постоянного нет', async () => {
+  const page = `const Center(child: Padding(padding: EdgeInsets.all(8), child: Text('а')))`
+  const row = (inside) => `Row(mainAxisSize: MainAxisSize.min, spacing: AppSpacing.md, children: ${inside})`
+  const now = (lab) => lab.code(PAGE).match(/return (.*);\n/s)[1].replace(/\s*\n\s*/g, ' ').replace(/([([]) /g, '$1').replace(/,? ([)\]])/g, '$1')
+  const config = (await shop()).onDisk('.dart_tool/package_config.json')
+  const files = { '.dart_tool/package_config.json': config.replace(/("name":"shop".*"languageVersion":")3\.8/, '$12.19') }
+  assert.equal(now(await edited(page, wrap('Text'))), page.replace(`Text('а')`, row(`[Text('а')]`)))
+  const free = `Center(child: Padding(padding: const EdgeInsets.all(8), child: ${row(`const [Text('а')]`)}))`
+  assert.equal(now(await edited(page, wrap('Text'), { files })), free)
+  // A file may say that of itself, and the other way round as well.
+  assert.equal(now(await edited(`// @dart=2.19\n${pageWith(page)}`, wrap('Text'))), free)
+  assert.equal(now(await edited(`// @dart=3.0\n${pageWith(page)}`, wrap('Text'), { files })), page.replace(`Text('а')`, row(`[Text('а')]`)))
+  // A row may have another name, and more than one of them may come.
+  const line = `class Line extends Flex {\n  const Line({super.key, super.children}) : super(crossAxisAlignment: CrossAxisAlignment.start);\n}\n`
+  const inside = (at) => ({ type: 'insert', place: { after: at('Text') }, componentKey: 'lib/line.dart#Line' })
+  const lined = { files: { ...files, 'lib/line.dart': `import 'package:flutter/material.dart';\n\n${line}` } }
+  assert.match(now(await edited(page, [wrap('Text'), inside], lined)), /^Center\(child: Padding\(padding: const EdgeInsets\.all\(8\), child: Row\([^()]*children: \[const Text\('а'\), Line\(children: const \[Text\('Текст'\)\]\)\]\)\)\)$/)
+  // What has to be known before the app runs cannot have one.
+  const loader = (empty) => `import 'package:flutter/material.dart';\n\nclass Loader extends StatelessWidget {\n  const Loader({super.key, this.empty = ${empty}});\n  final Widget empty;\n  static const none = Center(child: Icon(Icons.home));\n\n  @override\n  Widget build(BuildContext context) => Center(child: empty);\n}\n`
+  await assert.rejects(edited(loader(`const Text('а')`), wrap('Text'), { files }), { message: /^В этом месте кода может стоять только то, что известно ещё до запуска приложения/ })
+  await assert.rejects(edited(loader(`const Text('а')`), wrap('Icon'), { files }), { message: /^Этот блок в коде один на всё приложение/ })
+})
+
 test('значение по умолчанию остаётся известным до запуска и с обёрткой', async () => {
   const loader = (empty, badges = "const [Text('в')]") => `import 'package:flutter/material.dart';\n\nclass Loader extends StatelessWidget {\n  const Loader({super.key, this.empty = ${empty}, this.badges = ${badges}});\n  final Widget empty;\n  final List<Widget> badges;\n\n  @override\n  Widget build(BuildContext context) => Column(children: [empty, ...badges]);\n}\n`
   const put = async (code, makes) => (await edited(code, makes)).code(PAGE)
@@ -337,6 +373,14 @@ test('значение по умолчанию остаётся известны
   assert.equal(await put(loader('const Center()'), copy('Text')), loader('const Center()', "const [Text('в'), Text('в')]"))
   // A box is made by the app each time anew.
   for (const nth of [0, 1]) await assert.rejects(put(loader("const Text('а')"), wrap('Text', nth, 'box')), { message: /^В этом месте кода может стоять только то, что известно ещё до запуска приложения/ })
+})
+
+test('копия не повторяет const, который уже сказан вокруг обеих', async () => {
+  const both = (one, other = one) => `Column(mainAxisSize: MainAxisSize.min, children: [${one}, ${other}])`
+  assert.equal(await shownBy(`Center(child: const Text('а'))`, copy('Text')), `Center(child: const ${both(`Text('а')`)})`)
+  assert.equal(await shownBy(`Center(child: const Padding(padding: EdgeInsets.all(8), child: Text('а')))`, copy('Padding')), `Center(child: const ${both(`Padding(padding: EdgeInsets.all(8), child: Text('а'))`)})`)
+  assert.equal(await shownBy(`Center(child: Padding(padding: const EdgeInsets.all(8), child: Text('а')))`, copy('Padding')), `Center(child: ${both(`Padding(padding: const EdgeInsets.all(8), child: Text('а'))`)})`)
+  assert.equal(await shownBy(`const Center(child: Text('а'))`, copy('Text')), `const Center(child: ${both(`Text('а')`)})`)
 })
 
 test('строка постоянна, только пока в ней слова и числа', async () => {

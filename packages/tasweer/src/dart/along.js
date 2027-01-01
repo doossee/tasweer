@@ -13,7 +13,7 @@ import { classFor, madeByLine, renames } from './names.js'
 import { indented, lineEnd, noteAfter, startOf } from './rows.js'
 import { copyOf, inSteps, pieceOf } from './steps.js'
 import { read } from './syntax.js'
-import { madeIn } from './values.js'
+import { bare, madeIn } from './values.js'
 import { ways } from './ways.js'
 
 /** The ways to all lines of a file and of its classes, each with what it is in before it. */
@@ -31,6 +31,31 @@ export function doesShow({ unit }, fn) {
   const isShown = (type) => (/^(List|Iterable)$/.test(type.name) ? Boolean(type.args?.list.some(isShown)) : isWidget(type))
   const isMade = (e) => (madeIn(e)?.name ? isWidget(madeIn(e)) : ways(e).some(isMade))
   return fn.returns ? isShown(fn.returns) : givenBy(fn).some(isMade)
+}
+
+/** What belongs to the language itself, by its kinds: a number may be called by any of the first ones. */
+const BUILT_IN = [['num', 'int', 'double'], ['String'], ['List', 'Iterable'], ['Map']]
+const WRITTEN = { Number: 'num', String: 'String', List: 'List', Table: 'Map' }
+/** What a value is, where its code tells that: it is written out, or it is the context, a style of the theme, `textTheme.bodyLarge`, or what a class has for all, `AppText.title`. */
+function kindOfValue(value, unit, libraries) {
+  const e = bare(value)
+  const as = (name, at = unit, prefix = null) => ({ name, thing: libraries.find(at, name, prefix) })
+  if (e.type !== 'Member') return WRITTEN[e.type] ? as(WRITTEN[e.type]) : e.type === 'Name' && e.name === 'context' ? as('BuildContext') : null
+  const from = bare(e.value)
+  if (from.type === 'Member' && from.name === 'textTheme') return as('TextStyle')
+  const home = from.type === 'Name' ? libraries.find(unit, from.name) : null
+  const kind = home?.fixed?.get(e.name)?.kind
+  return kind ? as(kind.name, home.unit, kind.prefix) : null
+}
+/** Whether a value may be what an extension is on. Nobody can tell that where the code says nothing of the value, or the extension is on any thing. @param {object} unit the file of the value */
+export function mayBeOn({ on, unit: home }, value, unit) {
+  const { libraries } = librariesNow()
+  const kind = on && kindOfValue(value, unit, libraries)
+  if (!kind || kind.name === on.name) return true
+  const own = BUILT_IN.find((names) => names.includes(on.name))
+  if (own) return own.includes(kind.name)
+  const goal = libraries.find(home, on.name, on.prefix)
+  return !goal || libraries.isKindOf(kind.thing, goal)
 }
 
 /** The ways to all places of a file that ask for something by one of these names, whatever it stands for there. */

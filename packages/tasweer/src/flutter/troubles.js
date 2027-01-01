@@ -1,4 +1,6 @@
 // Why an app does not come to its first page, in words that help: for the person, and for Claude, who is asked to put it right.
+import path from 'node:path'
+import { problemsIn } from './runner.js'
 
 const LONG = 2000
 const short = (text, most) => (text.length > most ? `${text.slice(0, most)}…` : text)
@@ -58,12 +60,22 @@ const MADE = /\.(g|freezed|gr|config|gen|mapper|chopper|reflectable|mocks)\.dart
 /** Files with keys and addresses, which git is not to have either. */
 const SECRET = /(^|\/)\.env|secret|credential|firebase_options|api_?keys?\b/i
 
+/** `a`, `a и b`, `a, b и c`. Of many only the first ones. */
+function listed(names, most = 4) {
+  const shown = names.length > most ? [...names.slice(0, most - 1), `ещё ${names.length - most + 1}`] : names
+  return shown.length > 1 ? `${shown.slice(0, -1).join(', ')} и ${shown.at(-1)}` : shown[0]
+}
+
+/** Code from before Dart 3 cannot compare a choice with another one before the app runs, and since Flutter 3.50 every row does. */
+const OF_OLD = /requires receiver constant/
+
 /**
  * Why an app cannot be made, where the tool of Flutter is of little help to the one who has only opened it.
  * @param {string} said all that the tool has said
+ * @param {{ root: string, packages: ReturnType<import('./packages.js').packagesOf> }} project
  * @returns {{ text: string, code?: string } | null} with the `code` the window offers to do what the text says. Null when the first error says it best
  */
-export function unmade(said) {
+export function unmade(said, { root, packages }) {
   const asset = namedIn(said)
   const [, lost] = /Error: Error when reading '(.+?)': No such file/.exec(said) ?? []
   const file = asset ?? lost
@@ -78,7 +90,32 @@ export function unmade(said) {
   if (lack) return { text: `не установлен пакет ${lack}. Выполните flutter pub get в папке проекта и запустите снова.`, code: 'install' }
   // An older Flutter has written only a part of what the one that is there now asks for.
   if (/package_graph\.json/.test(said)) return { text: 'зависимости проекта установлены старой версией Flutter. Выполните flutter pub get в папке проекта и запустите снова.', code: 'install' }
-  const [, only] = /([\w]+)-\d[^/\\\s]*[/\\]lib[/\\]\S*: Error: Dart library '[\w:]+' is not available/.exec(said) ?? []
-  if (only) return { text: `пакет ${only} работает только на телефоне, а Tasweer показывает приложение в браузере, и с этим пакетом оно там не собирается.` }
+
+  const own = packages.homeOf(path.join(root, 'lib', 'main.dart'))
+  /** The package with the error, as far as it is another one than the app. What stands in its place here has its name too. */
+  const nameOf = (one) => {
+    const name = /\.dart_tool[\\/]tasweer[\\/](\w+)/.exec(one)?.[1] ?? packages.homeOf(path.resolve(root, decodeURI(one)))
+    return name === own ? null : name
+  }
+  const problems = problemsIn(said).map((one) => ({ ...one, name: nameOf(one.file) }))
+  const only = problems.find(({ name, message }) => name && /^Dart library '[\w:]+' is not available/.test(message))
+  if (only) return { text: `пакет ${only.name} работает только на телефоне, а Tasweer показывает приложение в браузере, и с этим пакетом оно там не собирается.` }
+  const flutter = `Flutter${packages.version ? ` ${packages.version}` : ''}`
+  // Those of Flutter and those beside the project have no number, and a newer one is not to be had.
+  const numberOf = (name) => {
+    const dir = packages.dirs.get(name)?.root ?? ''
+    return /[\\/]hosted[\\/]/.test(dir) ? path.basename(dir).slice(name.length + 1) : ''
+  }
+  const theirs = problems.filter(({ name }) => numberOf(name))
+  // What the code of the app has against it may only come of them.
+  if (theirs.length) {
+    const names = [...new Set(theirs.map(({ name }) => `${name} ${numberOf(name)}`))]
+    return { text: `приложение не собирается из-за ${names.length > 1 ? 'пакетов' : 'пакета'} ${listed(names)}. Чаще всего так бывает, когда пакеты старее, чем установленный ${flutter}: выполните flutter pub upgrade --major-versions в папке проекта и запустите снова. Если не поможет, ${names.length > 1 ? 'эти пакеты работают' : 'этот пакет работает'} только на телефоне. Первая ошибка: ${theirs[0].message}` }
+  }
+  const old = problems.find(({ name, message }) => !name && OF_OLD.test(message))
+  const language = old && packages.languageOf(path.resolve(root, old.file))
+  if (Number.parseInt(language, 10) < 3) {
+    return { text: `код проекта написан для Dart ${language}, и ${flutter} его уже не собирает (${old.file}, строка ${old.line}). В pubspec.yaml поменяйте sdk на ">=3.0.0 <4.0.0", выполните flutter pub get в папке проекта и запустите снова.` }
+  }
   return null
 }

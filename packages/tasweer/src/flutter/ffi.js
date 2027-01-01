@@ -22,12 +22,15 @@ function prefixOf(file, code) {
   return own ? (own.as ? `${own.as}.` : '') : (/@(\w+\.)Native\b/.exec(code)?.[1] ?? '')
 }
 
-/** A function that is found by its name, as Dart code has it: `(P0 a0, P1 a1) => call(<Object?>[a0, a1]) as R`. Null for a type that is not written there. */
+/**
+ * A function that is found by its name, as Dart code has it: `(P0 a0, P1 a1) => call([a0, a1]) as R`. Null for a type that is not written there.
+ * What the list is of it does not say itself: where a function is told something by the name of `Object`, that is no type.
+ */
 function calls(type, file, textOf) {
   const { of: shape } = type.type === 'Type' ? file.list.find((one) => one.type === 'Alias' && one.name === type.name && !type.prefix) ?? {} : { of: type }
   if (shape?.type !== 'Shape' || shape.params.list.some(({ of, named }) => !of || named)) return null
   const kinds = shape.params.list.map(({ of }) => textOf(of))
-  const told = `<Object?>[${kinds.map((_, i) => `a${i}`).join(', ')}]`
+  const told = `[${kinds.map((_, i) => `a${i}`).join(', ')}]`
   const gives = shape.returns ? textOf(shape.returns) : 'dynamic'
   return `(call) => (${kinds.map((kind, i) => `${kind} a${i}`).join(', ')}) ${gives === 'void' ? `{ call(${told}); }` : `=> call(${told}) as ${gives}`}`
 }
@@ -43,7 +46,7 @@ function foundBy({ notes = [], name, params, returns, words, type }, at, textOf)
   if (type !== 'NamedFunction' && type !== 'Method') return null
   if (!kind || params.list.some(({ named }) => named)) return null
   const symbol = symbolOf(note, textOf) ?? `'${name}'`
-  const told = `_${name}\$(<Object?>[${params.list.map((one) => one.name).join(', ')}])`
+  const told = `_${name}\$([${params.list.map((one) => one.name).join(', ')}])`
   const gives = returns ? textOf(returns) : 'dynamic'
   return {
     before: `${words.has('static') ? 'static ' : ''}final _${name}\$ = ${at}tasweerFound<${textOf(kind)}>(${symbol}); `,
@@ -84,7 +87,8 @@ export function withNative(code, own = {}) {
     if (type === 'Field') {
       const kind = of ? `${textOf(of)} ` : ''
       const isStatic = words.has('static') ? 'static ' : ''
-      const kept = note?.types && of && `${at}tasweerAt<${textOf(note.types.list[0])}>(${symbols.get(list[0].name)}).value`
+      const native = note?.types && textOf(note.types.list[0])
+      const kept = native && of && ONE.test(native) && `${at}tasweerAt<${native}>(${symbols.get(list[0].name)}).value`
       pieces.push({
         ...head, end,
         text: list.map((one) => `${isStatic}${kind}get ${one.name} ${kept ? `=> ${kept};` : GONE} ${isStatic}set ${one.name}(${kind}${kept ? 'value' : '_'}) ${kept ? `{ ${kept} = value; }` : GONE}`).join(' '),
@@ -126,6 +130,8 @@ export function withNative(code, own = {}) {
   return patched(near, pieces)
 }
 const FROM_A_LIBRARY = /\b(asFunction|lookupFunction|addressOf)\b/
+/** What can be read at its place as one value, which a list or a structure cannot. */
+const ONE = /^(\w+\.)?(Pointer\b.*|Bool|Float|Double|U?Int(8|16|32|64)|(Un)?[Ss]igned(Char|Short|Int|Long|LongLong)|Char|Short|Int|Long|LongLong|U?[Ii]ntPtr|Size|WChar)$/
 
 /** The kinds of numbers that a place may have, and the list of Dart for many of them. */
 const LISTS = { Int8: 'Int8List', Int16: 'Int16List', Int32: 'Int32List', Int64: 'Int64List', Uint8: 'Uint8List', Uint16: 'Uint16List', Uint32: 'Uint32List', Uint64: 'Uint64List', Float: 'Float32List', Double: 'Float64List' }
@@ -182,6 +188,9 @@ const KEPT = [
   [/^final class DynamicLibrary \{/m, '  const DynamicLibrary._(this._name);\n  final String _name;\n'],
 ]
 
+/** Code from before Dart 3 may go on as if classes of Dart itself had none of these words: `class Utf8 extends Opaque {}`. Of classes of a package it may not. */
+const CLOSED = /(?<=^(?:abstract )?)(?:base|final|interface) (?=class )/gm
+
 /** The files of that library, out of those that Dart has for a phone. The first one gets another part, with what stands behind them here. */
 export function ffiOf(files, part = '') {
   const all = new Map([...files].map(([name, code]) => [name, withNative(KEPT.reduce((text, [head, own]) => text.replace(head, (found) => `${found}\n${own}`), code)
@@ -190,7 +199,7 @@ export function ffiOf(files, part = '') {
     .replace('external _Compound._();', '_Compound._() : _typedDataBase = 0, _offsetInBytes = 0;')
     .replace(/^(final )?class _ArraySize<[^{]*\{/m, (head) => `${head}\n  @override\n  dynamic noSuchMethod(Invocation invocation) ${GONE}\n`)
     .replace(/^import ["']dart:_internal["'] show Since;\n/m, "import 'dart:async';\nimport 'dart:js_interop';\n")
-    .replace(/^part ["']abi\.dart["'];$/m, (one) => `${one}\npart 'native.dart';`), OWN)]))
+    .replace(/^part ["']abi\.dart["'];$/m, (one) => `${one}\npart 'native.dart';`), OWN).replace(CLOSED, '')]))
   all.set('ffi.dart', `${all.get('ffi.dart')}\nclass Since {\n  const Since(String version);\n}\n`)
   return part ? all.set('native.dart', part) : all
 }

@@ -346,23 +346,25 @@ export class Pen {
     const narrow = at?.libraries && up.length ? narrowAt([...up, call], { ...at, way: up }) : null
     if (narrow && narrow.name !== name) widen(s, narrow)
   }
-  /** Puts a widget around another one. What is made once for the whole app stays so, but for one that `isConst` says cannot be. */
-  wrap(call, name, told = '', isConst = true) {
+  /** Puts a widget around another one. What is made once for the whole app stays so, but for one that `isConst` says cannot be. Then `word` may say it of what is inside. */
+  wrap(call, name, told = '', isConst = true, word = '') {
     const { s, mod } = this
     this.letIn(call, name)
-    const from = call.start + (isConst ? constAt(mod.code, call).length : 0)
+    // Of `const Loader().withSize(25)` only the beginning is a constant.
+    const from = call.start + (isConst && saysConst(call) ? constAt(mod.code, call).length : 0)
     if (!mod.code.slice(call.start, call.end).includes('\n')) {
-      s.appendRight(from, `${name}(${told}child: `)
+      s.appendRight(from, `${name}(${told}child: ${word}`)
       return void s.appendLeft(call.end, ')')
     }
     const indent = indentAt(mod.code, call.start)
     const inner = indent + step(mod.code)
-    const lines = [told.replace(/, $/, ','), `child: ${indented(cut(mod, { start: from, end: call.end }), inner)},`].filter(Boolean)
+    const lines = [told.replace(/, $/, ','), `child: ${word}${indented(cut(mod, { start: from, end: call.end }), inner)},`].filter(Boolean)
     s.overwrite(from, call.end, `${name}(\n${lines.map((line) => `${inner}${line}\n`).join('')}${indent})`)
   }
   /** Takes away a widget that is around another one. What somebody has noted there stays. */
   unwrap(outer, call) {
     const { s, mod } = this
+    this.letIn(outer, '')
     const indent = indentAt(mod.code, outer.start)
     const notes = mod.notes.filter(({ s: start, e }) => start > outer.start && e < outer.end && (e <= call.start || start >= call.end)).map(({ s: start, e }) => `${mod.code.slice(start, e)}\n${indent}`)
     const isConst = outer.word === 'const' && !call.word && (call.type === 'Call' || call.type === 'List')

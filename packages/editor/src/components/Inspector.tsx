@@ -24,9 +24,9 @@ import { PanelNote, PanelSection, PanelTitle } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select"
 import { openInEditor, type ComponentInfo, type EditInput, type ElementInfo, type Model, type Slot } from "@/lib/api"
-import type { Block } from "@/lib/blocks"
+import { canWrap, type Block } from "@/lib/blocks"
 import { CALLED } from "@/lib/called"
-import { isInChart, toldFor } from "@/lib/charts"
+import { toldFor } from "@/lib/charts"
 import { isKept } from "@/lib/copies"
 import { lookHome, type Design } from "@/lib/design"
 import { isFlutter } from "@/lib/flutter"
@@ -246,7 +246,7 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
   const texts = [el, ...Object.values(model.elements).filter((one) => one.grip === id)].flatMap((one) => one.texts.map((t) => ({ ...t, id: one.id })))
   const isOwn = !instance || free || hasOwnLook(model, el)
   const isAlone = !canDetach(model, home?.key)
-  const wraps = block.moves && !isAfloat(dom) && !isInChart(model, block)
+  const wraps = block.moves && !isAfloat(dom) && canWrap(model, [block])
 
   return (
     <>

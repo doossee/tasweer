@@ -4,6 +4,7 @@ import { OF_FLUTTER } from './libraries.js'
 import { listIn } from './lists.js'
 import { wayTo } from './names.js'
 import { plain, siteOf } from './room.js'
+import { isPiece, textAround } from './spans.js'
 import { standing } from './standing.js'
 import { argOf, bare, madeIn, placesOf } from './values.js'
 
@@ -42,11 +43,15 @@ function isCoreOf(element, { node, told }) {
   return WORDS.includes(name) || (name === 'icon' && Boolean(isNeeded || (told.some((t) => WORDS.includes(t.name)) && !WORDS.some((one) => argOf(node, one)))))
 }
 /**
- * The words of a button or of a row in a list are widgets of their own, and yet the whole of it is meant when a person takes them.
+ * The words of a button or of a row in a list are widgets of their own, and yet the whole of it is meant when a person takes them. So it is with a piece of a text.
  * @returns {{ grip: string, core?: true } | null} the widget that is pulled when this one is, by its id. With `core` it is nothing without this one, and both are copied and removed together too
  */
 export function gripOf(one) {
   const element = standing(one)
+  if (isPiece(element)) {
+    const whole = textAround(element)
+    return whole && { grip: gripOf(whole)?.grip ?? whole.id }
+  }
   if (element.holds && !element.listNode && isPressed(element.holds) && isCoreOf(element, element.holds)) return { grip: element.holds.id, core: true }
   if (!element.words && !/Text$/.test(classOf(element))) return null
   for (let at = element; at.holds; at = standing(at.holds)) if (isPressed(at.holds)) return nameIn(at) === 'children' ? null : { grip: at.holds.id }

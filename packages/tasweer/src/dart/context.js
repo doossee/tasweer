@@ -16,6 +16,8 @@ export function contextAt(way, isSure = true) {
   for (const [i, node] of [...way.entries()].reverse()) {
     const params = node.params?.list ?? []
     const own = params.find((p) => p.of?.name === 'BuildContext') ?? params.find((p) => p.name === 'context')
+    // A painter may call its canvas so, and what is around it goes by another name there.
+    if (own?.of && own.of.name !== 'BuildContext') return null
     if (own && own.name !== '_') return isSure && own.of?.maybe ? null : own.name
     // A state that is only being made has a context, but may ask nothing of it yet.
     if (node.type === 'Class') return madeBy(node).has('context') && !(isSure && typeAround('context', { way: way.slice(0, i + 1) })?.maybe) && knowsItself(way) && (way[i + 1]?.name !== 'initState' || way.slice(i + 2).some((one) => one.type === 'Function')) ? 'context' : null

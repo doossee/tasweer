@@ -152,6 +152,20 @@ class _TagState extends State<Tag> {
   await assert.rejects(() => lab.project.stage({ type: 'class', target: lab.at(PAGE, 'Text'), changes: { '/fontSize': 'text-20' } }), /у каждой копии отдельно/)
 })
 
+test('стиль от класса, к которому код что-то добавляет, тоже мог быть не дан', async () => {
+  const change = async (code, nth = 0) => {
+    lab.put(PAGE, `import 'package:flutter/material.dart';\n\n${code}\n`)
+    lab.project.load({ edits: [], sources: {} })
+    await lab.project.model()
+    await lab.project.stage({ type: 'class', target: lab.at(PAGE, 'Text', nth), changes: { '/fontSize': 'text-20' } })
+    return lab.code(PAGE).match(/style: (.*)\)/)[1]
+  }
+  assert.equal(await change(`extension Loud on Text {\n  Text get loud => Text('а', style: style);\n}`), '(style ?? const TextStyle()).copyWith(fontSize: 20)')
+  assert.equal(await change(`abstract class Said extends StatelessWidget {\n  const Said({super.key, this.style});\n  final TextStyle? style;\n}\n\nclass Loud extends Said {\n  const Loud({super.key, super.style});\n  @override\n  Widget build(BuildContext context) => Text('а', style: style);\n}`), '(style ?? const TextStyle()).copyWith(fontSize: 20)')
+  // A name that the file has itself is meant before one of the other class.
+  assert.equal(await change(`const style = TextStyle(fontSize: 12);\n\nextension Loud on Text {\n  Text get loud => Text('а', style: style);\n}`), 'style.copyWith(fontSize: 20)')
+})
+
 /** A theme the way FlutterFlow writes it. Its older projects take the letters by their name, and the newer ones are told a style that has them. */
 const flowTheme = (more) => `import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';

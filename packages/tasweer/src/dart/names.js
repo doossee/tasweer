@@ -173,18 +173,16 @@ function ofFile(find) {
 /** Names used in `node` and not made in it. @type {(node: object) => string[]} */
 export const freeNames = ofFile((node) => [...new Set(references(node).map((r) => r.name))])
 
-/** What a value is that is written out, by its node. */
-const WRITTEN = { Number: 'num', String: 'String', List: 'List', Table: 'Map' }
 /**
  * What a piece of code asks of its values, `context.l10n` or `16.w`.
- * @type {(node: object) => Map<string, Set<string | null>>} the names, and of what they are asked: a class where the code itself tells it, or null
+ * @type {(node: object) => Map<string, object[]>} the names, and the values that they are asked of
  */
 export const askedOf = ofFile((node) => {
   const found = new Map()
   const visit = (n) => {
     if (n.type === 'Member') {
-      const of = n.value.type === 'Name' && n.value.name === 'context' ? 'BuildContext' : (WRITTEN[n.value.type] ?? null)
-      found.set(n.name, (found.get(n.name) ?? new Set()).add(of))
+      if (!found.has(n.name)) found.set(n.name, [])
+      found.get(n.name).push(n.value)
     }
     for (const child of children(n)) visit(child)
   }

@@ -183,3 +183,17 @@ test('сколько пикселей в такой единице, говори
   assert.match(start(['w', 'sp']), /import 'package:flutter_screenutil\/flutter_screenutil\.dart' as sizes;[^]*, units: \{'w': \(\) => 1\.w, 'sp': \(\) => 1\.sp\}\);/)
   assert.doesNotMatch(start([]), /units|sizes/)
 })
+
+test('граница, которая растёт с экраном, не попадает в то, что создаётся один раз на всё приложение', async () => {
+  lab.put('lib/board.dart', `import 'package:flutter/material.dart';\n\nclass Board extends StatelessWidget {\n  const Board({super.key});\n\n  @override\n  Widget build(BuildContext context) {\n    return Scaffold();\n  }\n}\n`)
+  const put = async (row) => {
+    lab.put(PAGE, pageWith(`ListView(children: [SizedBox(height: 8.h), ${row}])`, { imports }))
+    lab.project.load({ edits: [], sources: {} })
+    await lab.project.model()
+    await lab.project.stage({ type: 'insert', place: { after: lab.at(PAGE, 'Text') }, componentKey: 'lib/board.dart#Board' })
+    return lab.code(PAGE).match(/8\.h\), (.*)\]\)/)[1]
+  }
+  assert.equal(await put(`Row(children: [Text('а')])`), `Row(children: [Text('а'), Expanded(child: SizedBox(height: 300.h, child: const Board()))])`)
+  assert.equal(await put(`Row(children: const [Text('а')])`), `Row(children: [const Text('а'), Expanded(child: SizedBox(height: 300.h, child: const Board()))])`)
+  assert.equal(await put(`Column(children: [Text('а')])`), `Column(children: [Text('а'), SizedBox(height: 300.h, child: const Board())])`)
+})

@@ -18,7 +18,7 @@ import { read } from './syntax.js'
  *   and `styles` those that give a style of text, `GoogleFonts.inter(fontSize: 16)`, by what they are told. A function of a file that gives one has that in `told`
  * @typedef {{ kind: Kind | null, value: string }} Said
  * @typedef {{ uri: string, as: string | null, isLater?: boolean, only: string[] | null, but: string[] }} Brought a line that brings names from another file. One that `isLater` gives them only when the app asks for them
- * @typedef {{ path: string, code: string, imports: Brought[], exports: Brought[], parts: string[], of: string | null, things: Map<string, Thing> }} Unit one file
+ * @typedef {{ path: string, code: string, imports: Brought[], exports: Brought[], parts: string[], of: string | null, things: Map<string, Thing>, language?: string }} Unit one file, with the version of Dart if it names one itself
  */
 
 /**
@@ -133,6 +133,8 @@ const broughtBy = (line) => ({ uri: line.address.value, as: line.as?.name ?? lin
 export function unitOf(file, code, tree = read(code).file) {
   /** @type {Unit} */
   const unit = { path: file, code, imports: [], exports: [], parts: [], of: null, things: new Map() }
+  const [, language] = /^\/\/ *@dart *= *(\d+\.\d+)/m.exec(code.slice(0, tree.list[0]?.start ?? 0)) ?? []
+  if (language) unit.language = language
   // An extension without a name works only in its own file.
   const add = (thing) => unit.things.set(thing.name ?? `_${unit.things.size}`, { ...thing, unit })
   for (const line of tree.list) {
@@ -166,9 +168,10 @@ export class Libraries {
    * @param {(file: string) => boolean} [host.isFixed] a file of a package, which nobody changes
    * @param {(file: string) => string | null} [host.libOf] the folder `lib` of the package that a file is in
    * @param {(file: string) => string | null} [host.headOf] what a look puts before a constant that is in no class, `lib_ui_sizes.kGap`: its file. Null for one that no look can name
+   * @param {(file: string) => string | null} [host.languageOf] the version of Dart that the package of a file is written for, `3.4`
    */
-  constructor({ resolve, read: readFile, isFixed = () => false, libOf = () => null, headOf = () => null }) {
-    this.host = { resolve, read: readFile, isFixed, libOf, headOf }
+  constructor({ resolve, read: readFile, isFixed = () => false, libOf = () => null, headOf = () => null, languageOf = () => null }) {
+    this.host = { resolve, read: readFile, isFixed, libOf, headOf, languageOf }
     this.units = new Map()
     this.given = new Map()
     this.sorts = new Map()
@@ -275,6 +278,14 @@ export class Libraries {
     for (const { path: file } of parts) this.mains.set(file, main.path)
     return [main, ...parts]
   }
+  /** The file that has the imports of this one: of a part it is the file that it belongs to. */
+  headOf(scope) {
+    return (scope.of && this.mainOf(scope)) || scope
+  }
+  /** Whether a file calls another library by this name, `import 'colors.dart' as colors;`. */
+  isPrefix(scope, name) {
+    return Boolean(this.headOf(scope).imports?.some((line) => line.as === name))
+  }
 
   /**
    * What a library lets others use by this name, its own or that of a library that it hands on.
@@ -327,7 +338,7 @@ export class Libraries {
       const thing = scope.things?.get(name) ?? own.map(({ things }) => things.get(name)).find(Boolean)
       if (thing) return thing
     }
-    return this.gives(own[0] && own[0] !== unit ? own[0] : scope, name, prefix)?.thing ?? (prefix ? null : (this.named(this.host.resolve('dart:core'), name) ?? this.fileBy(name)))
+    return this.gives(this.headOf(scope), name, prefix)?.thing ?? (prefix ? null : (this.named(this.host.resolve('dart:core'), name) ?? this.fileBy(name)))
   }
   /**
    * A file by the name that stands before its constants in a look, as if it were a class of them.
@@ -379,8 +390,15 @@ export class Libraries {
    * Those that a file has from others.
    * @returns {{ line: Brought, thing: Thing }[]}
    */
-  extensionsIn({ path: from, imports }) {
+  extensionsIn(scope) {
+    const { path: from, imports } = this.headOf(scope)
     return imports.filter(({ uri }) => !OWN.test(uri)).flatMap((line) => this.extensionsOf(this.fileOf(line, from)).flatMap((thing) => (isLet(line, thing.name) ? { line, thing } : [])))
+  }
+  /** All that a file knows, those of its own library first. @returns {Thing[]} */
+  extensionsFor(scope) {
+    const unit = this.unit(scope.path)
+    const own = [scope, ...(unit ? this.libraryOf(unit).filter(({ path: file }) => file !== scope.path) : [])].flatMap(({ things }) => [...(things?.values() ?? [])])
+    return [...own.filter(({ sort }) => sort === 'extension'), ...this.extensionsIn(scope).map(({ thing }) => thing)]
   }
   /**
    * What the extensions of a file say of the context, by names: `context.colors` may be the colours of the theme.
@@ -389,12 +407,9 @@ export class Libraries {
   ofContext(scope) {
     const known = this.contexts.get(scope)
     if (known?.version === this.version) return known.said
-    const unit = this.unit(scope.path)
-    const own = unit ? this.libraryOf(unit) : []
-    const far = this.extensionsIn(own[0] && own[0] !== unit ? own[0] : scope).map(({ thing }) => thing)
     const said = new Map()
-    for (const thing of [scope, ...own].flatMap(({ things }) => [...(things?.values() ?? [])]).concat(far)) {
-      if (thing.sort !== 'extension' || thing.on?.name !== 'BuildContext') continue
+    for (const thing of this.extensionsFor(scope)) {
+      if (thing.on?.name !== 'BuildContext') continue
       for (const [name, one] of thing.says) if (!said.has(name)) said.set(name, { ...one, thing })
     }
     this.contexts.set(scope, { version: this.version, said })
@@ -444,12 +459,9 @@ export class Libraries {
   ofStyle(scope) {
     const known = this.styles.get(scope)
     if (known?.version === this.version) return known.found
-    const unit = this.unit(scope.path)
-    const own = unit ? this.libraryOf(unit) : []
-    const far = this.extensionsIn(own[0] && own[0] !== unit ? own[0] : scope).map(({ thing }) => thing)
     const found = new Map()
-    for (const thing of [scope, ...own].flatMap(({ things }) => [...(things?.values() ?? [])]).concat(far)) {
-      if (thing.sort !== 'extension' || thing.on?.name !== 'TextStyle') continue
+    for (const thing of this.extensionsFor(scope)) {
+      if (thing.on?.name !== 'TextStyle') continue
       for (const [name, told] of thing.styles ?? []) if (!found.has(name)) found.set(name, { told })
       for (const [name, one] of thing.says) if (!found.has(name)) found.set(name, { ...one, unit: thing.unit })
     }
@@ -468,9 +480,23 @@ export class Libraries {
     for (let at = thing, n = 0; at && n < 20; at = this.parentOf(at), n++) if (at.fields?.has(name)) return true
     return false
   }
+  /** The type of what a thing of a class has by such a name. Of Flutter's own only what they are told is known here. */
+  fieldOf(thing, name) {
+    return thing?.fields?.get(name)?.kind ?? [...(thing?.ways?.keys() ?? [])].flatMap((way) => this.toldBy(thing, way)).find((one) => one.name === name)?.kind ?? null
+  }
+  /** Whether the code of a file is from before Dart 3. Such an app may be made with any Flutter. */
+  isOld(unit) {
+    return Number.parseInt(unit.language ?? this.host.languageOf(unit.path) ?? '3', 10) < 3
+  }
   /** The class that a class is made of. */
   parentOf(thing) {
     return thing.parent ? this.find(thing.unit, thing.parent.name, thing.parent.prefix) : null
+  }
+  /** Whether the things of a class are also things of another one. */
+  isKindOf(thing, goal, deep = 0) {
+    if (!thing || deep > 20) return false
+    if (thing.name === goal.name && thing.unit.path === goal.unit.path) return true
+    return [thing.parent, ...(thing.also ?? [])].some((kind) => kind && this.isKindOf(this.find(thing.unit, kind.name, kind.prefix), goal, deep + 1))
   }
   /** Whether a class is a widget, or the state of one, whatever stands between them. */
   sortOf(thing) {

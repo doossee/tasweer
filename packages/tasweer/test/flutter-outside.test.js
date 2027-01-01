@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
 import http from 'node:http'
+import os from 'node:os'
+import path from 'node:path'
 import { test } from 'node:test'
 import { forBrowser } from '../src/flutter/browser.js'
 import { goOut, OUT } from '../src/flutter/outside.js'
+import { packagesOf } from '../src/flutter/packages.js'
+import { problemsIn } from '../src/flutter/runner.js'
 import { lacks, stuck, unmade, wrongIn } from '../src/flutter/troubles.js'
 
 const HEAD = 'x-tasweer-out'
@@ -123,16 +128,46 @@ test('длинные номера из сгенерированного кода
   for (const [code, after] of cases) assert.equal(forBrowser(code), after ?? code)
 })
 
-test('почему приложение не собирается, сказано словами, которые помогают', () => {
-  const said = (text) => unmade(text)
+test('почему приложение не собирается, сказано словами, которые помогают', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tasweer-unmade-'))
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  const cache = '/home/ann/.pub-cache/hosted/pub.dev'
+  const list = { flutterVersion: '3.50.4', packages: [
+    { name: 'shop', rootUri: '../', languageVersion: '2.19' }, { name: 'ui', rootUri: '../packages/ui', languageVersion: '3.8' }, { name: 'flutter_gpu', rootUri: 'file:///sdk/bin/cache/pkg/flutter_gpu' },
+    ...['sqlite3-3.9.4', 'archive-3.3.7', 'google_fonts-4.0.5', 'get-4.6.5', 'win32-4.1.4', 'flutter_svg-1.0.3+1'].map((name) => ({ name: name.split('-')[0], rootUri: `file://${cache}/${name}` })),
+  ] }
+  fs.mkdirSync(path.join(root, '.dart_tool'))
+  fs.writeFileSync(path.join(root, '.dart_tool/package_config.json'), JSON.stringify(list))
+  const packages = packagesOf(root)
+  const said = (text) => unmade(text, { root, packages })
   assert.match(said('Error detected in pubspec.yaml:\nNo file or variants found for asset: .env.\n').text, /^в проекте нет файла \.env\. Он назван в pubspec\.yaml.+ключи.+у разработчиков\.$/)
   assert.match(said('Error: unable to locate asset entry in pubspec.yaml: "assets/fonts/Gilroy.ttf".').text, /^в проекте нет файла assets\/fonts\/Gilroy\.ttf\..+собирается\. Попросите/)
   assert.deepEqual(said("lib/user.dart:1:6: Error: Error when reading 'lib/user.g.dart': No such file or directory\npart 'user.g.dart';").code, 'generate')
   assert.match(said("lib/main.dart:1:8: Error: Error when reading 'lib/config/secrets.dart': No such file or directory").text, /нет файла lib\/config\/secrets\.dart\. Его подключает код.+ключи/)
   assert.deepEqual(said("lib/main.dart:1:8: Error: Couldn't resolve the package 'dio' in 'package:dio/dio.dart'.").code, 'install')
   assert.deepEqual(said("Flutter failed to read file at '/shop/.tasweer/flutter/.dart_tool/package_graph.json'. The file or directory could not be found.").code, 'install')
-  assert.match(said("/root/.pub-cache/hosted/pub.dev/sqlite3-3.9.4/lib/src/ffi/api.dart:4:8: Error: Dart library 'dart:ffi' is not available on this platform.").text, /^пакет sqlite3 работает только на телефоне/)
+  const nowhere = (file, library) => said(`${file}:4:8: Error: Dart library '${library}' is not available on this platform.`)
+  assert.match(nowhere(`${cache}/sqlite3-3.9.4/lib/src/ffi/api.dart`, 'dart:ffi').text, /^пакет sqlite3 работает только на телефоне/)
+  assert.match(nowhere('/sdk/bin/cache/pkg/flutter_gpu/lib/gpu.dart', 'dart:nativewrappers').text, /^пакет flutter_gpu работает только на телефоне/)
+  assert.equal(nowhere('lib/main.dart', 'dart:ffi'), null)
   assert.equal(said("lib/main.dart:7:3: Error: Expected ';' after this."), null)
+
+  // Packages that are older than Flutter, whatever the app itself has against it.
+  const help = (these) => `Чаще всего так бывает, когда пакеты старее, чем установленный Flutter 3.50.4: выполните flutter pub upgrade --major-versions в папке проекта и запустите снова. Если не поможет, ${these} только на телефоне.`
+  const buffer = (file) => `${file}:12:10: Error: Method not found: 'UnmodifiableUint8ListView'.\n`
+  assert.equal(said(`lib/theme.dart:3:5: Error: No named parameter with the name 'accentColor'.\n${buffer(`${cache}/archive-3.3.7/lib/src/bzip2.dart`)}`).text, `приложение не собирается из-за пакета archive 3.3.7. ${help('этот пакет работает')} Первая ошибка: Method not found: 'UnmodifiableUint8ListView'.`)
+  const weight = `${cache}/google_fonts-4.0.5/lib/src/variant.dart:152:42: Error: Constant evaluation error:\nconst _parts = {\n               ^\n${cache}/google_fonts-4.0.5/lib/src/variant.dart:153:14: Context: The key 'FontWeight {value: 100.0}' does not have a primitive operator '=='.\n`
+  const many = [weight, buffer('.dart_tool/tasweer/win32/lib/src/guid.dart'), buffer(`${cache}/archive-3.3.7/lib/a.dart`), buffer(`${cache}/archive-3.3.7/lib/b.dart`)]
+  assert.equal(said(many.join('')).text, `приложение не собирается из-за пакетов google_fonts 4.0.5, win32 4.1.4 и archive 3.3.7. ${help('эти пакеты работают')} Первая ошибка: Constant evaluation error: The key 'FontWeight {value: 100.0}' does not have a primitive operator '=='.`)
+  assert.match(said([...many, ...['get-4.6.5', 'flutter_svg-1.0.3+1'].map((name) => buffer(`${cache}/${name}/lib/a.dart`))].join('')).text, /пакетов google_fonts 4\.0\.5, win32 4\.1\.4, archive 3\.3\.7 и ещё 2\. /)
+  // One beside the project is code of the same people.
+  assert.equal(said(buffer('packages/ui/lib/ui.dart')), null)
+
+  // Code that is older than Flutter.
+  const row = (file) => `${file}:3:29: Error: Constant evaluation error:\nconst Row()\n      ^\n/sdk/packages/flutter/lib/src/widgets/basic.dart:5339:30: Context: Binary operator '==' requires receiver constant 'CrossAxisAlignment {}' of type 'Null', 'bool', 'int', 'double', or 'String', but was of type 'CrossAxisAlignment'.\n`
+  assert.equal(said(row('lib/main.dart')).text, 'код проекта написан для Dart 2.19, и Flutter 3.50.4 его уже не собирает (lib/main.dart, строка 3). В pubspec.yaml поменяйте sdk на ">=3.0.0 <4.0.0", выполните flutter pub get в папке проекта и запустите снова.')
+  assert.match(said(row(`${cache}/get-4.6.5/lib/get.dart`)).text, /^приложение не собирается из-за пакета get 4\.6\.5\./)
+  assert.deepEqual(problemsIn(row('/home/ann lee/my app/lib/main.dart')), [{ file: '/home/ann lee/my app/lib/main.dart', line: 3, message: "Constant evaluation error: Binary operator '==' requires receiver constant 'CrossAxisAlignment {}' of type 'Null', 'bool', 'int', 'double', or 'String', but was of type 'CrossAxisAlignment'." }])
 })
 
 test('чего не хватает приложению, которое уже открыто, сказано вместе с тем, что делать', () => {

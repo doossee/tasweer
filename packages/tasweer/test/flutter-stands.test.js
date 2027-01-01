@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
-import { forBrowser } from '../src/flutter/browser.js'
+import { forBrowser, withViews } from '../src/flutter/browser.js'
 import { ffiOf, isNative, withNative } from '../src/flutter/ffi.js'
 import { isForWeb, optionsIn } from '../src/flutter/firebase.js'
 import { packagesOf } from '../src/flutter/packages.js'
@@ -64,6 +64,7 @@ test('плагин, который уверен в ответе телефона
   assert.equal(inPlugin(asks('int', 'told!')), `class A {\n  Future<int> size() async { try {\n    final int? told = await channel.invokeMethod<int>('size');\n    return told!;\n  }${end('0')} }\n}\n`)
   assert.equal(inPlugin("Future<bool> get isOn async => await channel.invokeMethod('isOn');"), `class A {\n  Future<bool> get isOn async { try { return await await channel.invokeMethod('isOn'); }${end('false')} }\n}\n`)
   assert.equal(inPlugin("Future<List<int>> all() => channel.invokeMethod('all').then((all) => all as List<int>);"), `class A {\n  Future<List<int>> all() async { try { return await channel.invokeMethod('all').then((all) => all as List<int>); }${end('<int>[]')} }\n}\n`)
+  assert.equal(inPlugin("Future<Map<String, Object?>> get info => _info ??= channel.invokeMapMethod<String, Object?>('info').then((info) => info!);"), `class A {\n  Future<Map<String, Object?>> get info async { try { return await (_info ??= channel.invokeMapMethod<String, Object?>('info').then((info) => info!)); }${end('<String, Object?>{}')} }\n}\n`)
   assert.equal(inPlugin("Future<int?> age() {\n    return channel.invokeMethod<int>('age').then((age) => age!);\n  }"), `class A {\n  Future<int?> age() async { try { return await (() {\n    return channel.invokeMethod<int>('age').then((age) => age!);\n  })(); }${end('null')} }\n}\n`)
   assert.equal(inPlugin("Future<void> open() async {\n    final told = await channel.invokeMethod('open');\n    id = told['id'];\n  }"), `class A {\n  Future<void> open() async { try {\n    final told = await channel.invokeMethod('open');\n    id = told['id'];\n  }${end('')} }\n}\n`)
   // Nobody knows what to give in the place of a class, and one that only tells the phone something has nothing to miss.
@@ -498,6 +499,16 @@ test('слишком длинные для браузера числа в пак
   assert.deepEqual([...all.put().keys()], ['bridge'])
   assert.equal(read('copy/.dart_tool/tasweer/bridge/lib/bridge.dart'), `${is}${code.split('\n')[1]}\n`)
   assert.equal(all.learn(`${at('bridge/lib/bridge.dart')}:2:1: Error: x`), false)
+})
+
+test('плагины прошлых лет находят то, чем они кладут на экран карту или страницу, в новой библиотеке Flutter', () => {
+  const asks = (at) => `void show() => ${at}platformViewRegistry.registerViewFactory('map', (int id) => make());\n`
+  const moved = (word, as = '') => ` ${word} 'dart:ui_web'${as} show platformViewRegistry;`
+  assert.equal(withViews(`import 'dart:ui' as ui;\n${asks('ui.')}`), `import 'dart:ui' as ui;${moved('import', ' as ui')}\n${asks('ui.')}`)
+  assert.equal(withViews(`import "dart:ui";\n${asks('')}`), `import "dart:ui";${moved('import')}\n${asks('')}`)
+  // Some of them had a file that gives the whole library on, or another one on a phone.
+  assert.equal(withViews("export 'dart:ui';\n"), `export 'dart:ui';${moved('export')}\n`)
+  for (const same of ["import 'dart:ui' as ui;\nfinal a = ui.Color(1);\n", "export 'dart:ui' show Color;\n", `import 'dart:ui' as ui;\nimport 'dart:ui_web' as web;\n${asks('web.')}`, `import 'dart:ui' as ui;\nclass platformViewRegistry {}\n`]) assert.equal(withViews(same), same)
 })
 
 test('на страницу попадает то, что плагин просит туда вставить', (t) => {

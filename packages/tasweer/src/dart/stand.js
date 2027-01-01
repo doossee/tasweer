@@ -9,10 +9,11 @@ import { narrowAt } from './narrow.js'
 import { Pen } from './pen.js'
 import { fateOf, GONE, isEnded, isMeasured, isStretched, mainOf, siteOf, STOPS, UNKNOWN, WANTS, WHOLE, WORSE } from './room.js'
 import { remove, rowOf } from './rows.js'
+import { isPiece } from './spans.js'
 import { standing } from './standing.js'
 import { inSteps } from './steps.js'
 import { countsOf, habitOf, sizedAs } from './units.js'
-import { argOf, bare, isCounted, madeIn, unfix } from './values.js'
+import { argOf, bare, fixedBy, fixPoints, isCounted, madeIn, unfix } from './values.js'
 
 /**
  * @typedef {import('./room.js').Axis} Axis
@@ -80,8 +81,12 @@ const penOf = (s, mod, { way, look }) => new Pen(s, mod, way, look ?? { needs: n
 function around(s, mod, element, name, told = '') {
   const { cover, way } = element
   const isConst = !isCounted(told)
-  if (!isConst) unfix(s, mod, [...way.slice(0, way.indexOf(cover)), { type: 'New' }])
-  penOf(s, mod, element).wrap(cover, name, told, isConst)
+  const up = way.slice(0, way.indexOf(cover))
+  const points = isConst || !fixedBy(up) ? [] : fixPoints(cover)
+  const isWhole = points[0] === cover.start
+  if (!isConst) unfix(s, mod, [...up, cover])
+  if (!isWhole) for (const at of points) s.appendRight(at, 'const ')
+  penOf(s, mod, element).wrap(cover, name, told, isConst, isWhole ? 'const ' : '')
 }
 /** The same for something that others can see, and that can be chosen later. */
 const holding = (mod, edit, name, n) => `${name}${markOf(bornId(mod.file, edit.uid, 1010 + n))}`
@@ -92,12 +97,12 @@ function unshare(s, mod, row) {
   const gone = new Set()
   for (const element of inRow(mod, row)) {
     const share = shareOf(element)
-    if (share) pen.unwrap(share, bare(argOf(share, 'child').value))
+    if (share) pen.unwrap(share, argOf(share, 'child').value)
     if (!isShare(element)) continue
     // What it holds may be no block for the editor, `Expanded(child: _top())`, and stays all the same.
     const held = argOf(element.node, 'child')?.value
     if (held) {
-      pen.unwrap(element.node, bare(held))
+      pen.unwrap(element.node, held)
       continue
     }
     const isAll = element.listNode && (element.whole === element.node || (element.whole?.type === 'IfElement' && !element.whole.no && element.whole.yes === element.node))
@@ -155,7 +160,7 @@ function near(mod, ids, isFresh) {
     if (ids.has(element.id)) for (let up = element; up; up = up.holds) found.add(up)
     if (element.holds && ids.has(element.holds.id)) found.add(element)
   }
-  return [...mod.elements.values()].filter((element) => found.has(element)).flatMap((element) => [element, ...(isFlex(element) && isFresh(element) ? namedIn(mod, element) : [])])
+  return [...mod.elements.values()].filter((element) => found.has(element) && !isPiece(element)).flatMap((element) => [element, ...(isFlex(element) && isFresh(element) ? namedIn(mod, element) : [])])
 }
 /** The widget that a new one is a copy of, where that stands beside it: the two have the same room. */
 function twinOf(before, now, element) {

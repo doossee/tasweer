@@ -115,6 +115,7 @@ function clashes(mod, file, names, coming) {
 export function addImports(s, mod, wanted = [], more = []) {
   const { libraries } = librariesNow()
   const { unit } = mod
+  const head = libraries.headOf(unit)
   const all = () => [...freeNames(mod.ast), ...more, ...wanted.map((one) => one.component)]
   /** What one of the wanted names stands for. */
   const coming = (name) => {
@@ -128,7 +129,7 @@ export function addImports(s, mod, wanted = [], more = []) {
     if (!uri) continue
     if (isPrefix) {
       const file = libraries.where(uri, unit.path)
-      const known = unit.imports.find((line) => line.as && libraries.fileOf(line, unit.path) === file && Boolean(line.isLater) === isLater)
+      const known = head.imports.find((line) => line.as && libraries.fileOf(line, head.path) === file && Boolean(line.isLater) === isLater)
       const as = known?.as ?? freeName(mod, name)
       locals.set(name, as)
       if (!known) putLines(s, mod, [lineFor(mod, uri, `${isLater ? ' deferred' : ''} as ${as}`)])
@@ -137,7 +138,7 @@ export function addImports(s, mod, wanted = [], more = []) {
     const thing = libraries.named(libraries.where(uri, unit.path), name)
     const there = libraries.find(unit, name)
     if (!isHidden && (isSame(there, thing) || (there && !thing))) continue
-    const known = unit.imports.find((line) => line.as && isSame(libraries.gives({ path: unit.path, imports: [line] }, name, line.as)?.thing, thing))
+    const known = head.imports.find((line) => line.as && isSame(libraries.gives({ path: head.path, imports: [line] }, name, line.as)?.thing, thing))
     if (known) {
       locals.set(name, `${known.as}.${name}`)
       continue

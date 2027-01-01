@@ -40,8 +40,8 @@ class _Addresses {
   const next = withNative(code)
   assert.match(next, /^import 'package:tasweer_ffi\/ffi\.dart' as ffi;$/m)
   assert.match(next, /^final _open\$ = ffi\.tasweerFound<ffi\.Int Function\(ffi\.Pointer<ffi\.Char>, ffi\.Int\)>\('sqlite3_open'\); @ffi\.Native<$/m)
-  assert.match(next, /^\) => _open\$\(<Object\?>\[name, flags\]\) as int;$/m)
-  assert.match(next, /^void sqlite3_reset_all\(\) \{ _sqlite3_reset_all\$\(<Object\?>\[\]\); \}$/m)
+  assert.match(next, /^\) => _open\$\(\[name, flags\]\) as int;$/m)
+  assert.match(next, /^void sqlite3_reset_all\(\) \{ _sqlite3_reset_all\$\(\[\]\); \}$/m)
   const place = "ffi.tasweerAt<ffi.Pointer<ffi.Char>>('sqlite3_temp_directory').value"
   assert.ok(next.includes(`ffi.Pointer<ffi.Char> get sqlite3_temp_directory => ${place}; set sqlite3_temp_directory(ffi.Pointer<ffi.Char> value) { ${place} = value; }`))
   // A place is asked for by the name that the library has for it.
@@ -70,11 +70,17 @@ final close = ffi.DynamicLibrary.open('libsqlite3.so')
     .lookupFunction<_close_C, _close_Dart>('sqlite3_close');
 final other = pointer.asFunction<_close_Dart>();
 final own = pointer.asFunction<Foreign>();
+
+class Factory {
+  int make(ffi.Pointer<ffi.Void> Object) => pointer.asFunction<int Function(ffi.Pointer<ffi.Void> Object)>()(Object);
+}
 `
   const next = withNative(code)
-  assert.match(next, /_errPtr\n {6}\.tasweerAs\(\(call\) => \(ffi\.Pointer<ffi\.Void> a0, int a1\) \{ call\(<Object\?>\[a0, a1\]\); \}\);/)
-  assert.match(next, /\n {4}\.lookup<ffi\.NativeFunction<_close_C>>\('sqlite3_close'\)\.tasweerAs\(\(call\) => \(ffi\.Pointer<ffi\.Void> a0\) => call\(<Object\?>\[a0\]\) as int\);/)
-  assert.match(next, /final other = pointer\.tasweerAs\(\(call\) => \(ffi\.Pointer<ffi\.Void> a0\) => call\(<Object\?>\[a0\]\) as int\);/)
+  // Whatever a function calls what it is told, `Object` too, is no type in there.
+  assert.match(next, /make\(ffi\.Pointer<ffi\.Void> Object\) => pointer\.tasweerAs\(\(call\) => \(ffi\.Pointer<ffi\.Void> a0\) => call\(\[a0\]\) as int\)\(Object\);/)
+  assert.match(next, /_errPtr\n {6}\.tasweerAs\(\(call\) => \(ffi\.Pointer<ffi\.Void> a0, int a1\) \{ call\(\[a0, a1\]\); \}\);/)
+  assert.match(next, /\n {4}\.lookup<ffi\.NativeFunction<_close_C>>\('sqlite3_close'\)\.tasweerAs\(\(call\) => \(ffi\.Pointer<ffi\.Void> a0\) => call\(\[a0\]\) as int\);/)
+  assert.match(next, /final other = pointer\.tasweerAs\(\(call\) => \(ffi\.Pointer<ffi\.Void> a0\) => call\(\[a0\]\) as int\);/)
   // What such a type says stands in another file, and there is nobody to ask.
   assert.match(next, /final own = pointer\.asFunction<Foreign>\(\);/)
   assert.equal(linesOf(next), linesOf(code))
@@ -209,4 +215,26 @@ test('библиотека Dart для таких вызовов: что в не
   assert.match(code, /^part "abi\.dart";\npart 'native\.dart';$/m)
   assert.match(code, /^import 'dart:async';\nimport 'dart:js_interop';$/m)
   assert.deepEqual([...all.keys()], ['ffi.dart', 'abi.dart', 'native.dart'])
+})
+
+test('пакет, написанный до Dart 3, расширяет классы этой библиотеки и здесь', () => {
+  const code = ffiOf(new Map([['ffi.dart', 'library;\n'], ['struct.dart', 'part of "dart:ffi";\n\nabstract base class Struct extends _Compound implements SizedNativeType {}\nfinal class Packed {}\nabstract interface class Finalizable {}\nabstract class Allocator {}\n']])).get('struct.dart')
+  assert.deepEqual(code.match(/^.*class \w+/gm), ['abstract class Struct', 'class Packed', 'abstract class Finalizable', 'abstract class Allocator'])
+})
+
+test('у списка и у структуры в библиотеке одного значения нет, и пакет с ними всё равно собирается', () => {
+  const code = `import 'dart:ffi' as ffi;
+@ffi.Array.multi([32])
+@ffi.Native<ffi.Array<ffi.Pointer<ffi.Void>>>(symbol: '_NSConcreteGlobalBlock')
+external ffi.Array<ffi.Pointer<ffi.Void>> NSConcreteGlobalBlock;
+@ffi.Native<Options>()
+external Options options;
+@ffi.Native<ffi.Pointer<ffi.Char>>()
+external ffi.Pointer<ffi.Char> version;
+@ffi.Native<ffi.UnsignedLongLong>()
+external int count;
+`
+  const at = (name) => new RegExp(`get ${name} => (.*?); ?set`).exec(withNative(code))[1]
+  assert.deepEqual(['NSConcreteGlobalBlock', 'options'].map(at), ["throw UnsupportedError('dart:ffi')", "throw UnsupportedError('dart:ffi')"])
+  assert.deepEqual(['version', 'count'].map(at), ["ffi.tasweerAt<ffi.Pointer<ffi.Char>>('version').value", "ffi.tasweerAt<ffi.UnsignedLongLong>('count').value"])
 })

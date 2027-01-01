@@ -20,7 +20,7 @@ import { COMPLAINING, complaintIn, FAULT, faultIn, isPosed } from "@/lib/complai
 import { openingAt, partOf, seenPart, type Seen } from "@/lib/cuts"
 import { groundIn, isMade, lineOf, ownAt, standsOut, wears, type Design } from "@/lib/design"
 import { distances } from "@/lib/distances"
-import { type Condition, isApp, mirrorOf } from "@/lib/flutter"
+import { type Condition, isApp, isPiece, mirrorOf } from "@/lib/flutter"
 import { canReplace, isDrawing } from "@/lib/drawings"
 import { addressIn, pageOf, useReturn } from "@/lib/frame"
 import { useCut } from "@/lib/framing"
@@ -38,7 +38,7 @@ import { hasMenu, isPressable, leaveOpen, pressAt } from "@/lib/press"
 import { GUARD, ONE } from "@/lib/samples"
 import { seamAt, textAround } from "@/lib/seams"
 import { seenAt } from "@/lib/seen"
-import { ASK, besides, blockOf, chainOf, findDropsFrom, FROM_DATA, homeOf, isAsleep, isOpen, isProse, line, linesOf, lookOf, meant, partAt, pulledBy, readTree, rectOf, sameTree, sentFrom, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
+import { ASK, besides, blockOf, chainOf, findDropsFrom, FROM_DATA, homeOf, isAsleep, isOpen, isProse, line, linesIn, linesOf, lookOf, meant, partAt, pulledBy, readTree, rectOf, sameTree, sentFrom, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
 import { carry, judge, pullOf } from "@/lib/drag"
 import { areaOf, gapAmong, isAt, isAtOthers, itemOf, nameOfThing, placeAt, rectOfThing, type Among, type Thing, type ThingDoing } from "@/lib/things"
 import { isOn, partsOf, rangeOf, saidBy, typeOver, wordsAt, type Part, type Words } from "@/lib/typing"
@@ -1168,8 +1168,9 @@ export function DeviceFrame(props: Props) {
     tree?.byId.get(id)?.map((n, i) => {
         // The block and the part of it that has the same id are one thing. The samples of a component are not: each of them looks different.
         if (n !== one && (n.of || n === one?.of || (one && tree.samples))) return null
-        const r = partOf([n], openings)
-        return r && <Outline key={`${kind}${id}${i}`} kind={one && one !== n ? "twin" : kind} tone={toneOf(model, id)} style={{ ...place(r), borderRadius: round(n) }} label={(one ? one === n : i === 0) ? label : undefined} inside={onCanvas(r).top < 20} />
+        // One around all lines of a piece of a text would hold its neighbours too.
+        const lines = known(id) && isPiece(model, model.elements[id]) ? n.doms.flatMap((dom) => linesIn(dom).map((line) => seenPart(line, openingAt(dom, openings)))) : [partOf([n], openings)]
+        return lines.map((r, j) => r && <Outline key={`${kind}${id}${i}-${j}`} kind={one && one !== n ? "twin" : kind} tone={toneOf(model, id)} style={{ ...place(r), borderRadius: round(n) }} label={!j && (one ? one === n : i === 0) ? label : undefined} inside={onCanvas(r).top < 20} />)
       })
 
   /** The outline of a part that no block of the code stands for. */

@@ -6,10 +6,10 @@ import { PAGE, pageWith, shop } from '../../tasweer/test/flutter.js'
 import './alias.js'
 import { inline } from './page.js'
 
-const { copyAll, moveAll, outermost, wrapAll } = await import('../src/lib/blocks.ts')
+const { canWrap, copyAll, moveAll, outermost, wrapAll } = await import('../src/lib/blocks.ts')
 const { copyAround, isAbout, saidBy } = await import('../src/lib/copies.ts')
 const { optionsOf, storyOf, titleOf } = await import('../src/lib/disputes.ts')
-const { isHolder, mean, plainTrouble, readyName, smallName } = await import('../src/lib/flutter.ts')
+const { isHolder, isPiece, mean, plainTrouble, readyName, smallName } = await import('../src/lib/flutter.ts')
 const { rowOf } = await import('../src/lib/icons.ts')
 const { hasOwnLook, isDeaf, isStaged, onlyInAll, quickOf, slotOf, usualOf } = await import('../src/lib/kinds.ts')
 const { dropAt, layerRows } = await import('../src/lib/layers.ts')
@@ -17,7 +17,7 @@ const { listOf, propertiesOf, shownNow, stepBy, stepFor, stepsOf, themeFor } = a
 const { colorWords, propName, typeWords, valueName } = await import('../src/lib/names.ts')
 const { preview } = await import('../src/lib/preview.ts')
 const { decidesOn, withRoom } = await import('../src/lib/sides.ts')
-const { findDrops, homeIn, isBox, lookOf, meant, nextTo, pulledBy, readTree, wholeOf } = await import('../src/lib/tree.ts')
+const { findDrops, homeIn, isBox, linesIn, lookOf, meant, nextTo, pulledBy, readTree, wholeOf } = await import('../src/lib/tree.ts')
 const { choicesOf } = await import('../src/lib/variants.ts')
 const { linesOf, nameOf } = await import('../src/lib/words.ts')
 
@@ -126,7 +126,7 @@ function page(...inside) {
   const build = ([ids, place, ...kids]) => {
     const top = looks.size * 50
     const dom = { ownerDocument: doc, tasweer: ids, matches: () => false, getBoundingClientRect: () => ({ left: 0, right: 400, width: 400, top, bottom: top + 40, height: 40 }) }
-    looks.set(dom, { position: 'absolute', color: 'red', getPropertyValue: (name) => (name === '--tasweer-place' ? place : '') })
+    looks.set(dom, { position: 'absolute', color: 'red', clipPath: 'none', getPropertyValue: (name) => (name === '--tasweer-place' ? place : '') })
     dom.children = kids.map(build)
     for (const kid of dom.children) kid.parentElement = dom
     return dom
@@ -277,6 +277,52 @@ test('a press on the words of a button is about the button, also where they stan
   assert.deepEqual([pressed(words), pressed(words, title), pressed(words, button), pressed(words, icon), pressed(title), pressed(more)], [button, button, words, words, title, more])
   // An icon beside the words is chosen by itself.
   assert.equal(pressed(icon), icon)
+})
+
+test('a piece of a text is chosen at once, and goes among the pieces of any text by the lines that they stand on', async () => {
+  const lab = await shop({ [PAGE]: pageWith(`Column(children: [Text.rich(TextSpan(text: 'а', children: [TextSpan(text: 'б'), TextSpan(text: 'в')])), RichText(text: TextSpan(children: [TextSpan(text: 'г')])), FilledButton(onPressed: () {}, child: Text.rich(TextSpan(children: [TextSpan(text: 'д')]))), Card(), RichText(text: TextSpan(children: steps()))])`, { before: `    List<TextSpan> steps() => [TextSpan(text: 'е')];\n` }) })
+  const model = { ...(await lab.project.model()), platform: 'flutter' }
+  const [column, text, rich, button, label, card, given] = [['Column'], ['Text.rich'], ['RichText'], ['FilledButton'], ['Text.rich', 1], ['Card'], ['RichText', 1]].map(([tag, nth]) => lab.at(PAGE, tag, nth))
+  const [step, long, last, far, inner] = [0, 1, 2, 3, 4].map((nth) => lab.at(PAGE, 'TextSpan', nth))
+  const { doc } = page([[column], '', [[text], '', [[long], ''], [[last], '']], [[rich], '', [[far], '']], [[button], '', [[label], '', [[inner], '']]], [[card], ''], [[given], '', [[step], '']]])
+  const tree = readTree(doc)
+  const at = (id) => tree.byId.get(id)?.[0] ?? null
+  const put = (id, left, top, right, bottom) => Object.assign(at(id).doms[0], { getBoundingClientRect: () => ({ left, top, right, bottom, width: right - left, height: bottom - top }) })
+  put(column, 0, 0, 400, 400)
+  put(text, 0, 0, 300, 40)
+  // It begins behind the first word and ends in the next line, where the last piece goes on.
+  put(long, 0, 0, 300, 40)
+  Object.assign(doc.defaultView.getComputedStyle(at(long).doms[0]), { clipPath: 'polygon(300px 0px, 300px 20px, 80px 20px, 80px 40px, 0px 40px, 0px 20px, 100px 20px, 100px 0px)' })
+  put(last, 80, 20, 200, 40)
+  put(rich, 0, 60, 300, 80)
+  put(far, 0, 60, 60, 80)
+  put(button, 0, 100, 400, 140)
+  put(label, 100, 110, 300, 130)
+  put(inner, 100, 110, 200, 130)
+  put(card, 0, 160, 400, 300)
+  put(given, 0, 320, 300, 340)
+  put(step, 0, 320, 60, 340)
+  assert.deepEqual(linesIn(at(long).doms[0]), [{ left: 100, top: 0, right: 300, bottom: 20 }, { left: 0, top: 20, right: 80, bottom: 40 }])
+  assert.deepEqual(linesIn(at(last).doms[0]), [{ left: 80, top: 20, right: 200, bottom: 40 }])
+
+  const drop = (carried, over, x, y, fresh) => findDrops(model, tree, null, at(carried), at(over), x, y, fresh)[0]
+  const [first, second] = [drop(last, long, 110, 10), drop(far, long, 70, 30)]
+  assert.deepEqual([first.place, first.line.right, first.line.bottom], [{ before: long }, 98, 20])
+  assert.deepEqual([second.place, second.line.left, second.line.top], [{ after: long }, 82, 20])
+  // The end of the line is not nearer to what stands in the next one.
+  assert.deepEqual(drop(far, text, 290, 18).place, { after: long })
+  assert.deepEqual([drop(long, far, 10, 70).place, drop(long, far, 50, 70).place, drop(far, inner, 110, 120).place], [{ before: far }, { after: far }, { before: inner }])
+  // A function may give the pieces of a text, and then they are in no widget of the code.
+  assert.deepEqual([model.elements[step].parent, drop(far, step, 10, 330).place, drop(far, given, 200, 330).place], [null, { before: step }, { after: step }])
+  // Where there is no text it stays in its own, and what was copied goes like the piece itself.
+  assert.deepEqual([drop(far, card, 200, 200).place, drop(null, far, 10, 70, { kinds: ['TextSpan'] }).place], [null, { before: far }])
+  assert.deepEqual([drop(card, long, 110, 10).place, drop(null, far, 10, 62, { block: 'text' }).place], [{ before: text }, { before: rich }])
+
+  const pressed = (id, selected) => meant(model, tree, at(id), null, at(selected)).id
+  assert.deepEqual([pressed(long), pressed(far, rich), pressed(inner), pressed(inner, button)], [long, far, button, inner])
+  assert.deepEqual([[long], [long, last], [text], [text, rich]].map((ids) => canWrap(model, ids.map((id) => model.elements[id]))), [false, false, true, true])
+  assert.deepEqual([model.elements[long], { tag: 'TextSpan', component: 'lib/own.dart#TextSpan' }, { kinds: ['TextSpan'] }, { kinds: ['TextSpan', 'Text'] }, { block: 'text' }, model.elements[text]].map((what) => isPiece(model, what)), [true, false, true, false, false, false])
+  assert.ok(!isPiece({ platform: 'react' }, model.elements[long]), 'a site may have a component by that name')
 })
 
 test('a widget floats only when the app says so', () => {

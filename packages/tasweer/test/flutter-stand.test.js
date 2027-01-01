@@ -24,6 +24,10 @@ const COLUMN = 'Column(mainAxisSize: MainAxisSize.min, spacing: AppSpacing.md, c
 test('в ряду и колонке блок, которому нужна граница, получает свою долю места', async () => {
   assert.equal(await shownBy(inBody(`Column(children: [Text('а'), TextField()])`), wrap('TextField')), inBody(`Column(children: [Text('а'), ${ROW}[Expanded(child: TextField())])])`))
   assert.equal(await shownBy(inBody(`Column(children: [Text('а'), const TextField()])`), wrap('TextField')), inBody(`Column(children: [Text('а'), ${ROW}[const Expanded(child: TextField())])])`))
+  // Here only what stands before the dot is a constant, and not what comes out of all of it.
+  const files = { 'lib/framed.dart': `import 'package:flutter/material.dart';\n\nextension Framed on Widget {\n  Widget framed() => Padding(padding: const EdgeInsets.all(8), child: this);\n}\n` }
+  const framed = [inBody(`Column(children: [Text('а'), const TextField().framed(), Row(children: [])])`), move('TextField', 0, into('Row')), { files, imports: "import 'framed.dart';\n" }]
+  assert.equal(await shownBy(...framed), inBody(`Column(children: [Text('а'), Row(children: [Expanded(child: const TextField().framed())])])`))
   for (const [direction, begin] of [['row', ROW], ['column', COLUMN]]) {
     assert.equal(await shownBy(inBody(`ListView(children: [Text('а')])`), wrap('ListView', 0, direction)), inBody(`${begin}[Expanded(child: ListView(children: [Text('а')]))])`))
   }
@@ -70,7 +74,7 @@ test('смена направления забирает доли там, где
   assert.equal(await shownBy(inList(search), [dress('Row', { '/direction': 'flex-col' }), dress('Column', { '/direction': 'flex-row' })]), inList(search))
   assert.equal(await shownBy(inList(`Row(children: [Text('а'), Spacer(), Text('б')])`), dress('Row', { '/direction': 'flex-col' })), inList(`Column(children: [Text('а'), Text('б')])`))
   // What a share holds may be no block for the editor: a function, a choice, a constant. It stays all the same.
-  const held = ['_top()', 'isOpen ? widget.child : null', 'kLine', "const Text('б')", 'Text(name)']
+  const held = ['_top()', 'isOpen ? widget.child : null', 'kLine', "const Text('б')", 'Text(name)', 'widget.child!']
   for (const [n, one] of held.entries()) {
     const plain = one.replace(/ \? (.+) : null/, ' ? $1 : const SizedBox()')
     assert.equal(await shownBy(inList(`Row(children: [Text('а'), ${n % 2 ? 'Flexible' : 'Expanded'}(child: ${plain}), Text('в')])`), dress('Row', { '/direction': 'flex-col' })), inList(`Column(children: [Text('а'), ${plain}, Text('в')])`), one)
@@ -79,6 +83,23 @@ test('смена направления забирает доли там, где
   assert.equal(await shownBy(inBody(`Column(children: [Text('а'), Expanded(child: ListView(children: [Text('б')]))])`), dress('Column', { '/direction': 'flex-row' })), inBody(`Row(children: [Text('а'), Expanded(child: ListView(children: [Text('б')]))])`))
   // A page has no end for the height of a row, so it is as high as what stands in it.
   assert.equal(await shownBy(inList(`Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [Text('а'), Text('б')])`), dress('Column', { '/direction': 'flex-row' })), inList(`Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('а'), Text('б')])`))
+})
+
+test('без доли места код блока стоит на том же расстоянии от края, что и его соседи', async () => {
+  const page = (...lines) => `Scaffold(\n      body: Row(\n        children: [\n${lines.map((line) => `          ${line}\n`).join('')}        ],\n      ),\n    )`
+  const share = ['Expanded(', '  child: Column(', '    children: [', "      Text('''а", "   б'''),", '    ],', '  ),', '),']
+  const held = ['Column(', '  children: [', "    Text('''а", "   б'''),", '  ],', '),']
+  // A line inside of a text stays where it is: the blanks before it are what the app shows.
+  const at = (lines, by) => lines.map((line) => (/^ {3}б/.test(line) ? line : by + line))
+  const written = (...lines) => page(...lines).replaceAll(/^ {10}( {3}б)/gm, '$1')
+  const before = written(...share, "Text('в'),")
+  /** The widget of the page with all its lines, as `shownBy` does not show it. */
+  const linesBy = async (code, make) => /return ([^]*?);\n  \}\n\}/.exec((await edited(code, make)).code(PAGE))[1]
+  const both = (at) => ({ type: 'wrap', id: at('Column'), last: at('Text', 1), direction: 'column', name: 'колонка' })
+  assert.equal(await linesBy(before, both), written(
+    'Expanded(', '  child: Column(', '    mainAxisSize: MainAxisSize.min,', '    spacing: AppSpacing.md,', '    children: [', ...at(held, '      '), "      Text('в'),", '    ],', '  ),', '),',
+  ))
+  assert.equal(await linesBy(before.replace("Text('в')", 'Card()'), move('Column', 0, (at) => ({ into: at('Card') }))), written('Card(', '  child: Column(', ...at(held.slice(1, -1), '  '), '  ),', '),'))
 })
 
 test('во всю ширину ряда блок растягивает его доля, а где границы нет, Tasweer так и говорит', async () => {

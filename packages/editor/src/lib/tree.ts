@@ -2,7 +2,7 @@
 import { addressOf, type ElementInfo, type Model, type Place } from './api'
 import { CALLED } from './called'
 import { hasFrame } from './colors'
-import { isFlutter, isTile, mirrorRoot, placedLook, smallName, widgetsAt } from './flutter'
+import { isFlutter, isPiece, isText, isTile, mirrorRoot, placedLook, smallName, widgetsAt } from './flutter'
 import { beyond, isDoorway, markedFiberOf, markedRoot, reactIn } from './marks'
 import { vueFiberOf, vueRoots } from './vue'
 
@@ -248,6 +248,15 @@ export function rectOf(nodes: TreeNode[]): Rect | null {
   }
 }
 
+/** The lines of a text that a piece of it stands on, from its first word to its last one. The rest of its box belongs to its neighbours. See `inLines` in packages/tasweer/src/flutter/app/mirror.js. */
+export function linesIn(dom: Element): Rect[] {
+  const { left, top, right, bottom } = dom.getBoundingClientRect()
+  // Down along the ends of the lines, and up again along their beginnings.
+  const around = [...lookOf(dom).clipPath.matchAll(/(-?[\d.]+)px (-?[\d.]+)px/g)].map(([, x, y]) => ({ x: left + Number(x), y: top + Number(y) }))
+  if (!around.length) return [{ left, top, right, bottom }]
+  return Array.from({ length: around.length / 4 }, (_, i) => ({ left: around.at(-1 - 2 * i)!.x, top: around[2 * i].y, right: around[2 * i].x, bottom: around[2 * i + 1].y }))
+}
+
 /**
  * The Figma rule. On a page you reach what the page itself lays out; the insides of a reused
  * component are closed until that component is entered.
@@ -439,11 +448,11 @@ export function meant(model: Model, tree: Tree, hit: TreeNode | null, entered: s
   const button = node && buttonAround(model, node)
   return button && !chainOf(selected).includes(button) ? button : node
 }
-/** The button of an app that these words are in, whatever stands between them. A row of a list is mostly read, and its words are chosen at once. */
+/** The button of an app that these words are in, whatever stands between them. A row of a list is mostly read, and its words are chosen at once, and so are the pieces of a text. */
 export function buttonAround(model: Model, words: TreeNode): TreeNode | null {
   const { grip } = model.elements[words.id]
   const button = grip ? chainOf(words).find((n) => n.id === bearerOf(model, grip)) : null
-  return button && !isTile(model.elements[button.id]) ? button : null
+  return button && !isTile(model.elements[button.id]) && !isText(model.elements[button.id]) ? button : null
 }
 
 /** One level deeper than a component: the part of it that this node lies in. */
@@ -492,7 +501,7 @@ export function step(model: Model, tree: Tree, node: TreeNode, entered: string |
   return row[row.indexOf(node) + (way === 'next' ? 1 : -1)] ?? null
 }
 
-type Sibling = { id: string; unit: number; rect: Rect; dom: Element; node: TreeNode }
+type Sibling = { id: string; unit: number; rect: Rect; /** Those of a piece of a text. */ lines?: Rect[]; dom: Element; node: TreeNode }
 
 /** What a list shows, in one rendered copy of its holder. */
 function blocksOf(model: Model, tree: Tree, list: string, holder: TreeNode | null): Sibling[] {
@@ -503,7 +512,8 @@ function blocksOf(model: Model, tree: Tree, list: string, holder: TreeNode | nul
   }
   return [...units].flatMap(([unit, nodes]) => {
     const rect = rectOf(nodes)
-    return rect ? [{ id: nodes[0].id, unit, rect, dom: nodes[0].doms[0], node: nodes[0] }] : []
+    const [{ id, doms: [dom] }] = nodes
+    return rect ? [{ id, unit, rect, ...(isPiece(model, model.elements[id]) && { lines: nodes.flatMap((n) => n.doms.flatMap(linesIn)) }), dom, node: nodes[0] }] : []
   })
 }
 
@@ -781,6 +791,13 @@ function goesSideways(dom: Element | undefined) {
 
 /** How far a point is from a rectangle. */
 const gapTo = (r: Rect, x: number, y: number) => Math.hypot(Math.max(r.left - x, 0, x - r.right), Math.max(r.top - y, 0, y - r.bottom))
+/** Whether whoever reads these lines up to a point has more than half of them behind. */
+function isLate(lines: Rect[], x: number, y: number) {
+  const wide = ({ left, right }: Rect) => right - left
+  const all = (some: Rect[]) => some.reduce((sum, r) => sum + wide(r), 0)
+  const at = lines.reduce((a, b) => (gapTo(b, x, y) < gapTo(a, x, y) ? b : a))
+  return all(lines.slice(0, lines.indexOf(at))) + Math.min(Math.max(x - at.left, 0), wide(at)) > all(lines) / 2
+}
 /** The frame and the page have their ends this near to each other: nothing is between them. */
 const MEETS = 24
 const covers = (a: Rect, b: Rect) => a.left <= b.left && a.top <= b.top && a.right >= b.right && a.bottom >= b.bottom
@@ -819,9 +836,12 @@ export function findDrops(model: Model, tree: Tree, entered: string | null, node
     const bar = size && model.elements[n.id].spots && rectOf([n])
     return Boolean(bar) && size!.bottom - size!.top > bar!.bottom - bar!.top
   }
-  // An icon still finds another place in its own button.
-  const boxes = path.filter((n) => n !== own && (n.id === el?.parent || hasSpot(model, n, what) || (isBox(model, n) && !isTooTall(n))))
-  const gap = ({ rect }: { rect: Rect }) => gapTo(rect, x, y)
+  // One that is the whole of a text, `isNew ? TextSpan(…) : TextSpan(…)`, has no room beside it.
+  const hasPieces = (n: TreeNode) => n.children.some(({ id }) => model.elements[id]?.list && !model.elements[id].alone && isPiece(model, model.elements[id]))
+  const isWords = isPiece(model, el ?? fresh ?? {})
+  // A piece of a text goes among those of any text, and nowhere else. An icon still finds another place in its own button.
+  const boxes = path.filter((n) => n !== own && (isWords ? hasPieces(n) : n.id === el?.parent || hasSpot(model, n, what) || (isBox(model, n) && !isTooTall(n))))
+  const gap = ({ rect, lines = [rect] }: { rect: Rect; lines?: Rect[] }) => Math.min(...lines.map((r) => gapTo(r, x, y)))
   // An empty box between two blocks is no block to stand beside, only the room there.
   const seen = (row: Sibling[]) => (el?.gap ? row : row.filter(({ id }) => !model.elements[id].gap))
   const inside = (n: TreeNode) => {
@@ -846,7 +866,7 @@ export function findDrops(model: Model, tree: Tree, entered: string | null, node
   const least = Math.min(...rows.flat().map(gap))
   const closest = rows.flat().filter((s) => gap(s) === least)
   // One that is empty takes the block, unless the pointer is at something in its header.
-  if (!closest.length || (holder && least > 0 && !rows.flat().some((s) => model.elements[s.id].parent))) {
+  if (!closest.length || (holder && least > 0 && !isWords && !rows.flat().some((s) => model.elements[s.id].parent))) {
     const rect = holder && rectOf([holder])
     return holder && rect ? [{ place: { into: holder.id, ...(hasSpot(model, holder, what) && { first: true }) }, line: rect, into: true }] : []
   }
@@ -855,8 +875,8 @@ export function findDrops(model: Model, tree: Tree, entered: string | null, node
     let blocks = rows.find((row) => row.includes(target))!
     const { list, apart } = model.elements[target.id]
     const own = Boolean(el?.list) && list === el!.list
-    const inRow = apart && !own ? false : blocks.length === 1 ? goesSideways(target.dom) : isBeside(target.rect, blocks.map((s) => s.rect))
-    const after = inRow ? x > (target.rect.left + target.rect.right) / 2 : y > (target.rect.top + target.rect.bottom) / 2
+    const inRow = target.lines ? true : apart && !own ? false : blocks.length === 1 ? goesSideways(target.dom) : isBeside(target.rect, blocks.map((s) => s.rect))
+    const after = target.lines ? isLate(target.lines, x, y) : inRow ? x > (target.rect.left + target.rect.right) / 2 : y > (target.rect.top + target.rect.bottom) / 2
     // A plain wrapper that is all there is has the place at its end in itself: there the blocks keep the same distance from each other.
     while (!inRow && !own && blocks.length === 1 && isBox(model, target.node) && !model.elements[target.id].loop && !hasFrame(lookOf(target.dom))) {
       const [stack = [], ...more] = inside(target.node).rows
@@ -864,7 +884,7 @@ export function findDrops(model: Model, tree: Tree, entered: string | null, node
       if (!next || isBeside(next.rect, stack.map((s) => s.rect)) || Math.abs(after ? next.rect.bottom - target.rect.bottom : next.rect.top - target.rect.top) > 0.5) break
       ;[target, blocks] = [next, stack]
     }
-    const r = target.rect
+    const r = target.lines?.at(after ? -1 : 0) ?? target.rect
     const line = inRow
       ? { left: after ? r.right + 2 : r.left - 4, right: after ? r.right + 4 : r.left - 2, top: r.top, bottom: r.bottom }
       : { left: r.left, right: r.right, top: after ? r.bottom + 2 : r.top - 4, bottom: after ? r.bottom + 4 : r.top - 2 }
