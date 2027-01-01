@@ -9,7 +9,7 @@ import type { Look } from "@/lib/preview"
 import { chainTo, given, PROPERTIES, splitKey, stepBy, stepFor, stepsOf } from "@/lib/properties"
 import { codesOf } from "@/lib/sides"
 import { lookOf, seenBy, speaks, typeOf, type Tree, type TreeNode } from "@/lib/tree"
-import type { Want, Written } from "@/lib/written"
+import { isLike, type Want, type Written } from "@/lib/written"
 
 export { hasFrame }
 
@@ -155,6 +155,8 @@ const wordFor = (words: string[]) => {
   for (let n = words.length; n; n--) if (NAMES[words.slice(0, n).join("-")] && (n === words.length || !ENDS[words.at(-1)!])) return NAMES[words.slice(0, n).join("-")]
   return ENDS[words.at(-1) ?? ""] ?? null
 }
+/** What nothing tells the kind of. */
+export const NAMELESS = "Часть"
 /** What a person calls it: "Вкладка", and with its state "Вкладка, выбранная". */
 export function nameOf(piece: Piece, written: Pick<Written, "prefix" | "nameOf">): { name: string; state: string } {
   const by = (dom: HTMLElement) => {
@@ -164,7 +166,7 @@ export function nameOf(piece: Piece, written: Pick<Written, "prefix" | "nameOf">
     return (cls && wordFor(parted(cls, written.prefix))) ?? ROLES[dom.getAttribute("role") ?? ""] ?? TAGS[dom.localName] ?? null
   }
   // What only holds a window in its place is not what is seen of it.
-  const name = [...piece.filter((dom) => hasFrame(lookOf(dom))), ...piece].map(by).find((one) => one !== null) ?? (piece.some(speaks) ? "Текст" : piece.at(-1)?.querySelector("svg") ? "Значок" : "Часть")
+  const name = [...piece.filter((dom) => hasFrame(lookOf(dom))), ...piece].map(by).find((one) => one !== null) ?? (piece.some(speaks) ? "Текст" : piece.at(-1)?.querySelector("svg") ? "Значок" : NAMELESS)
   const classes = piece.flatMap((dom) => [...dom.classList].flatMap((cls) => parted(cls, written.prefix).at(-1) ?? []))
   const said = Object.keys(STATES).find((state) => classes.includes(state) || piece.some((dom) => dom.getAttribute(`aria-${state}`) === "true" || dom.dataset.state === state))
   const state = !said ? "" : / /.test(STATES[said]) ? STATES[said] : STATES[said] + ENDINGS.find(([end]) => end.test(name))![1]
@@ -187,7 +189,7 @@ export function kindsIn(ground: Ground, written: Written, most = 14): Piece[] {
     }
     const piece = pieceOf(dom, ground)
     const called = nameOf(piece, written)
-    if (!found.has(fullName(called)) && called.name !== "Часть") found.set(fullName(called), piece)
+    if (!found.has(fullName(called)) && called.name !== NAMELESS) found.set(fullName(called), piece)
     for (const child of (piece.at(-1) ?? dom).children) visit(child)
   }
   ground.tops.forEach(visit)
@@ -266,12 +268,14 @@ type Site = {
   tops: Element[]
   /** Whether a class of the project is there only for this component. */
   isOwn(name: string): boolean
+  /** The class that a copy of a component is known by, where all that is changed in it has to go by that. */
+  mark?: string | null
   /** The copy that this stands in, `<Button className="!px-0">`. */
   copy?: ElementInfo | null
 }
 /** The look of a part, in the same words as that of any block, and how to write another one. */
 export function readPiece(piece: Piece, written: Written, site: Site) {
-  const { theme, colorValues, tops, isOwn, copy = null } = site
+  const { theme, colorValues, tops, isOwn, mark, copy = null } = site
   const looks = new Map(piece.map((dom) => [dom, lookOf(dom)]))
   const styleOf = (dom: HTMLElement) => looks.get(dom)!
   const [outer, inner] = [piece[0], piece.at(-1)!]
@@ -392,7 +396,7 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
       const color = util && PROPERTIES[property].color ? util.slice(PROPERTIES[property].color.length + 1) : undefined
       const css = util && color === undefined ? cssOf(property, util, theme) : null
       const dom = whose(property)
-      const ways: Way[] = written.waysTo({ dom, names, state, want: wantOf(property, css), tops, isOwn, but })
+      const ways: Way[] = written.waysTo({ dom, names, state, want: wantOf(property, css), tops, isOwn, mark, but })
       const line: Record<string, string> = property.startsWith("border") && util && /^border(Width|[TRBL])$/.test(property) && css !== "0px" && styleOf(box).borderTopStyle === "none" ? { "border-style": "solid" } : {}
       return [key, { css: { ...Object.fromEntries(names.map((name) => [name, util === null ? null : (css ?? "")])), ...line }, util: util && (state ? `${state}:${util}` : util), ...(color !== undefined && { color }), ways }]
     })
@@ -407,7 +411,7 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
     const isOwn = line?.dom === dom
     const by = line?.rule && isOwn ? [line.by.text, ...written.cascade.trail(line).flatMap(({ said }) => (said?.dom === dom && said.rule ? said.by.text : []))] : []
     const words = written.wordsFor(dom, by)
-    const all = words ? [...dom.ownerDocument.querySelectorAll<HTMLElement>(words)] : [dom]
+    const all = words ? [...dom.ownerDocument.querySelectorAll<HTMLElement>(words)] : mark ? [...dom.ownerDocument.querySelectorAll<HTMLElement>(dom.localName)].filter((one) => isLike(one, dom)) : [dom]
     // A tab that is selected is one of the tabs, but another line gives it its colour. Those that stand alike have theirs from the same one.
     const kinds = new Map<string, boolean>()
     const isAlike = (one: HTMLElement) => {

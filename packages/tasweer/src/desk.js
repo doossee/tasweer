@@ -907,10 +907,10 @@ export async function openDesk(host, settings = {}) {
   const change = async (run, title, page, goesOn) => {
     if (!sessions.current) sessions.create()
     const first = unchanged()
-    let told = { select: null, left: null, shared: null, isStill: false }
+    let told = { select: null, left: null, shared: null, isStill: false, alone: null }
     const files = await project.track(async () => {
       const result = await signed(project, page, run)
-      if (result.files) told = { select: result.select ?? null, left: result.left ?? null, shared: result.shared ?? null, isStill: Boolean(result.isStill) }
+      if (result.files) told = { select: result.select ?? null, left: result.left ?? null, shared: result.shared ?? null, isStill: Boolean(result.isStill), alone: result.alone ?? null }
       return result.files ?? result
     }, goesOn)
     await refresh([...new Set([...files, ...reveal()])])
@@ -967,6 +967,8 @@ export async function openDesk(host, settings = {}) {
       return {}
     },
     paste: ({ place, clip, name, title, page, seen }) => together(() => project.paste(place, clip, name, seen), title, page),
+    /** Some places of a component get a look of their own. */
+    detach: ({ ids, inside, title, page }) => together(() => project.detach({ ids, inside }), title, page),
     /** A picture for the site. It waits until an edit puts it somewhere. */
     'picture-keep': ({ data }) => project.images().keep(data),
     /** One that is dragged out of a browser: it comes with its address only. */

@@ -1,8 +1,8 @@
 // Applies one edit to a module. Drafts are a list of edits applied one after another (draft.js).
 import MagicString from 'magic-string'
+import { attrNode, setAttr } from './attrs.js'
 import { changeClasses, classKey, layoutClasses, tokens } from './classes.js'
 import { applyDart } from './dart/change.js'
-import { markOf } from './dart/lex.js'
 import { dialectOf, isInCode, langOf } from './dialect.js'
 import { changeDrawing } from './drawings.js'
 import { changeIcon } from './icons.js'
@@ -21,35 +21,10 @@ import { addHooks, checkGuards, reach } from './reach.js'
 import { putsFor } from './sheets.js'
 import { changeOf } from './skin.js'
 import { placesOf } from './sources.js'
+import { addTwin } from './twins.js'
+import { addLent, addWorn } from './worn.js'
 
 export { EditError, missing, sourceOf, unmarked }
-
-const attrNode = (element, name) =>
-  element.node.openingElement.attributes.find((a) => a.type === 'JSXAttribute' && a.name.name === name)
-
-const nameEnd = ({ node: { openingElement: open } }) => (open.typeArguments ?? open.typeParameters ?? open.name).end
-/** Adds the id every element carries while it is a draft. Before spreads, so the page's instance wins. */
-export const mark = (s, element, id, name = MARK) => (element.thing ? s.appendLeft((element.node.types ?? element.node.args).start, markOf(id)) : s.appendLeft(nameEnd(element), ` ${name}="${id}"`))
-
-/** @param {import('./dialect.js').Kind} [kind] what the tag is, where that is known better than from its file alone */
-function setAttr(s, mod, element, name, value, kind = element.node.isComponent) {
-  const existing = attrNode(element, name)
-  const text = () => dialectOf(mod).attr(name, value, kind)
-  // Vue may have `class` and `:class` in one tag, and what is written here takes the place of both.
-  if (mod.sfc && existing) for (const other of element.node.openingElement.attributes) if (other !== existing && other.type === 'JSXAttribute' && other.name.name === name) s.remove(other.start - mod.code.slice(0, other.start).match(/\s*$/)[0].length, other.end)
-  if (existing && value === null) {
-    let start = existing.start
-    while (/\s/.test(mod.code[start - 1])) start--
-    s.remove(start, existing.end)
-  } else if (existing) s.overwrite(existing.start, existing.end, text())
-  else if (value !== null) {
-    // One attribute per line stays one attribute per line.
-    const start = element.mark?.end ?? nameEnd(element)
-    const first = element.node.openingElement.attributes.find((a) => a !== element.mark)
-    const gap = first ? mod.code.slice(start, first.start).match(/\s*$/)[0] : ''
-    s.appendLeft(start, `${gap.includes('\n') ? gap : ' '}${text()}`)
-  }
-}
 
 function need(map, id) {
   const found = map.get(id)
@@ -294,6 +269,13 @@ const change = {
     const lines = mod.ast.program.body.filter(isAsked)
     if (asked.length && !lines.length) throw missing(mod.file)
     for (const line of lines) s.appendRight(line.start, 'export ')
+  },
+  twin: addTwin,
+  lend: addLent,
+  wear: addWorn,
+  /** The same place shows another component, and tells it the same. */
+  swap(s, mod, edit) {
+    rename(s, need(mod.elements, edit.id), addImports(s, mod, [edit], { after: edit.id }).get(edit.component))
   },
   replace(s, mod, edit) {
     const element = need(mod.elements, edit.id)
