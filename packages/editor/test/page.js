@@ -126,7 +126,7 @@ const isMetBy = (query, width) =>
 
 /** The page with these sheets, each with the file that it comes from. */
 export function pageOf(root, sheets, width = 1200) {
-  const defaultView = { innerWidth: width, matchMedia: (query) => ({ matches: isMetBy(query, width) }), CSS: { supports: () => true } }
+  const defaultView = { innerWidth: width, matchMedia: (query) => ({ matches: isMetBy(query, width) }), CSS: { supports: () => true }, getComputedStyle: () => ({ direction: 'ltr' }) }
   const styleSheets = Object.entries(sheets).map(([file, text]) => {
     const sheet = { disabled: false, media: { mediaText: '' }, ownerNode: { getAttribute: () => file } }
     return Object.assign(sheet, { cssRules: rulesIn(text, sheet) })

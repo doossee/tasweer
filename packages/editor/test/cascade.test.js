@@ -41,8 +41,7 @@ test('the line that wins is found the way the browser finds it', () => {
   assert.equal(value(on, 'margin-top'), '1px')
   assert.equal(said(off, 'border-top-width'), null)
   // What a box says of its text goes for all in it, and its room does not.
-  const words = dom('span')
-  words.parentElement = off
+  const words = Object.assign(dom('span'), { parentElement: off, ownerDocument: doc })
   assert.deepEqual([said(words, 'color').dom === off, said(words, 'padding-left')], [true, null])
   assert.deepEqual([value(list, 'color'), said(off, '--gap').dom === list], ['gray', true])
   // A button takes only what somebody says of it: the browser has a colour for it, and the size of a heading is told by itself too.
