@@ -11,12 +11,18 @@ import { git } from '../src/git.js'
 import { fold, output, play, preview } from '../src/draft.js'
 import { Project } from '../src/project.js'
 import { rebase } from '../src/rebase.js'
-import { EditError } from '../src/render.js'
+import { apply, EditError } from '../src/render.js'
 import { detect } from '../src/config.js'
 import { addImports } from '../src/imports.js'
 import { slug } from '../src/slug.js'
+import { readWith } from '../src/sveltefile.js'
+import { readWith as readAngularWith } from '../src/angularfile.js'
 import { template } from '../src/templates.js'
+import * as angularCompiler from '@angular/compiler'
 import MagicString from 'magic-string'
+import * as svelte from 'svelte/compiler'
+
+readWith(svelte)
 
 const PAGE = `import { Link } from "react-router"
 
@@ -175,6 +181,13 @@ test('empty and self-closing containers open up', () => {
 
 test('a block is wrapped in a row', () =>
   assert.match(run({ type: 'wrap', id: el('p').id, classes: 'flex gap-4' }), /<div className="flex gap-4">\n {8}<p>\n {10}One\n {10}two\n {8}<\/p>\n {6}<\/div>/))
+
+test('in a paragraph a wrap is no block', () => {
+  const code = 'const A = () => <p>Go <b>on</b></p>\n'
+  const mod = parseModule('a.jsx', code)
+  const draft = play(fold(mod, []).draft, { uid: 'u', type: 'wrap', id: [...mod.elements.keys()][1], classes: 'flex' })
+  assert.equal(output(mod, draft), 'const A = () => <p>Go <span className="flex"><b>on</b></span></p>\n')
+})
 
 test('neighbours are wrapped and copied together', () => {
   const mod = parseModule('t.tsx', `const A = ({ on }) => (
@@ -378,6 +391,21 @@ export function Home() {
   )
 }
 `
+test('где нет Tailwind, ряд и колонка получаются из стилей, а не из классов', async () => {
+  const added = async (packages) => {
+    const { root, p } = project({ 'package.json': packages, 'src/Home.tsx': 'export const Home = () => (\n  <main>\n    <h1>Hi</h1>\n  </main>\n)\n' })
+    const id = async (tag) => Object.values((await p.model()).elements).find((el) => el.tag === tag).id
+    await stage(p, { type: 'wrap', id: await id('h1'), direction: 'column' })
+    await stage(p, { type: 'insert', block: 'row', place: { into: await id('main') } })
+    await stage(p, { type: 'insert', block: 'heading', place: { into: await id('main') } })
+    const [{ code }] = p.drafted()
+    fs.rmSync(root, { recursive: true })
+    return code.match(/<(div|h2)[^>]*>/g).join(' ')
+  }
+  assert.equal(await added('{}'), "<div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}> <div style={{ display: 'flex', gap: '1rem' }}> <h2>")
+  assert.equal(await added('{ "devDependencies": { "tailwindcss": "4.1.0" } }'), '<div className="flex flex-col gap-4"> <div className="flex gap-4"> <h2 className="text-2xl font-semibold">')
+})
+
 const files = {
   'src/Home.tsx': HOME,
   'src/components/ui/button/button.tsx': 'export const Button = ({ children }) => <button className="px-2">{children}</button>\n',
@@ -473,6 +501,23 @@ test('components are inserted with their parts, or not offered at all', async ()
   assert.match(after, /import \{ Card, CardContent \} from "\.\/components\/ui\/card"\n\nexport/)
 })
 
+test('в папке страницы рядом с ней лежат и другие компоненты: они ставятся сами по себе', async () => {
+  const one = (text) => `<template>\n  <div class="p-2">${text}</div>\n</template>\n`
+  const { p } = project({
+    'package.json': '{ "dependencies": { "vue": "^3.5.0" } }',
+    'src/App.vue': '<template>\n  <main>\n    <h1>Чай</h1>\n  </main>\n</template>\n',
+    'src/users/Users.vue': `<script setup>\nimport Avatar from './Avatar.vue'\n</script>\n\n<template>\n  <ul>\n    <Avatar />\n    <Avatar />\n  </ul>\n</template>\n`, 'src/users/Avatar.vue': one('Лицо'),
+    'src/components/ui/card/Card.vue': one('<slot />'), 'src/components/ui/card/CardTitle.vue': one('<slot />'), 'src/components/ui/card/CardContent.vue': one('<slot />'),
+  })
+  const { insertable, elements } = await p.model()
+  assert.deepEqual(insertable.map((c) => c.name).sort(), ['Avatar', 'Card'])
+  const h1 = Object.values(elements).find((e) => e.tag === 'h1').id
+  await stage(p, { type: 'insert', componentKey: 'src/users/Avatar.vue#Avatar', place: { after: h1 } })
+  await stage(p, { type: 'insert', componentKey: 'src/components/ui/card/Card.vue#Card', place: { after: h1 } })
+  const [{ after }] = await p.output()
+  assert.match(after, /<Card>\n {6}<CardTitle>Заголовок<\/CardTitle>\n {6}<CardContent>Текст<\/CardContent>\n {4}<\/Card>\n {4}<Avatar \/>/)
+})
+
 test('a dialog comes with its trigger and content', async () => {
   const { p } = project(files)
   const h1 = Object.values((await p.model()).elements).find((e) => e.tag === 'h1').id
@@ -509,6 +554,15 @@ test('several blocks move to another file in their order', async () => {
   const side = (await p.output()).find((o) => o.file === 'src/parts/Side.tsx').after
   assert.match(side, /<p>x<\/p>\s*<h1 className="text-xl">Hello<\/h1>\s*<Button>Go<\/Button>\s*<\/aside>/)
   assert.equal(p.past.length, 1)
+})
+
+test('основа компонента в другой файл не уходит', async () => {
+  const { root, p } = project({ ...files, 'src/parts/Side.tsx': 'export const Side = () => (\n  <aside>\n    <p>x</p>\n  </aside>\n)\n' })
+  const { elements } = await p.model()
+  const of = (tag) => Object.values(elements).find((e) => e.tag === tag).id
+  await assert.rejects(stage(p, { type: 'move', id: of('aside'), place: { after: of('h1') } }), /Это основа страницы или компонента, отдельно её не взять/)
+  assert.deepEqual(p.edits, [])
+  fs.rmSync(root, { recursive: true })
 })
 
 test('a place is tried without a trace', async () => {
@@ -590,6 +644,220 @@ test('several blocks that show data of their component go together to another pl
   const id = (tag) => Object.values(elements).find((e) => e.tag === tag).id
   await p.track(() => p.paste({ before: id('li') }, [id('b'), id('i')], 'copy'))
   assert.match((await p.output())[0].after, /<ul>\n {6}<b>\{sums\.all\}<\/b>\n {6}<i>\{sums\.paid\}<\/i>\n {6}<li>/)
+})
+
+test('скопированный блок с данными вставляется сколько угодно раз подряд, и после других правок тоже', async () => {
+  const jsx = (inner) => ({ 'src/Page.tsx': `export function Page({ rows }) {\n  ${inner}\n}\n` })
+  const vue = (inner) => ({ 'package.json': '{ "dependencies": { "vue": "3.5.0" } }', 'src/Page.vue': `<script setup>\ndefineProps(['rows'])\n</script>\n\n<template>\n  <main>${inner}</main>\n</template>\n` })
+  const kit = (inner) => ({ 'package.json': '{ "dependencies": { "svelte": "5.40.0" } }', 'src/Page.svelte': `<script>\n  let { rows } = $props()\n</script>\n\n<main>${inner}</main>\n` })
+  const li = '<li><b>{row.name}</b><i>1</i></li>'
+  for (const files of [
+    jsx(`return <ul>{rows.map((row) => ${li})}</ul>`),
+    jsx(`return <Table rows={rows} render={(row) => ${li}} />`),
+    jsx(`return <Table rows={rows}>{(row) => ${li}}</Table>`),
+    jsx(`const line = (row) => ${li}\n  return <ul>{rows.map(line)}</ul>`),
+    jsx(`const line = useCallback((row) => ${li}, [])\n  return <ul>{rows.map(line)}</ul>`),
+    jsx(`function line(row) {\n    return ${li}\n  }\n  return <ul>{rows.map(line)}</ul>`),
+    jsx('return <ul>{rows.map((one) => {\n    const icon = <u>1</u>\n    return <li><b>{icon}</b><i>1</i></li>\n  })}</ul>'),
+    { 'src/Page.tsx': `function line(row) {\n  return ${li}\n}\n\nexport const Page = ({ rows }) => <ul>{rows.map(line)}</ul>\n` },
+    { 'src/Page.tsx': `export class Page extends Component {\n  render() {\n    const { row } = this.props\n    return ${li}\n  }\n}\n` },
+    vue('<li v-for="row in rows"><b>{{ row.name }}</b><i>1</i></li>'),
+    vue('<Table :rows="rows"><template #cell="{ row }"><b>{{ row.name }}</b><i>1</i></template></Table>'),
+    vue('<Table v-slot="{ row }" :rows="rows"><b>{{ row.name }}</b><i>1</i></Table>'),
+    kit('{#each rows as row}<b>{row.name}</b><i>1</i>{/each}'),
+    kit('<Table {rows}>{#snippet cell(row)}<b>{row.name}</b><i>1</i>{/snippet}</Table>'),
+  ]) {
+    const { root, p } = project(files)
+    const { elements } = await p.model()
+    const id = (tag) => Object.values(elements).find((e) => e.tag === tag).id
+    const paste = async (place) => (await p.track(() => p.paste(place, 'one', 'copy'))).select
+    const said = Object.values(files).at(-1)
+    p.copy([id('b')], 'one')
+    const born = await paste({ after: id('b') }).catch((error) => assert.fail(`${error.message} ${said}`))
+    await paste({ after: born }).catch((error) => assert.fail(`${error.message} ${said}`))
+    await stage(p, { type: 'class', target: id('i'), changes: { '/p': 'p-2' } })
+    await stage(p, { type: 'remove', id: born })
+    await paste({ after: id('i') }).catch((error) => assert.fail(`${error.message} ${said}`))
+    const [{ after }] = await p.output()
+    assert.match(after, /<b>\{+ ?[^}]+ ?\}+<\/b>\s*<b>\{+ ?[^}]+ ?\}+<\/b>\s*<i class(Name)?="p-2">1<\/i>\s*<b>/)
+    fs.rmSync(root, { recursive: true })
+  }
+})
+
+test('в блок, который наполняет готовый HTML, ничего не положить: страница от этого не откроется', () => {
+  const angular = '<main><article [innerHTML]="text"></article><p>1</p></main>\n'
+  readAngularWith(angularCompiler)
+  for (const [file, code] of Object.entries({
+    'Page.tsx': 'export const Page = () => <main><article dangerouslySetInnerHTML={{ __html: text }} /><p>1</p></main>\n',
+    'Page.vue': '<template><main><article v-html="text" /><p>1</p></main></template>\n',
+    'Page.svelte': '<main><article contenteditable bind:innerHTML={text}></article><p>1</p></main>\n',
+    'Page.astro': '<main><article set:html={text} /><p>1</p></main>\n',
+    'page.html': angular,
+  })) {
+    const mod = parseModule(file, code)
+    const by = (tag) => [...mod.elements.values()].find((el) => el.tag === tag)
+    assert.equal(by('article').takes, false, file)
+    assert.equal(by('main').takes, undefined, file)
+    assert.throws(() => apply(mod, { type: 'move', id: by('p').id, place: { into: by('article').id } }), { message: 'Внутрь этого блока ничего не положить: его текст целиком приходит из кода.' }, file)
+    assert.throws(() => apply(mod, { type: 'insert', code: '<hr />', needs: [], place: { into: by('article').id } }), /ничего не положить/, file)
+  }
+})
+
+test('в таблице место только для её строк и ячеек, а им самим только в таблице', () => {
+  readAngularWith(angularCompiler)
+  const table = '<table><tbody><tr><td><b>1</b></td></tr><tr><td><i>2</i></td></tr></tbody></table>'
+  for (const [file, code] of Object.entries({
+    'Page.tsx': `export const Page = () => <main>${table}<p>3</p><Row /></main>\n`,
+    'Page.vue': `<template><main>${table}<p>3</p><Row /></main></template>\n`,
+    'Page.svelte': `<main>${table}<p>3</p><Row /></main>\n`,
+    'Page.astro': `<main>${table}<p>3</p><Row /></main>\n`,
+    'page.html': `<main>${table}<p>3</p><app-row /></main>\n`,
+  })) {
+    const mod = parseModule(file, code)
+    const by = (tag, n = 0) => [...mod.elements.values()].filter((el) => (el.node.said ?? el.tag) === tag)[n].id
+    const move = (id, place) => apply(mod, { type: 'move', id, place })
+    const wrap = (tag) => apply(mod, { type: 'wrap', id: by(tag), classes: 'flex' })
+    for (const place of [{ after: by('tr') }, { before: by('td') }, { into: by('tr') }, { into: by('tbody') }]) assert.throws(() => move(by('p'), place), /Положите его в ячейку/, file)
+    for (const place of [{ into: by('main') }, { after: by('p') }, { into: by('td', 1) }]) assert.throws(() => move(by('td'), place), /живут только в таблице/, file)
+    for (const tag of ['tr', 'td', 'tbody']) assert.throws(() => wrap(tag), /Части таблицы/, file)
+    assert.match(move(by('p'), { into: by('td') }), /<td><b>1<\/b><p>3<\/p><\/td>/)
+    assert.match(move(by('tr'), { after: by('tr', 1) }), /<tbody><tr><td><i>2<\/i><\/td><\/tr><tr>/)
+    assert.match(move(by('td'), { after: by('td', 1) }), /<\/i><\/td><td><b>/)
+    assert.match(wrap('table'), /<div class(Name)?="flex"><table>/)
+    assert.match(wrap('b'), /<td><div class(Name)?="flex"><b>/)
+    // Nobody can tell what a component shows.
+    assert.match(move(by(file === 'page.html' ? 'app-row' : 'Row'), { after: by('tr') }), /<\/tr><(Row|app-row) \/><tr>/)
+  }
+})
+
+test('в рисунке место только для его частей, а им самим только в рисунке', () => {
+  readAngularWith(angularCompiler)
+  const drawing = '<svg viewBox="0 0 9 9"><g><path d="M0 0"/></g><circle r="2"/><foreignObject><div><i>1</i></div></foreignObject></svg>'
+  const body = `<main><p>3</p><mark>5</mark><a href="#">4</a>${drawing}<button><svg viewBox="0 0 1 1"><rect width="1"/></svg></button></main>`
+  for (const [file, code] of Object.entries({ 'Page.tsx': `export const Page = () => ${body}\n`, 'Page.vue': `<template>${body}</template>\n`, 'Page.svelte': `${body}\n`, 'Page.astro': `${body}\n`, 'page.html': `${body}\n` })) {
+    const mod = parseModule(file, code)
+    const by = (tag, n = 0) => [...mod.elements.values()].filter((el) => (el.node.said ?? el.tag) === tag)[n].id
+    const move = (id, place) => apply(mod, { type: 'move', id, place })
+    const wrap = (tag) => apply(mod, { type: 'wrap', id: by(tag), classes: 'flex' })
+    for (const place of [{ into: by('p') }, { after: by('p') }, { into: by('a') }, { into: by('main') }, { into: by('div') }]) for (const tag of ['path', 'circle']) assert.throws(() => move(by(tag), place), /Это часть рисунка/, `${file} ${tag}`)
+    for (const place of [{ into: by('g') }, { after: by('circle') }, { into: by('svg') }]) for (const tag of ['p', 'button', 'mark']) assert.throws(() => move(by(tag), place), /Внутрь рисунка другой блок не положить/, `${file} ${tag}`)
+    for (const tag of ['circle', 'path', 'g']) assert.throws(() => wrap(tag), /Часть рисунка в ряд или колонку не обернуть/, file)
+    assert.throws(() => apply(mod, { type: 'replace', id: by('circle'), component: 'Star', importPath: './Star', props: {} }), /Часть рисунка на компонент не заменить/, file)
+    assert.match(move(by('circle'), { into: by('g') }), /<path d="M0 0"\/>\s*<circle r="2"\/>\s*<\/g>/)
+    assert.match(move(by('rect'), { after: by('circle') }), /<circle r="2"\/>\s*<rect width="1"\/>/)
+    assert.match(move(by('p'), { into: by('div') }), /<i>1<\/i>\s*<p>3<\/p>\s*<\/div><\/foreignObject>/)
+    // A drawing itself stands where any block does, and a link may be a part of one.
+    assert.match(move(by('svg', 1), { into: by('p') }), /<p>3\s*<svg viewBox="0 0 1 1">/)
+    assert.match(move(by('a'), { after: by('circle') }), /<circle r="2"\/>\s*<a href="#">/)
+    assert.match(wrap('svg'), /<div class(Name)?="flex"><svg viewBox="0 0 9 9">/)
+    assert.match(wrap('i'), /<foreignObject><div><div class(Name)?="flex"><i>/)
+    assert.match(apply(mod, { type: 'duplicate', id: by('circle') }), /(<circle r="2"\/>\s*){2}/)
+  }
+})
+
+test('чего нет вокруг блока, о том говорит его сосед: строка таблицы и часть рисунка в отдельном компоненте', () => {
+  const code = `const Row = () => (
+  <>
+    <td>1</td>
+    <td>2</td>
+  </>
+)
+const Star = () => (
+  <>
+    <path d="M0 0" />
+    <circle r="2" />
+  </>
+)
+const Page = () => (
+  <Card>
+    <p>3</p>
+    <b>4</b>
+  </Card>
+)
+const Table = () => <table><tbody><tr><th>5</th></tr></tbody></table>
+const Mark = () => <g><rect width="1" /></g>
+`
+  const mod = parseModule('Parts.tsx', code)
+  const by = (tag, n = 0) => [...mod.elements.values()].filter((el) => el.tag === tag)[n].id
+  const move = (tag, place) => apply(mod, { type: 'move', id: by(tag), place })
+  assert.throws(() => move('p', { after: by('td') }), /Положите его в ячейку/)
+  for (const place of [{ after: by('circle') }, { into: by('g') }]) assert.throws(() => move('p', place), /Внутрь рисунка другой блок не положить/)
+  for (const place of [{ after: by('p') }, { into: by('Card') }]) {
+    assert.throws(() => move('path', place), /Это часть рисунка/)
+    assert.throws(() => move('th', place), /живут только в таблице/)
+  }
+  assert.match(move('th', { after: by('td') }), /<td>1<\/td>\s*<th>5<\/th>/)
+  assert.match(move('rect', { after: by('path') }), /<path d="M0 0" \/>\s*<rect width="1" \/>/)
+  assert.throws(() => apply(mod, { type: 'wrap', id: by('path'), classes: 'flex' }), /Часть рисунка в ряд или колонку не обернуть/)
+})
+
+test('новый вариант называет и тип в другом файле, чьё бы имя он там ни носил', async () => {
+  const looks = `import { cva } from "class-variance-authority"\n\nexport const chip = cva("px-2", { variants: { tone: { plain: "bg-card", bold: "bg-primary" } } })\n`
+  const { root, p } = project({
+    'src/Home.tsx': `import { Chip } from "./ui/chip"\nimport { Tag } from "./ui/tag"\n\nexport const Home = () => (\n  <main>\n    <Chip tone="plain">Чай</Chip>\n    <Tag tone="plain">Улун</Tag>\n  </main>\n)\n`,
+    'src/ui/looks.tsx': looks,
+    'src/ui/types.ts': `export type Tone = "plain" | "bold"\nexport type Other = "plain" | "bold"\n`,
+    'src/ui/chip.tsx': `import { chip as look } from "./looks"\nimport type { Tone as Voice } from "./types"\n\nexport const Chip = ({ tone, ...rest }: { tone?: Voice }) => <b className={look({ tone })} {...rest} />\n`,
+    'src/ui/tag.tsx': `import { chip } from "./looks"\n\ntype Props = {\n  tone?:\n    | "plain"\n    | "bold"\n}\nexport const Tag = ({ tone, ...rest }: Props) => <i className={chip({ tone })} {...rest} />\nexport const Label = ({ tone }: { tone?: "plain" | "bold" }) => <u title={tone} />\n`,
+  })
+  await p.model()
+  const { files } = await p.track(() => p.stage({ type: 'variant', cva: 'src/ui/looks.tsx#chip', group: 'tone', name: 'loud', classes: 'bg-accent' }))
+  assert.deepEqual(files.sort(), ['src/ui/looks.tsx', 'src/ui/tag.tsx', 'src/ui/types.ts'])
+  const out = Object.fromEntries((await p.output()).map(({ file, after }) => [file, after]))
+  assert.match(out['src/ui/looks.tsx'], /bold: "bg-primary", loud: "bg-accent" \}/)
+  assert.equal(out['src/ui/types.ts'], `export type Tone = "plain" | "bold" | "loud"\nexport type Other = "plain" | "bold"\n`)
+  assert.match(out['src/ui/tag.tsx'], /\| "plain"\n {4}\| "bold"\n {4}\| "loud"\n\}/)
+  assert.match(out['src/ui/tag.tsx'], /tone\?: "plain" \| "bold" \}\) => <u/, 'этот компонент вида оттуда не берёт')
+  assert.deepEqual([p.past.length, p.edits.filter((e) => !e.quiet).length], [1, 1])
+  p.unstage(p.edits.find((e) => e.type === 'variant').uid)
+  assert.deepEqual(p.edits, [])
+  fs.rmSync(root, { recursive: true })
+})
+
+test('Svelte не собирает страницу, где браузер вынесет блок наружу, поэтому правка на такое место не встаёт', async () => {
+  const page = '<main>\n  <a href="/one"><span>Чай</span></a>\n  <a href="/two">Ещё</a>\n  <form><b>1</b></form>\n</main>\n\n<style lang="scss">\n  $a: 1px;\n</style>\n'
+  const { root, p } = project({ 'package.json': '{ "dependencies": { "svelte": "5.40.0" } }', 'src/Page.svelte': page })
+  const all = Object.values((await p.model()).elements)
+  const by = (tag, n = 0) => all.filter((el) => el.tag === tag)[n].id
+  await assert.rejects(stage(p, { type: 'move', id: by('a', 1), place: { into: by('span') } }), { message: 'Блок <a> внутрь <a> не положить: браузер его оттуда вынесет, и Svelte с такой страницей не соберётся.' })
+  assert.equal(p.edits.length, 0)
+  await stage(p, { type: 'move', id: by('form'), place: { into: by('span') } })
+  fs.rmSync(root, { recursive: true })
+})
+
+test('компонент не встаёт внутрь того, что показывает он сам, и страница от этого не замирает', async () => {
+  const { p } = project({
+    'src/Home.tsx': 'import { Card } from "./parts/Card"\nimport { Tree } from "./parts/Tree"\n\nexport function Home() {\n  return (\n    <main>\n      <h1>Чай</h1>\n      <Card />\n      <Row />\n      <Tree />\n    </main>\n  )\n}\n\nfunction Row() {\n  return (\n    <section>\n      <p>Ряд</p>\n    </section>\n  )\n}\n',
+    'src/parts/Card.tsx': 'import { Logo } from "./Logo"\n\nexport const Card = () => (\n  <article>\n    {window.on && <Logo />}\n  </article>\n)\n',
+    'src/parts/Logo.tsx': 'export const Logo = () => (\n  <figure>\n    <b>Чай</b>\n  </figure>\n)\n',
+    'src/parts/Tree.tsx': 'export const Tree = ({ all = [] }) => (\n  <ul>\n    {all.map((one) => <Tree key={one.id} all={one.all} />)}\n    <li>Чай</li>\n  </ul>\n)\n',
+  })
+  const model = await p.model()
+  const id = (tag) => Object.values(model.elements).find((e) => e.tag === tag).id
+  const [card, tree] = ['src/parts/Card.tsx#Card', 'src/parts/Tree.tsx#Tree']
+  const itself = (name) => ({ message: `${name} нельзя положить внутрь него самого.` })
+  const round = (name, other) => ({ message: `${name} сюда не положить: внутри него уже есть ${other}, и они показывали бы друг друга без конца.` })
+  const insert = (componentKey, place) => stage(p, { type: 'insert', componentKey, name: 'x', place })
+  await assert.rejects(insert(card, { into: id('article') }), itself('Card'))
+  await assert.rejects(insert(card, { into: id('figure') }), round('Card', 'Logo'))
+  await assert.rejects(insert('src/Home.tsx#Home', { into: id('figure') }), round('Home', 'Logo'))
+  await assert.rejects(stage(p, { type: 'replace', id: id('b'), componentKey: card, props: {} }), round('Card', 'Logo'))
+  await assert.rejects(stage(p, { type: 'move', id: id('Card'), place: { into: id('figure') } }), round('Card', 'Logo'))
+  p.copy([id('Card')], 'one')
+  await assert.rejects(p.track(() => p.paste({ into: id('figure') }, 'one', 'copy')), round('Card', 'Logo'))
+  // Two components of one file: what goes from one of them to the other stays there, and is asked about as well.
+  await assert.rejects(stage(p, { type: 'move', id: id('Row'), place: { after: id('p') } }), itself('Row'))
+  assert.equal(p.edits.length, 0)
+  await stage(p, { type: 'move', id: id('Card'), place: { after: id('p') } })
+  // By now a row is in the drafts of a card, and so it is known before anything is written.
+  await assert.rejects(insert('src/Home.tsx#Home', { into: id('article') }), round('Home', 'Card'))
+  // One that shows itself already knows when to stop.
+  await insert(tree, { into: id('ul') })
+  assert.deepEqual(p.edits.map((e) => e.type), ['move', 'insert'])
+  const { p: vue } = project({ 'src/Card.vue': "<script setup>\nimport Logo from './Logo.vue'\n</script>\n\n<template>\n  <article><Logo /></article>\n</template>\n", 'src/Logo.vue': '<template>\n  <figure><b>Чай</b></figure>\n</template>\n' })
+  const figure = Object.values((await vue.model()).elements).find((e) => e.tag === 'figure').id
+  await assert.rejects(stage(vue, { type: 'insert', componentKey: 'src/Card.vue#Card', name: 'x', place: { into: figure } }), round('Card', 'Logo'))
+  await assert.rejects(stage(vue, { type: 'insert', componentKey: 'src/Logo.vue#Logo', name: 'x', place: { into: figure } }), itself('Logo'))
 })
 
 test('rewritten code keeps the ids of what stayed', async () => {
@@ -1454,6 +1722,58 @@ export function Home() {
   assert.match(p.current('src/Bar.tsx'), /^import \* as React from "react"\n\nexport const Bar = .*React\.MouseEvent/)
 })
 
+test('несколько блоков с данными вставляются подряд, и не один раз', async () => {
+  const page = (more = '') => `export function Home({ user, rows }) {
+  const title = user.name + "!"
+  return (
+    <main>
+      <h1>{title}</h1>
+      <p>{user.name}</p>${more}
+      <ul>
+        {rows.map((row) => (
+          <li key={row.id}>
+            <b>{row.name}</b>
+            <i>{row.price}</i>
+          </li>
+        ))}
+      </ul>
+    </main>
+  )
+}
+`
+  const { root, p } = project({ 'src/Home.tsx': page() })
+  let model = await p.model()
+  const id = (tag) => Object.values(model.elements).find((e) => e.tag === tag).id
+  const paste = async (place, clip) => {
+    const { select } = await p.track(() => p.paste(place, clip, 'copy'))
+    model = await p.model()
+    return select
+  }
+  p.copy([id('h1'), id('p')], 'one')
+  const last = await paste({ after: id('ul') }, 'one')
+  await paste({ after: last }, 'one')
+  assert.match(p.current('src/Home.tsx'), /<\/ul>\n(?: {6}<h1>\{title\}<\/h1>\n {6}<p>\{user\.name\}<\/p>\n){2} {4}<\/main>/)
+  p.copy([id('b'), id('i')], 'two')
+  const inner = await paste({ after: id('i') }, 'two')
+  await paste({ after: inner }, 'two')
+  assert.equal(p.current('src/Home.tsx').match(/<b>\{row\.name\}<\/b>\n {12}<i>/g).length, 3)
+  await assert.rejects(paste({ after: last }, 'two'), /показывает данные, которых здесь нет/)
+  // Somebody changes the file after that, and the places in it are others.
+  for (const [tags, more, place, wanted] of [
+    [['h1', 'p'], '\n      <hr />\n      <s>new</s>', { after: 's' }, /<s>new<\/s>\n {6}<h1>\{title\}<\/h1>\n {6}<p>\{user\.name\}<\/p>\n {6}<ul>/],
+    [['b', 'i'], '\n      <em>new</em>', { before: 'b' }, /<li key=\{row\.id\}>\n(?: {12}<b>\{row\.name\}<\/b>\n {12}<i>\{row\.price\}<\/i>\n){2}/],
+  ]) {
+    p.edits = []
+    model = await p.model()
+    p.copy(tags.map((tag) => id(tag)), more)
+    fs.writeFileSync(path.join(root, 'src/Home.tsx'), page(more))
+    model = await p.model()
+    const [[where, tag]] = Object.entries(place)
+    await paste({ [where]: id(tag) }, more)
+    assert.match(p.current('src/Home.tsx'), wanted)
+  }
+})
+
 test('условие остаётся на месте, когда на другой странице о нём не знают', async () => {
   const { p } = project({
     'src/Home.tsx': 'import { Button } from "./ui"\n\nexport function Home({ admin }) {\n  return (\n    <main>\n      <h1>Hi</h1>\n      {admin && <Button>Go</Button>}\n    </main>\n  )\n}\n',
@@ -1580,4 +1900,21 @@ test('вариант от Claude начинается со страницы бе
   const base = p.as({ ...p.state(), edits: p.edits.filter((e) => e.pair !== 'first') })
   assert.deepEqual(base.drafted(), [{ file: 'src/Home.tsx', code: before }])
   assert.equal(p.edits.length, 3, 'сам проект не меняется')
+})
+
+test('после отмены записанного файла не остаётся и папок, которые появились ради него', () => {
+  const { root, p } = project({ 'src/Home.tsx': HOME })
+  const isThere = (name) => fs.existsSync(path.join(root, name))
+  fs.mkdirSync(path.join(root, 'src/empty'))
+  const write = (...all) => p.putAll(all.map((file) => ({ file, before: null, after: 'export {}\n' })))
+  const undo = (...all) => p.putAll(all.map((file) => ({ file, before: 'export {}\n', after: null })))
+  write('src/shared/price/price.ts', 'src/shared/price/index.ts', 'src/empty/one.ts')
+  undo('src/shared/price/price.ts', 'src/empty/one.ts')
+  assert.deepEqual([isThere('src/shared/price/index.ts'), isThere('src/empty')], [true, true], 'в папке ещё что-то есть, а другую сделал человек')
+  undo('src/shared/price/index.ts')
+  assert.deepEqual([isThere('src/shared'), isThere('src')], [false, true])
+  write('src/shared/price.ts')
+  fs.writeFileSync(path.join(root, 'src/shared/mine.ts'), '')
+  undo('src/shared/price.ts')
+  assert.ok(isThere('src/shared/mine.ts'))
 })

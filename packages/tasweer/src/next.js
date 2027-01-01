@@ -3,29 +3,29 @@
 import { createRequire } from 'node:module'
 import fs from 'node:fs'
 import http from 'node:http'
-import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import MagicString from 'magic-string'
 import { aside, built } from './aside.js'
 import { TOLD, toldOf } from './answers.js'
+import { LINE, notePage } from './apart.js'
+import { latest, launch } from './child.js'
 import { readConfig } from './config.js'
+import { addedAt, changedAt, Copies, revOf } from './copies.js'
 import { openDesk } from './desk.js'
 import { preview } from './draft.js'
-import { StartError } from './errors.js'
 import { dress, frontOf, isForPage, launcher, scriptsOf, stateOf } from './front.js'
 import { IconBook } from './iconbook.js'
-import { launch } from './next/child.js'
-import { addedAt, changedAt, Copies, revOf } from './next/copies.js'
 import { Media, withoutService } from './next/media.js'
 import { askElsewhere } from './next/moved.js'
-import { LINE, notePage, pageScript } from './next/page.js'
+import { pageScript } from './next/page.js'
 import { pagesIn } from './next/pages.js'
 import { Sides } from './next/sides.js'
 import { openFrame, Stage, STAGE } from './next/stage.js'
 import { parseSource } from './nodes.js'
 import { srcOf } from './platforms/next.js'
+import { listen } from './ports.js'
 import { proxyTo } from './proxy.js'
 import { shim } from './remote.js'
 import { resolver } from './resolve.js'
@@ -34,10 +34,9 @@ import { isPicture, names } from './sources.js'
 import { STATE_TOLD, states } from './states.js'
 import { watch } from './watch.js'
 
-const LOADER = fileURLToPath(new URL('./next/loader.cjs', import.meta.url))
+const [LOADER, RUN] = ['./next/loader.cjs', './next/run.js'].map((file) => fileURLToPath(new URL(file, import.meta.url)))
 const { version } = createRequire(import.meta.url)('../package.json')
-/** Next goes on to the next number when somebody else is at this one, and so does this. */
-const [FIRST, TRIED] = [3000, 50]
+const FIRST = 3000
 /** Settings are often saved several times in a row. */
 const SETTLED = 300
 /** Files too: with another branch hundreds of them come and go at once. What is gone in the middle of it is looked for again so many times. */
@@ -59,29 +58,6 @@ const isStyle = (file) => /\.(css|scss|sass|less)$/.test(file)
 /** The way from a folder to a file, as an import has it. */
 const beside = (dir, file) => path.posix.relative(dir, file).replace(/^(?!\.\.?\/)/, './')
 const isCode = (file) => /\.[cm]?[jt]sx?$/.test(file)
-
-/** Somebody may be at a port at all addresses of the computer. A Mac would still give us the one of "localhost", and take it from them. */
-async function isTaken(port) {
-  for (const host of ['0.0.0.0', '::']) {
-    const probe = net.createServer()
-    const code = await new Promise((done) => probe.once('error', ({ code }) => done(code)).listen({ port, host, exclusive: true }, () => probe.close(() => done(null))))
-    if (code === 'EADDRINUSE') return true
-  }
-  return false
-}
-
-/** Takes the first port that is free. */
-async function listen(server, wanted, isOnly) {
-  for (let port = wanted; ; port++) {
-    try {
-      if (await isTaken(port)) throw Object.assign(new Error('taken'), { code: 'EADDRINUSE' })
-      await new Promise((done, fail) => server.once('error', fail).listen(port, 'localhost', () => (server.off('error', fail), done())))
-      return port
-    } catch (error) {
-      if (error.code !== 'EADDRINUSE' || isOnly || port >= wanted + TRIED) throw error.code === 'EADDRINUSE' ? new StartError(`порт ${port} занят другой программой.`) : error
-    }
-  }
-}
 
 /** The checks of the project look through every folder that they are not told to leave out. */
 const UNCHECKED = '/* eslint-disable */ '
@@ -420,11 +396,16 @@ export async function openNext(root, { bundler, port: wanted = FIRST, isOnly = f
   /** Tells the desk that the site answers. It may take more than one start until then. */
   let arrived = () => {}
   /** Starts Next, in the place of the one that runs. */
-  const begin = async () => {
+  const begin = latest(async () => {
     const { src = 'src' } = readConfig(root, {}, srcOf(root))
     running?.stop()
     proxy = null
-    const mine = (running = launch({ root, src, port, bundler, dist: path.relative(root, dist), loader, options: { version, classFile, touchFile }, hosts }, { ...env, NODE_ENV: 'development', PORT: String(port), ...(bundler === 'turbopack' && { TURBOPACK: '1' }) }, heard))
+    const mine = (running = launch(RUN, {
+      title: 'Next.js',
+      settings: { root, src, port, bundler, dist: path.relative(root, dist), loader, options: { version, classFile, touchFile }, hosts },
+      env: { ...env, NODE_ENV: 'development', PORT: String(port), ...(bundler === 'turbopack' && { TURBOPACK: '1' }) },
+      heard,
+    }))
     mine.gone.then((isLost) => {
       if (running === mine && isLost) [running, proxy] = [null, null]
     })
@@ -438,7 +419,7 @@ export async function openNext(root, { bundler, port: wanted = FIRST, isOnly = f
     proxy = proxyTo(nextPort, (error) => `Next.js не отвечает. ${error.message}`)
     front.opened({ desk, head: () => scriptsOf([...runs(), { children: states(`${config.basePath}/`) }, { children: launcher(`${config.basePath}/`) }]) })
     return url
-  }
+  })
   /** The same while somebody may be waiting for a page. */
   const start = () => {
     failure = null
@@ -461,20 +442,22 @@ export async function openNext(root, { bundler, port: wanted = FIRST, isOnly = f
   }
   const stop = () => running?.stop()
   process.on('exit', stop)
-  const url = await start()
-  return {
-    url,
-    close() {
-      clearTimeout(timer)
-      process.off('exit', stop)
-      front.closed()
-      watcher?.close()
-      const last = running
-      running = proxy = null
-      last?.stop()
-      icons.close()
-      lines.close()
-      for (const one of servers) one.close()
-    },
+  const close = () => {
+    clearTimeout(timer)
+    process.off('exit', stop)
+    front.closed()
+    watcher?.close()
+    const last = running
+    running = proxy = null
+    last?.stop()
+    icons.close()
+    lines.close()
+    for (const one of servers) one.close()
+  }
+  try {
+    return { url: await start(), close }
+  } catch (error) {
+    close()
+    throw error
   }
 }

@@ -42,7 +42,7 @@ export function split(text: string, at = ","): string[] {
 }
 
 /** Where the bracket that opens at a place is closed. */
-function endOf(text: string, from: number): number {
+export function endOf(text: string, from: number): number {
   const open: string[] = []
   let quote = ""
   for (let i = from; i < text.length; i++) {
@@ -103,6 +103,9 @@ export function nested(selector: string, parent: string): string {
 
 type AnyRule = CSSRule & { selectorText?: string; style?: CSSStyleDeclaration; cssRules?: CSSRuleList; conditionText?: string; name?: string; nameList?: readonly string[]; styleSheet?: CSSStyleSheet | null; layerName?: string | null; media?: MediaList }
 
+/** A rule about nothing, which the server puts at the end of what the page has of one file where nothing else says which one it was. */
+const SIGN = /(^|\s)tasweer-sheet(?![\w-])/
+
 /** All rules of the page that work on this screen, in the order that the page has them. */
 export function rulesOn(doc: Document): PageRule[] {
   const win = doc.defaultView!
@@ -121,11 +124,16 @@ export function rulesOn(doc: Document): PageRule[] {
   /** One without a layer, or right in a layer that has more of them inside, is stronger than those. */
   const placeOf = (path: string) => [...(path ? path.split(".").map((part, i, all) => layers.get(all.slice(0, i).join("."))!.indexOf(part)) : []), Infinity]
   let nameless = 0
+  /** The first of those that nobody has said the file of. */
+  let first = 0
   const paths = new Map<PageRule, string>()
   const read = (rules: CSSRuleList, file: string, parent: string, at: string[], layer: string) => {
     for (const rule of [...rules] as AnyRule[]) {
       const kind = rule.constructor.name
-      if (kind === "CSSStyleRule" || kind === "CSSNestedDeclarations") {
+      if (SIGN.test(rule.selectorText ?? "")) {
+        const name = decodeURI(rule.style!.getPropertyValue("--file").trim().slice(1, -1))
+        while (first < found.length) found[first++].file = name
+      } else if (kind === "CSSStyleRule" || kind === "CSSNestedDeclarations") {
         const selector = rule.selectorText === undefined ? parent : nested(rule.selectorText, parent)
         if (rule.style!.length) {
           const one: PageRule = { selector, each: split(selector).map((text) => ({ text, weight: weigh(text) })), style: rule.style!, file, at, layer: [], order: found.length }
@@ -149,6 +157,7 @@ export function rulesOn(doc: Document): PageRule[] {
   for (const sheet of [...doc.styleSheets, ...(doc.adoptedStyleSheets ?? [])]) {
     if (sheet.disabled || (sheet.media.mediaText && !win.matchMedia(sheet.media.mediaText).matches)) continue
     const from = sheet.ownerNode as Element | null
+    first = found.length
     try {
       read(sheet.cssRules, from?.getAttribute?.("data-vite-dev-id") ?? sheet.href ?? "", "", [], "")
     } catch {} // It comes from another site.
@@ -192,6 +201,13 @@ function partOf(name: string, by: string, value: string): string {
 /** What an element takes from the one around it when nobody says it about the element itself. */
 const INHERITED = new Set(["color", "font-size", "font-weight", "font-style", "font-family", "line-height", "letter-spacing", "text-align", "text-transform", "white-space", "word-spacing", "visibility", "cursor"])
 
+/** What the browser says of some tags by itself, so that it does not come from the ones around them: a button has its own colour and size of text until somebody says something else. */
+const ITSELF: [tag: string, names: RegExp][] = [
+  ["button, input, select, textarea", /^(color|font-|line-height|letter-spacing|word-spacing|text-|cursor)/],
+  ["h1, h2, h3, h4, h5, h6", /^font-(size|weight)$/], ["b, strong, th", /^font-weight$/], ["i, em, cite, dfn, address", /^font-style$/],
+  ["code, kbd, samp, pre", /^font-(family|size)$/], ["small", /^font-size$/], ["pre, textarea", /^white-space$/], ["mark", /^color$/], ["a[href]", /^(color|cursor)$/],
+]
+
 /** Whether the styles of the page have a rule for each of these classes, by one of its names. */
 export function hasRules(doc: Document, classes: string[][]): boolean {
   const rules = rulesOn(doc)
@@ -208,7 +224,7 @@ export const STATES = Object.keys(POSED)
 /** The selector as if the element was in a state, or in none. */
 export const posed = (selector: string, state: string) => (state ? selector.replace(POSED[state], ":where(*)") : selector).replace(IDLE, ":not(*)")
 
-const isStronger = (a: Said, b: Said) => {
+export const isStronger = (a: Said, b: Said) => {
   if (a.important !== b.important) return a.important
   if (!a.rule || !b.rule) return !a.rule
   const [one, other] = [a.rule.layer, b.rule.layer]
@@ -257,21 +273,25 @@ export function cascadeOn(doc: Document) {
     }
     return null
   }
-  /** The line that says `name`, `padding-left`, about an element in a state, or about the one that it has it from. The rules in `but` are not asked. */
+  /** The line that wins about the element itself, also when that only sends on to the one around it. The rules in `but` are not asked. */
+  const saidOn = (dom: Element, name: string, state = "", but: PageRule[] = []): Said | null => {
+    const own = "style" in dom ? saidIn((dom as HTMLElement).style, name) : null
+    let best: Said | null = own && { dom, rule: null, by: { text: "", weight: Infinity }, ...own }
+    for (const [rule, by] of about(dom, state)) {
+      const line = but.includes(rule) ? null : saidIn(rule.style, name)
+      const one = line && { dom, rule, by, ...line }
+      if (one && (!best || isStronger(one, best))) best = one
+    }
+    return best
+  }
+  /** The line that says `name`, `padding-left`, about an element in a state, or about the one that it has it from. */
   const said = (dom: Element, name: string, state = "", but: PageRule[] = []): Said | null => {
     const isPassedOn = name.startsWith("--") || INHERITED.has(name)
     for (let at: Element | null = dom; at; at = at.parentElement) {
-      let best: Said | null = null
-      const own = "style" in at ? saidIn((at as HTMLElement).style, name) : null
-      if (own) best = { dom: at, rule: null, by: { text: "", weight: Infinity }, ...own }
-      for (const [rule, by] of about(at, state)) {
-        const line = but.includes(rule) ? null : saidIn(rule.style, name)
-        const one = line && { dom: at, rule, by, ...line }
-        if (one && (!best || isStronger(one, best))) best = one
-      }
+      const best = saidOn(at, name, state, but)
       const asks = best && (best.value === "inherit" || (isPassedOn && /^(unset|revert|revert-layer)$/.test(best.value)))
       if (best && !asks) return best
-      if (!best && !isPassedOn) return null
+      if (!best && (!isPassedOn || ITSELF.some(([tag, names]) => names.test(name) && at.matches(tag)))) return null
     }
     return null
   }
@@ -290,5 +310,5 @@ export function cascadeOn(doc: Document) {
       )
     return [...found].map(([name, said]) => ({ name, said }))
   }
-  return { rules, about, said, trail }
+  return { rules, about, saidOn, said, trail }
 }

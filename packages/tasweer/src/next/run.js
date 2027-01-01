@@ -6,7 +6,7 @@ import path from 'node:path'
 import { asked, standBefore, within } from '../asked.js'
 import { readDrafts } from './files.js'
 
-const { root, src, port, base, bundler, loader, options, dist, hosts } = JSON.parse(process.env.TASWEER_NEXT)
+const { root, src, port, base, bundler, loader, options, dist, hosts } = JSON.parse(process.env.TASWEER_SITE)
 const need = createRequire(path.join(root, 'package.json'))
 const say = (message) => process.send?.(message)
 // Nobody could stop it any more.

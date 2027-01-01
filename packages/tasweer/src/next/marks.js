@@ -5,7 +5,7 @@ import { preview } from '../draft.js'
 import { parseModule } from '../parse.js'
 import { holdsElements } from '../react.js'
 import { isSheet, tailwindOf, withDrafts, withSource } from '../styles.js'
-import { changedAt, changedFor } from './copies.js'
+import { changedAt, changedFor } from '../copies.js'
 
 const posix = (file) => file.split(path.sep).join('/')
 
@@ -31,7 +31,7 @@ export async function forPage(loader, code) {
   if (version === 4) return { code: withSource(made.code, full, { classFile, touchFile }) }
   if (version !== 3) return made
   loader.addDependency(classFile)
-  return { code: await withDrafts(made.code, full, { root, classFile, classes: () => fs.readFileSync(classFile, 'utf8').split('\n').filter(Boolean) }) }
+  return { code: await withDrafts(made.code, full, { homes: root, classFile, classes: () => fs.readFileSync(classFile, 'utf8').split('\n').filter(Boolean) }) }
 }
 
 function marked(file, code, full) {

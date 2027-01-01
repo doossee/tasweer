@@ -4,7 +4,7 @@ import { SOME } from "@/lib/madeup"
 import { propName } from "@/lib/names"
 
 /** `wide={true}` and `columns={2}` are no words. */
-const valueIn = ({ typed, numbers }: Cva, group: string, name: string) => (typed ? name : numbers?.includes(group) ? Number(name) : /^(true|false)$/.test(name) ? name === "true" : name)
+const valueIn = ({ typed, numbers }: Cva, group: string, name: string) => (numbers?.includes(group) ? Number(name) : typed ? name : /^(true|false)$/.test(name) ? name === "true" : name)
 
 /** What a component is given to look like that. */
 export const given = (cva: Cva | null, look: Record<string, string>) => Object.fromEntries(Object.entries(look).map(([group, name]) => [group, cva && group in cva.groups ? valueIn(cva, group, name) : name]))

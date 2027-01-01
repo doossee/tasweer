@@ -1,12 +1,13 @@
 // A page as far as a stylesheet needs one: elements with tags, classes and places, and sheets with the rules that a browser would make of them.
 
 const NAME = String.raw`(?:\\.|[\w-])+`
-const PART = new RegExp(String.raw`\.(?<cls>${NAME})|:where\((?<where>[^)]*)\)|:not\((?<not>[^)]*)\)|:(?<state>[\w-]+)|(?<tag>\*|${NAME})`, 'g')
+const PART = new RegExp(String.raw`\.(?<cls>${NAME})|\[(?<mark>[\w-]+)\]|:where\((?<where>[^)]*)\)|:not\((?<not>[^)]*)\)|:(?<state>[\w-]+)|(?<tag>\*|${NAME})`, 'g')
 
 /** Whether one element fits a selector without spaces in it. */
 const isOne = (dom, selector) =>
-  [...selector.matchAll(PART)].every(({ groups: { cls, where, not, state, tag } }) => {
+  [...selector.matchAll(PART)].every(({ groups: { cls, mark, where, not, state, tag } }) => {
     if (cls) return dom.classList.contains(cls.replace(/\\(.)/g, '$1'))
+    if (mark) return dom.marks.includes(mark)
     if (where !== undefined) return where.split(',').some((one) => dom.matches(one.trim()))
     if (not !== undefined) return !dom.matches(not)
     if (state) return state === 'first-child' ? dom.parentElement?.children[0] === dom : state === 'last-child' ? dom.parentElement?.children.at(-1) === dom : state === 'root' && !dom.parentElement
@@ -79,14 +80,16 @@ function rulesIn(text, sheet) {
   return rules
 }
 
-/** `dom('div.card', [ … ], 'color: red')`: an element with its classes, what is in it, and its own style. */
+/** `dom('div.card[data-v-1]', [ … ], 'color: red')`: an element with its classes, the marks that a framework puts on it, what is in it, and its own style. */
 export function dom(what, children = [], style = '') {
-  const [localName, ...classes] = what.split('.')
+  const marks = [...what.matchAll(/\[([\w-]+)\]/g)].map(([, mark]) => mark)
+  const [localName, ...classes] = what.replace(/\[[\w-]+\]/g, '').split('.')
   const one = {
-    localName, children, childNodes: children, parentElement: null, dataset: {}, isConnected: true,
+    localName, marks, children, childNodes: children, parentElement: null, dataset: {}, isConnected: true,
     className: classes.join(' '),
     classList: Object.assign([...classes], { contains: (name) => classes.includes(name) }),
     style: styleOf(style),
+    attributes: marks.map((name) => ({ name, value: '' })),
     getAttribute: (name) => (name === 'class' ? one.className : null),
     matches: (selector) => selector.split(/,(?![^(]*\))/).some((part) => fits(one, part)),
     closest: (selector) => { for (let at = one; at; at = at.parentElement) if (at.matches(selector)) return at; return null },

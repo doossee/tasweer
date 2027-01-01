@@ -19,7 +19,7 @@ import { isKept } from "@/lib/copies"
 import { lookHome } from "@/lib/design"
 import { useCut } from "@/lib/framing"
 import { squareOf } from "@/lib/icons"
-import { hasOwnLook, quickOf, quickOwn, slotOf, wearerOf } from "@/lib/kinds"
+import { hasOwnLook, isMuted, quickOf, quickOwn, slotOf, wearerOf } from "@/lib/kinds"
 import { isLike, type Match } from "@/lib/match"
 import { inCode, propName, propWords, valueName } from "@/lib/names"
 import { outcomeEdit, reachOf, type Chosen } from "@/lib/outcomes"
@@ -237,7 +237,7 @@ export function QuickBar({ model, id, dom, copies, width, match, made, free, par
   ].filter(({ name }) => propWords(name)).slice(0, 2)
   /** What the look of it comes from is opened right here, on the page. */
   const home = instance && lookHome(model, id)
-  const toLook = (home || made) && (
+  const toLook = (home ? !isMuted(model, model.components[home.key]) : made) && (
     <Tooltip label={!home ? "Цвета, форма и отступы готового блока меняются по частям" : isOwn ? "Открыть компонент: общее для всех копий меняется в нём" : `Цвета, форма и отступы меняются в самом ${home.name}, сразу везде, где он стоит`}>
       <Button variant="ghost" size="sm" className="px-2" aria-label={home ? `Изменить вид ${home.name}` : "Изменить вид"} onClick={() => (home ? actions.open(home.key, { look: home.look }) : actions.openBlock(id))}>
         <Paintbrush />

@@ -1,9 +1,11 @@
 // Reads one JSX/TSX module and describes what the editor can address in it.
 import { isDart, parseDart } from './dart/module.js'
-import { classIn, lookOf, lookOfBoth, lookOfList, lookOfTag } from './looks.js'
+import { classIn, lookOf, lookOfAll, lookOfBoth, lookOfList, lookOfTag } from './looks.js'
 import { langOf } from './dialect.js'
 import { madeBy } from './names.js'
 import { bare, children, isSfc, parseSource } from './nodes.js'
+import { classesIn, paramsOf } from './selectors.js'
+import { isSince } from './sveltefile.js'
 
 export { bare, children, isSfc, parseSource }
 
@@ -97,6 +99,9 @@ export function readExports(ast) {
   return { exports, passed, stars }
 }
 
+/** Whether an attribute gives a tag all that it shows: `dangerouslySetInnerHTML={{ __html: text }}`. */
+const fills = (attr) => /^(bind:)?(dangerouslySetInnerHTML|innerHTML|innerText|textContent)\b/.test(attr.type === 'JSXAttribute' ? tagName(attr.name) : (attr.raw ?? ''))
+
 /** Where a phrase's key is written: in one place, or in the two that a condition picks from. */
 function keysIn(node) {
   if (node?.type === 'ConditionalExpression') return [...keysIn(node.consequent), ...keysIn(node.alternate)]
@@ -172,10 +177,13 @@ const handedOn = (node, way) =>
   : node.type === 'ArrowFunctionExpression' ? node.body
   : null
 
-/** @param {boolean} [draft] every known element carries a mark, so one without it is new */
-export function parseModule(file, code, draft = false) {
+/**
+ * @param {boolean} [draft] every known element carries a mark, so one without it is new
+ * @param {string[]} [brought] what the drafts have brought into a template of Angular, by its keys
+ */
+export function parseModule(file, code, draft = false, brought = undefined) {
   if (isDart(file)) return parseDart(file, code, draft)
-  const ast = parseSource(code, file)
+  const ast = parseSource(code, file, false, brought)
   const mod = {
     file, code, ast,
     /** Where the parts of a Vue file are. Null for any other file. */
@@ -190,11 +198,13 @@ export function parseModule(file, code, draft = false) {
     /** What functions are called with, by their names. In a file that is one component. */
     calls: new Map(),
   }
-  if (mod.sfc) mod.exports.set('default', mod.sfc.name)
+  // A class of Angular is given out by its own name, and its file may make several.
+  if (mod.sfc && mod.sfc.lang !== 'angular') mod.exports.set('default', mod.sfc.name)
+  if (mod.sfc?.lang === 'angular' && mod.sfc.template) mod.exports.set(mod.sfc.name, mod.sfc.name)
   const at = (node) => `${file}:${node.loc.start.line}:${node.loc.start.column + 1}`
   /** The classes of a look and the address edits use for them. Addresses are names, so they outlive edits. What comes from other files is left out. */
-  const slotOf = (node, target) => {
-    const { parts = [], ...look } = (node && lookOf(node, { code, way: [ast.program], quote: '"' }, target)) ?? {}
+  const slotOf = (node, target, at = { code, way: [ast.program] }) => {
+    const { parts = [], ...look } = (node && lookOf(node, { quote: '"', ...at }, target)) ?? {}
     const own = parts.map((part) => (part.ways?.length === 1 ? part.ways[0] : part)).filter((part) => part && !part.ways)
     return own.length ? { ...look, classes: own.flatMap((part) => part.classes || []).join(' '), parts: own } : null
   }
@@ -212,6 +222,8 @@ export function parseModule(file, code, draft = false) {
       }
     }
   }
+  // A template of Angular names no file that its components come from.
+  mod.imports.push(...(mod.sfc?.imports ?? []))
 
   const readCva = (name, call) => {
     const prop = (obj, key) => obj?.properties?.find((p) => (p.key?.name ?? p.key?.value) === key)?.value
@@ -268,7 +280,7 @@ export function parseModule(file, code, draft = false) {
     let hasClassName = false
     // A component of React in a file of Astro has one attribute for them all, and that takes nothing but words.
     const own = mod.sfc && node.isComponent !== 'jsx' && OWN[langOf(mod)]
-    const here = { code, way: ctx.way, ...(own && { quote: own.quote }) }
+    const here = { code, way: ctx.way, ...(own && { quote: own.quote, quoted: mod.sfc.quoted, strings: mod.sfc.strings, lists: langOf(mod) === 'svelte' && isSince(16) }) }
     const looks = []
     for (const attr of open.attributes) {
       if (attr.type === 'JSXSpreadAttribute') {
@@ -322,6 +334,8 @@ export function parseModule(file, code, draft = false) {
       units: units.length,
       // What a page shows letter by letter is no text to edit.
       texts: node.isRaw ? [] : node.children.flatMap((c, i) => (c.type === 'JSXText' && !isBlank(c) ? [{ index: i, value: renderedText(c.value).trim() }] : [])),
+      // Its text has come whole from the code, and there is no place for a block beside that.
+      ...((node.says || open.attributes.some(fills)) && { takes: false }),
       hasElements: node.children.some((c) => c.type !== 'JSXText'),
       dynamicText: node.children.some((c) => c.type === 'JSXExpressionContainer' && c.expression.type !== 'StringLiteral' && givesText(c.expression)) || Boolean(node.says),
       marked: mod.sfc ? !node.unmarked : !UNMARKED.has(tag.split('.').at(-1)),
@@ -404,7 +418,9 @@ export function parseModule(file, code, draft = false) {
 
   visit(ast.program, { owner: null, ...ALONE, loop: false, way: [] })
 
-  const types = typeTable(ast)
+  const types = ast.types ?? typeTable(ast)
+  // A file that is one component has its objects inside of that.
+  if (mod.sfc) for (const [name, value] of values) addObject(types, name, value)
   for (const component of mod.components.values()) {
     const body = code.slice(component.start, component.end)
     Object.assign(component, toldTo(component, types))
@@ -417,12 +433,59 @@ export function parseModule(file, code, draft = false) {
     Object.assign(component, handsOn(component, mod))
     if (mod.sfc) OWN[langOf(mod)].about(component, mod)
     component.cva = [...mod.cvas.keys()].find((name) => new RegExp(`\\b${name}\\b`).test(body)) ?? null
+    component.looks = component.cva ? null : readLooks(component, mod, slotOf)
+    // A look that stands in a table of the code is there whether or not the types say so.
+    if (component.looks) Object.assign(component, toldTo(component, types))
     component.face = faceOf(component, mod)
     // The look of the component itself is on that one, and the block needs none of its own.
     if (component.cva) component.passes = component.passes.filter((id) => !wears(mod, mod.elements.get(id), component.cva))
   }
   return mod
 }
+
+/**
+ * The looks of a component that asks no function for them. What is different between its variants may stand in a table of the code, `TONES[tone]`, with a
+ * prop to pick one, and what stands beside that always is what they share. Nothing can be added to them, so they are `typed` as well.
+ */
+function readLooks(component, mod, slotOf) {
+  const { groups = {}, defaults = {}, required = [] } = component.options ?? {}
+  const pattern = patternOf(component)
+  const given = new Map(pattern?.type === 'ObjectPattern' ? pattern.properties.map((p) => [(p.value?.left ?? p.value)?.name, p.key?.name]) : [])
+  const known = new Set([...Object.keys(groups), ...component.props.map(({ name }) => name)])
+  const propOf = (by) => {
+    const [name, holder] = by.split('.').reverse()
+    return (!holder && given.get(name)) || (known.has(name) || (holder && holder === pattern?.name) ? name : null)
+  }
+  const tablesOf = (el) => (el?.className?.parts ?? []).filter(({ table }) => table && propOf(table.by)).map(({ table }) => table)
+  const el = [...mod.elements.values()].find((one) => one.owner === component.name && tablesOf(one).length) ?? mod.elements.get(component.root)
+  const id = `${mod.file}#${component.name}`
+  const found = {}
+  for (const { by, lines } of tablesOf(el)) {
+    const values = (found[propOf(by)] ??= {})
+    for (const [value, place] of lines) {
+      const [was, slot] = [values[value], slotOf(place.node, `${id}/${propOf(by)}/${value}`, place)]
+      values[value] = was && slot ? { ...was, classes: `${was.classes} ${slot.classes}`, parts: [...was.parts, ...slot.parts] } : (was ?? slot)
+    }
+  }
+  const more = Object.keys(found).filter((name) => !(name in groups))
+  if (![...Object.keys(groups), ...more].length) return null
+  const always = (el?.className?.parts ?? []).filter((part) => !part.ways)
+  const numbers = more.filter((name) => Object.keys(found[name]).every((value) => /^\d+$/.test(value)))
+  return {
+    id, typed: true,
+    base: always.length ? { target: `${id}/base`, classes: always.map((part) => part.classes).join(' '), parts: always } : null,
+    groups: {
+      ...Object.fromEntries(Object.entries(groups).map(([name, values]) => [name, Object.fromEntries(Object.keys(values).map((value) => [value, found[name]?.[value] ?? null]))])),
+      ...Object.fromEntries(more.map((name) => [name, found[name]])),
+    },
+    defaults: { ...defaults, ...Object.fromEntries(more.map((name) => [name, String(fallbackOf(component, name) ?? Object.keys(found[name])[0])])) },
+    required: [...required, ...more.filter((name) => fallbackOf(component, name) === null)],
+    ...(numbers.length && { numbers }),
+  }
+}
+
+/** All the looks that a file has: those that a function gives, and those that stand in tables of its components. */
+export const looksIn = (mod) => [...mod.cvas.values(), ...[...mod.components.values()].flatMap((component) => component.looks ?? [])]
 
 /** What a component of Svelte takes: only that which its script says. What is put into it comes as `children`, or to `<slot />` as it was before. */
 function aboutSvelte(component, mod) {
@@ -462,11 +525,22 @@ function aboutAstro(component, mod) {
   component.asChild = false
 }
 
+/** What is true of a component of Angular: its tag is on the page, so classes from outside get there by themselves, and `<ng-content />` shows what is put into it. */
+function aboutAngular(component, mod) {
+  const isOpen = (el) => el.owner === component.name && el.tag === 'ng-content' && !el.props.select
+  component.plain = !component.fn.params.length
+  component.children = component.fn.kind === 'Directive' || [...mod.elements.values()].some(isOpen)
+  component.takesChildren = component.children
+  component.takesClass = true
+  component.asChild = false
+}
+
 /** Files that are one component each, by how they are written: the quotes that new classes get, how to read those of a tag, and what is true of the component. */
 const OWN = {
   vue: { quote: "'", lookOf: lookOfBoth, about: aboutVue },
   svelte: { quote: "'", lookOf: lookOfTag, about: aboutSvelte },
   astro: { quote: '"', lookOf: lookOfList, about: aboutAstro },
+  angular: { quote: "'", lookOf: lookOfAll, about: aboutAngular },
 }
 
 /**
@@ -572,26 +646,87 @@ function takesChildren(component, mod) {
     && node.openingElement.attributes.some((a) => a.type === 'JSXSpreadAttribute'))
 }
 
-/** Local type aliases and interfaces by name. */
+/** Local type aliases and interfaces by name, and objects of the code by the name that types have for them: `typeof TONES`. */
 export function typeTable(ast) {
   const table = new Map()
   for (const node of ast.program.body) {
     const d = node.type === 'ExportNamedDeclaration' ? node.declaration : node
     if (d?.type === 'TSTypeAliasDeclaration') table.set(d.id.name, d.typeAnnotation)
     if (d?.type === 'TSInterfaceDeclaration') table.set(d.id.name, { type: 'TSTypeLiteral', members: d.body.body, above: d.extends ?? [] })
+    if (d?.type === 'VariableDeclaration') for (const { id, init } of d.declarations) addObject(table, id.name, init)
   }
   return table
 }
+const addObject = (types, name, value) => {
+  const made = value && bare(value)
+  if (name && made?.type === 'ObjectExpression') types.set(`typeof ${name}`, { type: 'TSTypeLiteral', members: made.properties })
+}
+/** The strings that a type is made of, `'sm' | 'md'` or `keyof typeof SIZES`, and null for any other. */
+function stringsIn(type, types, depth = 0) {
+  if (!type || depth > 6) return null
+  if (types.has(type)) return stringsIn(types.get(type), types, depth + 1)
+  if (type.type === 'TSParenthesizedType') return stringsIn(type.typeAnnotation, types, depth + 1)
+  if (type.type === 'TSTypeReference') return stringsIn(types.get(type.typeName.name), types, depth + 1)
+  const keys = type.type === 'TSTypeOperator' && type.operator === 'keyof' ? membersOf(type.typeAnnotation, types).map(({ computed, key }) => (computed ? null : (key?.name ?? key?.value))) : []
+  const values = type.type === 'TSUnionType' ? type.types.map((t) => (t.type === 'TSLiteralType' ? t.literal.value : null)) : keys
+  return values.length && values.every((value) => typeof value === 'string') ? values : null
+}
+/** The values that a type names one by one, `'sm' | 'md' | undefined`, when nothing else fits it. */
+function saidBy(type, types, depth = 0) {
+  if (!type || depth > 6) return null
+  if (type.type === 'TSParenthesizedType') return saidBy(type.typeAnnotation, types, depth + 1)
+  if (type.type === 'TSTypeReference') return saidBy(types.get(typeName(type)), types, depth + 1)
+  const parts = (type.type === 'TSUnionType' ? type.types : [type]).filter((t) => !/^TS(Undefined|Null)Keyword$/.test(t.type))
+  if (parts.length === 1 && parts[0] !== type) return saidBy(parts[0], types, depth + 1)
+  return parts.every((t) => t.type === 'TSLiteralType') ? parts.filter((t) => t.literal.type === 'StringLiteral') : null
+}
+/** What the components of a file that take a look from it have as the type of one of its groups: `tone?: 'sm' | 'md'`. */
+function askedFor(mod, name, group, types) {
+  // A class of Angular with its template in another file is no component here.
+  const classes = classesIn(mod.ast).map((one) => ({ name: one.name, fn: { params: paramsOf(one) }, start: one.node.start, end: one.node.end }))
+  const isMeant = new RegExp(`(?<![\\w$])${name.replace(/\$/g, '\\$&')}(?![\\w$])`)
+  return [...mod.components.values(), ...classes].filter(({ start, end }) => isMeant.test(mod.code.slice(start, end)))
+    .flatMap((one) => membersOf(propsType(one, types), types).find((m) => (m.key?.name ?? m.key?.value) === group)?.typeAnnotation?.typeAnnotation ?? [])
+}
+/**
+ * Where the types of a file name each look of a group, `tone?: 'sm' | 'md'`, for those components that take it from there. Whoever adds a look says it in them too.
+ * @param {{ name: string, groups: object }} cva with the name that it has in this file
+ * @param {string[]} [also] types that others take from this file
+ * @returns {object[][]} the values that each of these types has
+ */
+export function namedIn(mod, { name, groups }, group, also = []) {
+  const types = mod.ast.types ?? typeTable(mod.ast)
+  const found = [...askedFor(mod, name, group, types), ...also.map((one) => types.get(one))].flatMap((type) => {
+    const all = saidBy(type, types)?.filter((t) => t.literal.value in groups[group]) ?? []
+    return all.length ? [all] : []
+  })
+  return [...new Map(found.map((all) => [all[0].start, all])).values()]
+}
+/** The names of types that such a component has from other files: `tone?: Tone`. */
+export function typesAsked(mod, { name }, group) {
+  const types = mod.ast.types ?? typeTable(mod.ast)
+  const named = (type) => (type.type === 'TSUnionType' ? type.types.flatMap(named) : type.type === 'TSParenthesizedType' ? named(type.typeAnnotation) : type.type !== 'TSTypeReference' ? [] : types.has(typeName(type)) ? named(types.get(typeName(type))) : [typeName(type)])
+  return askedFor(mod, name, group, types).flatMap(named)
+}
+/** One more value after the last of those: `| 'lg'`, written as they are. */
+export function oneMore(code, all, name) {
+  const [one, before = one] = all.toReversed()
+  const [between = ' | '] = code.slice(before.end, one.start).match(/^\s*\|\s*$/) ?? []
+  return { at: one.end, text: between + code[one.start] + name + code[one.start] }
+}
+
 /** `extends Base<T>` names a type like any other place does. */
 export const typeAbove = (x) => ({ type: 'TSTypeReference', typeName: x.expression, typeParameters: x.typeParameters ?? x.typeArguments })
 /** Props with something done to them are the same props. */
 export const SAME_PROPS = /^(Readonly|Partial|Required|PropsWithChildren|Omit|Pick)$/
 /** Names in a list of them: `Omit<Props, 'size' | 'tone'>`. */
-const namedIn = (type) => (type?.type === 'TSUnionType' ? type.types : [type]).flatMap((t) => t?.literal?.value ?? [])
+const namesOf = (type) => (type?.type === 'TSUnionType' ? type.types : [type]).flatMap((t) => t?.literal?.value ?? [])
 
 const membersOf = (type, types, depth = 0) => {
   if (depth > 12) return []
   const deeper = (t) => membersOf(t, types, depth + 1)
+  if (type?.type === 'TSParenthesizedType') return deeper(type.typeAnnotation)
+  if (type?.type === 'TSTypeQuery') return types.get(`typeof ${type.exprName.name}`)?.members ?? []
   if (type?.type === 'TSTypeLiteral') {
     const own = new Set(type.members.map((m) => m.key?.name))
     return [...type.members, ...(type.above ?? []).flatMap((x) => deeper(typeAbove(x))).filter((m) => !own.has(m.key?.name))]
@@ -603,7 +738,7 @@ const membersOf = (type, types, depth = 0) => {
   const [of, names] = (type.typeParameters ?? type.typeArguments)?.params ?? []
   const all = deeper(of)
   if (name === 'Partial') return all.map((m) => ({ ...m, optional: true }))
-  return names ? all.filter((m) => namedIn(names).includes(m.key?.name) === (name === 'Pick')) : all
+  return names ? all.filter((m) => namesOf(names).includes(m.key?.name) === (name === 'Pick')) : all
 }
 const typeName = ({ typeName: name }) => name.name ?? name.right?.name
 const patternOf = (component) => {
@@ -638,6 +773,10 @@ function kindOf(type, types, name, depth = 0) {
   if (type.type === 'TSNumberKeyword') return { kind: 'number' }
   if (type.type === 'TSParenthesizedType') return deeper(type.typeAnnotation)
   if (type.type === 'TSTypeReference') return typeName(type) === 'ReactNode' ? (WORDS.test(name) ? { kind: 'text' } : null) : deeper(types.get(typeName(type)))
+  if (type.type === 'TSTypeOperator') {
+    const values = stringsIn(type, types)
+    return values && { kind: 'choice', values }
+  }
   if (type.type !== 'TSUnionType') return null
   const parts = type.types.filter((t) => !['TSUndefinedKeyword', 'TSNullKeyword'].includes(t.type))
   if (parts.length === 1) return deeper(parts[0])
@@ -671,11 +810,14 @@ export function toldBy(members, types, fallbackOf = () => null) {
 const readProps = (component, types) => toldBy(membersOf(propsType(component, types), types), types, (name) => fallbackOf(component, name))
 
 /** Props that a new instance could not do without, and that nobody but the developer can fill in. */
-const requiredIn = (component, types) => membersOf(propsType(component, types), types).filter((m) => {
-  const name = m.key?.name
-  if (!name || m.optional || name in (component.options?.groups ?? {})) return false
-  return name !== 'children' || m.typeAnnotation?.typeAnnotation.type === 'TSFunctionType'
-})
+function requiredIn(component, types) {
+  const [groups, numbers] = [{ ...component.options?.groups, ...component.looks?.groups }, component.looks?.numbers ?? []]
+  return membersOf(propsType(component, types), types).filter((m) => {
+    const name = m.key?.name
+    if (!name || m.optional || (name in groups && !numbers.includes(name))) return false
+    return name !== 'children' || m.typeAnnotation?.typeAnnotation.type === 'TSFunctionType'
+  })
+}
 
 /** What stands for the data among them in a sample: a list that is empty, or a thing that nothing is known of. */
 function stubsOf(component, types) {
@@ -704,25 +846,18 @@ export function toldTo(component, types) {
  */
 const MANY = 24
 function readOptions(component, types) {
-  const literals = (type) => {
-    if (types.has(type)) return literals(types.get(type))
-    if (type?.type === 'TSTypeReference') return literals(types.get(type.typeName.name))
-    if (type?.type !== 'TSUnionType') return null
-    const values = type.types.map((t) => (t.type === 'TSLiteralType' && t.literal.type === 'StringLiteral' ? t.literal.value : null))
-    return values.includes(null) ? null : values
-  }
   const groups = {}
   const defaults = {}
   const required = []
   for (const m of membersOf(propsType(component, types), types)) {
     const name = m.key?.name
-    const values = name && literals(m.typeAnnotation?.typeAnnotation)
+    const values = name && stringsIn(m.typeAnnotation?.typeAnnotation, types)
     // The HTML type of a button is behaviour, not a look, and so is one of all countries.
     if (!values || values.length > MANY || name === 'type') continue
     groups[name] = Object.fromEntries(values.map((v) => [v, null]))
     const fallback = fallbackOf(component, name)
     defaults[name] = fallback ?? values[0]
-    if (!fallback) required.push(name)
+    if (fallback === null) required.push(name)
   }
   return Object.keys(groups).length ? { id: null, base: null, typed: true, groups, defaults, required } : null
 }

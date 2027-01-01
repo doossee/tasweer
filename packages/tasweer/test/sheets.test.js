@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { rulesIn, ruleAt, setRule } from '../src/sheets.js'
+import { nthFor, rulesIn, ruleAt, setRule, sheetsIn, signed, takesFrom } from '../src/sheets.js'
 
 const CSS = `:root { --card: 255 255 255; }
 
@@ -58,10 +58,30 @@ test('rules in rules are told by what they are about', () => {
   ])
 })
 
+test('each name of a list stands beside each of the others', () => {
+  const names = (scss) => rulesIn('a.scss', scss).at(-1).selectors
+  assert.deepEqual(names('.a, .b { & + & { gap: 0 } }'), ['.a + .a', '.a + .b', '.b + .a', '.b + .b'])
+  assert.deepEqual(names('.a, .b { .c, &:hover { gap: 0 } }'), ['.a .c', '.b .c', '.a:hover', '.b:hover'])
+  assert.deepEqual(names('.a { .b & { gap: 0 } }'), ['.b .a'])
+})
+
 test('the styles in the file of a component are read in their places', () => {
   const vue = `<template><a>{{ 1 }}</a></template>\n<style lang="scss" scoped>\n.a { .b { color: red; } }\n</style>\n`
   assert.deepEqual(seen('a.vue', vue), [['.a'], ['.a .b', 'color: red']])
   assert.match(setRule('a.vue', vue, { selector: '.a .b', changes: { '/color': { css: { color: 'blue' } } } }), /\.a \{ \.b \{ color: blue; \} \}/)
+})
+
+test('only what a component really has for styles counts as one of its sheets', () => {
+  const own = '<style lang="scss" scoped>\n.a { gap: 0 }\n</style>\n'
+  const had = (file, before) => sheetsIn(file, before + own).map(({ css, start, isPlain }) => [css.trim(), (before + own).slice(start, start + css.length) === css, isPlain])
+  const [it] = had('a.vue', '')
+  assert.deepEqual(it, ['.a { gap: 0 }', true, false])
+  // Styles from another file are in that one.
+  for (const before of ['<!-- <style>.b { gap: 0 }</style> -->\n', '<style src="./b.css" />\n', '<style src="./b.css"></style>\n', "<script setup>\nconst html = '<style>.b { gap: 0 }</style>'\n</script>\n", '<script src="./b.js" />\n']) assert.deepEqual(had('a.vue', before), [it], before)
+  assert.deepEqual(had('a.vue', '<style data-is="a > b">.b { gap: 0 }</style>\n'), [['.b { gap: 0 }', true, true], it])
+  assert.deepEqual(had('a.svelte', '<svelte:head><style>.b { gap: 0 }</style></svelte:head>\n'), [it])
+  for (const before of ["---\nconst html = '<style>.b { gap: 0 }</style>'\n---\n", '{/* <style>.b { gap: 0 }</style> */}\n']) assert.deepEqual(had('a.astro', before), [it], before)
+  assert.deepEqual(had('a.astro', '<style define:vars={{ a: b > 1 ? {} : 2 }}>.b { gap: 0 }</style>\n'), [['.b { gap: 0 }', true, true], it])
 })
 
 /** What becomes of one rule. */
@@ -83,7 +103,7 @@ test('sides are told apart only where they have to be', () => {
   assert.equal(after('padding: 0 11px;', { 'padding-left': '20px' }), 'padding: 0 11px 0 20px;')
   assert.equal(after('padding: 4px;', { 'padding-top': '8px', 'padding-right': '8px', 'padding-bottom': '8px', 'padding-left': '8px' }), 'padding: 8px;')
   assert.equal(after('padding-left: 4px;', { 'padding-left': '8px' }), 'padding-left: 8px;')
-  assert.equal(after('padding-inline: 4px;', { 'padding-left': '8px', 'padding-right': '8px' }), 'padding-right: 8px;\n  padding-left: 8px;')
+  assert.equal(after('padding-inline: 4px;', { 'padding-left': '8px', 'padding-right': '8px' }), 'padding-inline: 8px;')
   assert.equal(after('padding: var(--box);', { 'padding-left': '8px' }), 'padding: var(--box);\n  padding-left: 8px;')
   assert.equal(after('color: red;', { 'padding-top': '8px', 'padding-right': '8px', 'padding-bottom': '8px', 'padding-left': '8px' }), 'color: red;\n  padding: 8px;')
   assert.equal(after('gap: 4px;', { 'column-gap': '8px' }), 'gap: 4px 8px;')
@@ -100,6 +120,61 @@ test('a line around says several things at once', () => {
   assert.equal(after('color: red;', width('1px')), 'color: red;\n  border-width: 1px;')
 })
 
+const SIDES = ['top', 'right', 'bottom', 'left']
+const edges = (what, value, sides = SIDES) => Object.fromEntries(sides.map((side) => [`border-${side}-${what}`, value]))
+const sides = (box, value, some = SIDES) => Object.fromEntries(some.map((side) => [`${box}-${side}`, value]))
+
+test('a line around loses its colour and stays a line, and nobody guesses at what stands behind a variable', () => {
+  assert.equal(after('border: 2px solid red;', edges('color', null)), 'border: 2px solid;')
+  assert.equal(after('border: 2px solid red;\n  gap: 0;', edges('width', null)), 'gap: 0;')
+  assert.equal(after('border: var(--line);', edges('color', null)), 'border: var(--line);\n  border-color: currentcolor;')
+  assert.equal(after('border: var(--line);', edges('color', '#0a1')), 'border: var(--line);\n  border-color: #0a1;')
+  assert.equal(after('border: var(--w) solid red;', edges('color', '#0a1')), 'border: var(--w) solid #0a1;')
+  assert.equal(after('border: 1px solid var(--c);', edges('color', '#0a1')), 'border: 1px solid #0a1;')
+  assert.equal(after('border: $w solid darken($ink, 10%);', edges('width', '2px')), 'border: $w solid darken($ink, 10%);\n  border-width: 2px;')
+  assert.equal(after('border: var(--w) solid var(--c);', edges('color', '#0a1')), 'border: var(--w) solid var(--c);\n  border-color: #0a1;')
+  assert.equal(after('border: calc(var(--w) * 2) solid var(--c);', edges('width', '2px')), 'border: 2px solid var(--c);')
+  // A colour alone draws no line.
+  assert.equal(after('border: none;', edges('color', 'red')), 'border: none;\n  border-color: red;')
+  assert.equal(after('border: inherit;', edges('width', '2px')), 'border: inherit;\n  border-width: 2px;')
+})
+
+test('each side is changed where it is said now', () => {
+  assert.equal(after('border: 2px solid red;\n  border-bottom: 4px solid blue;', edges('color', 'green')), 'border: 2px solid green;\n  border-bottom: 4px solid green;')
+  assert.equal(after('border-color: red;\n  border: 2px dashed navy;', edges('color', 'green')), 'border-color: red;\n  border: 2px dashed green;')
+  assert.equal(after('border: 2px solid red;', edges('color', 'green', ['left'])), 'border: 2px solid red;\n  border-left-color: green;')
+  assert.equal(after('border-color: red;\n  border-top: 1px solid navy;', edges('color', 'green', ['left'])), 'border-color: red red red green;\n  border-top: 1px solid navy;')
+  assert.equal(after('border-inline: 1px solid red;', edges('width', '3px', ['left', 'right'])), 'border-inline: 3px solid red;')
+  assert.equal(after('border-top: 2px solid red;\n  gap: 0;', edges('width', '5px')), 'border-top: 5px solid red;\n  gap: 0;\n  border-right-width: 5px;\n  border-bottom-width: 5px;\n  border-left-width: 5px;')
+  assert.equal(after('padding-inline: 4px 8px;\n  padding-block: 2px;', sides('padding', '9px', ['left'])), 'padding-inline: 9px 8px;\n  padding-block: 2px;')
+  assert.equal(after('padding-inline: 4px 8px;', sides('padding', null, ['left'])), 'padding-right: 8px;')
+  assert.equal(after('padding-inline: var(--x);', sides('padding', '9px', ['left'])), 'padding-inline: var(--x);\n  padding-left: 9px;')
+  assert.equal(after('padding-inline: 4px;\n  padding-block: 2px;', sides('padding', '9px')), 'padding: 9px;')
+  assert.equal(after('inset-inline: 0;\n  top: 0;', { left: '8px' }), 'inset-inline: 8px 0;\n  top: 0;')
+  // What is not said in numbers is not taken apart.
+  for (const value of ['inherit', 'unset', '$box * 2', '@box + 4px', 'var(--box)']) assert.equal(after(`padding: ${value};`, sides('padding', '4px', ['left'])), `padding: ${value};\n  padding-left: 4px;`)
+})
+
+test('what stands after it or is important still says the same thing, and the new value has to win over that', () => {
+  assert.equal(after('font-size: 12px;\n  font: bold 18px Arial;', { 'font-size': '30px' }), 'font: bold 18px Arial;\n  font-size: 30px;')
+  assert.equal(after('font: bold 18px Arial;\n  font-size: 12px;', { 'font-size': '30px' }), 'font: bold 18px Arial;\n  font-size: 30px;')
+  assert.equal(after('color: white;\n  background: url(a.png);', { color: null, 'background-color': 'navy' }), 'background: url(a.png);\n  background-color: navy;')
+  assert.equal(after('font: 13px Arial !important;', { 'font-size': '30px' }), 'font: 13px Arial !important;\n  font-size: 30px !important;')
+  assert.equal(after('margin-bottom: 4px !important;', sides('margin', '12px', ['top'])), 'margin-bottom: 4px !important;\n  margin-top: 12px;')
+  assert.equal(after('margin: 4px;\n  margin-bottom: 4px !important;', sides('margin', '12px', ['bottom'])), 'margin: 4px;\n  margin-bottom: 12px !important;')
+  assert.equal(after('margin: 4px !important;', sides('margin', '12px', ['top'])), 'margin: 12px 4px 4px !important;')
+  assert.equal(after('margin-bottom: 4px !important;\n  margin: 4px;', sides('margin', '12px')), 'margin: 12px !important;')
+  assert.equal(after('inline-size: 4px;', { width: '8px' }), 'inline-size: 8px;')
+  assert.equal(after('grid-template-columns: 1fr;\n  grid-template: none / 1fr 1fr;', { 'grid-template-columns': '2fr' }), 'grid-template: none / 1fr 1fr;\n  grid-template-columns: 2fr;')
+  assert.equal(after('flex: 1;\n  flex-grow: 3;', { flex: '2 1 auto' }), 'flex: 2 1 auto;')
+  assert.equal(after('overflow: hidden;\n  overflow-x: auto;', { overflow: 'visible' }), 'overflow: visible;')
+  assert.equal(after('row-gap: 4px;\n  grid-gap: 8px;', { 'column-gap': '12px' }), 'row-gap: 4px;\n  grid-gap: 8px 12px;')
+  assert.equal(after('gap: 0;\n  grid-gap: var(--x);', { 'column-gap': '12px' }), 'gap: 0;\n  grid-gap: var(--x);\n  column-gap: 12px;')
+  // A remark belongs to the line that it stands behind.
+  assert.equal(after('color: red; /* brand */', { gap: '0' }), 'color: red; /* brand */\n  gap: 0;')
+  assert.equal(after('color: red /* brand */', { gap: '0' }), 'color: red; /* brand */\n  gap: 0;')
+})
+
 test('a rule that is made of classes stays one', () => {
   assert.equal(after('@apply rounded-xl p-4;', { 'border-radius': '8px' }, 'rounded-lg', '/radius'), '@apply rounded-lg p-4;')
   assert.equal(after('@apply rounded-xl p-4;', { 'font-size': '13px' }, 'text-[13px]', '/fontSize'), '@apply rounded-xl p-4 text-[13px];')
@@ -107,6 +182,38 @@ test('a rule that is made of classes stays one', () => {
   assert.equal(after('@apply rounded-xl;\n  color: red;', { width: '4px' }, 'w-1', '/w'), '@apply rounded-xl;\n  color: red;\n  width: 4px;')
   assert.equal(after('@apply p-4 hover:bg-card;', { 'background-color': 'red' }, 'hover:bg-red-500', 'hover/bg'), '@apply p-4 hover:bg-red-500;')
   assert.throws(() => after('color: red;', { color: 'blue' }, 'hover:text-x', 'hover/color'), /нет места/)
+})
+
+test('a rule about a state says no more of it', () => {
+  const change = (code, selector, key, css, util) => setRule('src/a.css', code, { selector, changes: { [key]: { css, util } } })
+  const nested = 'ul a {\n  color: red;\n  &:hover {\n    opacity: 1;\n  }\n}\n'
+  assert.equal(change(nested, 'ul a:hover', 'hover/color', { color: 'blue' }, 'hover:text-x'), nested.replace('opacity: 1;', 'opacity: 1;\n    color: blue;'))
+  assert.equal(change('.a:hover { color: red; }', '.a:hover', 'hover/color', { color: null }, null), '')
+  assert.equal(change('.a:hover { @apply bg-card p-4; }', '.a:hover', 'hover/bg', { 'background-color': 'red' }, 'hover:bg-red-500'), '.a:hover { @apply bg-red-500 p-4; }')
+  assert.equal(change('.a:focus { color: red; }', '.a:focus', 'focus-visible/color', { color: 'blue' }, 'focus-visible:text-x'), '.a:focus { color: blue; }')
+  assert.throws(() => change('.a:hover { color: red; }', '.a:hover', 'active/color', { color: 'blue' }, 'active:text-x'), /нет места/)
+  assert.throws(() => change('.a-hover { color: red; }', '.a-hover', 'hover/color', { color: 'blue' }, 'hover:text-x'), /нет места/)
+})
+
+test('a rule that says nothing any more goes as a whole', () => {
+  const change = (code, selector, css, at) => setRule('src/a.css', code, { selector, at, changes: { '/x': { css } } })
+  assert.equal(change('.a { top: 0; }\n\n.b {\n  color: red;\n}\n\n.c { top: 0; }\n', '.b', { color: null }), '.a { top: 0; }\n\n.c { top: 0; }\n')
+  assert.equal(change('.b {\n  color: red;\n}\n\n.c { top: 0; }\n', '.b', { color: null }), '.c { top: 0; }\n')
+  assert.equal(change('.a {\n  top: 0;\n\n  &:hover {\n    color: red;\n  }\n}\n', '.a:hover', { color: null }), '.a {\n  top: 0;\n}\n')
+  assert.equal(change('.a { color: red } .b { top: 0 }', '.a', { color: null }), '.b { top: 0 }')
+  // It says something else yet, holds another one, or has a remark about it.
+  assert.equal(change('.a { color: red; top: 0; }', '.a', { color: null }), '.a { top: 0; }')
+  assert.equal(change('.a {\n  color: red;\n  .b { top: 0; }\n}\n', '.a', { color: null }), '.a {\n  .b { top: 0; }\n}\n')
+  assert.equal(change('/* All links. */\n.a {\n  color: red;\n}\n', '.a', { color: null }), '/* All links. */\n.a {\n}\n')
+  // Others have their look from it.
+  assert.equal(setRule('a.scss', '.a {\n  color: red;\n}\n', { selector: '.a', isTaken: true, changes: { '/x': { css: { color: null } } } }), '.a {\n}\n')
+})
+
+test('a sheet may take its lines from a rule about a class', () => {
+  const takes = (css, isPlain = false) => takesFrom({ css, isPlain }, ['.card'])
+  for (const css of ['.b { @extend .card; }', '.b { @extend .c, .card !optional; }', '.b:extend(.card all) {}', '.b { color: red; .card(); }', '.b {\n  // such\n  .card;\n}', '.b { #kit > .card() !important; }', '.b { composes: c card from "./c.module.css"; }']) assert.equal(takes(css), true, css)
+  for (const css of ['.card { color: red; }', '.b .card { color: red }', '.b { @extend .cards; }', '.b { composes: my-card; }', '/* @extend .card; */', '.b { &.card { gap: 0 } }']) assert.equal(takes(css), false, css)
+  assert.equal(takesFrom({ css: '.b { @extend %card; }', isPlain: false }, ['%card']), true)
 })
 
 test('a new rule comes after the one that it is like', () => {
@@ -119,4 +226,130 @@ test('a new rule comes after the one that it is like', () => {
   assert.equal(setRule('a.css', '.b {\n    color: red;\n}', { ...made, at: ['@media print'], selector: '.c, .d' }), '.b {\n    color: red;\n}\n\n@media print {\n    .c,\n    .d {\n        color: gray;\n    }\n}\n')
   assert.equal(setRule('a.css', '', made), '.tabs .item-off {\n  color: gray;\n}\n')
   assert.throws(() => setRule('a.css', first, { ...made, made: false }), /больше нет/)
+})
+
+test('the last line of a sheet ends before a new rule begins', () => {
+  const add = (code) => setRule('a.scss', code, { made: true, selector: '.a', changes: { '/gap': { css: { gap: '0' } } } })
+  const rule = '\n\n.a {\n  gap: 0;\n}\n'
+  assert.equal(add("@use 'x'"), `@use 'x';${rule}`)
+  assert.equal(add('.b { top: 0 }\n$a: 1px\n'), `.b { top: 0 }\n$a: 1px;${rule}`)
+  assert.equal(add("@import 'x' // all\n"), `@import 'x'; // all${rule}`)
+  assert.equal(add("@use 'x';\n// all\n"), `@use 'x';\n// all${rule}`)
+  assert.equal(add('.b { top: 0 }\n'), `.b { top: 0 }${rule}`)
+})
+
+test('of several rules in the same words a new look goes to one that stands far enough down', () => {
+  const nth = (code, after, name = 'color') => nthFor('a.css', code, { selector: '.a', after }, [name])
+  const [own, both] = ['.a { margin: 0 }\n', '.a, .b { color: navy }\n']
+  // The first of them would lose, so it is a new one. And one further down is good for it.
+  assert.deepEqual([nth(own + both, '.a, .b'), nth(own + both, '.a, .b', 'gap'), nth(both + own, '.a, .b'), nth(own + both + own + own, '.a, .b')], [1, 0, 0, 1])
+  assert.deepEqual([nth(own), nth(`${own}.c { color: red }\n`), nth(`${own}.c { gap: 0 }\n`), nth('.b { color: red }\n'), nth(`${own}.c { @apply p-4 }\n`)], [0, 1, 0, 0, 1])
+  const red = (code, more) => setRule('a.css', code, { made: true, selector: '.a', changes: { '/color': { css: { color: 'red' } } }, ...more })
+  assert.equal(red(own + both, { after: '.a, .b', nth: 1, had: null }), `${own}${both}\n.a {\n  color: red;\n}\n`)
+})
+
+test('a rule is found again after somebody has put another one before it', () => {
+  const [one, two] = ['.a { gap: 0 }\n', '.a { gap: 1px }\n']
+  const red = (code, more) => setRule('a.css', code, { selector: '.a', changes: { '/color': { css: { color: 'red' } } }, ...more })
+  const edit = { nth: 0, had: 'gap: 0' }
+  assert.equal(red(one, edit), '.a { gap: 0; color: red; }\n')
+  assert.equal(red(two + one, edit), `${two}.a { gap: 0; color: red; }\n`)
+  // Nobody can tell two of the same kind apart, or one that says something else now.
+  assert.equal(red(two + one + one, edit), `.a { gap: 1px; color: red; }\n${one}${one}`)
+  assert.equal(red(two, edit), '.a { gap: 1px; color: red; }\n')
+})
+
+const NOTE = (styles) => `import { Component } from '@angular/core';
+
+@Component({
+  selector: 'app-note',
+  template: '<p class="note">Чай</p>',
+  styles: ${styles},
+})
+export class Note {}
+`
+test('a class of Angular may have its styles in it, between quotes of any kind', () => {
+  const [one, list] = [NOTE('`\n    .note { color: red; }\n  `'), NOTE("[\n    '.note { color: red }', // the usual one\n    /* and */ \".note-on::before { content: 'a'; margin: 0 }\",\n  ]")]
+  assert.deepEqual([seen('src/note.ts', one), seen('src/note.ts', list)], [[['.note', 'color: red']], [['.note', 'color: red'], ['.note-on::before', "content: 'a'", 'margin: 0']]])
+  assert.deepEqual(rulesIn('src/note.ts', list).map(({ line }) => line), [7, 8])
+  // Styles that are asked for by a name are none of these, and neither is a file that is no component.
+  assert.deepEqual([seen('src/note.ts', NOTE('sheet')), seen('src/note.ts', "export const look = { styles: '.a { color: red }' }")], [[], []])
+  assert.throws(() => setRule('src/note.ts', NOTE('sheet'), { made: true, selector: '.a', changes: { '/x': { css: { gap: '1px' } } } }), /больше нет/)
+  const blue = (file, code, selector, css = { color: 'blue' }) => setRule(file, code, { selector, changes: { '/x': { css } } })
+  assert.equal(blue('src/note.ts', one, '.note'), one.replace('red', 'blue'))
+  assert.equal(blue('src/note.ts', list, '.note-on::before', { 'font-family': '"A", \'B\'' }), list.replace('margin: 0', `margin: 0; font-family: \\"A\\", 'B';`))
+})
+
+test('a new rule stands in the styles of the file, set in as the others', () => {
+  const made = (after) => ({ made: true, selector: '.new', after, changes: { '/color': { css: { color: 'gray' } } } })
+  const vue = '<template>\n  <p class="a">x</p>\n</template>\n\n<style scoped>\n.a {\n  color: red;\n}\n</style>\n'
+  assert.equal(setRule('a.vue', vue, made()), vue.replace('}\n</style>', '}\n\n.new {\n  color: gray;\n}\n</style>'))
+  const svelte = '<p class="a">x</p>\n\n<style>\n  .a {\n    color: red;\n  }\n\n  .b { gap: 0 }\n</style>\n'
+  assert.equal(setRule('a.svelte', svelte, made('.a')), svelte.replace('red;\n  }\n', 'red;\n  }\n\n  .new {\n    color: gray;\n  }\n'))
+  // Of several sheets it is the one with the rule that it is like.
+  const two = '<style>\n.a { color: red }\n</style>\n<style scoped>\n.b { color: red }\n</style>\n'
+  assert.equal(setRule('a.vue', two, made('.a')), two.replace('.a { color: red }\n', '.a { color: red }\n\n.new {\n  color: gray;\n}\n'))
+  assert.equal(setRule('a.vue', '<style>\n</style>\n', made()), '<style>\n.new {\n  color: gray;\n}\n</style>\n')
+  assert.throws(() => setRule('a.vue', '<template>x</template>\n', made()), /больше нет/)
+  const [lines, words] = [NOTE('`\n    .note {\n      color: red;\n    }\n  `'), NOTE("'.note { color: red }'")]
+  assert.equal(setRule('src/note.ts', lines, made()), lines.replace('red;\n    }\n', 'red;\n    }\n\n    .new {\n      color: gray;\n    }\n'))
+  assert.equal(setRule('src/note.ts', words, made()), words.replace('red }', 'red } .new { color: gray; }'))
+})
+
+test('what the code says between quotes is read as the page has it, and written the other way round', () => {
+  const code = NOTE(`['.a\\\\:b { background: url(\\'x.png\\') #fff; }']`)
+  const [{ selectors, says }] = rulesIn('src/note.ts', code)
+  assert.deepEqual([selectors, says[0].value], [['.a\\:b'], "url('x.png') #fff"])
+  const blue = { selector: '.a\\:b', changes: { '/bg': { css: { 'background-color': 'blue' } } } }
+  assert.equal(setRule('src/note.ts', code, blue), code.replace("#fff", "blue"))
+  const line = NOTE("['.a { border: 1px solid url(\\'x\\'); }']")
+  assert.equal(setRule('src/note.ts', NOTE('[`.a { border: 1px solid ${INK}; }`]'), { selector: '.a', changes: { '/x': { css: edges('width', '2px') } } }), NOTE('[`.a { border: 2px solid ${INK}; }`]'))
+  assert.equal(setRule('src/note.ts', line, { selector: '.a', changes: { '/x': { css: edges('width', '2px') } } }), line.replace('1px', '2px'))
+})
+
+test('the same words in two sheets of one file are two rules', () => {
+  const pair = `${NOTE("'.box { color: red }'")}\n${NOTE("'.top { gap: 0 } .box { color: red }'").replace('class Note', 'class Other')}`
+  assert.deepEqual(rulesIn('src/pair.ts', pair).map(({ sheet, selectors }) => [sheet, ...selectors]), [[0, '.box'], [1, '.top'], [1, '.box']])
+  const gray = { made: true, selector: '.top', changes: { '/color': { css: { color: 'gray' } } } }
+  // One that only the second has is none of the first.
+  const first = setRule('src/pair.ts', pair, { ...gray, sheet: 0 })
+  assert.equal(first, pair.replace("red }'", "red } .top { color: gray; }'"))
+  assert.equal(setRule('src/pair.ts', first, { ...gray, sheet: 0, changes: { '/color': { css: { color: 'black' } } } }), first.replace('gray', 'black'))
+  assert.equal(setRule('src/pair.ts', pair, { ...gray, sheet: 1 }), pair.replace('gap: 0 }', 'gap: 0; color: gray; }'))
+  const after = { ...gray, selector: '.new', after: '.box' }
+  assert.equal(setRule('src/pair.ts', pair, { ...after, sheet: 1 }), pair.replace("gap: 0 } .box { color: red }'", "gap: 0 } .box { color: red } .new { color: gray; }'"))
+  assert.equal(setRule('src/pair.ts', pair, { ...after, sheet: 0 }), pair.replace("'.box { color: red }'", "'.box { color: red } .new { color: gray; }'"))
+  assert.throws(() => setRule('src/pair.ts', pair, { ...after, sheet: 2 }), /больше нет/)
+})
+
+test('a value from the code between the words of a sheet is only a value', () => {
+  const code = NOTE('`\n    .note { color: ${TONE}; gap: 0 }\n    .note-${KIND} { margin: 0 }\n  `')
+  assert.deepEqual(seen('src/note.ts', code), [['.note', 'color: ${TONE}', 'gap: 0'], ['.note-${KIND}', 'margin: 0']])
+  assert.equal(setRule('src/note.ts', code, { selector: '.note', changes: { '/gap': { css: { gap: '4px' } } } }), code.replace('gap: 0', 'gap: 4px'))
+})
+
+test('a sheet says at its end which file it was, as long as nobody is in the middle of writing it', () => {
+  assert.equal(signed('src/a b/it\'s.css', '.a { color: red }\n'), '.a { color: red }\n\ntasweer-sheet { --file: "src/a%20b/it%27s.css"; }\n')
+  for (const css of ['', '$gap: 4px;\n', '.a { color: red', '.a { color: red }\n/* and', '.a { color: red }\n.b']) assert.equal(signed('src/a.scss', css), css)
+  assert.equal(signed('src/note.ts', NOTE("['.a { color: red }', '$gap: 4px']")), NOTE(`['.a { color: red } tasweer-sheet { --file: "src/note.ts"; }', '$gap: 4px']`))
+  // A file may have several of them, also with the same words.
+  assert.equal(signed('src/note.ts', NOTE("['$gap: 4px', `.a { color: red } // last`]")), NOTE('[\'$gap: 4px\', `.a { color: red } // last\ntasweer-sheet { --file: "src/note.ts?index=1"; }`]'))
+  assert.equal(signed('src/note.ts', NOTE('".a { color: red }"')), NOTE(`".a { color: red } tasweer-sheet { --file: 'src/note.ts'; }"`))
+  // Names between braces open nothing, and a line that nobody has ended gets its end.
+  const SIGN = 'tasweer-sheet { --file: "src/a.scss"; }'
+  for (const css of ['.a-#{$b} { margin: #{$gap}; }', '@media #{$phone} { .a { gap: 0; } }', '.@{kit}-a { gap: 0 }']) assert.equal(signed('src/a.scss', css), `${css}\n${SIGN}\n`)
+  assert.equal(signed('src/a.scss', '.a { gap: 0 }\n@include b // last'), `.a { gap: 0 }\n@include b // last\n;\n${SIGN}\n`)
+  assert.equal(signed('src/a.sass', '.a\n  gap: 0'), '.a\n  gap: 0\ntasweer-sheet\n  --file: "src/a.sass"\n')
+  assert.equal(signed('src/_a.sass', '$gap: 0\n=b\n  gap: 0\n'), '$gap: 0\n=b\n  gap: 0\n')
+  // Sass wants all lines of a file to be set in by the same sign.
+  assert.equal(signed('src/a.sass', '.a\n\tgap: 0\n'), '.a\n\tgap: 0\n\ntasweer-sheet\n\t--file: "src/a.sass"\n')
+  assert.equal(signed('src/a.sass', '.a\n  gap: 0\n\t\n.b\n'), '.a\n  gap: 0\n\t\n.b\n\ntasweer-sheet\n  --file: "src/a.sass"\n')
+})
+
+test('rules before those that a sheet takes from another one have a sign of their own', () => {
+  const SIGN = 'tasweer-sheet { --file: "src/a.scss"; }'
+  const end = `\n${SIGN}\n`
+  assert.equal(signed('src/a.scss', "@import 'x';\n.a { gap: 0 }\n"), `@import 'x';\n.a { gap: 0 }\n${end}`)
+  assert.equal(signed('src/a.scss', ".a { gap: 0 }\n@import 'x';\n@include meta.load-css('y');\n.b { gap: 0 }\n"), `.a { gap: 0 }\n${SIGN} @import 'x';\n${SIGN} @include meta.load-css('y');\n.b { gap: 0 }\n${end}`)
+  assert.equal(signed('src/a.scss', ".a {\n  @import 'x';\n}\n"), `.a {\n  ${SIGN} @import 'x';\n}\n${end}`)
 })

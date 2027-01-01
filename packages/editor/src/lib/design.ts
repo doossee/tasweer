@@ -7,12 +7,13 @@ import { isAbout, isKept, wornFrom } from "@/lib/copies"
 import { slotFor, slotsFor, variantsOn, wearers, type Variants } from "@/lib/dress"
 import { isFlutter } from "@/lib/flutter"
 import { hasClasses, isWorded, ownLook, PLACING, propsIn } from "@/lib/kinds"
-import { around, fewFor, fullName, groundOf, hasFrame, inside, kindsIn, NAMELESS, nameOf, pathTo, pieceBy, readPiece, type Ground, type Piece, type PieceLook } from "@/lib/pieces"
+import { around, commonIn, fewFor, fullName, groundOf, hasFrame, inside, kindsIn, NAMELESS, nameOf, pathTo, pieceBy, readPiece, type Ground, type Piece, type PieceLook } from "@/lib/pieces"
 import { without } from "@/lib/preview"
 import { describeChange } from "@/lib/properties"
-import { chainOf, isOpen as isOpenIn, lookOf, reachable, samplesAround, speaks, toldAt, typeOf, type Tree, type TreeNode } from "@/lib/tree"
-import { nameOf as calledOf, nodeOn, pressedOn } from "@/lib/words"
-import { writtenOn, type Written } from "@/lib/written"
+import { blockOf, chainOf, isOpen as isOpenIn, lookOf, reachable, samplesAround, speaks, toldAt, typeOf, type Tree, type TreeNode } from "@/lib/tree"
+import { HERE } from "@/lib/twins"
+import { nameOf as calledOf, nodeOn, places, pressedOn, timesSeen } from "@/lib/words"
+import { writtenOn, type Reach, type Written } from "@/lib/written"
 
 /** What is open: a component of the project by its key, or by its id a block of a library that stands on a page by itself. */
 export type Open = {
@@ -32,15 +33,19 @@ export type PartOf = { id: string; copy: number; path?: number[]; name: string; 
 /** A package draws it, and nothing of what is in it stands in the code. `motion.div` is a tag of the page like any other. */
 export const isForeign = ({ component, icon, tag }: Pick<ElementInfo, "component" | "icon" | "tag">) => !component && !icon && /^[A-Z]|-/.test(tag.replace(/^[a-z]\w*\./, ""))
 
+/** A directive may dress a plain tag of Angular, `td mat-cell`: the code has no classes for it then, and the page has some. */
+const mayBeDressed = ({ platform }: Model, el: ElementInfo) => platform === "angular" && !el.component && !el.icon && !el.className && !el.hasClassName
+/** Whether it is worth to look at the page for what a library has made of a block. */
+export const mayBeMade = (model: Model, el: ElementInfo | undefined) => Boolean(el && (el.component || isForeign(el) || mayBeDressed(model, el)))
 /** Whether a library has made what is in a block, so that its parts can be taken one by one: a component gives its only tag all that it is told, and then the page knows that one only as the copy itself. */
 export function isMade(model: Model, tree: Tree, node: TreeNode, written: Pick<Written, "nameOf" | "theirName"> | null): boolean {
   const el = model.elements[node.id]
   const [root] = node.doms
   // A chart has its look from what its code says, not from a stylesheet.
   if (!el || !root || el.chart || root.localName === "svg" || isFlutter(model)) return false
-  if (el.component ? tree.byDom.get(root) !== node : !isForeign(el)) return false
+  if (el.component ? tree.byDom.get(root) !== node : !isForeign(el) && !mayBeDressed(model, el)) return false
   // One with classes of its own is changed by those, as long as no library has dressed it before: a link of a router has no look but these.
-  if (el.component ? hasClasses(model.components[el.component]) : isWorded(el.className)) return Boolean(written?.theirName(root))
+  if (el.component ? hasClasses(model.components[el.component]) : isWorded(el.className) || !isForeign(el)) return Boolean(written?.theirName(root))
   return !written || written.nameOf(root) !== null
 }
 /**
@@ -173,15 +178,47 @@ const scopeOf = (model: Model, node: TreeNode, { key, block }: Open): TreeNode =
   return block !== null ? node : (chain.find((n) => !n.of && model.elements[n.id]?.component === key) ?? chain.findLast((n) => model.elements[n.id]?.owner === key) ?? node)
 }
 
-const users = new WeakMap<Model["elements"], Map<string, ElementInfo[]>>()
-/** The blocks of the code that have a class. */
-function usersOf({ elements }: Model, name: string): ElementInfo[] {
+/** Whoever has a class: a block of the code, or a component by one of its looks. */
+type User = { id: string | null; owner: string | null }
+const users = new WeakMap<Model["elements"], Map<string, User[]>>()
+/** All classes that code may put there, also those that depend on something. */
+const wordsIn = (slot: Slot | null | undefined): string[] => (slot ? [slot.classes, ...(slot.parts ?? []).flat()].flatMap((classes) => tokens(classes ?? "")) : [])
+function usersOf({ elements, components }: Model, name: string): User[] {
   if (!users.has(elements)) {
-    const all = new Map<string, ElementInfo[]>()
-    for (const el of Object.values(elements)) for (const cls of new Set(tokens(el.className?.classes ?? "") as string[])) all.set(cls, [...(all.get(cls) ?? []), el])
+    const all = new Map<string, User[]>()
+    const add = (user: User, words: string[]) => { for (const word of new Set(words)) all.set(word, [...(all.get(word) ?? []), user]) }
+    // A part of a library is told its classes by other names too: `popupClassName`.
+    for (const el of Object.values(elements)) add(el, [...wordsIn(el.className), ...Object.entries(el.props).flatMap(([prop, value]) => (/class/i.test(prop) ? tokens(String(value)) : []))])
+    for (const { key, cva } of Object.values(components)) add({ id: null, owner: key }, [cva?.base, ...Object.values(cva?.groups ?? {}).flatMap((values) => Object.values(values))].flatMap(wordsIn))
     users.set(elements, all)
   }
   return users.get(elements)!.get(name) ?? []
+}
+
+/** What another look may be about while this is open: a component wherever it stands, one block, or only the places that have a class of their own. */
+export function reachFor(model: Model, { key, block, mark }: Omit<Open, "stage">, scope: TreeNode, tree?: Tree): Reach {
+  const at = block === null ? model.components[key ?? ""] : model.elements[block]
+  const home = block === null ? key : model.elements[block]?.owner
+  const isIts = ({ id }: TreeNode) => (block !== null ? id === block : model.elements[id]?.owner === key || model.elements[id]?.component === key)
+  /** A library may give a class on that is only a setting in the code: `columns: [{ className: "price" }]`. The page shows where it is then. */
+  const isBeyond = (name: string) => Boolean(tree) && [...scope.doms[0].ownerDocument.getElementsByClassName(name)].some((dom) => { const node = blockOf(tree, dom); return node && !chainOf(node).some(isIts) })
+  const known = new Map<string, boolean>()
+  const isOwn = (name: string, isMarked = false) => {
+    const word = `${name} ${isMarked}`
+    if (!known.has(word)) {
+      const all = usersOf(model, name).filter((el) => !isMarked || el.owner === home)
+      known.set(word, all.length > 0 && all.every((el) => (block !== null ? el.id === block : el.owner === key)) && (isMarked || !isBeyond(name)))
+    }
+    return known.get(word)!
+  }
+  return { tops: scope.doms, isOwn, home, file: at?.file, isBlock: block !== null, isHost: block === null && model.elements[scope.id]?.component === key, only: mark }
+}
+/** Where a change of one block is seen: a list makes many of it, and with its component it is in all places of that. */
+export function placesOf(model: Model, tree: Tree, id: string): string {
+  const owner = model.elements[id]?.owner ?? null
+  const [times, copies] = [timesSeen(model, owner), tree.byId.get(id)?.length ?? 0]
+  if (times > 1) return `изменится в ${places(times)}, где стоит ${model.components[owner!].name}`
+  return copies > 1 ? `изменится во всех ${copies} копиях этого блока` : HERE
 }
 
 /** The page has mostly changed in several places at once. */
@@ -195,22 +232,24 @@ function useWritten(doc: Document | undefined, scope: TreeNode | null, model: Mo
   const [beat, again] = useReducer((n: number) => n + 1, 0)
   const told = useRef("")
   const took = useRef(0)
+  // The server goes through all stylesheets for an answer. So it is asked again once it has given the one before, and that one is used too: a page that moves all the time would never get any.
+  const asked = useRef<Promise<void>>(Promise.resolve())
   useEffect(() => {
     if (!on) return
-    let gone = false
-    const timer = setTimeout(() => {
+    let isLate = false
+    const ask = () =>
       getSheets().then(
         (next) => {
           const text = JSON.stringify(next)
-          if (gone || text === told.current) return
+          if (text === told.current) return
           told.current = text
           setSheets(next)
         },
         () => {}
       )
-    }, told.current ? SOON : 0)
+    const timer = setTimeout(() => (asked.current = asked.current.then(() => (isLate ? undefined : ask()))), told.current ? SOON : 0)
     return () => {
-      gone = true
+      isLate = true
       clearTimeout(timer)
     }
   }, [on, model, beat])
@@ -275,13 +314,10 @@ export function useDesign({ model, frame, open, at, chosen, soon, isAway }: Aske
 
   const ground = node && tree && at?.path && written && holds(tree, node) ? groundIn(model, tree, node, open) : null
   const piece = ground && (pieceBy(at!.path!, ground) ?? pieceBy([0], ground))
-  const isOwn = (name: string) => {
-    const all = usersOf(model, name)
-    return all.length > 0 && all.every((el) => (block !== null ? el.id === block : el.owner === key))
-  }
+  const reach = useMemo(() => (scope?.doms.length ? reachFor(model, open, scope, tree) : null), [scope, open, model, tree])
   const look: PieceLook | null = useMemo(
-    () => (piece && written && scope ? without(() => readPiece(piece, written, { theme: model.theme, colorValues: model.colorValues, tops: scope.doms, isOwn, mark, copy: model.elements[scope.id] })) : null),
-    [piece?.[0], piece?.length, written, scope, mark, model.theme, model.colorValues]
+    () => (piece && written && reach ? without(() => readPiece(piece, written, { theme: model.theme, colorValues: model.colorValues, reach, copy: model.elements[scope!.id] })) : null),
+    [piece?.[0], piece?.length, written, reach]
   )
 
   /** What has been chosen and is not on the page yet. */
@@ -307,16 +343,16 @@ export function useDesign({ model, frame, open, at, chosen, soon, isAway }: Aske
   const called = piece && written && node ? wordsFor(piece, node, pathTo(piece, ground!) ?? at!.path!) : null
   const [root] = (block !== null && tree?.byId.get(block)?.[0]?.doms) || []
   /** What is open, in a word. */
-  const title = component?.name ?? (root && written ? nameOf([root as HTMLElement], written).name : "")
+  const said = root && written ? nameOf([root as HTMLElement], written).name : ""
+  const title = component?.name ?? (said === NAMELESS ? calledOf(model, model.elements[block!]) : said)
   const [outer, inner]: Piece[][] = useMemo(() => (piece && ground ? [around(piece, ground), inside(piece, ground)] : [[], []]), [piece?.[0], tree])
-  const isAnchored = Boolean(look && written && scope && written.anchorFor(look.box, { tops: scope.doms, isOwn, mark }))
-  /** All that a change goes to: the copies of the component, where the project tells them from others, or the same parts wherever they are. */
-  const within = useMemo(() => (isAnchored && tree ? tree.all.filter((n) => (block !== null ? n.id === block : model.elements[n.id]?.component === key)).filter((n) => isMeant(model, n, mark)).flatMap((n) => n.doms) : null), [isAnchored, tree, open, model])
+  /** All copies of what is open that change together: a change goes to them, as long as the project tells them from the rest of the site. */
+  const spread = useMemo(() => tree?.all.filter((n) => (block !== null ? n.id === block : model.elements[n.id]?.component === key) && isMeant(model, n, mark)).flatMap((n) => n.doms) ?? null, [tree, open, model])
   /** It dresses itself by classes: which of them this copy has, and the few things that are changed in it most often. */
   const dress = useMemo(() => {
     const [dom] = node?.doms ?? []
     const el = node && model.elements[node.id]
-    if (!dom || !component || el?.component !== key || !written || piece) return null
+    if (!dom || !component || el?.component !== key || !written || piece || model.theme.mute) return null
     const variants: Variants = variantsOn(component, toldAt(model, node!), dom)
     const slots = slotsFor(component, variants)
     const own = wornFrom(el, dom, model.theme)
@@ -342,9 +378,9 @@ export function useDesign({ model, frame, open, at, chosen, soon, isAway }: Aske
   }
   const alike = useMemo(() => {
     // What stands on the page behind the samples cannot be seen.
-    if (look && piece) return without(() => look.alikeBy(look.quick[0] ?? "bg", within)).filter((dom) => !piece.includes(dom) && (!tree?.samples || samplesAround(dom)))
+    if (look && piece) return without(() => look.alikeBy(look.quick[0] ?? "bg", spread)).filter((dom) => !piece.includes(dom) && (!tree?.samples || samplesAround(dom)))
     return dress?.quick.length ? worn(dress.quick[0]).filter((dom) => dom !== dress.dom) : []
-  }, [look, within, dress])
+  }, [look, spread, dress])
 
   /** All that the component is made of, one of each kind, for those who do not see what there is to press. */
   const parts: PartOf[] = useMemo(() => {
@@ -381,8 +417,9 @@ export function useDesign({ model, frame, open, at, chosen, soon, isAway }: Aske
     selector: (piece && written && [...(mark ? [`.${mark}`] : []), piece.flatMap((dom) => written.wordsFor(dom) ?? []).join(" > ")].join(" ")) || "",
     /** The way to a part, as the state keeps it. */
     pathOf: (piece: Piece) => (ground && pathTo(piece, ground)) ?? [0],
-    isAnchored, mark,
-    tryOn: (shown: Record<string, string>) => look!.tryOn(shown, within),
+    /** What of a change is seen beside what is open too: `wide` tells it in words, and all of it is where nothing tells the part from those of its kind. */
+    reach: look && { wide: look.common.size ? commonIn(look) : null, isWhole: look.only.every((property) => look.common.has(property)) }, mark,
+    tryOn: (shown: Record<string, string>) => look!.tryOn(shown, spread),
     /** The change as an edit, or null where the code has no place for it. */
     editOf: (changes: Changes): EditInput | null => look && without(() => look.editOf(changes, { name: title, piece: label, id: at!.id })),
     hold: (changes: Changes | null) => setPending(changes && { of: now, changes: { ...held, ...changes } }),

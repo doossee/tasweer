@@ -1,27 +1,33 @@
 // Applies one edit to a module. Drafts are a list of edits applied one after another (draft.js).
 import MagicString from 'magic-string'
+import { keyIn, writtenAs } from './angularfile.js'
 import { attrNode, setAttr } from './attrs.js'
+import { become, rename } from './become.js'
 import { changeClasses, classKey, layoutClasses, tokens } from './classes.js'
 import { applyDart } from './dart/change.js'
 import { dialectOf, isInCode, langOf } from './dialect.js'
 import { changeDrawing } from './drawings.js'
 import { changeIcon } from './icons.js'
 import { missing, placeOf, sourceOf, unmarked } from './ids.js'
-import { addImports } from './imports.js'
+import { addImports, tidied } from './imports.js'
 import { around, beside, brackets, cut, inside, pair, remove, startOf } from './layout.js'
 import { EditError } from './errors.js'
 import { libraryPuts } from './library.js'
 import { changeList } from './lists.js'
-import { classesNow, redress } from './looks.js'
+import { classesNow, inQuotes, redress } from './looks.js'
 import { namesOf, renamed } from './names.js'
 import { readMarkup } from './nodes.js'
-import { children, MARK, ownKeys, tagName, VOID, ways } from './parse.js'
+import { withOwnNames } from './ownnames.js'
 import { changePaint } from './paints.js'
+import { children, looksIn, MARK, namedIn, oneMore, ownKeys, tagName, VOID, ways } from './parse.js'
+import { outOfQuotes, penFor } from './pen.js'
 import { addHooks, checkGuards, reach } from './reach.js'
 import { putsFor } from './sheets.js'
 import { changeOf } from './skin.js'
+import { plainName, said } from './selectors.js'
 import { placesOf } from './sources.js'
 import { addTwin } from './twins.js'
+import { giveUses } from './uses.js'
 import { addLent, addWorn } from './worn.js'
 
 export { EditError, missing, sourceOf, unmarked }
@@ -32,23 +38,25 @@ function need(map, id) {
   return found
 }
 
-function rename(s, element, name) {
-  const { openingElement, closingElement } = element.node
-  s.overwrite(openingElement.name.start, openingElement.name.end, name)
-  if (closingElement) s.overwrite(closingElement.name.start, closingElement.name.end, name)
-}
 
 const slots = (cva) => [cva.base, ...Object.values(cva.groups).flatMap(Object.values)].filter(Boolean)
 /** The classes that an edit of classes changes. `picked` are the ways of the look that the page shows. */
 export function classesOf(mod, { target, picked }) {
   const look = mod.elements.get(target)?.className
-  return look ? classesNow(look, picked) : ([...mod.cvas.values()].flatMap(slots).find((x) => x.target === target)?.classes ?? '')
+  return look ? classesNow(look, picked) : (looksIn(mod).flatMap(slots).find((x) => x.target === target)?.classes ?? '')
 }
 
-/** The block has a place of its own among other blocks. */
-function movable(mod, id) {
+const isBase = () => new EditError('Это основа страницы или компонента, отдельно её не взять.')
+/** An element that stands in this file: the own tag of a component of Angular stands where the component is used. */
+export function present(mod, id) {
   const element = need(mod.elements, id)
-  if (!element.list) throw new EditError('Это основа страницы или компонента, отдельно её не взять.')
+  if (element.node.isHost) throw isBase()
+  return element
+}
+/** The block has a place of its own among other blocks. */
+export function movable(mod, id) {
+  const element = need(mod.elements, id)
+  if (!element.list) throw isBase()
   if (!element.whole) throw new EditError(element.loop ? 'Этот блок повторяется из списка в коде.' : 'Этот блок собирается в коде, отдельно его не взять.')
   return element
 }
@@ -62,6 +70,51 @@ function standing(mod, id) {
 const NOTHING = /^(Null|Boolean)Literal$/
 /** Whether a condition still has something to show when this block is gone. */
 const shows = (e, node) => e !== node && !NOTHING.test(e.type) && e.name !== 'undefined' && (!ways(e).length || ways(e).some((way) => shows(way, node)))
+
+/** A browser ends a paragraph where a block begins, and Angular and Svelte take that for a mistake. */
+function isInParagraph(mod, { parent }) {
+  const around = mod.elements.get(parent)
+  return Boolean(around) && ((around.node.said ?? around.tag) === 'p' || isInParagraph(mod, around))
+}
+
+/** What a browser leaves in the parts of a table. It takes all else out of there, and shows none of them anywhere else. */
+const IN_TABLE = { table: /^(caption|colgroup|thead|tbody|tfoot|tr)$/, thead: /^tr$/, tbody: /^tr$/, tfoot: /^tr$/, tr: /^t[dh]$/, colgroup: /^col$/ }
+const PART = /^(caption|col|colgroup|thead|tbody|tfoot|tr|td|th)$/
+/** A tag of HTML itself. What a component shows, or a tag that only the code knows, nobody can tell from here. */
+const PLAIN = /^(?!(template|slot|script|style|component)$)[a-z][a-z0-9]*$/
+const isStray = (tag, parent) => PLAIN.test(tag) && PLAIN.test(parent) && !(IN_TABLE[parent] ?? { test: (one) => !PART.test(one) }).test(tag)
+const tagIn = ({ node, tag }) => node.said ?? tag
+
+/** What a drawing is made of, and what a page is made of. A browser shows none of the one in the other. */
+const DRAWN = /^(animate(Motion|Transform)?|circle|clipPath|defs|desc|ellipse|fe[A-Z]\w+|filter|foreignObject|g|image|line(arGradient)?|marker|mask|mpath|path|pattern|poly(gon|line)|radialGradient|rect|stop|symbol|text(Path)?|tspan|use)$/
+const SHOWN = /^(abbr|address|article|aside|audio|b|bdi|bdo|blockquote|br|button|canvas|cite|code|data|datalist|dd|del|details|dfn|dialog|div|dl|dt|em|embed|fieldset|figcaption|figure|footer|form|h[1-6]|header|hgroup|hr|i|iframe|img|input|ins|kbd|label|legend|li|main|map|mark|menu|meter|nav|object|ol|optgroup|option|output|p|picture|pre|progress|q|ruby|s|samp|search|section|select|small|span|strong|sub|summary|sup|table|t[dh]|textarea|time|u|ul|var|video|wbr|[a-z]\w*-[\w-]*)$/
+/** These are nowhere but in a drawing, also when the drawing itself is in another file. */
+const SURELY = /^(circle|ellipse|g|path|poly(gon|line)|rect|tspan)$/
+/** Whether a block is a drawing, or something in one. */
+const isDrawing = (mod, element) => {
+  const tag = element && tagIn(element)
+  return Boolean(tag) && tag !== 'foreignObject' && (tag === 'svg' || isDrawn(mod, element))
+}
+/** Whether it is a part of one. */
+const isDrawn = (mod, element) => SURELY.test(tagIn(element)) || isDrawing(mod, mod.elements.get(element.parent))
+
+/**
+ * Refuses a place where a browser has no room for these blocks.
+ * @param {object} [parent] what they come into
+ * @param {object} [beside] what is there already. Of a place in a component, or in none at all, this one tells what it is for.
+ */
+function checkRoom(mod, parent, text, beside) {
+  const own = parent ? tagIn(parent) : ''
+  const next = beside && !PLAIN.test(own) ? tagIn(beside) : ''
+  const isInDrawing = isDrawing(mod, parent) || SURELY.test(next)
+  const isTable = own in IN_TABLE || PART.test(next)
+  if (!isInDrawing && !isTable && ![...text.matchAll(/<([a-z]\w*)/gi)].some(([, tag]) => PART.test(tag) || DRAWN.test(tag))) return
+  const tags = outermost(readMarkup(text, langOf(mod)).program).map((node) => node.said ?? tagName(node.openingElement.name))
+  const isElsewhere = (tag) => isStray(tag, own) || (PLAIN.test(tag) && PLAIN.test(next) && PART.test(tag) !== PART.test(next))
+  if (tags.some(isElsewhere)) throw new EditError(isTable ? 'Между строками и ячейками таблицы другому блоку места нет: браузер его оттуда уберёт. Положите его в ячейку.' : 'Строка и ячейка живут только в таблице: в другом месте браузер их не покажет.')
+  if (isInDrawing && tags.some((tag) => SHOWN.test(tag))) throw new EditError('Внутрь рисунка другой блок не положить: браузер его там не покажет.')
+  if (!isInDrawing && (own === 'a' || SHOWN.test(own) || SHOWN.test(next)) && tags.some((tag) => DRAWN.test(tag))) throw new EditError('Это часть рисунка, и живёт она только в нём: в другом месте браузер её не покажет.')
+}
 
 /** Neighbours from the first to the last, with all that stands between them, as one piece of markup. */
 function run(mod, first, last) {
@@ -100,25 +153,35 @@ const ONE = /^(Base)?Transition$|^KeepAlive$/
 function putBeside(s, mod, element, side, text) {
   const { listNode } = element
   if (mod.sfc && listNode?.openingElement && ONE.test(tagName(listNode.openingElement.name))) throw new EditError('Здесь может стоять только один блок: он появляется и исчезает с анимацией.')
+  if (listNode?.isAlone) throw new EditError('Здесь может стоять только один блок: страница ждёт, пока до него дойдут или его тронут, и тогда показывает остальное.')
   return listNode ? beside(s, mod, listNode, element.unitNode, side, text) : pair(s, mod, element, side, text)
 }
 
 function put(s, mod, place, text) {
   if (langOf(mod) === 'astro') text = seated(text, mod.elements.get(place.before ?? place.after)?.node.seat?.raw ?? null)
+  const around = place.into ? mod.elements.get(place.into)?.node : mod.elements.get(place.before ?? place.after)?.listNode
+  if (around?.isAsItIs && /\{\{|@\w|\s[[(*#]|<\w+-/.test(text)) throw new EditError('Здесь Angular показывает код как есть, и такой блок на этом месте работать не будет.')
   if (place.into) {
     const holder = need(mod.elements, place.into)
     const { openingElement: open, closingElement: close, isRaw } = holder.node
+    if (holder.takes === false) throw new EditError('Внутрь этого блока ничего не положить: его текст целиком приходит из кода.')
+    checkRoom(mod, holder, text, [...mod.elements.values()].find((one) => one.parent === holder.id))
     if (VOID.has(holder.tag) || isRaw || (!close && !open.selfClosing)) throw new EditError('Внутрь этого элемента ничего не положить.')
     return inside(s, mod, childrenOf(holder), place.first ? 'first' : 'last', text)
   }
   const goal = need(mod.elements, place.before ?? place.after)
   if (goal.node.slot) throw new EditError('Рядом с местом для содержимого компонента ничего не поставить. Выберите блок внутри него.')
   if (!goal.list) throw new EditError('Рядом с основой страницы или компонента ничего не поставить. Выберите место внутри неё.')
+  if (goal.listNode) checkRoom(mod, mod.elements.get(goal.parent), text, goal)
   putBeside(s, mod, goal, place.before ? 'before' : 'after', text)
 }
 
+/** In a template of Angular a block may have names that are taken where it comes to. */
+const named = (mod, place, text, ...more) => (langOf(mod) === 'angular' ? withOwnNames(mod, place, text, ...more) : text)
+
 /** Leaves its place in the code. An attribute that showed nothing else goes with it, and what the code makes for some other place is nothing then. */
 function takeOut(s, mod, { whole, listNode, slot }) {
+  if (listNode?.isAlone) throw new EditError('Без этого блока остальное не покажется: страница ждёт, пока до него дойдут или его тронут. Попросите Claude в чате.')
   if (listNode) remove(s, mod, listNode, whole)
   else if (slot.attr) setAttr(s, mod, slot.holder, tagName(slot.attr.name), null)
   else s.overwrite(...brackets(mod.code, slot.seat), 'null')
@@ -127,8 +190,9 @@ function takeOut(s, mod, { whole, listNode, slot }) {
 /** One way of `v-if` and `v-else` goes. When it is the first one, the next takes over. */
 function takeBranch(s, mod, { node, listNode }) {
   if (langOf(mod) === 'svelte') return takePart(s, node.branch)
+  if (langOf(mod) === 'angular') return takeBlock(s, mod, node.branch)
   const { by, next, parts, whole, node: own } = node.branch
-  if (!listNode) throw new EditError('Это основа страницы или компонента, отдельно её не взять.')
+  if (!listNode) throw isBase()
   remove(s, mod, { ...listNode, openingElement: listNode.openingElement, children: listNode.children.flatMap((c) => (c === whole ? parts : c)) }, own)
   if (by.name === 'if' && next) s.overwrite(next.start, next.end, next.name === 'else' ? `v-if="!(${by.exp})"` : `v-if=${mod.code.slice(next.start, next.end).replace(/^[^=]*=\s*/, '')}`)
 }
@@ -139,6 +203,11 @@ function takePart(s, { start, end, first, test, next }) {
   else s.remove(start, end)
 }
 
+/** The same for `@if (isOpen) {` of Angular. Each part of it ends by itself. */
+function takeBlock(s, { code }, { start, end, first, isSwitch, test, next }) {
+  if (first && next && !isSwitch) s.overwrite(start, next.end, `@if (${next.test ?? `!(${test})`}) {`)
+  else s.remove(start - code.slice(0, start).match(/\s*$/)[0].length, end)
+}
 /** @param {{ start: number, end: number, text: string }} one */
 function write(s, { start, end, text }) {
   if (start === end) s.appendLeft(start, text)
@@ -152,8 +221,8 @@ const change = {
     const child = node.children[placeOf(texts, edit)]
     if (child?.type !== 'JSXText') throw new EditError(edit.was === undefined ? 'Этот текст приходит из данных, а не из разметки.' : 'Этого текста здесь уже нет: код изменился.')
     const raw = mod.code.slice(child.start, child.end)
-    const [lead, tail] = [/^(\s|&(nbsp|ensp|emsp|thinsp|#160|#xa0);)*/i, /(\s|&(nbsp|ensp|emsp|thinsp|#160|#xa0);)*$/i].map((blank) => raw.match(blank)[0].length)
-    s.overwrite(child.start + lead, child.end - tail, dialectOf(mod).words(edit.value))
+    const [lead, tail] = [/^(\s|&(nbsp|ngsp|ensp|emsp|thinsp|#160|#xa0);)*/i, /(\s|&(nbsp|ngsp|ensp|emsp|thinsp|#160|#xa0);)*$/i].map((blank) => raw.match(blank)[0].length)
+    s.overwrite(child.start + lead, child.end - tail, s.typed(child.start, dialectOf(mod).words(edit.value)))
   },
   /** The element asks for another phrase. */
   phrase(s, mod, edit) {
@@ -172,7 +241,12 @@ const change = {
   library: (s, mod, edit) => libraryPuts(mod.file, mod.code, edit).forEach((one) => write(s, one)),
   paint: (s, mod, edit) => changePaint(s, mod.file, mod.code, mod.ast, edit, mod),
   prop(s, mod, edit) {
-    setAttr(s, mod, need(mod.elements, edit.id), edit.name, edit.value)
+    const element = need(mod.elements, edit.id)
+    // Without what it is known by, `<button appButton>`, it would be no component any more.
+    const own = edit.value === null && langOf(mod) === 'angular' && element.node.isComponent && writtenAs(keyIn(mod, element.tag), element.node.said)?.attrs.find(([name]) => name === edit.name)
+    const attr = own && !own[1] && attrNode(element, edit.name)
+    if (attr) s.overwrite(attr.start, attr.end, edit.name)
+    else setAttr(s, mod, element, edit.name, own ? own[1] : edit.value)
   },
   /** An attribute shows another picture. Whatever else named the old one, for other screens or in other kinds, goes. */
   picture(s, mod, edit) {
@@ -183,8 +257,11 @@ const change = {
     if (!node || sourceOf(mod, node) !== edit.was) throw new EditError('Картинка в коде уже другая.')
     const code = renamed(edit.code, addImports(s, mod, edit.needs, { after: edit.id }))
     const dialect = dialectOf(mod)
+    const [, quote] = (node === value && edit.was.match(/^\\?(["'])/)) || []
+    // Words stay words: `class="bg-[url('/tea.png')]"` is another one between the same quotes.
+    if (quote && code.length > 1 && code.indexOf(quote) === 0 && code.indexOf(quote, 1) === code.length - 1) s.overwrite(node.start, node.end, code)
     // Only code needs the braces of `{photo}`, and in Vue the colon of `:src`.
-    if (mod.sfc && (node === value || node === value.expression)) {
+    else if (mod.sfc && (node === value || node === value.expression)) {
       const { start, end } = attrNode(element, edit.name)
       s.overwrite(start, end, /^(["'])[^"'&\\]*\1$/.test(code) ? dialect.attr(edit.name, code.slice(1, -1), element.node.isComponent) : dialect.bound(edit.name, code, element.node.isComponent))
     } else if (mod.sfc) s.overwrite(node.start, node.end, dialect.code(code))
@@ -202,11 +279,11 @@ const change = {
   },
   class(s, mod, edit) {
     if (edit.target.includes('#')) {
-      const cva = [...mod.cvas.values()].find((c) => edit.target.startsWith(`${c.id}/`))
-      const slot = cva && slots(cva).find((x) => x.target === edit.target)
+      const looks = looksIn(mod).find((one) => edit.target.startsWith(`${one.id}/`))
+      const slot = looks && slots(looks).find((x) => x.target === edit.target)
       if (!slot) throw new EditError('Вариант не найден.')
       redress(s, slot, { changes: edit.changes })
-      if (slot === cva.base) for (const [repeat, changes] of repeats(cva, edit.changes)) redress(s, repeat, { changes })
+      if (slot === looks.base) for (const [repeat, changes] of repeats(looks, edit.changes)) redress(s, repeat, { changes })
       return
     }
     const element = need(mod.elements, edit.target)
@@ -226,10 +303,10 @@ const change = {
       throw new EditError('Блок нельзя положить внутрь него самого.')
     }
     checkGuards(mod, element, mod, edit.place)
-    addHooks(s, mod, edit.place, reach(mod, whole, mod, edit.place).hooks)
+    addHooks(s, mod, edit.place, reach(mod, whole, mod, edit.place, { along: new Set(edit.along) }).hooks)
     const text = cut(mod, whole, startOf(mod, listNode, whole))
     takeOut(s, mod, element)
-    put(s, mod, edit.place, text)
+    put(s, mod, edit.place, named(mod, edit.place, text, whole, edit.along))
   },
   remove(s, mod, edit) {
     const element = movable(mod, edit.id)
@@ -243,10 +320,10 @@ const change = {
   duplicate(s, mod, edit) {
     const first = standing(mod, edit.id)
     const last = edit.last ? standing(mod, edit.last) : first
-    putBeside(s, mod, last, 'after', unmarked(cut(mod, run(mod, first, last))))
+    putBeside(s, mod, last, 'after', named(mod, { after: last.id }, unmarked(cut(mod, run(mod, first, last)))))
   },
   wrap(s, mod, edit) {
-    const element = need(mod.elements, edit.id)
+    const element = present(mod, edit.id)
     if (element.node.slot) standing(mod, edit.id)
     // `animate:flip` works only right in the list that it moves things of.
     if (attrNode(element, 'key') || element.node.openingElement.attributes.some((a) => /^animate:/.test(a.raw))) throw new EditError('Этот блок повторяется из списка в коде.')
@@ -254,12 +331,22 @@ const change = {
     const { branch } = element.node
     const node = edit.last ? run(mod, element, need(mod.elements, edit.last)) : branch?.by && !branch.single ? branch.whole : element.node
     const seat = langOf(mod) === 'astro' ? (element.node.seat?.raw ?? null) : null
-    around(s, mod, node, `<div ${dialectOf(mod).classWord}="${edit.classes}"${seat ? ` ${seat}` : ''}>`, '</div>', (text) => (seat ? seated(text, null) : text))
+    const tag = isInParagraph(mod, element) ? 'span' : 'div'
+    const holder = mod.elements.get(element.parent)
+    if (isDrawn(mod, element)) throw new EditError('Часть рисунка в ряд или колонку не обернуть: браузер её там не покажет.')
+    if (isStray(tagIn(element), tag) || (holder && isStray(tag, tagIn(holder)))) throw new EditError('Части таблицы в ряд или колонку не обернуть: в таблице место только для её строк и ячеек.')
+    const { classWord, bound } = dialectOf(mod)
+    around(s, mod, node, `<${tag} ${edit.style ? bound('style', edit.style) : `${classWord}="${edit.classes}"`}${seat ? ` ${seat}` : ''}>`, `</${tag}>`, (text) => (seat ? seated(text, null) : text))
   },
   insert(s, mod, edit) {
     const locals = addImports(s, mod, edit.needs, edit.place)
     addHooks(s, mod, edit.place, edit.hooks?.map((hook) => ({ ...hook, line: renamed(hook.line, locals) })))
-    put(s, mod, edit.place, renamed(edit.code, locals, langOf(mod)))
+    const at = mod.elements.get(edit.place.into ?? edit.place.before ?? edit.place.after)?.node.start ?? 0
+    put(s, mod, edit.place, s.typed(at, named(mod, edit.place, renamed(edit.code, locals, langOf(mod)), undefined, edit.along)))
+  },
+  /** What a template has come to use, or does no longer, for the class of it in another file. */
+  uses(s, mod, edit) {
+    giveUses(s, mod, edit.asks)
   },
   /** What a block of another file needs from here is made known to all files. Another one may have asked for the same before. */
   share(s, mod, edit) {
@@ -278,7 +365,8 @@ const change = {
     rename(s, need(mod.elements, edit.id), addImports(s, mod, [edit], { after: edit.id }).get(edit.component))
   },
   replace(s, mod, edit) {
-    const element = need(mod.elements, edit.id)
+    const element = present(mod, edit.id)
+    if (isDrawn(mod, element)) throw new EditError('Часть рисунка на компонент не заменить.')
     const local = addImports(s, mod, [edit], { after: edit.id }).get(edit.component)
     const keep = element.className ? layoutClasses(element.className.classes) : ''
     setAttr(s, mod, element, 'className', keep || null, edit.kind)
@@ -288,9 +376,10 @@ const change = {
       s.prependRight(element.node.start, `<${local}${attrs}>`)
       s.appendLeft(element.node.end, `</${local}>`)
     } else {
-      rename(s, element, local)
+      if (langOf(mod) === 'angular') become(s, mod, element, edit.componentKey ?? edit.component, props.map(([name]) => name))
+      else rename(s, element, local)
       // A real button is focusable by itself: drop the props that imitated one.
-      if (edit.component === 'Button' && element.tag !== 'button') for (const p of ['role', 'tabIndex']) if (attrNode(element, p)) setAttr(s, mod, element, p, null)
+      if ((langOf(mod) === 'angular' ? plainName(edit.component) : edit.component) === 'Button' && element.tag !== 'button') for (const p of ['role', 'tabIndex']) if (attrNode(element, p)) setAttr(s, mod, element, p, null)
       for (const [k, v] of props) setAttr(s, mod, element, k, v)
     }
   },
@@ -301,10 +390,16 @@ const change = {
       ?.value.properties.find((p) => (p.key.name ?? p.key.value) === edit.group)?.value
     const last = group?.properties.at(-1)
     if (!last) throw new EditError('В компоненте нет группы вариантов.')
-    const lineStart = mod.code.lastIndexOf('\n', last.start) + 1
-    const indent = mod.code.slice(lineStart).match(/^\s*/)[0]
-    const key = /^[A-Za-z_$][\w$]*$/.test(edit.name) ? edit.name : JSON.stringify(edit.name)
-    s.appendLeft(last.end, `,\n${indent}${key}: "${edit.classes}"`)
+    const { code } = mod
+    const indent = code.slice(code.lastIndexOf('\n', last.start) + 1).match(/^\s*/)[0]
+    const quote = code.slice(last.start, last.end).match(/["']/)?.[0] ?? '"'
+    const key = /^[A-Za-z_$][\w$]*$/.test(edit.name) ? edit.name : quote + edit.name + quote
+    s.appendLeft(last.end, `,${code.slice(group.start, last.start).includes('\n') ? `\n${indent}` : ' '}${key}: ${inQuotes(edit.classes, quote, last.end, { code })}`)
+    // `tone?: 'sm' | 'md'` is asked for each value that a tag gives.
+    for (const all of namedIn(mod, cva, edit.group)) {
+      const { at, text } = oneMore(code, all, edit.name)
+      s.appendLeft(at, text)
+    }
   },
 }
 
@@ -320,9 +415,9 @@ function repeats(cva, changes) {
 /** Source of the module after one edit. */
 export function apply(mod, edit) {
   if (mod.dart) return applyDart(mod, edit)
-  const s = new MagicString(mod.code)
+  const s = penFor(mod)
   if (!Object.hasOwn(change, edit.type)) throw new EditError('Неизвестный тип правки.')
   if (edit.typed && mod.sfc) mod.sfc.typed = true
   change[edit.type](s, mod, edit)
-  return s.toString()
+  return edit.type === 'uses' ? tidied(mod, s.toString()) : s.toString()
 }

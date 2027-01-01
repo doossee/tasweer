@@ -245,6 +245,24 @@ const labelVariants = cva("absolute left-0 rounded-sm px-1.5 text-xs whitespace-
 type Tone = NonNullable<VariantProps<typeof outlineVariants>["tone"]>
 type OutlineKind = NonNullable<VariantProps<typeof outlineVariants>["kind"]>
 
+/** A large project may take seconds to give a page, and up to a minute when its packages are put together for the first time. An empty sheet would look like a broken one. */
+function Coming() {
+  const [isLong, setLong] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => setLong(true), 8000)
+    return () => clearTimeout(timer)
+  }, [])
+  return (
+    <div role="status" className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center transition-opacity delay-500 duration-200 starting:opacity-0">
+      <Panel className="mx-6 flex-row items-center gap-2 py-2 pr-3.5 pl-3 text-sm shadow-lg">
+        <LoaderCircle className="size-4 shrink-0 animate-spin text-muted-foreground" />
+        {isApp ? "Приложение запускается" : "Страница загружается"}
+        {isLong && ". В первый раз это может занять минуту"}
+      </Panel>
+    </div>
+  )
+}
+
 function Outline({ kind, tone, label, inside, style }: { kind: OutlineKind; tone: Tone; label?: string; inside: boolean; style: React.CSSProperties }) {
   return (
     <div className={outlineVariants({ kind, tone })} style={style}>
@@ -1194,15 +1212,7 @@ export function DeviceFrame(props: Props) {
             // A little more than is seen: parts of a pixel would leave a line of the background below.
             style={{ width: device.width, height: Math.ceil(height / scale) + 1, transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${shown})` }}
           />
-          {/* A large project may take seconds to give a page, and an empty sheet looks like a broken one. */}
-          {coming && (
-            <div role="status" className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center transition-opacity delay-500 duration-200 starting:opacity-0">
-              <Panel className="flex-row items-center gap-2 py-2 pr-3.5 pl-3 text-sm shadow-lg">
-                <LoaderCircle className="size-4 animate-spin text-muted-foreground" />
-                {isApp ? "Приложение запускается" : "Страница загружается"}
-              </Panel>
-            </div>
-          )}
+          {coming && <Coming />}
           {!caption && overflow && (
             <Badge variant="destructive" className="absolute top-2 left-2 z-10">
               Шире экрана

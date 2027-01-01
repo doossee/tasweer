@@ -124,11 +124,21 @@ test('текст пишется так, чтобы Svelte не принял ег
   assert.equal(writeLiteral(code, note, "It's {1}"), code.replace("'Old words'", "'It\\'s {1}'"))
 })
 
+test('стили на Sass и Less не мешают читать и менять разметку', () => {
+  for (const [lang, styles] of [['scss', '$tone: red;\n  // заметка\n  p { @include soft; b { color: $tone } }'], ['sass', 'p\n  color: red'], ['less', '@tone: red;\n  p { .soft(); }']]) {
+    const code = `<style lang="${lang}">\n  ${styles}\n</style>\n\n<main>\n  <p>Чай</p>\n</main>\n`
+    const mod = parseModule('src/Tea.svelte', code)
+    const p = [...mod.elements.values()].find((el) => el.tag === 'p')
+    assert.equal(apply(mod, { type: 'class', target: p.id, changes: { '/p': 'p-4' } }), code.replace('<p>', '<p class="p-4">'))
+  }
+  assert.throws(() => parseModule('src/Tea.svelte', '<p>Чай</p>\n\n<style>\n  $tone: red;\n</style>\n'), /CSS/, 'без своего языка это ошибка в самом файле')
+})
+
 test('вид меняется в class, в условии внутри него и в class:имя', () => {
   change('"text-xl"', '"text-3xl"', { type: 'class', target: 'h1', changes: { '/fontSize': 'text-3xl' } })
   change('class:font-bold={on}', 'class:font-semibold={on}', { type: 'class', target: 'h1', picked: [0, 1], changes: { '/weight': 'font-semibold' } })
   change(`'px-1' : 'px-2'`, `'px-1' : 'px-3'`, { type: 'class', target: 'li', picked: [1], changes: { '/px': 'px-3' } })
-  change('class={className}', 'class="mt-4 {className}"', { type: 'class', target: 'div', changes: { '/mt': 'mt-4' } })
+  change('class={className}', "class={['mt-4', className]}", { type: 'class', target: 'div', changes: { '/mt': 'mt-4' } })
   change('<section>', '<section class="mt-4">', { type: 'class', target: 'section', changes: { '/mt': 'mt-4' } })
 })
 

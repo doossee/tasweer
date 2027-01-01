@@ -39,7 +39,10 @@ test('the way to one place begins at a block that is seen nowhere else', () => {
 test('it is told how many places see what is changed in one', () => {
   assert.deepEqual(['PageA', 'Money', 'Menu', 'Card', null].map((key) => reachIn(model, key)), ['только в этом месте', 'изменится в 2 местах', 'только в этом месте', 'изменится в 5 местах', 'только в этом месте'])
   assert.equal(reachIn(model, 'Card', 3), 'изменится в 3 местах')
-  assert.deepEqual([reachIn(model, 'Menu'), reachIn(model, 'Card'), SITEWIDE].map(sayReach), ['Изменится только в этом месте', 'Изменится в 5 местах', 'Вид меняется на всём сайте'])
+  const said = [reachIn(model, 'Menu'), reachIn(model, 'Card'), SITEWIDE]
+  assert.deepEqual(said.map((one) => sayReach(one)), ['Изменится только в этом месте', 'Изменится в 5 местах', 'Вид меняется на всём сайте'])
+  // Some of the look may come from a rule for all of the site.
+  assert.deepEqual(said.map((one) => sayReach(one, 'фон меняется')), ['Изменится только в этом месте, но фон меняется сразу у всех таких частей на сайте', 'Изменится в 5 местах, но фон меняется сразу у всех таких частей на сайте', 'Вид меняется на всём сайте'])
 })
 
 test('a component that only hands another one on is on the page as that', () => {

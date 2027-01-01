@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import './alias.js'
 import { dom, pageOf } from './page.js'
 
-const { cornersOf, fullName, groundOf, kindsIn, nameOf, pieceAt, readPiece } = await import('../src/lib/pieces.ts')
+const { commonIn, cornersOf, fullName, groundOf, kindsIn, nameOf, pieceAt, readPiece, wordForTag } = await import('../src/lib/pieces.ts')
 const { writtenOn } = await import('../src/lib/written.ts')
 
 const theme = { platform: 'web', spacing: '0.25rem', colors: {}, radius: {}, text: {}, weight: {}, tracking: {}, shadow: {}, screens: {} }
@@ -17,11 +17,51 @@ test('the words of a selected tab get their look where it is told, and the other
   const rules = ['.tab', '.tab-selected', '.tab-label'].map((selector) => ({ file: 'src/tabs.css', selector, at: [], nth: 0 }))
   const page = pageOf(dom('body', [list]), { '/app/src/tabs.css': '.tab { color: gray } .tab-selected { color: black } .tab-label { font-size: 14px }' })
   page.defaultView.getComputedStyle = () => PLAIN
-  const read = (...piece) => readPiece(piece, writtenOn(page, { rules, library: null }), { theme, colorValues: {}, tops: [list], isOwn: () => true })
+  const read = (...piece) => readPiece(piece, writtenOn(page, { rules, library: null }), { theme, colorValues: {}, reach: { tops: [list], isOwn: () => true } })
   const look = read(on, label)
   assert.deepEqual(['color', 'fontSize', 'weight'].map(look.whose), [on, label, label])
   const goesTo = (look, change) => Object.values(look.editOf(change, { name: 'Tabs', piece: 'Вкладка' }).changes)[0].ways[0].selector
   assert.deepEqual([goesTo(look, { '/color': 'text-primary' }), goesTo(read(off, other), { '/color': 'text-primary' }), goesTo(look, { '/fontSize': 'text-[16px]' })], ['.tab-selected', '.tab', '.tab-label'])
+})
+
+test('a look for being pressed is not written where the one under the mouse is told', () => {
+  const tab = dom('span.tab')
+  const page = pageOf(dom('body', [tab]), { '/app/src/tabs.css': '.tab { color: gray } .tab:hover { color: black }' })
+  page.defaultView.getComputedStyle = () => PLAIN
+  const rules = ['.tab', '.tab:hover'].map((selector) => ({ file: 'src/tabs.css', selector, at: [], nth: 0, says: [] }))
+  const look = readPiece([tab], writtenOn(page, { rules, library: null }), { theme, colorValues: {}, reach: { tops: [tab], isOwn: () => true } })
+  const goesTo = (state) => Object.values(look.editOf({ [`${state}/color`]: `${state}:text-primary` }, { name: 'Tabs', piece: 'Вкладка' }).changes)[0].ways[0]
+  assert.deepEqual(['hover', 'active'].map(goesTo).map(({ to, selector }) => [to, selector]), [['rule', '.tab:hover'], ['new', '.tab:active']])
+})
+
+test('a line on one side gets a kind for that side alone', () => {
+  const edge = dom('div.card')
+  const now = (lined) => (name) => (/-style$/.test(name) ? (lined.some((side) => name.includes(side)) ? 'solid' : 'none') : /-width$/.test(name) ? (lined.some((side) => name.includes(side)) ? '1px' : '0px') : '')
+  const wish = (lined, util, key = '/borderB') => {
+    const page = pageOf(dom('body', [edge]), { '/app/src/card.css': `.card { gap: 0; ${lined.map((side) => `border-${side}: 1px solid red`).join('; ')} }` })
+    page.defaultView.getComputedStyle = () => ({ ...PLAIN, getPropertyValue: now(lined) })
+    const look = readPiece([edge], writtenOn(page, { rules: [{ file: 'src/card.css', selector: '.card', at: [], nth: 0, says: [] }], library: null }), { theme, colorValues: {}, reach: { tops: [edge], isOwn: () => true } })
+    return Object.values(look.editOf({ [key]: util }, { name: 'Card', piece: 'Карточка' }).changes)[0].css
+  }
+  assert.deepEqual(wish(['bottom'], 'border-b-2'), { 'border-bottom-width': '2px' })
+  assert.deepEqual(wish([], 'border-b-2'), { 'border-bottom-width': '2px', 'border-bottom-style': 'solid' })
+  const all = (value, what = 'width') => Object.fromEntries(['top', 'right', 'bottom', 'left'].map((side) => [`border-${side}-${what}`, value]))
+  assert.deepEqual(wish([], 'border-2', '/borderWidth'), { ...all('2px'), 'border-style': 'solid' })
+  assert.deepEqual(wish(['left', 'bottom'], 'border-2', '/borderWidth'), { 'border-top-width': '2px', 'border-right-width': '2px', 'border-top-style': 'solid', 'border-right-style': 'solid' })
+})
+
+test('what is changed on all of the site is told in a few words', () => {
+  const told = (common, usual = []) => commonIn({ common: new Set(common), usual })
+  assert.deepEqual([told(['bg']), told(['px', 'py']), told(['radius', 'bg'], ['bg', 'radius'])], ['фон меняется', 'отступы внутри меняются', 'фон и скругление меняются'])
+  // What people change most often comes first, and a long list ends early.
+  assert.equal(told(['opacity', 'px', 'bg', 'radius', 'borderWidth', 'shadow'], ['bg', 'px']), 'фон, отступы внутри, непрозрачность и другое меняются')
+})
+
+test('a part is called by a word of its library, also where the project has a name of its own for it', () => {
+  const written = { prefix: null, nameOf: (one) => one.classList[0], theirName: (one) => one.classList.find((name) => /^(el|mat|mdc)-/.test(name)) ?? null }
+  const called = (what) => nameOf([Object.assign(dom(what), { getAttribute: () => null, querySelector: () => null })], written).name
+  assert.deepEqual(['div.el-card.order', 'div.order.el-card', 'div.order', 'span.mdc-evolution-chip__cell', 'div.mat-mdc-form-field', 'mat-toolbar.mat-toolbar'].map(called), ['Карточка', 'Карточка', 'Часть', 'Метка', 'Поле', 'Панель'])
+  assert.deepEqual(['mat-card-title', 'mat-nav-list', 'router-outlet', 'div'].map(wordForTag), ['Заголовок карточки', 'Меню', null, null])
 })
 
 test('what one copy says itself is no look of the component, and a change from there goes to all the others', () => {
@@ -31,7 +71,7 @@ test('what one copy says itself is no look of the component, and a change from t
   const isRoom = (name) => /^padding-(left|right)$/.test(name)
   page.defaultView.getComputedStyle = (one) => ({ ...PLAIN, getPropertyValue: (name) => (isRoom(name) ? one.style.getPropertyValue(name) || (one === mine ? '0px' : '20px') : '') })
   const rules = [{ file: 'src/app.css', selector: '.kit-btn', at: [], nth: 0 }]
-  const read = (one, copy) => readPiece([one], writtenOn(page, { rules, library: null }), { theme: { ...theme, on: true, spacing: { 5: 20, 6: 24 } }, colorValues: {}, tops: [one], isOwn: () => false, copy })
+  const read = (one, copy) => readPiece([one], writtenOn(page, { rules, library: null }), { theme: { ...theme, on: true, spacing: { 5: 20, 6: 24 } }, colorValues: {}, reach: { tops: [one], isOwn: () => false }, copy })
   const copy = { className: { target: 'copy', classes: '!px-0' } }
   const [look, usual] = [read(mine, copy), read(other, { className: null })]
 

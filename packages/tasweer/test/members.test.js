@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import { test } from 'node:test'
 import { children, parseSource } from '../src/nodes.js'
 
-const DIRS = ['../src', '../src/dart', '../../desktop/src']
+const DIRS = ['../src', '../src/dart', '../src/angular', '../../desktop/src']
 
 test('no class has two members of one name: the later one would take the place of the other without a word', () => {
   const twice = []

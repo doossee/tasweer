@@ -72,6 +72,22 @@ async function openVue(source, from) {
   }
 }
 
+const written = (name, attributes, inner = '') => `<${name}${Object.entries(attributes).map(([key, value]) => ` ${key}="${String(value).replaceAll('&', '&amp;').replaceAll('"', '&quot;')}"`).join('')}>${inner}</${name}>`
+const drawn = ([name, { key: _, ...attributes }, inner = []]) => written(name, attributes, inner.map(drawn).join(''))
+/** An icon of a set for Angular has its drawing beside it, `static icon = { name, size, node }`, and nobody has to run it. */
+async function openAngular(source, from) {
+  // Components of a package are put together when it is read, by a compiler that the project may have for its builds only.
+  globalThis.ng ??= { ɵcompilerFacade: new Proxy({}, { get: () => () => ({}) }) }
+  const { names } = componentsOf(await read(source, from), (one) => Array.isArray(one?.icon?.node))
+  if (!names.size) throw new Error(`${source} has no icons that are components`)
+  const draw = ({ icon: { name, size: side = 24, node } }, { size = side, width = size, height = size, color = 'currentColor', strokeWidth = 2, absoluteStrokeWidth = false }) =>
+    written('svg', {
+      xmlns: 'http://www.w3.org/2000/svg', width, height, viewBox: `0 0 ${side} ${side}`, fill: 'none', stroke: color,
+      'stroke-width': absoluteStrokeWidth ? (Number(strokeWidth) * side) / Number(size) : strokeWidth, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', class: `lucide lucide-${name}`,
+    }, node.map(drawn).join(''))
+  return { names, ...byWords(new Map([...names].map(([one, all]) => [one, [...all, one.icon.name]]))), draw }
+}
+
 /** Files that are drawings already. What their tag is told goes into it as it is. */
 function openFiles(source, from) {
   const [owner, folder] = folderOf(source)
@@ -86,6 +102,7 @@ function openFiles(source, from) {
 /** A site of Astro may have components of all kinds on one page, and each kind has sets of its own. */
 async function openOne(source, from, lang) {
   if (isFiles(source)) return openFiles(source, from)
+  if (lang === 'angular') return openAngular(source, from)
   const kind = lang === 'astro' ? (source.match(/astro|svelte|vue/i)?.[0].toLowerCase() ?? 'jsx') : lang
   if (kind === 'astro') return (await import('./astroset.js')).openAstro(source, from)
   if (kind === 'svelte') return (await import('./svelteset.js')).openSvelte(source, from)

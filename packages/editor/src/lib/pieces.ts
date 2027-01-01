@@ -9,7 +9,7 @@ import type { Look } from "@/lib/preview"
 import { chainTo, given, PROPERTIES, splitKey, stepBy, stepFor, stepsOf } from "@/lib/properties"
 import { codesOf } from "@/lib/sides"
 import { lookOf, seenBy, speaks, typeOf, type Tree, type TreeNode } from "@/lib/tree"
-import { isLike, type Want, type Written } from "@/lib/written"
+import { isLike, type Reach, type Want, type Written } from "@/lib/written"
 
 export { hasFrame }
 
@@ -136,6 +136,10 @@ const NAMES: Record<string, string> = {
   modal: "Окно", "modal-header": "Шапка окна", "modal-title": "Заголовок окна", "modal-body": "Содержимое окна", "modal-footer": "Низ окна", "modal-close": "Крестик", "modal-mask": "Затемнение", "modal-wrap": "Место вокруг окна", drawer: "Боковое окно", dialog: "Окно",
   "form-item": "Поле с подписью", "form-item-label": "Подпись поля", "form-item-explain": "Пояснение под полем", "form-item-extra": "Пояснение под полем", checkbox: "Галочка", "checkbox-wrapper": "Галочка с подписью", radio: "Кружок выбора", "radio-wrapper": "Кружок с подписью", switch: "Переключатель", "switch-handle": "Бегунок", "switch-inner": "Надпись в переключателе",
   descriptions: "Список сведений", "descriptions-item": "Строка сведений", "descriptions-item-label": "Название", "descriptions-item-content": "Значение", "dropdown-menu": "Меню", "dropdown-menu-item": "Пункт меню", menu: "Меню", "menu-item": "Пункт меню", tooltip: "Подсказка", popover: "Всплывающее окно", alert: "Сообщение", avatar: "Фото", divider: "Линия", empty: "Пустой список", spin: "Загрузка", progress: "Полоса прогресса", steps: "Шаги", "steps-item": "Шаг", collapse: "Раскрывающийся блок", "collapse-header": "Шапка блока", breadcrumb: "Путь", statistic: "Показатель", upload: "Загрузка файла", tree: "Дерево", "tree-node": "Пункт дерева", notification: "Уведомление", message: "Сообщение", list: "Список", "list-item": "Пункт списка", skeleton: "Заглушка", rate: "Оценка", slider: "Ползунок",
+  "icon-button": "Кнопка", fab: "Кнопка", "mini-fab": "Кнопка", "button-toggle": "Кнопка", "button-toggle-group": "Ряд кнопок", toolbar: "Панель", "app-bar": "Панель", sidenav: "Боковое меню", "nav-list": "Меню", "list-item-title": "Название пункта", "tab-group": "Вкладки", "tab-header": "Ряд вкладок", "tab-body": "Содержимое",
+  "card-title": "Заголовок карточки", "card-subtitle": "Подзаголовок карточки", "card-header": "Шапка карточки", "card-content": "Содержимое карточки", "card-footer": "Низ карточки", "card-image": "Картинка карточки", "card-media": "Картинка карточки", "card-avatar": "Фото",
+  "dialog-container": "Окно", "dialog-title": "Заголовок окна", "dialog-content": "Содержимое окна", "dialog-actions": "Кнопки окна", "chip-set": "Ряд меток", "chip-cell": "Метка", "chip-action": "Метка", "chip-text-label": "Метка", "header-cell": "Заголовок столбца", "header-row": "Шапка таблицы", "footer-row": "Итоги таблицы", paginator: "Номера страниц",
+  hint: "Пояснение под полем", "form-field": "Поле", "form-field-hint": "Пояснение под полем", "form-field-error": "Пояснение под полем", datepicker: "Поле даты", "slide-toggle": "Переключатель", "radio-button": "Кружок с подписью", "progress-bar": "Полоса прогресса", "progress-spinner": "Загрузка", "snack-bar": "Сообщение", snackbar: "Сообщение", "expansion-panel": "Раскрывающийся блок", "expansion-panel-header": "Шапка блока",
 }
 /** The same by the last word alone, for components that are not known. */
 const ENDS: Record<string, string> = {
@@ -148,7 +152,7 @@ const ENDINGS: [RegExp, string][] = [[/^\S*[ая](\s|$)/, "ая"], [/^\S*[ое](
 const STATES: Record<string, string> = { selected: "выбранн", active: "выбранн", checked: "отмеченн", disabled: "недоступн", open: "открыт", expanded: "раскрыт", error: "с ошибкой", loading: "с загрузкой" }
 
 const parted = (name: string, prefix: string | null) => {
-  const bare = prefix && name.startsWith(`${prefix}-`) ? name.slice(prefix.length + 1) : name.replace(/^(Mui|mantine-|chakra-|p-|v-|el-|bp\d-|rs-)/, "")
+  const bare = prefix && name.startsWith(`${prefix}-`) ? name.slice(prefix.length + 1) : name.replace(/^(Mui|mantine-|chakra-|p-|v-|el-|bp\d-|rs-|mat-mdc-|mdc-evolution-|mdc-|mat-|cdk-)/, "")
   return bare.replace(/([a-z\d])([A-Z])/g, "$1-$2").toLowerCase().split(/[-_]+/).filter((word) => word && word !== "root")
 }
 const wordFor = (words: string[]) => {
@@ -157,16 +161,20 @@ const wordFor = (words: string[]) => {
 }
 /** What nothing tells the kind of. */
 export const NAMELESS = "Часть"
+/** The same for a tag that a library has thought of: `mat-card-title`. Null for one that nobody knows here. */
+export const wordForTag = (tag: string) => (tag.includes("-") ? wordFor(parted(tag, null)) : null)
 /** What a person calls it: "Вкладка", and with its state "Вкладка, выбранная". */
-export function nameOf(piece: Piece, written: Pick<Written, "prefix" | "nameOf">): { name: string; state: string } {
+export function nameOf(piece: Piece, written: Pick<Written, "prefix" | "nameOf" | "theirName">): { name: string; state: string } {
   const by = (dom: HTMLElement) => {
     // A cell of the head and one of a row have the same class.
     if (/^(th|td)$/.test(dom.localName)) return TAGS[dom.localName]
-    const cls = written.nameOf(dom)
-    return (cls && wordFor(parted(cls, written.prefix))) ?? ROLES[dom.getAttribute("role") ?? ""] ?? TAGS[dom.localName] ?? null
+    // The project may call it by a word of its own, and the library then still by one that is known.
+    const word = [written.nameOf(dom), written.theirName(dom)].flatMap((cls) => (cls && wordFor(parted(cls, written.prefix))) || [])[0]
+    return word ?? ROLES[dom.getAttribute("role") ?? ""] ?? TAGS[dom.localName] ?? null
   }
   // What only holds a window in its place is not what is seen of it.
-  const name = [...piece.filter((dom) => hasFrame(lookOf(dom))), ...piece].map(by).find((one) => one !== null) ?? (piece.some(speaks) ? "Текст" : piece.at(-1)?.querySelector("svg") ? "Значок" : NAMELESS)
+  const seen = piece.length > 1 ? piece.filter((dom) => hasFrame(lookOf(dom))) : []
+  const name = [...seen, ...piece].map(by).find((one) => one !== null) ?? (piece.some(speaks) ? "Текст" : piece.at(-1)?.querySelector("svg") ? "Значок" : NAMELESS)
   const classes = piece.flatMap((dom) => [...dom.classList].flatMap((cls) => parted(cls, written.prefix).at(-1) ?? []))
   const said = Object.keys(STATES).find((state) => classes.includes(state) || piece.some((dom) => dom.getAttribute(`aria-${state}`) === "true" || dom.dataset.state === state))
   const state = !said ? "" : / /.test(STATES[said]) ? STATES[said] : STATES[said] + ENDINGS.find(([end]) => end.test(name))![1]
@@ -264,18 +272,14 @@ export type PieceLook = ReturnType<typeof readPiece>
 type Site = {
   theme: Theme
   colorValues: Record<string, string>
-  /** All that the component shows of itself in this place. */
-  tops: Element[]
-  /** Whether a class of the project is there only for this component. */
-  isOwn(name: string): boolean
-  /** The class that a copy of a component is known by, where all that is changed in it has to go by that. */
-  mark?: string | null
+  /** What is open, and where that is seen. */
+  reach: Reach
   /** The copy that this stands in, `<Button className="!px-0">`. */
   copy?: ElementInfo | null
 }
 /** The look of a part, in the same words as that of any block, and how to write another one. */
 export function readPiece(piece: Piece, written: Written, site: Site) {
-  const { theme, colorValues, tops, isOwn, mark, copy = null } = site
+  const { theme, colorValues, reach, copy = null } = site
   const looks = new Map(piece.map((dom) => [dom, lookOf(dom)]))
   const styleOf = (dom: HTMLElement) => looks.get(dom)!
   const [outer, inner] = [piece[0], piece.at(-1)!]
@@ -320,7 +324,7 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
   const utilOf = (property: string, state: string): string | null => {
     const dom = whose(property)
     const names = lines(property).map(([, name]) => name)
-    const all = names.map((name) => written.saidBy(dom, name, tops, state, but))
+    const all = names.map((name) => written.saidBy(dom, name, reach.tops, state, but))
     const [first] = all
     if (!first || all.some((one) => !one)) return null
     const now = !state && isKept(own, property) ? written.without(dom, names, but) : names.map((name) => styleOf(dom).getPropertyValue(name))
@@ -396,22 +400,29 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
       const color = util && PROPERTIES[property].color ? util.slice(PROPERTIES[property].color.length + 1) : undefined
       const css = util && color === undefined ? cssOf(property, util, theme) : null
       const dom = whose(property)
-      const ways: Way[] = written.waysTo({ dom, names, state, want: wantOf(property, css), tops, isOwn, mark, but })
-      const line: Record<string, string> = property.startsWith("border") && util && /^border(Width|[TRBL])$/.test(property) && css !== "0px" && styleOf(box).borderTopStyle === "none" ? { "border-style": "solid" } : {}
+      const ways: Way[] = written.waysTo({ ...reach, dom, names, state, want: util === null ? { gone: true } : wantOf(property, css), but })
+      // A line around of no kind is not there, however wide it is. Only the sides that this is about get one.
+      const bare = util && /^border(Width|[TRBL])$/.test(property) && css !== "0px" ? names.map((name) => name.replace("width", "style")).filter((name) => styleOf(box).getPropertyValue(name) === "none") : []
+      const line = bare.length === 4 ? { "border-style": "solid" } : Object.fromEntries(bare.map((name) => [name, "solid"]))
       return [key, { css: { ...Object.fromEntries(names.map((name) => [name, util === null ? null : (css ?? "")])), ...line }, util: util && (state ? `${state}:${util}` : util), ...(color !== undefined && { color }), ways }]
     })
-    return wishes.some(([, wish]) => !wish.ways.length) ? null : { type: "piece", ...about, changes: Object.fromEntries(wishes) }
+    // What nobody says does not have to go.
+    const real = wishes.filter(([, { util, ways }]) => util !== null || ways.length)
+    return !real.length || real.some(([, { ways }]) => !ways.length) ? null : { type: "piece", ...about, changes: Object.fromEntries(real) }
   }
 
-  /** The elements of the page that a line is about, wherever the same part stands. `within` narrows it down to the copies of one component. */
-  const alikeBy = (property: string, within: Element[] | null): HTMLElement[] => {
+  /** What is changed in all parts of its kind on the site, wherever they stand. All the rest is changed only in what is open. */
+  const common = new Set(only.filter((property) => ["", ...WHENS].some((state) => written.isCommon({ ...reach, dom: whose(property), names: lines(property).map(([, name]) => name), state, but }))))
+  /** The elements of the page that a line is about, wherever the same part stands. `copies` are those of what is open. */
+  const alikeBy = (property: string, copies: Element[] | null): HTMLElement[] => {
     const dom = whose(property)
+    const within = common.has(property) ? null : copies
     const [[, name]] = lines(property)
     const line = written.cascade.said(dom, name, "", but)
     const isOwn = line?.dom === dom
     const by = line?.rule && isOwn ? [line.by.text, ...written.cascade.trail(line).flatMap(({ said }) => (said?.dom === dom && said.rule ? said.by.text : []))] : []
     const words = written.wordsFor(dom, by)
-    const all = words ? [...dom.ownerDocument.querySelectorAll<HTMLElement>(words)] : mark ? [...dom.ownerDocument.querySelectorAll<HTMLElement>(dom.localName)].filter((one) => isLike(one, dom)) : [dom]
+    const all = words ? [...dom.ownerDocument.querySelectorAll<HTMLElement>(words)] : reach.only !== undefined ? [...dom.ownerDocument.querySelectorAll<HTMLElement>(dom.localName)].filter((one) => isLike(one, dom)) : [dom]
     // A tab that is selected is one of the tabs, but another line gives it its colour. Those that stand alike have theirs from the same one.
     const kinds = new Map<string, boolean>()
     const isAlike = (one: HTMLElement) => {
@@ -425,15 +436,31 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
     return all.filter((one) => one === dom || ((!within || within.some((top) => top.contains(one))) && isAlike(one)))
   }
   /** A look to try on the page: each line of it with the element that it is for. */
-  const tryOn = (look: Look, within: Element[] | null) => {
+  const tryOn = (look: Look, copies: Element[] | null) => {
     const propertyBy = (name: string) => CAN.find((property) => PROPERTIES[property].css?.includes(name)) ?? "opacity"
-    const lines = Object.keys(look).map((name) => ({ name: name === "height" && isAtLeast ? "minHeight" : name, value: look[name], doms: new Set(alikeBy(name === "height" ? "h" : propertyBy(name), within)) }))
+    const lines = Object.keys(look).map((name) => ({ name: name === "height" && isAtLeast ? "minHeight" : name, value: look[name], doms: new Set(alikeBy(name === "height" ? "h" : propertyBy(name), copies)) }))
     const shown = Object.fromEntries(lines.map(({ name, value }) => [name, value]))
     // The page is asked about the first of them, and that is the one that was pressed.
     return { doms: [...new Set([...piece, ...lines.flatMap(({ doms }) => [...doms])])], look: shown, keeps: (dom: Element, name: string) => !lines.some((line) => line.name === name && line.doms.has(dom as HTMLElement)) || (piece.includes(dom as HTMLElement) && isAbout(Object.keys(own), name)) }
   }
 
-  return { piece, box, slot, style, usual, only, quick, editOf, tryOn, whose, alikeBy, isEmpty: !tokens(slot.classes).length }
+  return { piece, box, slot, style, usual, only, quick, common, editOf, tryOn, whose, alikeBy, isEmpty: !tokens(slot.classes).length }
+}
+
+/** Things that are changed together, and what such a one is called among others. */
+const CALLS: [RegExp, string][] = [
+  [/^p[xytrbl]?$/, "отступы внутри"], [/^m[xytrbl]?$/, "отступы снаружи"], [/^border/, "рамка"], [/^(direction|gap.?|items|justify|wrap)$/, "расположение внутри"],
+  [/^(w|minW|maxW)$/, "ширина"], [/^(h|minH|maxH)$/, "высота"], [/^fontSize$/, "размер текста"], [/^tracking$/, "расстояние между буквами"],
+]
+/** So many of them are told by name. */
+const TOLD = 4
+/** What of a look is changed on all of the site, in words: "фон и рамка меняются". Those that people change most often are told first. */
+export function commonIn({ common, usual }: Pick<PieceLook, "common" | "usual">): string {
+  const isText = TEXT.every((property) => common.has(property))
+  const all = [...usual, ...common].filter((property) => common.has(property))
+  const names = [...new Set(all.map((property) => (isText && TEXT.includes(property) ? "вид текста" : (CALLS.find(([test]) => test.test(property))?.[1] ?? PROPERTIES[property].label.toLowerCase()))))]
+  const told = names.length > TOLD ? [...names.slice(0, TOLD - 1), "другое"] : names
+  return `${[told.slice(0, -1).join(", "), told.at(-1)].filter(Boolean).join(" и ")} ${told.length > 1 || /^(отступы|буквы)/.test(told[0] ?? "") ? "меняются" : "меняется"}`
 }
 
 /** What is changed most often in a thing of this kind: the few that stand in the bar beside it. */

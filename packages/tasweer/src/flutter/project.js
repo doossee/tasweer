@@ -646,7 +646,7 @@ export class FlutterProject extends Project {
     }[kind]?.() ?? readyCode(kind, { style, size: (px, of) => sized(this.nameOfRoom(px), of) })
   }
 
-  async packed(live, id, place, mods, bare = false) {
+  async packed(live, id, place, mods, { bare = false } = {}) {
     const element = live.elements.get(id)
     if (!element) throw missing(id)
     const target = fileOf(addressOf(place))

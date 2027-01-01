@@ -153,7 +153,7 @@ export type Cva = {
   base: Slot | null
   groups: Record<string, Record<string, Slot | null>>
   defaults: Record<string, string>
-  /** Read from the props type: the variants are known, their styles are not. */
+  /** Read from the props type or from tables of the code: a variant cannot be added to them, and of some the styles are not known. */
   typed?: boolean
   /** Props without a default: the value is always written out. */
   required?: string[]
@@ -175,6 +175,8 @@ export type ComponentInfo = {
   usages: string[]
   cva: Cva | null
   slot: Slot | null
+  /** The block that is the look of its own tag, where a framework puts a component into one: in Angular. */
+  host?: string
   empty: boolean
   /** False when it drops a className given from outside. */
   takesClass: boolean
@@ -371,16 +373,20 @@ export type EditInput =
 /** A place that says how a part of a component looks, or could say it. `px` and `text` are for a name of a theme, which may count in another way than the page does. */
 export type Way =
   | { to: 'rule'; file: string; selector: string; at?: string[]; nth?: number }
-  | { to: 'new'; selector: string; /** The rule that it goes behind. */ after?: string; file?: string }
+  | { to: 'new'; selector: string; /** The rule that it goes behind. */ after?: string; file?: string; /** Which sheet of that file, where it has several. */ sheet?: number }
   | { to: 'library'; component: string; token: string; px?: number; text?: string | number }
 /** What a property is to be: `css` has the lines for it, `util` is the class that means the same, and `color` a colour of the site that goes into the lines. The first of the places that has words for it gets it. */
 export type Wish = { css: Record<string, string | null>; util?: string | null; color?: string; ways: Way[] }
 
 /** A rule in a stylesheet of the project. `nth` tells rules with the same selector apart, and `applies` are the classes that it takes from Tailwind. */
-export type SheetRule = { file: string; line: number; selector: string; at: string[]; nth: number; says: [name: string, value: string, important?: true][]; applies: string }
+export type SheetRule = { file: string; /** Which one of them in this file, where that has several. */ sheet?: number; line: number; selector: string; at: string[]; nth: number; says: [name: string, value: string, important?: true][]; applies: string }
 /** The theme of a library of components. `global` are its names for all of them, and `said` is what the project says there, with the name of a colour of the site where it goes by those. */
 export type Library = { name: string; global: string[]; components: Record<string, string[]>; file: string | null; said: { /** Empty for all of them. */ component: string; token: string; text: string; color?: string; px?: number }[] }
-export type Sheets = { rules: SheetRule[]; library: Library | null }
+/**
+ * `homes` are the stylesheets for all of the site, the main one first: a new rule goes into one of them. `held` tells who has a sheet, by its name: components, by their keys
+ * or their files, and `""` for all of the site. `card.ts?1` is the second sheet in the file of a class.
+ */
+export type Sheets = { rules: SheetRule[]; library: Library | null; homes?: string[]; held?: Record<string, string[]>; /** The page is told by the server which file each of its rules is from. */ isSigned?: boolean }
 
 /** Edits the server makes itself: a block that was copied, or came from another file as one of a pair, and code written by Claude. */
 type ServerEdit =
@@ -517,7 +523,7 @@ export type Branch = { name: string; remote: string | null }
 export type Change = { id: string; title: string; name: string | null; at: string }
 
 /** Steps of the design system by kind. A number is pixels, or a number without a unit. */
-export type Theme = { /** Every number is a step of spacing. */ any: boolean; /** There are classes for screens up to a width: `max-sm:p-4`. */ max: boolean; /** One class says how wide and how high: `size-4`. */ pair: boolean; /** A class that wins over all others is `mb-0!`, and not `!mb-0`. */ signLast?: boolean; /** The site has Tailwind at all. */ on: boolean; /** A look has nothing but numbers and words: no shares of a width, no `auto`, and no other look for another screen. */ plain?: boolean; /** Styles of text that have a name, with their sizes, or how they look where only the page knows it. */ typo?: Record<string, number | string>; /** What some of the sizes that have a name are counted in, when that is not pixels. */ units?: Record<string, string>; /** The same for all sizes without a name: a theme for one property of one element has it. */ unit?: string } & Record<'spacing' | 'text' | 'radius' | 'leading' | 'tracking' | 'weight' | 'maxW' | 'shadow' | 'font' | 'screens', Record<string, number | string>>
+export type Theme = { /** Every number is a step of spacing. */ any: boolean; /** There are classes for screens up to a width: `max-sm:p-4`. */ max: boolean; /** One class says how wide and how high: `size-4`. */ pair: boolean; /** A class that wins over all others is `mb-0!`, and not `!mb-0`. */ signLast?: boolean; /** The site has Tailwind at all. */ on: boolean; /** Nothing on the site makes styles out of classes, so they are not what its look is changed by. */ mute?: boolean; /** A look has nothing but numbers and words: no shares of a width, no `auto`, and no other look for another screen. */ plain?: boolean; /** Styles of text that have a name, with their sizes, or how they look where only the page knows it. */ typo?: Record<string, number | string>; /** What some of the sizes that have a name are counted in, when that is not pixels. */ units?: Record<string, string>; /** The same for all sizes without a name: a theme for one property of one element has it. */ unit?: string } & Record<'spacing' | 'text' | 'radius' | 'leading' | 'tracking' | 'weight' | 'maxW' | 'shadow' | 'font' | 'screens', Record<string, number | string>>
 
 /** What an edit does, and to what. `mark` is the language of words. */
 export type Told = { text: string; mark?: string; about: string }

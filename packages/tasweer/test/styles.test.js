@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { forPage } from '../src/next/marks.js'
-import { readCss, tailwindOf, withDrafts } from '../src/styles.js'
+import { isMute, readCss, tailwindColors, tailwindOf, withDrafts } from '../src/styles.js'
 
 const STYLES = '@tailwind base;\n@tailwind utilities;\n'
 
@@ -26,7 +26,7 @@ function project(config, version = '3.4.17') {
   const classFile = path.join(root, 'node_modules/.vite/tasweer-classes.txt')
   return {
     root, write, classFile,
-    drafts: (code = STYLES, file = 'src/styles.css') => withDrafts(code, path.join(root, file), { root, classFile, classes: () => ['p-40', 'mt-2'] }),
+    drafts: (code = STYLES, file = 'src/styles.css', homes = root) => withDrafts(code, path.join(root, file), { homes, classFile, classes: () => ['p-40', 'mt-2'] }),
     /** The config that a stylesheet names, and what it says. */
     named(code, from = 'src/styles.css') {
       const file = path.resolve(root, path.dirname(from), code.match(/@config "(.+?)"/)[1])
@@ -62,6 +62,19 @@ test('конфиг, который назвали сами стили, оста�
   // It counts its files from its own folder.
   assert.deepEqual(content.files.slice(0, 2), [`${root}/styles/../src/**/*.jsx`, `!${root}/styles/../src/old.jsx`])
   assert.deepEqual([content.relative, content.extract], [false, { md: 1 }])
+  remove()
+})
+
+test('из нескольких сайтов одного проекта у каждого может быть свой конфиг Tailwind 3', async () => {
+  const { root, write, drafts, named, remove } = project('{ content: ["./projects/shop/**/*.html"], theme: { extend: { colors: { brand: "#0f766e" } } } }')
+  write('projects/admin/tailwind.config.js', 'module.exports = { content: ["./projects/admin/**/*.html"], theme: { colors: { brand: { DEFAULT: "#7c3aed", soft: "#ede9fe" } } } }')
+  const looked = async (name) => {
+    const homes = [path.join(root, 'projects', name), root]
+    const sheet = `projects/${name}/src/styles.css`
+    return [await tailwindColors(homes), named(await drafts(STYLES, sheet, homes), sheet).content.files[0]]
+  }
+  assert.deepEqual(await looked('admin'), [{ brand: '#7c3aed', 'brand-soft': '#ede9fe' }, './projects/admin/**/*.html'])
+  assert.deepEqual(await looked('shop'), [{ brand: '#0f766e' }, './projects/shop/**/*.html'])
   remove()
 })
 
@@ -106,6 +119,7 @@ test('версия Tailwind видна и по стилям, которые со
   // The same words mean another version where that one is installed.
   const whole = "@import 'tailwindcss/base';\n@import 'tailwindcss/utilities';\n"
   assert.equal(of(three, whole), 3)
+  assert.equal(of(three, whole.replaceAll('@import', '@use')), 3, 'в Sass говорят и так')
   const four = project('{}', '4.1.0')
   assert.equal(of(four, whole), 4)
   assert.equal(of(four, '@import "tailwindcss/theme";\n@tailwind utilities;\n'), 4)
@@ -129,5 +143,33 @@ test('Next узнаёт о классах черновика и из стиле�
   const css = async (file, code) => (await forPage({ resourcePath: path.join(root, file), addDependency() {}, getOptions: () => ({ root: site, src: 'src', classFile, touchFile }) }, code)).code
   assert.match(await css('packages/ui/globals.css', '@import "tailwindcss";'), /@source "[^"]*tasweer-classes\.txt";\n@import "\.\.\/\.\.\/apps\/web\/touch\.css";/)
   for (const [file, code] of [['packages/ui/card.css', '.card {}'], ['packages/ui/card.tsx', 'export const Card = () => <b>Чай</b>'], ['node_modules/kit/a.css', '@import "tailwindcss";']]) assert.equal(await css(file, code), code)
+  remove()
+})
+
+test('без Tailwind и похожих на него классы сайту ничего не говорят', () => {
+  const { root, write, remove } = project('{}')
+  for (const name of ['tailwind.config.js', 'node_modules/tailwindcss']) fs.rmSync(path.join(root, name), { recursive: true })
+  write('app/package.json', '{ "dependencies": { "bootstrap": "5.3.0" } }')
+  write('app/index.html', '<div id="root"></div>')
+  write('app/src/a.css', '.p-4 { padding: 1.5rem }')
+  write('app/src/tailwind.md', 'tailwind')
+  write('app/package-lock.json', '{ "packages": { "node_modules/@angular/build": { "peerDependencies": { "tailwindcss": "^4.0.0" } } } }')
+  const files = () => fs.readdirSync(path.join(root, 'app/src')).map((name) => path.join(root, 'app/src', name))
+  const mute = () => isMute(path.join(root, 'app'), files)
+  assert.equal(mute(), true)
+  for (const [file, code] of [
+    ['package.json', '{ "devDependencies": { "tailwindcss": "4.1.0" } }'], // Of all the packages together.
+    ['app/package.json', '{ "devDependencies": { "unocss": "66.0.0" } }'],
+    ['app/index.html', '<script src="https://cdn.tailwindcss.com"></script>'],
+    ['app/src/a.css', '@import "@acme/ui/tailwind.css";'],
+  ]) {
+    const was = fs.readFileSync(path.join(root, file), 'utf8')
+    write(file, code)
+    assert.equal(mute(), false, file)
+    write(file, was)
+  }
+  assert.equal(mute(), true)
+  write('node_modules/.pnpm/node_modules/tailwindcss/package.json', '{}')
+  assert.equal(mute(), false, 'его просит другой пакет, и стили могут лежать в нём')
   remove()
 })

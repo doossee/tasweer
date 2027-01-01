@@ -31,7 +31,7 @@ import { lookHome, type Design } from "@/lib/design"
 import { isFlutter } from "@/lib/flutter"
 import { useKeyName } from "@/lib/keys"
 import { settledIn } from "@/lib/icons"
-import { fixedLook, hasOwnLook, isAfloat, isDeaf, keysOf, onlyIn, slotOf, usualOf, wearerOf } from "@/lib/kinds"
+import { fixedLook, hasOwnLook, isAfloat, isDeaf, isMuted, keysOf, MUTE, onlyIn, slotOf, usualOf, wearerOf } from "@/lib/kinds"
 import type { Match } from "@/lib/match"
 import { inCode, propName, valueName } from "@/lib/names"
 import type { Chosen } from "@/lib/outcomes"
@@ -228,6 +228,7 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
   const setProp = (name: string, value: string | number | boolean | null) => void stage({ type: "prop", id: told.id, name, value })
   const style = useStyle(dom, model)
   const deaf = isDeaf(model, el)
+  const { mute } = model.theme
   /** The words of a button or a row in an app are blocks of their own, and are changed here too. */
   const texts = [el, ...Object.values(model.elements).filter((one) => one.grip === id)].flatMap((one) => one.texts.map((t) => ({ ...t, id: one.id })))
   const isOwn = !instance || free || hasOwnLook(model, el)
@@ -304,19 +305,25 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
           ))}
           <OutcomeFields outcomes={outcomes.filter(({ name, from }) => from.length || name in look)} onStage={stage} />
           <PropFields el={el} props={settings} onChange={setProp} />
-          <div className="flex gap-2 *:flex-1">
-            <Button variant="component" onClick={() => actions.open(home!.key, { look: home!.look })}>
-              <Paintbrush />
-              Изменить вид
-            </Button>
-            {!isAlone && !free && (
-              <Button variant="secondary" title={ALONE} onClick={() => actions.alone(id)}>
-                <MapPin />
-                Только здесь
-              </Button>
-            )}
-          </div>
-          <PanelNote>{isOwn ? "Ниже меняется вид этой копии. Общее для всех копий меняется внутри компонента." : `Цвет, скругление и форма меняются в самом ${home!.name}, ${isAlone ? "сразу везде, где он стоит." : "сразу везде, а «Только здесь» меняет одно это место."}`}</PanelNote>
+          {isMuted(model, model.components[home!.key]) ? (
+            <FixedLook why={MUTE} ask={`Измени вид ${home!.name}: `} actions={actions} />
+          ) : (
+            <>
+              <div className="flex gap-2 *:flex-1">
+                <Button variant="component" onClick={() => actions.open(home!.key, { look: home!.look })}>
+                  <Paintbrush />
+                  Изменить вид
+                </Button>
+                {!isAlone && !free && (
+                  <Button variant="secondary" title={ALONE} onClick={() => actions.alone(id)}>
+                    <MapPin />
+                    Только здесь
+                  </Button>
+                )}
+              </div>
+              <PanelNote>{isOwn ? "Ниже меняется вид этой копии. Общее для всех копий меняется внутри компонента." : `Цвет, скругление и форма меняются в самом ${home!.name}, ${isAlone ? "сразу везде, где он стоит." : "сразу везде, а «Только здесь» меняет одно это место."}`}</PanelNote>
+            </>
+          )}
         </PanelSection>
       )}
 
@@ -380,11 +387,11 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
           />
         </PanelSection>
       )}
-      {!slot && !made && (!deaf || wraps) && el.chart !== "part" && (
+      {!slot && !made && (mute ? !instance : !deaf || wraps) && el.chart !== "part" && (
         <PanelSection>
           {isFlutter(model) ? (
             <PanelNote>У «{nameOf(model, el)}» нет своих отступов и фона. Оберните в блок, и их можно будет задать блоку.</PanelNote>
-          ) : deaf ? <PanelNote>{nameOf(model, el)} сам решает, сколько места занять. Оберните его в ряд, и размер и отступы можно будет задать ряду.</PanelNote> : <FixedLook why="Вид этого блока приходит из другого места кода." ask="Измени вид этого блока: " actions={actions} />}
+          ) : mute ? <FixedLook why={MUTE} ask={`Измени вид ${nameOf(model, el)}: `} actions={actions} /> : deaf ? <PanelNote>{nameOf(model, el)} сам решает, сколько места занять. Оберните его в ряд, и размер и отступы можно будет задать ряду.</PanelNote> : <FixedLook why="Вид этого блока приходит из другого места кода." ask="Измени вид этого блока: " actions={actions} />}
         </PanelSection>
       )}
 
@@ -427,7 +434,7 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
         </PanelSection>
       )}
 
-      {instance?.system && <NewVariant component={instance} from={look.variant} el={el} actions={actions} />}
+      {!mute && instance?.system && <NewVariant component={instance} from={look.variant} el={el} actions={actions} />}
     </>
   )
 }
@@ -490,6 +497,7 @@ export function ComponentInspector({ model, component, look, actions, onSite, re
   const using = (group: string, value: string) => usages.filter((u) => String(u.props[group] ?? cva!.defaults[group]) === value).length
   const base = cva?.base ?? component.slot
   const fixed = fixedLook(model, component)
+  const { mute } = model.theme
   /** The copy on the screen may have it from somewhere else, and then a change here is seen on others. */
   const whyNot = (slot: Slot, key: string) => {
     const { condition, property } = splitKey(key)
@@ -530,9 +538,9 @@ export function ComponentInspector({ model, component, look, actions, onSite, re
   return (
     <>
       {header}
-      {fixed && !onSite ? (
+      {fixed && (!onSite || isMuted(model, component)) ? (
         <PanelSection>
-          <FixedLook {...fixed} actions={actions} onChange={usages.length ? () => actions.find(component.key) : undefined} />
+          <FixedLook {...fixed} actions={actions} onChange={usages.length && !isMuted(model, component) ? () => actions.find(component.key) : undefined} />
         </PanelSection>
       ) : (
         <ReachNote onAlone={onAlone}>{shared.length ? `Изменится в ${places(shared.length)}, в ${plural(files, "файле", "файлах", "файлах")}` : "Пока нигде не используется"}</ReachNote>
@@ -548,7 +556,7 @@ export function ComponentInspector({ model, component, look, actions, onSite, re
         const value = values[look[group]] ? look[group] : cva!.defaults[group]
         const slot = values[value]
         return (
-          slot && (
+          !mute && slot && (
             <PanelSection key={group} data-section={group}>
               <PanelTitle title={`${group}: ${value}`}>
                 {propName(group)}: {valueName(value).toLowerCase()}
@@ -559,18 +567,18 @@ export function ComponentInspector({ model, component, look, actions, onSite, re
           )
         )
       })}
-      {cva?.typed && !fixed && (
+      {cva?.typed && !fixed && Object.values(cva.groups).some((values) => Object.values(values).includes(null)) && (
         <PanelSection>
           <PanelNote>Чем варианты отличаются, задано в коде. Здесь меняется то, что у них общее.</PanelNote>
         </PanelSection>
       )}
-      {base && (
+      {!mute && base && (
         <PanelSection data-section="base">
           <PanelTitle>{cva ? "Общее для всех вариантов" : "Вид"}</PanelTitle>
           {fields(base)}
         </PanelSection>
       )}
-      <NewVariant component={component} from={look.variant} actions={actions} />
+      {!mute && <NewVariant component={component} from={look.variant} actions={actions} />}
       {usages.length > 0 && <Usages model={model} usages={usages} onShow={actions.show} />}
     </>
   )

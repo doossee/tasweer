@@ -89,6 +89,12 @@ test('цвета, записанные одними числами, и адре�
   assert.deepEqual(colors.map(({ name, within, values }) => [name, within, values[''].color]), [['card', 'hsl', '210 40% 98%'], ['line', 'rgb', '0 0 0']])
 })
 
+test('примечание над цветами им не мешает, и в Sass оно может начинаться с двух косых черт', () => {
+  const named = (file, css) => valuesIn(file, css).all.map(({ way }) => way.join(' '))
+  assert.deepEqual(named('a.scss', "// Colours of the site\n:root {\n  --card: #fff; // it's white\n  --text: #000;\n}\n"), [':root --card', ':root --text'])
+  assert.deepEqual(named('a.css', ':root {\n  --logo: url(//x.test/a.png);\n  --text: #000; /* { */\n}\n'), [':root --logo', ':root --text'])
+})
+
 test('цвета сайта читаются из кода: темы называют цвета палитры по именам', async () => {
   const { project, colorOf } = await projectWith({ 'tailwind.config.js': CONFIG, 'src/theme.ts': TOKENS })
   const { themes, raw, corners } = project.skin()

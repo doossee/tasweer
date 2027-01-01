@@ -15,7 +15,6 @@ import { pictureFrom } from './elsewhere.js'
 import { BuildError } from './errors.js'
 import { hostIn } from './front.js'
 import { git } from './git.js'
-import { HEAD } from './head.js'
 import { readKeys, saveKeys } from './keys.js'
 import { mayHold } from './locales.js'
 import { adoptProject } from './legacy.js'
@@ -27,6 +26,7 @@ import { forget, launch, others, register } from './registry.js'
 import { forward } from './remote.js'
 import { backwards, codeAt, editsAt, isCalledSo, placeAt, talkGoesTo } from './renames.js'
 import { EditError, unmarked } from './render.js'
+import { inPlainNames } from './selectors.js'
 import { fingerprint, Sessions, writtenIn } from './sessions.js'
 import { isHarmless } from './settle.js'
 import { getSpeech, recognise, speech } from './speech.js'
@@ -70,6 +70,7 @@ const STARTING = 'Запуск приложения'
  * @property {Promise<string | null>} listening the address of the site, once it answers there. Null when it has none of its own
  * @property {(source: string, importer: string) => Promise<string | null>} resolve the file that an import leads to
  * @property {(files: string[], said: Set<string>) => Promise<void>} refresh shows these files on the page as they are now, the drafts in them. Of those in `said` the page has the new words already
+ * @property {(files: string[]) => void} [wrote] hears of files that the editor has written, for when nobody else tells the site of them
  * @property {() => void} reload loads the page anew
  * @property {(event: string, data: object) => void} send tells something to the scripts of the page
  * @property {() => Iterable<{ id: string | null, url: string }>} modules what the page is made of, as far as the host knows
@@ -277,7 +278,7 @@ export async function openDesk(host, settings = {}) {
       const on = variantsOf(task.group).find(tried)
       if (session !== sessions.current || (on ? on !== task : compared.has(task.group))) return
       try {
-        await together(() => wear(task), undefined, task.where?.page)
+        await change(() => wear(task), undefined, task.where?.page)
         delete task.turns[i].failure
       } catch (error) {
         if (!(error instanceof BuildError)) throw error
@@ -288,7 +289,7 @@ export async function openDesk(host, settings = {}) {
     try {
       if (session === sessions.current) {
         if (unchanged(task.turns[i])) sessions.entitle(task.about === 'start' ? STARTING : task.turns[i].text)
-        await together(() => project.made(putOn(task, i)), undefined, task.where?.page)
+        await change(() => project.made(putOn(task, i)), undefined, task.where?.page)
       } else {
         const other = projectOf(task)
         await other.track(() => signed(other, task.where?.page, () => putOn(task, i, other)))
@@ -862,7 +863,7 @@ export async function openDesk(host, settings = {}) {
       return bytes === null || digest(bytes) !== given.get(file)
     }
     // Phrases find their own way to the page.
-    const isGiven = (file) => publicDir && path.join(root, file).startsWith(publicDir + path.sep) && !mayHold(file)
+    const isGiven = (file) => project.given.some(({ folder }) => file.startsWith(`${folder}/`)) && !mayHold(file)
     if (files.some((file) => isGiven(file) && isOther(file))) host.reload()
   }
   project.loaded = () => host.loaded().flatMap((file) => (isProse(file) ? project.rel(path.normalize(file)) : []))
@@ -872,7 +873,7 @@ export async function openDesk(host, settings = {}) {
     const { current } = sessions
     if (current) Object.assign(current, project.state(), { written: [...written] })
     return {
-      ...model,
+      ...(project.lang === 'angular' ? inPlainNames(model) : model),
       platform: host.platform,
       drawsIcons: Boolean(host.icons),
       git: { ...(await stand()), ...news, back: Boolean(undoable?.print) && undoable.print === printNow() },
@@ -920,17 +921,6 @@ export async function openDesk(host, settings = {}) {
     sessions.save()
     return { ...next, ...told }
   }
-  /** All of it or nothing. */
-  const together = (run, title, page, goesOn) =>
-    change(async () => {
-      const { edits, sources } = project
-      try {
-        return await run()
-      } catch (error) {
-        Object.assign(project, { edits, sources })
-        throw error
-      }
-    }, title, page, goesOn)
   const travel = async (from, to, back) => {
     const hidden = reveal()
     const before = project.edits
@@ -959,15 +949,15 @@ export async function openDesk(host, settings = {}) {
   const routes = {
     model: () => state(),
     /** Several edits sent together count as one step for undo, and those that go on with the last step are a part of that. */
-    edit: ({ edit, title, page, goesOn }) => together(() => project.stageAll([edit].flat()), title, page, goesOn),
+    edit: ({ edit, title, page, goesOn }) => change(() => project.stageAll([edit].flat()), title, page, goesOn),
     unstage: ({ uid, changes }) => change(() => [uid].flat().flatMap((one) => project.unstage(one, changes))),
     copy({ ids, clip, seen }) {
       project.copy(ids, clip, seen)
       return {}
     },
-    paste: ({ place, clip, name, title, page, seen }) => together(() => project.paste(place, clip, name, seen), title, page),
+    paste: ({ place, clip, name, title, page, seen }) => change(() => project.paste(place, clip, name, seen), title, page),
     /** Some places of a component get a look of their own. */
-    detach: ({ ids, inside, title, page }) => together(() => project.detach({ ids, inside }), title, page),
+    detach: ({ ids, inside, title, page }) => change(() => project.detach({ ids, inside }), title, page),
     /** A picture for the site. It waits until an edit puts it somewhere. */
     'picture-keep': ({ data }) => project.images().keep(data),
     /** One that is dragged out of a browser: it comes with its address only. */
@@ -984,14 +974,14 @@ export async function openDesk(host, settings = {}) {
     'picture-weigh': ({ all }) => project.images().weigh(all),
     /** Lighter files for pictures of the site, each wherever the code names it. */
     'picture-lighten': ({ pictures, title, page }) =>
-      together(async () => {
+      change(async () => {
         const files = []
         for (const one of pictures) files.push(...(await project.images().lighten(one)).files)
         return files
       }, title, page),
     'picture-named': ({ all }) => project.images().named(all),
     /** Pictures of other sites become files of the project. */
-    'picture-take': ({ pictures, title, page }) => together(() => project.images().take(pictures), title, page),
+    'picture-take': ({ pictures, title, page }) => change(() => project.images().take(pictures), title, page),
     /** Whether something that is being carried can go to a place. */
     fits: async ({ edit, place, clip, seen }) => ({ why: await project.refusal(() => (clip ? project.paste(place, clip, undefined, seen) : project.stageAll(edit))) }),
     clear: () =>
@@ -1124,7 +1114,7 @@ export async function openDesk(host, settings = {}) {
     /** Takes what came of a message off the page, or puts it back. */
     'task-hide': ({ id, turn }) => change(() => project.unstage(project.edits.find((e) => e.pair === pairOf(taskOf(id), turn))?.uid)),
     'task-show': ({ id, turn }) =>
-      together(() => {
+      change(() => {
         const task = taskOf(id)
         if (placeOf(task, turn) !== 'off') throw new EditError(`Эта правка уже ${called(host.platform).at}.`)
         return project.made(putOn(task, turn))
@@ -1136,7 +1126,7 @@ export async function openDesk(host, settings = {}) {
     },
     /** Puts one variant on the page in place of another, or takes them all off. */
     'variant-try': ({ group, id = null }) =>
-      together(async () => {
+      change(async () => {
         compared.add(group)
         const task = id && taskOf(id)
         if (task && task.status !== 'review') throw new EditError('Этот вариант ещё не готов.')
@@ -1370,6 +1360,7 @@ export async function openDesk(host, settings = {}) {
     // What goes into the files is chosen.
     for (const group of new Set((sessions.current?.tasks ?? []).map((t) => t.group).filter(Boolean))) keep(group)
     const files = await project.write()
+    host.wrote?.(files)
     if (files.length) project.past.at(-1).said = said ?? {}
     follow(before)
     for (const file of files) {
@@ -1387,7 +1378,7 @@ export async function openDesk(host, settings = {}) {
 
   /** A file of the project has come, gone or changed. */
   const seen = (event, file) => {
-    if (!file.startsWith(project.src) && project.rel(file) !== HEAD && !project.edits.some((e) => e.file === project.rel(file))) return
+    if (!file.startsWith(project.src) && project.rel(file) !== project.head && !project.edits.some((e) => e.file === project.rel(file))) return
     // With a file that has come or gone an import may lead elsewhere.
     if (event !== 'change') project.resolved.clear()
     tell('message')
@@ -1429,11 +1420,11 @@ export async function openDesk(host, settings = {}) {
       const { behind, plain = (same) => same } = project.known
       const [way, said] = plain(url.pathname + url.search).split(/[?#]/)
       const at = decoded(way.replace(base, ''))
-      const shared = publicDir && project.rel(path.join(publicDir, at))
+      const shared = project.givenAt(at)
       /** By its place in the code. */
       const own = behind ? behind(way) : at.slice(1)
       // A picture of the drafts. One that has just been written the site may not know yet.
-      const shown = isPicture(at) && !url.searchParams.has('import') && [shared, own].find((file) => file && project.holds(file))
+      const shown = isPicture(at) && !url.searchParams.has('import') && [...shared, own].find((file) => file && project.holds(file))
       if (shown) {
         const bytes = project.bytes(shown)
         if (!new URLSearchParams(said).has('v')) given.set(shown, digest(bytes))
@@ -1442,9 +1433,9 @@ export async function openDesk(host, settings = {}) {
           return res.end(bytes)
         }
       }
-      if (shared && mayHold(shared)) phrases.take(shared, project.shownText(shared))
+      for (const file of shared) if (mayHold(file)) phrases.take(file, project.shownText(file))
       // The page may also have asked for the address of a text in the code, and then for the text.
-      const text = [shared, own && isProse(own) && !url.search ? own : null].find((file) => file && !isPicture(file) && !project.isModule(file) && (project.trial.has(file) || project.edits.some((e) => e.file === file)))
+      const text = [...shared, own && isProse(own) && !url.search ? own : null].find((file) => file && !isPicture(file) && !project.isModule(file) && (project.trial.has(file) || project.edits.some((e) => e.file === file)))
       if (text) {
         res.writeHead(200, { 'content-type': text.endsWith('.json') ? 'application/json' : 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
         return res.end(project.shownText(text))

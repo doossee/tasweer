@@ -3,6 +3,7 @@ import { chartName, settingsOfPart } from "@/lib/charts"
 import { isFlutter, mean, readyName, widgetName } from "@/lib/flutter"
 import { isLarge } from "@/lib/icons"
 import { colorWords, cornerName, paintName, propName, rawName, valueName, valueOf } from "@/lib/names"
+import { wordForTag } from "@/lib/pieces"
 import { changedBy, describeChange } from "@/lib/properties"
 import { TONGUES } from "@/lib/tongues"
 import { blockOf as blockAt, chainOf, firstWords, homesOf, isInFrame, type Tree, type TreeNode } from "@/lib/tree"
@@ -50,7 +51,7 @@ export function nameOf(model: Model, el: ElementInfo): string {
   if (tag === "svg") return dom && isLarge(dom) ? "Рисунок" : TAGS.svg
   if (/icon$/i.test(tag) || dom?.localName === "svg") return TAGS[tag] ?? TAGS.svg
   const made = more.length || dom?.localName === "span" ? "" : (dom?.localName ?? "")
-  return TAGS[tag] ?? TAGS[made] ?? el.tag
+  return TAGS[tag] ?? TAGS[made] ?? wordForTag(tag) ?? el.tag
 }
 
 /** What the parts of a design system are called by those who do not write code: they are looked for by these words too. */
@@ -225,6 +226,7 @@ const BLOCKS: Record<string, string> = { heading: "заголовок", text: "�
 
 function describe(model: Model, e: Edit): string {
   const name = (id: string) => (model.elements[id] ? nameOf(model, model.elements[id]) : "элемент")
+  const part = (key?: string) => (key ? (model.components[key]?.name ?? key.split("#")[1]) : null)
   const [shown, ...others] = [e.picture?.file ?? e.picture?.files ?? e.picture?.name ?? []].flat().map((file) => file.split("/").at(-1)!)
   const added = others.length ? `Новые картинки: ${others.length + 1}` : `Новая картинка: ${shown}`
   const far = (way: string, file: string) => {
@@ -266,11 +268,11 @@ function describe(model: Model, e: Edit): string {
       if (e.from) return `${e.of ? "Копия" : "Перенос"}${far("из", e.from)}: ${e.name}`
       if (shown) return added
       if ("icon" in e) return `Новая иконка: ${e.icon.name}`
-      return `Вставка: ${e.componentKey?.split("#")[1] ?? BLOCKS[e.block!] ?? readyName(e.block!).toLowerCase()}`
+      return `Вставка: ${part(e.componentKey) ?? BLOCKS[e.block!] ?? readyName(e.block!).toLowerCase()}`
     case "class":
       return changesOf(e.changes).map(([key, value]) => describeChange(key, value, model.theme)).join(", ")
     case "replace":
-      return `Самописный элемент заменён на ${e.componentKey.split("#")[1]}`
+      return `Самописный элемент заменён на ${part(e.componentKey)}`
     case "literal":
       return `Текст: ${quote(e.value)}`
     case "paint":

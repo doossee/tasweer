@@ -3,34 +3,37 @@
 import { randomBytes } from 'node:crypto'
 import { colorName } from './classes.js'
 import { EditError } from './errors.js'
+import { holdersOf } from './holders.js'
 import { libraryEdit, libraryOf } from './library.js'
 import { isSfc } from './nodes.js'
-import { ruleAt, rulesIn, selectorOf } from './sheets.js'
+import { alikeIn, hasStyles, nthFor, placeFor, ruleAt, rulesIn, selectorOf, sheetsIn, takesFrom, wordsIn } from './sheets.js'
 import { STYLES } from './skin.js'
 
 const newId = () => randomBytes(4).toString('hex')
 
 /**
- * @typedef {{ file: string, line: number, selector: string, at: string[], nth: number, says: [name: string, value: string, important?: true][], applies: string }} SheetRule
- * @typedef {{ to: 'rule', file: string, selector: string, at?: string[], nth?: number } | { to: 'new', selector: string, after?: string, file?: string } | { to: 'library', component: string, token: string, px?: number, text?: string | number }} Way
+ * @typedef {{ file: string, sheet?: number, line: number, selector: string, at: string[], nth: number, says: [name: string, value: string, important?: true][], applies: string }} SheetRule
+ * @typedef {{ to: 'rule', file: string, selector: string, at?: string[], nth?: number } | { to: 'new', selector: string, after?: string, file?: string, sheet?: number } | { to: 'library', component: string, token: string, px?: number, text?: string | number }} Way
  * @typedef {{ css: Record<string, string | null>, util?: string | null, color?: string, ways: Way[] }} Wish `css` has the lines, and `color` is the name of a colour of the site that stands in them
  */
 
 /** What the stylesheets of the project and the theme of its library say, with the drafts. */
 export function sheetsOf(project) {
   const drafted = new Map(project.drafted().map(({ file, code }) => [file, code]))
-  const main = project.cssFile()
-  const files = [...new Set([...(main ? [project.rel(main)] : []), ...project.filesLike(STYLES), ...project.files().filter(isSfc).map((file) => project.rel(file))])]
+  const homes = project.commonSheets()
+  const parts = project.selectors ? [...project.selectors.codes].flatMap(([file, code]) => (hasStyles(file, code) ? file : [])) : project.files().map((file) => project.rel(file)).filter(isSfc)
+  const files = [...new Set([...homes, ...project.filesLike(STYLES), ...parts])].filter((file) => !project.isBrought(file))
+  const codeOf = (file) => (project.showOriginal ? null : drafted.get(file)) ?? project.disk(file)
   const rules = files.flatMap((file) => {
     const met = new Map()
-    return rulesIn(file, (project.showOriginal ? null : drafted.get(file)) ?? project.disk(file)).map((rule) => {
+    return rulesIn(file, codeOf(file)).map((rule) => {
       const selector = selectorOf(rule)
       const key = [selector, ...rule.at].join('\n')
       met.set(key, (met.get(key) ?? -1) + 1)
-      return { file, line: rule.line, selector, at: rule.at, nth: met.get(key), says: rule.says.map(({ name, value, important }) => [name, value, ...(important ? [true] : [])]), applies: rule.applies.map(({ classes }) => classes.replace(/\s*!important$/, '')).join(' ') }
+      return { file, ...(rule.sheet && { sheet: rule.sheet }), line: rule.line, selector, at: rule.at, nth: met.get(key), says: rule.says.map(({ name, value, important }) => [name, value, ...(important ? [true] : [])]), applies: rule.applies.map(({ classes }) => classes.replace(/\s*!important$/, '')).join(' ') }
     })
   })
-  return { rules, library: libraryOf(project) }
+  return { rules, library: libraryOf(project), homes, held: holdersOf(project, { sheets: files, homes, codeOf }), isSigned: project.lang === 'angular' }
 }
 
 /** A colour of the site in the words of CSS, `primary/50` with some of it see-through. */
@@ -47,16 +50,27 @@ export function cssColor(colors, said) {
 
 /** The stylesheet that a new rule goes to: the one that has the most of them for the same library, or else the main one. */
 function homeFor(project, selector) {
-  const main = project.cssFile()
-  const files = project.filesLike(/(?<!\.module)\.(css|scss|sass|less)$/)
   const families = [...new Set(selector.match(/\.[a-z]+-/gi))]
   const count = (file) => families.reduce((sum, family) => sum + project.disk(file).split(family).length - 1, 0)
-  const [best] = files.toSorted((a, b) => count(b) - count(a))
-  return best && count(best) ? best : main ? project.rel(main) : (best ?? null)
+  return project.commonSheets().toSorted((a, b) => count(b) - count(a))[0] ?? null
 }
 
-const isSameRule = (e, { file, selector, at = [], nth = 0 }) => e.type === 'rule' && e.file === file && e.selector === selector && String(e.at ?? []) === String(at) && (e.nth ?? 0) === nth
+const isSameRule = (e, { file, sheet, selector, at = [], nth = 0 }) => e.type === 'rule' && !e.isGone && e.file === file && e.sheet === sheet && e.selector === selector && String(e.at ?? []) === String(at) && (e.nth ?? 0) === nth
 const isSameToken = (e, { file, component, token }) => e.type === 'library' && e.file === file && e.component === component && e.token === token
+
+/** One more change behind all others. What they have said of the same lines since the last one of its kind counts. */
+function withChange(before = {}, key, { css, util }) {
+  const { [key]: last, ...others } = before
+  const keys = Object.keys(before)
+  const since = last ? keys.slice(keys.indexOf(key) + 1).flatMap((one) => Object.keys(before[one].css)) : []
+  return { ...others, [key]: { css: { ...Object.fromEntries(Object.entries(last?.css ?? {}).filter(([name]) => !since.includes(name))), ...css }, util } }
+}
+/** Whether some stylesheet of the project takes its lines from the rules about these classes. */
+function isTaken(project, selector) {
+  const names = [...new Set(selector.match(/[.#%][a-z_-][\w-]*/gi))]
+  const files = names.length ? [...new Set([...project.filesLike(STYLES), ...project.files().map((file) => project.rel(file)).filter(isSfc)])] : []
+  return files.some((file) => sheetsIn(file, project.current(file)).some((one) => takesFrom(one, names)))
+}
 
 /**
  * Another look for a piece. Each part of it goes to the first of its places that has words for it.
@@ -96,9 +110,22 @@ export function stagePiece(project, { name, piece, id, changes }) {
       const file = way.file ?? homeFor(project, way.selector)
       if (!file) return false
       const isNew = way.to === 'new'
-      const place = { file, selector: way.selector, at: way.at ?? [], nth: way.nth ?? 0 }
-      if (!isNew && !ruleAt(rulesIn(file, project.current(file)), place)) return false
-      add((e) => isSameRule(e, place), (last) => ({ type: 'rule', ...told, ...place, ...((isNew || last?.made) && { made: true, ...((way.after ?? last?.after) && { after: way.after ?? last.after }) }), changes: { ...last?.changes, [key]: { css: { ...last?.changes[key]?.css, ...lines }, util } } }))
+      const code = project.current(file)
+      const rules = rulesIn(file, code)
+      const found = isNew ? null : ruleAt(rules, { selector: way.selector, at: way.at, nth: way.nth })
+      if (!isNew && !found) return false
+      const place = { file, selector: way.selector, at: way.at ?? [], nth: 0 }
+      // Two components of one file, or two `<style>` of one component: the same words may stand in each.
+      if (sheetsIn(file, code).length > 1) place.sheet = isNew ? (way.sheet ?? 0) : found.sheet
+      place.nth = isNew ? nthFor(file, code, { ...place, after: way.after }, Object.keys(lines)) : alikeIn(rules, place).indexOf(found)
+      const rule = found ?? alikeIn(rules, place)[place.nth]
+      /** One that is there stays there. Of two places for a new one the later one is good for both. */
+      const afterFor = (last) => (!last ? way.after : rule || placeFor(file, code, { ...place, after: last.after }) >= placeFor(file, code, { ...place, after: way.after }) ? last.after : way.after)
+      add((e) => isSameRule(e, place), (last) => {
+        const after = afterFor(last)
+        const isKept = last?.isTaken || (Object.values(lines).includes(null) && isTaken(project, way.selector))
+        return { type: 'rule', ...told, ...place, had: last ? last.had : rule ? wordsIn(rule) : null, ...((isNew || last?.made) && { made: true, ...(after && { after }) }), ...(isKept && { isTaken: true }), changes: withChange(last?.changes, key, { css: lines, util }) }
+      })
       return true
     })
     if (!done) throw new EditError('В коде нет места, где это задать. Поручите это Claude.')
@@ -117,8 +144,11 @@ export function stagePiece(project, { name, piece, id, changes }) {
       const plain = project.current(edit.file)
       project.edits = rest.toSpliced(at, 0, next)
       if (project.stale().has(next)) throw new EditError('Этого места в коде больше нет. Обновите страницу редактора.')
-      // One that says what the code says without it is none.
-      if (project.current(edit.file) === plain) project.edits = rest
+      const now = project.current(edit.file)
+      const count = (code) => alikeIn(rulesIn(edit.file, code), edit).length
+      // One that says what the code says without it is none. And what comes after one that has taken its rule away is about another rule.
+      if (now === plain) project.edits = rest
+      else if (edit.type === 'rule' && count(now) < count(plain)) project.edits = rest.toSpliced(at, 0, { ...next, isGone: true })
     }
     return { files: [...new Set(wanted.map(({ edit }) => edit.file))], select: null }
   } catch (error) {
