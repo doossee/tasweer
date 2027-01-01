@@ -31,7 +31,7 @@ export function outerIn(way) {
 const isOwn = (name) => name.startsWith('_')
 
 /** Whether some other file asks for something by this name. One with a line before it is known to its own library only. */
-function isKnownElsewhere(name, { scope, libraries, codeOf = ({ code }) => code }) {
+export function isKnownElsewhere(name, { scope, libraries, codeOf = ({ code }) => code }) {
   const unit = libraries.unit(scope.path)
   const files = !isOwn(name) ? [...libraries.units.values()].filter((one) => !libraries.host.isFixed(one.path)) : unit ? libraries.libraryOf(unit) : []
   // What is only told something by that name, `padding(top: 8)`, asks for nothing.
@@ -39,7 +39,7 @@ function isKnownElsewhere(name, { scope, libraries, codeOf = ({ code }) => code 
   return files.some((one) => one.path !== scope.path && word.test(codeOf(one)))
 }
 /** Whether a class has a function of this name from one that it is made of. */
-function isFromBefore(home, name, { way: [file], scope, libraries }) {
+export function isFromBefore(home, name, { way: [file], scope, libraries }) {
   const line = new RegExp(`^[ \\t]*(?:[\\w<>?,.()[\\] ]+ )?${name}\\s*[<(=;]`, 'm')
   const visit = ({ parent, mixed = [], keeps = [], also = [] }, from, deep) => [parent, ...mixed, ...keeps, ...also].some((type) => {
     if (!type || deep > 20) return false

@@ -9,6 +9,7 @@ import { narrowAt } from './narrow.js'
 import { Pen } from './pen.js'
 import { fateOf, GONE, isEnded, isMeasured, isStretched, mainOf, siteOf, STOPS, UNKNOWN, WANTS, WHOLE, WORSE } from './room.js'
 import { remove, rowOf } from './rows.js'
+import { standing } from './standing.js'
 import { inSteps } from './steps.js'
 import { countsOf, habitOf, sizedAs } from './units.js'
 import { argOf, bare, isCounted, madeIn, unfix } from './values.js'
@@ -66,7 +67,7 @@ export function asShares(mod, element, changes) {
 }
 
 /** Gives the widgets that an edit has brought the ids that they are going to have. */
-function named(mod, uid) {
+export function named(mod, uid) {
   const fresh = [...mod.elements.values()].filter((element) => !element.mark)
   if (!fresh.length) return mod
   const next = bornIn(mod, uid)
@@ -153,18 +154,22 @@ function near(mod, ids, isFresh) {
   }
   return [...mod.elements.values()].filter((element) => found.has(element)).flatMap((element) => [element, ...(isFlex(element) && isFresh(element) ? namedIn(mod, element) : [])])
 }
-const isIn = (node, other) => node.start >= other.start && node.end <= other.end
 /** The widget that a new one is a copy of, where that stands beside it: the two have the same room. */
 function twinOf(before, now, element) {
   const isNew = ({ id }) => !before.elements.has(id)
   const all = [...now.elements.values()]
-  const within = ({ node }) => all.filter((one) => isIn(one.node, node))
-  for (let top = element; top && isNew(top); top = top.holds) {
-    const list = within(top)
+  /** A widget and all that it holds, be it that a function gives that. */
+  const within = ({ id }) => all.filter((one) => {
+    for (let at = one; at; at = standing(at).holds) if (at.id === id) return true
+    return false
+  })
+  for (let top = element; top && isNew(top); top = standing(top).holds) {
+    const { listNode } = standing(top)
+    const list = listNode ? within(top) : []
     const nth = list.indexOf(element)
-    if (!top.listNode || nth < 0) continue
+    if (nth < 0) continue
     for (const other of all) {
-      if (other.listNode !== top.listNode || isNew(other)) continue
+      if (standing(other).listNode !== listNode || isNew(other)) continue
       const twins = within(other)
       if (twins.length === list.length && twins.every(({ tag }, n) => tag === list[n].tag)) return before.elements.get(twins[nth].id) ?? null
     }
@@ -184,9 +189,9 @@ function troublesIn(before, now, ids, isFresh) {
     const fate = fateIn(now, element, axis)
     if (fate < WORSE || isNarrow(now, element)) return []
     const isLost = (one) => hasEnd(before, one, axis) === false && fateIn(before, one, axis) >= GONE
-    const was = before.elements.get(element.id)
-    const twin = was || fate < GONE ? null : twinOf(before, now, element)
-    const isOld = was ? (fate < GONE ? hasEnd(before, was, axis) === false : isLost(was)) : Boolean(twin) && isLost(twin)
+    // A copy is as its block is: what that has done without is not for this edit to put right either.
+    const was = before.elements.get(element.id) ?? twinOf(before, now, element)
+    const isOld = Boolean(was) && (fate < GONE ? hasEnd(before, was, axis) === false : isLost(was))
     return isOld ? [] : [{ element, axis, fate }]
   }))
 }
@@ -194,7 +199,7 @@ function troublesIn(before, now, ids, isFresh) {
 /**
  * Puts right what an edit has left without an end.
  * @param {object} before the file as it was
- * @param {object} now the file with the edit
+ * @param {object} now the file with the edit, where all that it has brought has an id
  * @returns {object} the file with all of it that works
  */
 export function withRoom(before, now, edit) {
@@ -202,7 +207,7 @@ export function withRoom(before, now, edit) {
   const isTurned = Object.hasOwn(changes, '/direction')
   // What somebody has told a widget himself is not told otherwise behind his back.
   const isTold = edit.type === 'prop' || (edit.type === 'class' && !isTurned)
-  let mod = named(now, edit.uid)
+  let mod = now
   const asked = [edit.id, edit.target, edit.last]
   if (edit.type !== 'prop' && [edit.id, edit.place?.before, edit.place?.after].some((id) => isApp(before.elements.get(id)))) throw whole()
   const ids = new Set([...mod.elements.keys()].filter((id) => !before.elements.has(id) || asked.includes(id)))
@@ -231,6 +236,8 @@ function mending(mod, troubles, { edit, before, n, isTurned, isTold, isNew }) {
   /** Whether one of them cannot do without. */
   const isNeeded = (axis) => (one) => (isShare(one) ? !isTurned : fateIn(mod, one, axis) >= WANTS)
   const isLoose = (trouble) => sharesIn(trouble).length > 0 && !sharesIn(trouble).some(isNeeded(trouble.axis))
+  /** A row that has come from somewhere else has its blocks as somebody has written them. */
+  const isWritten = (row) => Boolean(edit.from) && isNew(row)
 
   for (const trouble of troubles) {
     const { element, axis, fate } = trouble
@@ -242,7 +249,7 @@ function mending(mod, troubles, { edit, before, n, isTurned, isTold, isNew }) {
     if (fate >= WANTS && !(isTurned && fate === GONE)) {
       if (end !== false && element.id === edit.target && edit.changes?.['/stretch'] === null) throw unsized(axis)
       if (end !== false) return (s) => around(s, mod, element, 'Expanded')
-    } else if ((axis === 'x' || fate === UNKNOWN) && fate <= UNKNOWN && (end || (end !== false && isNew(row))) && !inRow(mod, row).some((one) => shareOf(one) || isShare(one))) return (s) => around(s, mod, element, 'Flexible')
+    } else if ((axis === 'x' || fate === UNKNOWN) && fate <= UNKNOWN && (end || (end !== false && isNew(row))) && !isWritten(row) && !inRow(mod, row).some((one) => shareOf(one) || isShare(one))) return (s) => around(s, mod, element, 'Flexible')
   }
 
   const trouble = troubles.findLast(({ fate }) => fate >= (isTurned ? STOPS : GONE))

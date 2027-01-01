@@ -79,7 +79,6 @@ export function settle(mod, calls, { at, placeOf, dress, isGround }) {
     settled.set(element, ctx)
     const place = placeOf(way.at(-1), way, ctx)
     element.stand = { ...place, top: place.cover, steps }
-    if (ctx.holds) ctx.holds.hasElements = true
     // In a row a widget can be told what share of it it takes.
     if (/^(Row|Column|Flex)$/.test(ctx.parent?.tag)) dress(element, element.stand, ctx.parent)
   }

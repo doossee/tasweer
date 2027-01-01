@@ -800,12 +800,20 @@ function endsIn(way, axis, { unit, share = null, until = null, told = null, copy
   return [undefined]
 }
 
-/** The copies of the widget whose code a class is, each with what it tells it. Without any there is one way to look at that code all the same. */
-function ofCopies(top, unit) {
+/**
+ * The widget whose code a class is, and all its copies in the project.
+ * @param {object} unit the file of the class
+ * @param {object} [now] one of the files as it is with an edit
+ */
+export function copiesIn(top, unit, now = unit) {
   const { libraries, copiesOf } = librariesNow()
   const own = top?.type === 'Class' ? unit.things.get(top.name) : null
   const thing = own && libraries.sortOf(own) === 'state' ? unit.things.get(top.parent?.args?.list[0]?.name) : own
-  const copies = (thing && libraries.sortOf(thing) === 'widget' && copiesOf?.(thing, unit)) || []
+  return { thing, copies: (thing && libraries.sortOf(thing) === 'widget' && copiesOf?.(thing, now)) || [] }
+}
+/** The copies of the widget whose code a class is, each with what it tells it. Without any there is one way to look at that code all the same. */
+function ofCopies(top, unit) {
+  const { thing, copies } = copiesIn(top, unit)
   if (!copies.length) return [{ told: NONE }]
   return copies.map((copy) => {
     const [call, site] = [copy.way.at(-1), siteOf(copy.way, copy)]

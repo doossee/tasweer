@@ -332,7 +332,8 @@ export function parseDart(file, code, draft = false) {
         slot: { attr: arg, holder: element }, unit: 0, unitNode: arg.value, loop: ctx.loop || REPEATS.test(name),
         page: OF_PAGES.test(name) && showsPages(thing, told) ? { base: null } : isEnd || name !== 'child' ? null : page, isSite: isSite && !isEnd,
       })
-      if (mod.elements.size > before) element.hasElements = true
+      // Something is in there, be it that only the code knows what: `SizedBox(height: 40, child: body)`.
+      if (mod.elements.size > before || (isContent && !/^(Null|List)$/.test(arg.value.type))) element.hasElements = true
       if (isContent) element.units += listIn(arg.value)?.list.length ?? 1
     }
   }

@@ -3,7 +3,8 @@ import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { knowSizes, sizesOf, tokens } from '../classes.js'
-import { blockOf, unitsIn } from '../dart/change.js'
+import { inHand, namesOf, ownFor, sourceWith } from '../dart/along.js'
+import { blockOf, linesWith, unitsIn } from '../dart/change.js'
 import { fieldsIn } from '../dart/fields.js'
 import { stepOf } from '../dart/gaps.js'
 import { wayOf } from '../dart/imports.js'
@@ -687,10 +688,13 @@ export class FlutterProject extends Project {
     const goal = there.elements.get(addressOf(place))
     if (!goal) throw missing(addressOf(place))
     const whole = (!bare && element.whole) || element.top
-    const { uses, names, open } = reach(live, whole, there, place)
-    const needs = [...[...uses.keys()].flatMap((name) => this.needed(name, live, there, goal)), ...this.extended(live, whole, there)]
+    const { uses, names, open, along } = reach(live, whole, there, place, ownFor(live, whole, there))
+    const needs = [...[...uses.keys()].flatMap((name) => this.needed(name, live, there, goal)), ...this.extended(live, [whole, ...along.map(({ way }) => way.at(-1))], there)]
     const block = blockOf(live, whole === element.whole ? element : { ...element, whole, listNode: null }, { mod: there, place }, names, open)
-    return { code: unmarked(block.code(false)), needs }
+    if (!along.length) return { code: unmarked(block.code(false)), needs }
+    const lines = linesWith(live, along, block).map((line) => ({ ...line, code: inHand(line.code, id) }))
+    const gone = namesOf(along)
+    return { code: inHand(block.code(false), id), needs, lines, goes: { along: gone, was: sourceWith(live, whole, gone) } }
   }
 
   /** What a name of one file is in another: nothing to bring when both know it, or the library that has it. */
@@ -698,7 +702,7 @@ export class FlutterProject extends Project {
     const { libraries } = this
     const { unit } = live
     const line = unit.imports.find((i) => i.as === name)
-    const isSame = live.file === there.file
+    const isSame = live.file === there.file || libraries.libraryOf(unit)[0].path === libraries.libraryOf(there.unit)[0].path
     if (line) {
       const uri = this.wholeUri(line.uri, unit.path)
       const known = there.unit.imports.some((i) => i.as === name && libraries.where(i.uri, there.unit.path) === libraries.where(uri, unit.path))
@@ -715,10 +719,11 @@ export class FlutterProject extends Project {
     return from ? [{ component: name, importPath: own ?? this.wholeUri(from, unit.path) }] : []
   }
   /** Extensions that a block uses: their own names are nowhere in it, and `context.l10n` works only where they are known. */
-  extended(live, whole, there) {
+  extended(live, pieces, there) {
     if (live.file === there.file) return []
     const { libraries } = this
-    const asked = askedOf(whole)
+    const asked = new Map()
+    for (const piece of pieces) for (const [name, of] of askedOf(piece)) asked.set(name, new Set([...(asked.get(name) ?? []), ...of]))
     // What is written out tells what it is, and an extension is on one thing.
     const KIN = { num: /^(num|int|double)$/, String: /^String$/, List: /^(List|Iterable)$/, Map: /^Map$/, BuildContext: /^BuildContext$/ }
     const isUsed = ({ members, on }) => members.some((name) => [...(asked.get(name) ?? [])].some((of) => !of || !on || !Object.values(KIN).some((kin) => kin.test(on.name)) || KIN[of].test(on.name)))

@@ -1,14 +1,15 @@
 // Applies one edit to a file of Dart, the way render.js does it with JSX.
 import MagicString from 'magic-string'
 import { EditError } from '../errors.js'
-import { bornId, missing, placeOf, sourceOf, unmarked } from '../ids.js'
+import { bornId, missing, placeOf } from '../ids.js'
 import { indentAt } from '../layout.js'
 import { setPhrase } from '../locales.js'
 import { children } from '../nodes.js'
-import { copiesOf, withoutUnasked } from './along.js'
+import { addressed, bring, broughtBy, copiesOf, follow, readLines, sourceWith, withoutThese, withoutUnasked } from './along.js'
 import { brokenBy } from './asserts.js'
 import { givenBy } from './built.js'
 import { contextFor } from './context.js'
+import { checkEnds } from './endless.js'
 import { inForm, isMany, NOTHING, shownIn } from './forms.js'
 import { gapOf, kindOfBlock, listedAt, spacedFor } from './gaps.js'
 import { handContext } from './hand.js'
@@ -21,18 +22,18 @@ import { isLone, isPicking, isSideways } from './lone.js'
 import { redress } from './look.js'
 import { CONTENT, librariesNow, parseDart } from './module.js'
 import { freeNames, references, renames } from './names.js'
-import { isTyped, narrowAt, narrowIn, widen } from './narrow.js'
+import { isTyped, narrowAt, narrowIn, thingIn, widen } from './narrow.js'
 import { withOwn } from './own.js'
 import { isLed, withPairs } from './pairs.js'
 import { Pen } from './pen.js'
 import { repicture } from './pictures.js'
-import { reach } from './reach.js'
+import { reach, wayToPlace } from './reach.js'
 import { KIND, kindsOf, tellWithin, turn, withinOf } from './ready.js'
 import { mainOf, sideBy, siteOf } from './room.js'
 import { insert, isTall, indented, noteOf, remove, rowOf, startOf } from './rows.js'
 import { isLoose } from './spacing.js'
 import { spotFor } from './spots.js'
-import { withRoom } from './stand.js'
+import { named, withRoom } from './stand.js'
 import { standing } from './standing.js'
 import { copyOf, inSteps, pieceOf } from './steps.js'
 import { unsure } from './sure.js'
@@ -103,15 +104,20 @@ const placeIn = (mod, way) => ({ code: mod.code, scope: mod.unit, libraries: lib
 /** What a size that is new in a file is counted in. */
 export const unitsIn = (mod) => habitOf(countsOf(mod), librariesNow().counts?.())
 
-/** The widgets that a value may turn out to be. */
-const madeOf = (node) => (madeIn(node) ? [node] : ways(node).flatMap(madeOf))
+/** The calls that give what a value may turn out to be, those of functions as well. */
+function madeOf(node) {
+  if (madeIn(node)) return [node]
+  const all = ways(node)
+  return all.length ? all.flatMap(madeOf) : bare(node)?.type === 'Call' ? [bare(node)] : []
+}
 /**
  * Tells whether a block is what a place asks for.
+ * @param {object[]} way what stands around the block
  * @param {(name: string) => import('./libraries.js').Thing | null} [abroad] finds what the file does not know yet
  */
-const fits = (mod, node, abroad = () => null) => (place) => madeOf(node).every((call) => {
-  const { name, prefix } = madeIn(call)
-  return place.isFit(call, name ? (librariesNow().libraries.find(mod.unit, name, prefix) ?? abroad(name)) : null)
+const fits = (mod, node, way, abroad = () => null) => (place) => madeOf(node).every((call) => {
+  const { name, prefix } = madeIn(call) ?? {}
+  return place.isFit(call, name ? (librariesNow().libraries.find(mod.unit, name, prefix) ?? abroad(name)) : thingIn(call, placeIn(mod, way)))
 })
 
 /** Puts `const` where a place asks for it, or takes it away where all of it is said by something around already. */
@@ -120,6 +126,22 @@ function sayConst(s, mod, node, wasFixed, isFixed, move = (at) => at) {
   if (!isFixed && wasFixed) for (const at of new Set(fixPoints(node).map(move))) s.appendRight(at, 'const ')
 }
 
+/** Takes away what says how some widgets stand among others. @returns {{ from: number, to: number, isConst: boolean }[]} where that was, and whether it was made once for the whole app together with the widget */
+function strip(s, elements) {
+  return elements.map(({ around, cover }) => {
+    s.remove(around[0].start, cover.start)
+    s.remove(cover.end, around[0].end)
+    return { from: around[0].start, to: cover.start, isConst: around.some(saysConst) && !saysConst(cover) }
+  })
+}
+/**
+ * The lines that go to another file with a block, each as it is written there.
+ * @param {import('./reach.js').Along[]} along
+ * @param {Block} block
+ */
+export const linesWith = (mod, along, { apart }) => broughtBy(mod, along, (s) => {
+  for (const { to, isConst } of strip(s, apart.map((id) => mod.elements.get(id)))) if (isConst) s.appendRight(to, 'const ')
+})
 /**
  * A block of a file, ready for another place.
  * @param {{ mod: object, place: { into?: string, before?: string, after?: string } }} to where it goes
@@ -148,11 +170,7 @@ export function blockOf(mod, element, { mod: there, place }, names = new Map(), 
     code(isFixed, form) {
       const s = new MagicString(mod.code)
       for (const { start: from, end, text, name } of renames(whole, names)) s.overwrite(from, end, open.has(name) && /^\s*[.[]/.test(mod.code.slice(end)) ? `${text}!` : text)
-      const heads = stripped.map(({ around, cover }) => ({ from: around[0].start, to: cover.start, end: cover.end, last: around[0].end, isConst: around.some(saysConst) && !saysConst(cover) }))
-      for (const { from, to, end, last } of heads) {
-        s.remove(from, to)
-        s.remove(end, last)
-      }
+      const heads = strip(s, stripped)
       sayConst(s, mod, whole, wasFixed, isFixed, (at) => heads.find(({ from, to }) => at >= from && at < to)?.to ?? at)
       if (!isFixed) for (const { to, isConst } of heads) if (isConst) s.appendRight(to, 'const ')
       if (form) inForm(s, whole, form, { ...at, isFixed })
@@ -161,7 +179,7 @@ export function blockOf(mod, element, { mod: there, place }, names = new Map(), 
     note: row ? noteOf(mod, row, whole) : '',
     name: madeIn(whole)?.name ?? null,
     isMany: isMany(whole),
-    isFit: fits(mod, whole),
+    isFit: fits(mod, whole, at.way),
     isSliver: all.some(isSliver),
     gap: gapAt(mod, whole, way),
     kinds: [whole, whole].map(kindOfBlock),
@@ -179,8 +197,8 @@ function unshare(s, mod, ids) {
 
 /** Where code that Tasweer has written itself says that something is made once for the whole app: all is that can be. */
 const constPoints = (node, at) => (canBeConst(node, at) ? fixPoints(node) : [...children(node)].flatMap((child) => constPoints(child, at)))
-/** A block out of code that comes from elsewhere, where it may have been one of many: `if (isNew) Badge()`. `needs` tells where its names come from, and `isOurs` that nobody has written it yet. */
-function newBlock(mod, code, names, needs = [], isOurs = false) {
+/** A block out of code that comes from elsewhere, where it may have been one of many: `if (isNew) Badge()`. `needs` tells where its names come from, `isOurs` that nobody has written it yet, and `way` what its functions are to be found in. */
+function newBlock(mod, code, names, { needs = [], isOurs = false, way = [] } = {}) {
   const made = valueOf(`[${code}]`)
   const [node] = made.node?.list ?? []
   if (!node) throw new EditError('Этот блок в коде не прочитать.')
@@ -205,7 +223,7 @@ function newBlock(mod, code, names, needs = [], isOurs = false) {
     },
     name: madeIn(node)?.name ?? null,
     isMany: isMany(node),
-    isFit: fits(mod, node, brought),
+    isFit: fits(mod, node, way, brought),
     isSliver: /^Sliver/.test(madeIn(node)?.name),
     gap: gapAt(mod, node, [], brought),
     kinds: [node, node].map(kindOfBlock),
@@ -706,19 +724,23 @@ const change = {
     const isNear = !place.into && Boolean(listNode) && goal.listNode === listNode
     // It stands there already.
     if (isNear && goal.unit - element.unit === (place.before ? 1 : -1)) return mod
-    const { names, open } = reach(mod, whole, mod, place)
+    const { names, open, along } = reach(mod, whole, mod, place)
     const block = blockOf(mod, element, { mod, place }, names, open)
     if (listNode && !isLone(mod, element) && (isNear || goal.node === element.holds?.node)) block.own = roomFor(mod, listedAt(element), [whole, whole], block.gap, isNear ? { goal: goal.unitNode, side: place.before ? 'before' : 'after' } : null)
     if (block.own === null) return mod
-    return inSteps(mod, (s, now) => unshare(s, now, block.apart), (s, now) => takeOut(s, now, standing(need(now, id)), isNear, block.own?.as), (s, now) => put(s, now, { ...edit, isNear }, block))
+    return inSteps(mod, (s, now) => unshare(s, now, block.apart), (s, now) => takeOut(s, now, standing(need(now, id)), isNear, block.own?.as), (s, now) => {
+      if (along.length) for (const [name, next] of follow(s, now, wayToPlace(now, place), along)) names.set(name, next)
+      put(s, now, { ...edit, isNear }, block)
+    })
   },
   remove(mod, edit) {
     const block = movable(mod, edit.id)
-    if (edit.was !== undefined && sourceOf(mod, block.whole) !== edit.was) throw new EditError('Блок в коде уже другой.')
+    const { along = [] } = edit
+    if (edit.was !== undefined && sourceWith(mod, block.whole, along) !== edit.was) throw new EditError('Блок в коде уже другой.')
     // One that goes to another file takes all of the condition along, and leaves what it stood in.
     const element = edit.to ? block : withHolders(mod, block)
     const spot = edit.to ? null : oneOf(element)
-    return inSteps(mod, (s) => (spot ? takeWay(s, mod, element, spot) : takeOut(s, mod, element)))
+    return withoutThese(inSteps(mod, (s) => (spot ? takeWay(s, mod, element, spot) : takeOut(s, mod, element))), along)
   },
   duplicate(mod, edit) {
     const first = movable(mod, edit.id)
@@ -831,15 +853,20 @@ const change = {
   },
   insert(mod, edit) {
     const { into, before, after } = edit.place
-    const context = contextFor(placeIn(mod, (into ? need(mod, into) : standing(need(mod, before ?? after))).way))
+    need(mod, into ?? before ?? after)
+    const way = wayToPlace(mod, edit.place)
+    const context = contextFor(placeIn(mod, way))
+    const code = addressed(edit.code, mod, edit.uid)
     return inSteps(mod, (s) => {
       const locals = addImports(s, mod, edit.needs)
-      const { node } = valueOf(edit.code)
+      const lines = (edit.lines ?? []).map((line) => ({ ...line, code: addressed(line.code, mod, edit.uid) }))
+      for (const [name, next] of bring(s, mod, way, lines, locals)) locals.set(name, next)
+      const { node } = valueOf(code)
       if (node && freeNames(node).includes('context')) {
         if (!context) throw new EditError('Здесь код не знает темы приложения, а блоку она нужна.')
         locals.set('context', context)
       }
-      const block = newBlock(mod, edit.code, locals, edit.needs, Boolean(edit.block || edit.icon || edit.componentKey))
+      const block = newBlock(mod, code, locals, { needs: edit.needs, isOurs: Boolean(edit.block || edit.icon || edit.componentKey), way: [...way, { type: 'File', list: readLines(lines) }] })
       put(s, mod, edit, block)
     })
   },
@@ -888,8 +915,13 @@ export function applyDart(mod, edit) {
   if (!Object.hasOwn(change, edit.type)) throw new EditError('Во Flutter такую правку сделать нельзя. Попросите Claude.')
   const told = (now) => inSteps(now, (s, one) => handContext(s, one, mod))
   const changed = withoutUnasked(mod, told(withOwn(mod, withPairs(mod, told(change[edit.type](mod, edit)), edit))))
-  const named = inSteps(isMoving(edit) ? withRoom(mod, changed, edit) : changed, nameConstants)
-  const { code } = checkAsserts(mod, withSureNames(mod, withImports(mod, named)))
+  const moved = () => {
+    const now = named(changed, edit.uid)
+    if (/^(move|insert)$/.test(edit.type)) checkEnds(mod, now, edit)
+    return withRoom(mod, now, edit)
+  }
+  const placed = inSteps(isMoving(edit) ? moved() : changed, nameConstants)
+  const { code } = checkAsserts(mod, withSureNames(mod, withImports(mod, placed)))
   if (hasUnsaid(code) && !hasUnsaid(mod.code)) throw unseen()
   return code
 }
