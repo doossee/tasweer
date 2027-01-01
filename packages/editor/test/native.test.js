@@ -459,6 +459,14 @@ test('a line that another style covers stays covered when a wide name comes apar
   assert.equal(await after(3, { '/borderT': null }), '[{ borderRightWidth: 1, borderBottomWidth: 1 }, { borderLeftWidth: 4 }]')
 })
 
+test('a block is hidden in its own style, and seen again once that says nothing of it', async () => {
+  const { app, at, idOf } = await pageWith(`<Text style={styles.note}>One</Text><View style={{ display: 'none', padding: 4 }} />`, `note: { color: 'red' }`)
+  const turn = (own, id, util) => written(app, own.read(false).editOf({ '/display': util }, { ...about, id }))
+  assert.equal(await turn(at('Text', 0), idOf('Text'), 'hidden'), `- note: { color: 'red' }\n+ note: { color: 'red', display: 'none' }`)
+  assert.equal(at('View', 1).read(false).slot.classes, 'hidden p-1')
+  assert.match(await turn(at('View', 1), idOf('View', 1), null), /\+ .*<View style=\{\{ padding: 4 \}\} \/>/)
+})
+
 test('the panel offers what a phone has words for', async () => {
   const { page, at } = await pageWith(`
     <Text>One</Text><TextInput />
@@ -475,5 +483,5 @@ test('the panel offers what a phone has words for', async () => {
   const steps = (property) => Object.fromEntries(stepsOf(property, page.model.theme).map(({ util, css }) => [util, css]))
   // Shares are so many percent there, and nothing goes by the window or by what is in it.
   assert.deepEqual(Object.entries(steps('w')).filter(([, css]) => !/px$/.test(css)), [['w-auto', 'auto'], ['w-full', '100%'], ['w-1/4', '25%'], ['w-1/3', '33.33%'], ['w-1/2', '50%'], ['w-2/3', '66.67%'], ['w-3/4', '75%']])
-  assert.deepEqual([steps('position'), steps('overflow')].map(Object.keys), [['static', 'relative', 'absolute'], ['overflow-visible', 'overflow-hidden']])
+  assert.deepEqual([steps('position'), steps('overflow'), steps('display')].map(Object.keys), [['static', 'relative', 'absolute'], ['overflow-visible', 'overflow-hidden'], ['hidden']])
 })

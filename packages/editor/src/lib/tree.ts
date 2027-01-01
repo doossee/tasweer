@@ -213,6 +213,8 @@ export function blockOf(tree: Tree | undefined, dom: Node | null): TreeNode | nu
 
 /** How an element looks. A page that is being loaded anew has left its window, and in this one nothing of it has any look. */
 export const lookOf = (dom: Element) => placedLook(dom, (dom.ownerDocument.defaultView ?? window).getComputedStyle(dom))
+/** It takes a place on the page. What only holds others, with `display: contents`, has none of its own. */
+export const isThere = (dom: Element) => dom.getClientRects().length > 0 || lookOf(dom).display === 'contents'
 /** Words straight in the element, not in the blocks that it holds. */
 export const speaks = (dom: Element) => [...dom.childNodes].some((node) => node.nodeType === 3 && Boolean(node.nodeValue!.trim()))
 /** How words look there. */
@@ -555,6 +557,20 @@ const fills = (n: TreeNode, { doms }: TreeNode) => {
   const own = n.doms.filter((d) => d.parentNode === doms[0]?.parentNode)
   return own.length > 0 && own.length === doms.length && own.every((d, i) => d === doms[i])
 }
+/** The tag of a component that shows nothing but this block, and can be taken from its place. Whoever looks at the page sees one thing in the two, and of all places it is this one that is meant. */
+export function tagOf(model: Model, node: TreeNode): TreeNode | null {
+  const { owner } = model.elements[node.id]
+  const tag = owner && chainOf(node.parent).find((n) => model.elements[n.id]?.component === owner)
+  if (!tag || !fills(tag, node) || model.elements[tag.id].page) return null
+  return model.elements[tag.id].moves ? tag : tagOf(model, tag)
+}
+/** A block that cannot be moved stands by itself in the code, in a variable or a setting, and something else puts it on the page. What a component begins with is no such thing. */
+export function isHeld(model: Model, node: TreeNode): boolean {
+  const { owner, list } = model.elements[node.id]
+  if (list || !owner) return true
+  for (let n = node.parent; n && model.elements[n.id]?.component !== owner; n = n.parent) if (model.elements[n.id]?.owner === owner) return true
+  return false
+}
 /** What nobody would leave without this block: the words of a button in an app are a block of their own, and all that is done to its place is about the button. */
 export function bearerOf(model: Model, id: string): string {
   const el = model.elements[id]
@@ -609,13 +625,13 @@ export function isBox(model: Model, node: TreeNode): boolean {
 export const hasSpot = (model: Model, node: TreeNode, what: string | null) => Boolean(what && model.elements[node.id].spots?.includes(what))
 
 /** The first words a block shows, to tell it from others with the same name. */
-export function* textsOf({ doms }: TreeNode) {
+export function* textsOf({ doms }: Pick<TreeNode, 'doms'>) {
   for (const dom of doms) {
     const walker = dom.ownerDocument.createTreeWalker(dom, NodeFilter.SHOW_TEXT)
     while (walker.nextNode()) yield walker.currentNode as Text
   }
 }
-export function firstWords(node: TreeNode): string {
+export function firstWords(node: Pick<TreeNode, 'doms'>): string {
   for (const { nodeValue } of textsOf(node)) if (nodeValue?.trim()) return nodeValue.trim().slice(0, 60)
   return ''
 }

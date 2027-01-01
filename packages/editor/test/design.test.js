@@ -5,7 +5,7 @@ import './alias.js'
 const { dresserOf, groundIn, isForeign, isMade, isTaken, lineOf, mayBeMade, ownAt, placesOf, reachFor, standsOut } = await import('../src/lib/design.ts')
 const { slotFor, slotsFor, variantsOn, wearers } = await import('../src/lib/dress.ts')
 const { hasClasses } = await import('../src/lib/kinds.ts')
-const { homeOfPiece, linesOf, nameOf } = await import('../src/lib/words.ts')
+const { homeOfPiece, linesOf, midway, nameOf } = await import('../src/lib/words.ts')
 
 const theme = { platform: 'web', on: true, spacing: '0.25rem', colors: {}, radius: {}, text: {}, shadow: {}, screens: {} }
 const element = (id, given) => ({ id, tag: 'div', owner: null, component: null, icon: null, phrases: [], className: null, hasClassName: false, props: {}, dynamic: [], ...given })
@@ -309,11 +309,19 @@ test('a sample has the look that it was made to show, whatever its copy on the p
   assert.deepEqual([on(ghost, button.cva.base, 'radius'), on(dom(), button.cva.base, 'radius'), on(ghost, button.cva.groups.variant.ghost, 'bg'), on(usual, button.cva.groups.variant.ghost, 'bg')], [1, 0, 1, 0])
 })
 
+test('in a sentence a word gets a small letter, and a name from the code stays as it is', () => {
+  assert.deepEqual(['Стрелка списка', 'Ячейка «Имя»', 'Button «Create»', 'rowButton', ''].map(midway), ['стрелка списка', 'ячейка «Имя»', 'Button «Create»', 'rowButton', ''])
+})
+
 test('an edit of a part is told in words, and leads back to its component', () => {
   const model = modelOf([element('a', { component: 'ui/tabs' }), element('b', { owner: 'ui/tabs' }), element('c')], { 'ui/tabs': { key: 'ui/tabs', name: 'Tabs' }, 'ui/card': { key: 'ui/card', name: 'Card' } })
   const home = (id, name) => homeOfPiece(model, { type: 'rule', id, name })
   assert.deepEqual([home('a', 'Tabs'), home('b', 'Tabs'), home('c', 'Table'), home(undefined, 'Card'), home('gone', 'Tabs')], ['ui/tabs', 'ui/tabs', null, 'ui/card', 'ui/tabs'])
   const said = (edit) => linesOf(model, edit).map(({ text }) => text)
   assert.deepEqual(said({ type: 'library', name: 'Button', piece: 'Кнопка', key: '/radius', util: 'rounded-full' }), ['Скругление: полное'])
+  const shown = (piece) => ['hidden', 'flex', null].map((util) => said({ type: 'rule', name: 'Select', piece, changes: { '/display': { util } } })[0])
+  assert.deepEqual(shown('Стрелка списка'), ['Скрыто', 'Снова видно', 'Снова видно'])
+  // A block of the site itself may be laid out in another way.
+  assert.deepEqual(shown('').slice(0, 2), ['Скрыто', 'Показ: Ряд или колонка'])
   assert.deepEqual(said({ type: 'rule', name: 'Tabs', piece: 'Вкладка', changes: { '/bg': { util: 'bg-transparent' }, 'hover/radius': { util: null } } }).length, 1)
 })

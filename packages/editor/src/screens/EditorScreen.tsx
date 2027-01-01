@@ -72,17 +72,17 @@ import { fixedLook, isStaged, onlyIn, propsIn, rootOf, slotOf } from "@/lib/kind
 import type { Area, List } from "@/lib/list"
 import { CHAT, chosenModel, type Chat } from "@/lib/chat"
 import { attend, CLOSED, hide, inSight, show as put, toggle, type Dock, type Tab } from "@/lib/dock"
-import { CLOSED as SHUT, groundIn, isForeign, isMade, isTaken, lineOf, lookHome, mayBeMade, placesOf, standsOut, useDesign, wears, type At, type Design, type Open } from "@/lib/design"
+import { CLOSED as SHUT, groundIn, isForeign, isMade, isTaken, lineOf, lookHome, mayBeMade, placesOf, standsOut, useDesign, wears, type At, type Design, type Open, type PartOf } from "@/lib/design"
 import { giveLooks, takeLook, type Taken } from "@/lib/look"
 import { bestMatch, samples, type Match } from "@/lib/match"
 import { seenOf } from "@/lib/asis"
 import { canOffer, findOffers, madeFor } from "@/lib/offers"
-import { ASK, aroundAll, bearerOf, blockOf, buttonAround, chainOf, HOLDS_PAGES, holdsPages, homeIn, homeOf, homesOf, isBox, isInFrame, isOpen, linesOf, neighbours, reachable, rectOf, shownBy, step, whyFixed, wholeOf, wordsOn, type Tree, type TreeNode } from "@/lib/tree"
+import { ASK, aroundAll, bearerOf, blockOf, buttonAround, chainOf, firstWords, HOLDS_PAGES, holdsPages, homeIn, homeOf, homesOf, isBox, isHeld, isInFrame, isOpen, linesOf, neighbours, reachable, rectOf, shownBy, step, tagOf, whyFixed, wholeOf, wordsOn, type Tree, type TreeNode } from "@/lib/tree"
 import { fileName, holderOf, pictureIn, sourceOf, spotOf, usePhotos, type Goal, type Spot } from "@/lib/photos"
 import { askClipboard, canAsk, isOpen as isClipboardOpen, SVG } from "@/lib/pasted"
 import { keep, usePictures } from "@/lib/pictures"
 import { useOwn, useOwnAll } from "@/lib/own"
-import { fullName, pathTo, pieceAt, pieceBy, WHENS } from "@/lib/pieces"
+import { DISPLAY, fullName, pathTo, pieceAt, pieceBy, WHENS } from "@/lib/pieces"
 import { isShown, openersFor, press, startsOf } from "@/lib/openers"
 import { useOutcomes } from "@/lib/outcomes"
 import { usePaints } from "@/lib/paints"
@@ -96,17 +96,18 @@ import { nativeTheme, spotsOn } from "@/lib/nativeskin"
 import { paintSkin, SkinContext, type Trial } from "@/lib/skin"
 import { isGliding, useGlide, useMovingSite } from "@/lib/glide"
 import { hasLooks, standsApart, useStage, type Look } from "@/lib/stage"
-import { calledOf, itemOf, listEdit, nameOfThing, stepsOf, useThings } from "@/lib/things"
+import { calledOf, itemOf, listEdit, nameOfThing, stepsOf, thingAt, useThings } from "@/lib/things"
 import { canDetach, canMark, HERE, isWorn, PARTLY, reachIn, sayReach, sharing, SITEWIDE, wayTo } from "@/lib/twins"
 import { keepState, ORDER, STATES, type PageState } from "@/lib/states"
 import { gist, isOver, isWorking, newsOf, requestsOf } from "@/lib/talks"
 import { cn } from "@/lib/utils"
 import { written } from "@/lib/variants"
 import { hiddenCorners } from "@/lib/corners"
+import { contentOf } from "@/lib/written"
 import { zoomOut, zoomStep, zoomToSelected } from "@/lib/zoom"
 import { isForAll } from "@/lib/ways"
 import { checkWidths, problemKey, readWidth, type Problem } from "@/lib/widths"
-import { domOf, homeOfPiece, isComponent, isPieceEdit, knowPage, labelAll, labelOf, madeIn, nameOf, partOf, places, plural, seenAt, spreadSaid, timesSeen, type PieceEdit } from "@/lib/words"
+import { domOf, homeOfPiece, isComponent, isPieceEdit, knowPage, labelAll, labelOf, madeIn, midway, nameOf, partOf, places, plural, quote, seenAt, spreadSaid, timesSeen, type PieceEdit } from "@/lib/words"
 
 const DESKTOP: Device = { id: "main", name: "Компьютер", width: 1280 }
 const PHONE: Device = { id: "main", name: "Телефон", width: 390 }
@@ -788,7 +789,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     if (!next?.alone) return
     const { key, mark, born, by } = next.alone
     // A class that the place has had before is nothing to take back.
-    justMade.current = printOf(next.edits) === printOf(model.edits) ? undefined : { key, mark, edits: printOf(next.edits) }
+    const uids = next.edits.flatMap(({ uid }) => (model.edits.some((e) => e.uid === uid) ? [] : uid))
+    justMade.current = uids.length ? { key, mark, uids, edits: printOf(next.edits) } : undefined
     const nodes = frame?.tree.byId.get(at?.id ?? current ?? "") ?? []
     const near = nodes.filter((n) => chainOf(n).some((one) => one.id === id))
     setComing({ id, key, mark, look, was: isOn ? entered : null, part: at && { ...at, id: born?.[at.id] ?? at.id }, selected: current && (born?.[current] ?? current), copy: Math.max(0, near.indexOf(nodes[at?.copy ?? copy])), until: Date.now() + PATIENCE })
@@ -1125,9 +1127,13 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   useEffect(() => {
     if (open.mark && chosen && frame && design.holds(frame.tree, chosen)) pickIn(chosen, null, open)
   }, [open.mark, chosen])
-  /** The place that has got a look of its own, and the edits of that moment. */
-  const justMade = useRef<{ key: string | null; mark?: string; edits: string }>(undefined)
+  /** The place that has got a look of its own, by which edits, and all the edits of that moment. With `isOlder` there have been others since then. */
+  const justMade = useRef<{ key: string | null; mark?: string; uids: string[]; edits: string; isOlder?: boolean }>(undefined)
   const printOf = (edits: Edit[]) => edits.map((e) => `${e.uid} ${e.v ?? 0}`).join()
+  useEffect(() => {
+    const made = justMade.current
+    if (made && printOf(model.edits) !== made.edits) made.isOlder = true
+  }, [model])
   // Where nothing has been changed after that, nothing is left behind: there would be an edit that no one sees, and code that does nothing.
   useEffect(() => {
     const made = justMade.current
@@ -1137,7 +1143,9 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     // The last change may still be on its way.
     const timer = setTimeout(() => {
       justMade.current = undefined
-      if (printOf(latestModel.current.edits) === made.edits && !busyTasks.length) void send("undo")
+      if (printOf(latestModel.current.edits) !== made.edits || busyTasks.length) return
+      // What was changed and changed back again is the last step now.
+      void (made.isOlder ? send("unstage", { uid: made.uids }) : send("undo"))
     }, LANDED)
     return () => clearTimeout(timer)
   }, [open, coming, busy])
@@ -1159,12 +1167,15 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   /** The part of a component that is to be selected, by its name, once the component is open. */
   const [wanted, setWanted] = useState<string | null>(null)
   useEffect(() => {
-    const part = wanted && design.parts.find((one) => fullName(one) === wanted)
+    const isWanted = (one: PartOf) => fullName(one) === wanted
+    const gone = design.hidden.find(isWanted)
+    const part = design.parts.find(isWanted) ?? gone
     if (part) onDesign.pick(part)
+    if (gone && part === gone) say(`Эта часть скрыта: ${midway(gone.name)}`, false, { label: "Показать", run: () => latestTurn.current(gone, false) })
     if (part) return setWanted(null)
     const timer = wanted && setTimeout(() => setWanted(null), PATIENCE)
     return () => clearTimeout(timer || undefined)
-  }, [wanted, design.parts])
+  }, [wanted, design.parts, design.hidden])
   const showPiece = (e: PieceEdit) => {
     const key = homeOfPiece(model, e)
     const id = e.id && model.elements[e.id] ? e.id : null
@@ -1269,23 +1280,98 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   }
   const takeAway = async () => {
     if (blocks.some((el) => holdsPages(model, frame?.tree.byId.get(el.id)?.[0]))) return locked(HOLDS_PAGES, ASK.remove)
-    const lines = chosen && blocks.length === 1 && linesOf(chosen).length ? times.length : 0
+    const [el] = blocks
+    const undo = (label: string) => ({ label, run: () => void send("undo") })
+    const node = blocks.length === 1 ? chainOf(chosen ?? null).find((n) => n.id === el.id) : undefined
+    const lines = node && linesOf(chosen!).length ? times.length : 0
+    const uses = Math.max(...blocks.map(({ owner }) => timesSeen(model, owner)))
+    const why = whyFixed(blocks)
+    const tag = node && !lines && !isFlutter(model) && (why || uses > 1) ? tagOf(model, node) : null
+    const shared = tag && model.components[model.elements[tag.id].component!]
+    const parted = shared && sharing(model, shared).length > 1 ? labelOf(model, tag.id) : parting.current
+    // An icon in a variable, say, has no line of its own that could go, and is only taken out of sight.
+    const held = why && !tag && node && !isFlutter(model) && !el.loop && !el.page && isHeld(model, node) ? node.doms[0] : undefined
+    const slot = held && slotOf(model, el, held)
+    const hiding: EditInput | null = slot ? { type: "class", target: slot.target, changes: { [DISPLAY]: "hidden" } } : held && held === own?.dom ? own.editHere({ [DISPLAY]: "hidden" }) : null
+    if (hiding) {
+      const where = el.owner ? (uses > 1 ? ` в ${places(uses)}` : "") : " везде"
+      return void ((await actions.stage(hiding)) && say(`Скрыто${where}: ${midway(labelOf(model, el.id))}${times.length > 1 ? `, здесь их было ${times.length}` : ""}`, false, undo("Показать")))
+    }
     const one = thing && target && !thing.own ? { edit: listEdit(thing, target.id, "remove", thing.index), name: gist(calledOf(thing.list.things[thing.index])) } : null
-    if (!(await take(() => removeAll(model, blocks), ASK.remove)) || !lines) return
+    if (!(await (tag ? actions.stage(removeAll(model, outermost(model, [tag.id], asWhole))) : take(() => removeAll(model, blocks), ASK.remove)))) return
     // Whoever has pressed on one line may have meant only that one.
-    say(`Убрано у всех ${lines}: они сделаны по одному образцу`, false, one ? { label: `Убрать только «${one.name}»`, run: async () => void ((await send("undo")) && actions.stage(one.edit)) } : undefined)
+    if (lines) return say(`Убрано у всех ${lines}: они сделаны по одному образцу`, false, one ? { label: `Убрать только «${one.name}»`, run: async () => void ((await send("undo")) && actions.stage(one.edit)) } : undefined)
+    if (parted) return say(`Убрано только отсюда: ${parted}. В остальных местах всё как было`)
+    if (uses > 1) say(`Убрано в ${places(uses)}: ${blocks.length > 1 ? plural(blocks.length, "блок", "блока", "блоков") : midway(labelOf(model, el.called))}`, false, undo("Вернуть"))
   }
-  /** A part of what is open has no line of its own that could be taken out or written twice. Whoever presses the key for it is told so. */
-  const sayPart = (key: "remove" | "duplicate") => {
-    if (!at || !design.label) return false
-    const where = `«${design.label}»${design.selector && ` (${design.selector})`} в ${design.title}`
-    const [no, ask] = key === "remove" ? ["не убрать", `Убери ${where}.`] : ["не скопировать", `Добавь рядом ещё одну часть, такую же как ${where}.`]
-    say(`Эту часть показывает ${component ? `сам ${component.name}` : "библиотека"}, и отдельно её ${no}`, false, entrust(at.id, ask))
+  /** A part of what is open, in the words that Claude finds it by. */
+  const partInCode = () => `«${design.label}»${design.selector && ` (${design.selector})`} в ${design.title}`
+  /** It has no line of its own that could be written twice. Whoever presses the key for it is told so. */
+  const copyPart = () => {
+    if (!at) return
+    const away = awayOf()
+    if (away === "whole" && !frame?.tree.samples) return leaveWith("duplicate")
+    if (away === "block") return void actions.stage(copyAll(model, outermost(model, [at.id], asWhole)))
+    say(`Эту часть показывает ${component ? `сам ${component.name}` : "библиотека"}, и отдельно её не скопировать`, false, entrust(at.id, `Добавь рядом ещё одну часть, такую же как ${partInCode()}.`))
+  }
+  /** What the key for removing does with a part: a block of the component's own code goes out of it, all of what is open goes from the page, and any other part is hidden. */
+  const awayOf = (): "block" | "whole" | "hide" => {
+    if (design.isWhole) return "whole"
+    const el = at && model.elements[at.id]
+    const isBlock = !design.piece || design.piece.includes(design.node?.doms[0] as HTMLElement)
+    // The code inside of the component is the same for all places, and is left alone where only one of them is meant.
+    return el && isBlock && !(open.mark && el.owner === open.key) && !whyFixed([el]) ? "block" : "hide"
+  }
+  /** The component that is being taken from this place only, and the others of it stay. */
+  const parting = useRef<string>(undefined)
+  /** What is done to all of what is open is done to its block on the page. */
+  const leaveWith = (key: "remove" | "duplicate") => {
+    const { scope, title } = design
+    const copy = frame!.tree.byId.get(scope!.id)!.indexOf(scope!)
+    goBack()
+    setSelected(scope!.id, copy)
+    setTouched(null)
+    early.current = { key, of: scope!.id, until: Date.now() + PATIENCE, parted: component && sharing(model, component).length > 1 ? title : undefined }
+  }
+  const removePart = async () => {
+    const { scope, piece, title } = design
+    if (!at || !scope || !frame) return
+    if (coming) return say(WAIT)
+    const called = design.label || labelOf(model, at.id)
+    const part = { ...at, path: at.path ?? [0], name: called, state: "" }
+    const isSampled = Boolean(frame.tree.samples)
+    if (design.isHidden) return say("Эта часть уже скрыта", false, { label: "Показать", run: () => latestTurn.current(part, false) })
+    const away = awayOf()
+    if (away === "whole") {
+      if (!isSampled) return leaveWith("remove")
+      return say(`Здесь стоят варианты ${title}. Убрать его можно там, где он стоит`, false, component?.usages.length ? { label: "Показать на странице", run: () => toStage(false) } : undefined)
+    }
+    if (away === "block") {
+      const all = outermost(model, [at.id], asWhole)
+      const uses = all[0].owner === open.key ? seenIn : timesSeen(model, all[0].owner)
+      return void ((await actions.stage(removeAll(model, all))) && uses > 1 && say(`Убрано в ${places(uses)}: ${midway(labelOf(model, all[0].called))}`, false, { label: "Вернуть", run: () => void send("undo") }))
+    }
+    const turned = design.turn(part, true)
+    if (!turned) return say("Стилями эту часть не скрыть: её вид задан в коде самого блока", false, entrust(at.id, `Убери ${partInCode()}.`))
+    const { here } = turned
+    // Those with words or a drawing of their own are other things than this one, and would all be gone with it.
+    if (new Set(here.map(contentOf)).size < 2) return turnPart(part, true)
+    const thing = isSampled || !piece ? null : await thingAt(model, frame, scope, piece[0])
+    const takeOut = async () => {
+      const uses = timesSeen(model, model.elements[scope.id]?.owner)
+      if (thing && (await actions.stage(thing.edit))) say(`Убрано ${uses > 1 ? `в ${places(uses)}` : "только на этой странице"}: ${midway(thing.name)}`)
+    }
+    if (thing && piece!.includes(thing.item as HTMLElement)) return takeOut()
+    // Where one line of the code repeats them for the data, another one would be hidden by its place as soon as the data change.
+    const lineAt = (dom: HTMLElement) => { const line = frame.tree.byDom.get(dom); return line?.doms.includes(dom) ? line.id : null }
+    const isRepeated = lineAt(here[0]) !== null && here.every((dom) => lineAt(dom) === lineAt(here[0]))
+    if (!thing && !isRepeated && (design.turn(part, true, true)?.here.length ?? Infinity) < here.length) return turnPart(part, true, true)
+    say(`«${called}» стоит в ${title} ${plural(here.length, "раз", "раза", "раз")}, и скроются все сразу`, false, [...(thing ? [{ label: `Убрать: ${midway(thing.name)}`, run: () => void takeOut() }] : []), { label: `Скрыть все ${here.length}`, run: () => latestTurn.current(part, true) }])
   }
   const doing = {
     wrap: (direction: Around) => void actions.stage(wrapAll(model, blocks, direction)),
-    duplicate: () => void take(() => copyAll(model, blocks), ASK.copy),
-    remove: () => void takeAway(),
+    duplicate: () => void (at && !target ? copyPart() : take(() => copyAll(model, blocks), ASK.copy)),
+    remove: () => void (at && !target ? removePart() : takeAway()),
     move(place: Place) {
       if (!blocks.some((el) => el.id === addressOf(place))) void take(() => moveAll(model, blocks, place), ASK.move)
     },
@@ -1313,7 +1399,15 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     const { doms, look, keeps } = tryOn(wanted)
     preview(doms, look, keeps)
   }
-  /** Another look goes where the code says how it is now. Returns what came of it, or nothing when it was refused. */
+  /** Writes another look. What was tried on the page stays there until the code has it. Returns what came of it, or nothing when it was refused. */
+  const writeLook = async (edit: EditInput, label: string, claude: ToastAct): Promise<Model | null> => {
+    let next: Model | null = null
+    const takeBack = keepPreview([], { isTaken: () => next !== null, onLost: () => say(`Правка записана, но ${CALLED.at} она не видна`, false, claude) })
+    next = await send("edit", { edit, title: here(label), page: onSite(path) })
+    if (!next) takeBack()
+    return next
+  }
+  /** Another look goes where the code says how it is now. */
   const dress = async ({ label, editOf, hold, inWords, refused = "Этот вид задан в коде самого блока, и стилями его не изменить" }: Pick<Design, "label" | "editOf" | "hold" | "inWords"> & { refused?: string }, changes: Changes, within = ""): Promise<Model | null> => {
     const edit = editOf(changes)
     const claude = { label: "Поручить Claude", run: () => askClaude(`Измени вид: ${label}${within}. ${inWords(changes)}`) }
@@ -1327,14 +1421,32 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     hold(changes)
     // What a part looks like only under the mouse is not on the page now.
     if (!isNow) preview([], null)
-    let next: Model | null = null
-    const takeBack = keepPreview([], { isTaken: () => next !== null, onLost: () => say(`Правка записана, но ${CALLED.at} она не видна`, false, claude) })
-    next = await send("edit", { edit, title: here(label), page: onSite(path) })
-    if (next) return next
-    hold(null)
-    takeBack()
-    return null
+    const next = await writeLook(edit, label, claude)
+    if (!next) hold(null)
+    return next
   }
+
+  /** Takes a part off the page, or brings it back. */
+  const turnPart = async (part: PartOf, isHiding: boolean, isAlone = false) => {
+    if (coming) return say(WAIT)
+    const turned = design.turn(part, isHiding, isAlone)
+    const claude = { label: "Поручить Claude", run: () => askClaude(`${isHiding ? "Скрой" : "Покажи снова"} «${fullName(part)}» в ${design.title}${open.mark ? `, ${HERE}` : ""}.`) }
+    if (!turned) return say(isHiding ? "Стилями эту часть не скрыть" : "Эту часть скрывает не стиль, а сам код", false, claude)
+    const { doms, edit, name, display, here: seen } = turned
+    const words = isAlone && seen[0] ? firstWords({ doms: [seen[0]] }) : ""
+    // What is gone cannot stay selected.
+    const isGone = (piece: HTMLElement[]) => doms.some((dom) => dom.contains(piece[0]))
+    const next = isHiding && design.piece && isGone(design.piece) ? design.outer.find((piece) => !isGone(piece)) : undefined
+    if (next) onDesign.pickPiece(next)
+    preview(doms, { display: isHiding ? "none" : display })
+    if (!(await writeLook(edit, name, claude))) return
+    if (!isHiding) return say("")
+    const where = turned.isCommon ? "на всём сайте" : seenIn > 1 ? `в ${places(seenIn)}` : open.mark ? HERE : ""
+    say(`${["Скрыто", where].filter(Boolean).join(" ")}: ${midway(name)}${words && ` ${quote(words)}`}${turned.here.length > 1 ? `, здесь их было ${turned.here.length}` : ""}`, false, { label: "Показать", run: () => latestTurn.current(part, false) })
+  }
+  /** What a message offers is done to the page as it is then. */
+  const latestTurn = useRef((part: PartOf, isHiding: boolean) => void turnPart(part, isHiding))
+  useEffect(() => void (latestTurn.current = (part, isHiding) => void turnPart(part, isHiding)))
 
   /** The part of a component that is selected. */
   const onDesign: DesignDoing = {
@@ -1346,6 +1458,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     },
     pickPiece: (piece) => at && setPart({ ...at, path: design.pathOf(piece) }),
     preview: (look) => tryOn(design, look),
+    hide: (part) => void turnPart(part, true),
+    show: (part) => void turnPart(part, false),
     async give(changes) {
       if (coming) return say(WAIT)
       const refused = design.mark ? "Библиотека не даёт изменить это только в одном месте" : undefined
@@ -1452,16 +1566,19 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   }
 
   /** What a press has selected is known a moment after it: a key that comes earlier waits for that. */
-  const early = useRef<{ key: KeyboardEvent | CommandId; of: string | null; until: number } | null>(null)
+  const early = useRef<{ key: KeyboardEvent | CommandId; of: string | null; until: number; parted?: string } | null>(null)
   const waits = (key: KeyboardEvent | CommandId) => {
     if (isAsking()) early.current = { key, of: current, until: Date.now() + PATIENCE }
     return isAsking()
   }
   useEffect(() => {
     if (!early.current || isAsking()) return
-    const { key, of, until } = early.current
+    const { key, of, until, parted } = early.current
     early.current = null
-    if (of === current && Date.now() < until) typeof key === "string" ? run(key) : onWalk(key)
+    if (of !== current || Date.now() > until) return
+    parting.current = parted
+    typeof key === "string" ? run(key) : onWalk(key)
+    parting.current = undefined
   })
 
   /** Keys that walk over the page and change the order of its blocks. Returns whether the key was one of them. */
@@ -1570,10 +1687,10 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
         return setInserting(true)
       case "duplicate":
         if (waits(id)) return
-        return thing?.own ? onThing.copy(thing.index) : target ? doing.duplicate() : sayPart("duplicate")
+        return thing?.own ? onThing.copy(thing.index) : target || at ? doing.duplicate() : false
       case "remove":
         if (waits(id)) return
-        return thing?.own ? onThing.remove(thing.index) : target ? doing.remove() : sayPart("remove")
+        return thing?.own ? onThing.remove(thing.index) : target || at ? doing.remove() : false
       case "copy-look":
         return target ? doing.copyLook() : false
       case "paste-look":
@@ -1612,9 +1729,10 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
         return Boolean(model.speech)
       case "about":
         return Boolean(model.about)
+      case "remove":
+        return target ? !staged : Boolean(at)
       case "closer-selected":
       case "duplicate":
-      case "remove":
       case "copy-look":
         return Boolean(target) && !staged
       case "paste-look":
@@ -2165,7 +2283,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       onThing={onThing}
       clip={Boolean(clip) || canAsk()}
       look={Boolean(look)}
-      part={at && design.look ? { around: design.outer.map((piece) => ({ name: design.nameOf(piece), pick: () => onDesign.pickPiece(piece) })), code: model.elements[at.id] ? [model.elements[at.id].file, model.elements[at.id].line] : null, onAlone: ways.onAlone } : null}
+      part={at && (design.look || design.dress) ? { around: design.outer.map((piece) => ({ name: design.nameOf(piece), pick: () => onDesign.pickPiece(piece) })), code: model.elements[at.id] ? [model.elements[at.id].file, model.elements[at.id].line] : null, onAlone: ways.onAlone, away: awayOf() } : null}
       actions={actions}
       doing={{ ...doing, ...clipboard, paste: () => void pasteAny(), ask: () => askClaude(), whole: onThing.leave, reload, startOver }}
       onSelect={pick}
@@ -2194,11 +2312,11 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
               ) : design.look ? (
                 <PieceInspector design={design} model={model} doing={onDesign} reach={sayReach(reachNow ?? HERE, design.reach?.wide)} {...ways} />
               ) : design.isReading ? null : component && !current && (design.isOpen || apart) ? (
-                <ComponentInspector model={model} component={component} look={design.dress?.variants ?? cell} actions={actions} onSite={design} reach={sayReach(reachNow ?? HERE)} {...ways} onPreview={onDesign.previewIn} parts={<PartList design={design} onPick={onDesign.pick} />} />
+                <ComponentInspector model={model} component={component} look={design.dress?.variants ?? cell} actions={actions} onSite={design} reach={sayReach(reachNow ?? HERE)} {...ways} onPreview={onDesign.previewIn} parts={<PartList design={design} doing={onDesign} />} />
               ) : picks.length > 1 ? (
                 <SelectionInspector model={model} picks={picks} blocks={blocks} count={picks.length} dom={chosen?.doms[0]} width={devices.find((d) => d.id === barOn)!.width} own={several} isReading={isReading} onOwn={onSeveral} actions={actions} doing={doing} onSelect={setSelected} />
               ) : current ? (
-                <ElementInspector key={current} model={model} id={current} block={blocks[0]} made={made} own={own} isReading={!design.written} onOwn={onOwn} free={loose === current} match={matches[current] ?? null} dom={chosen?.doms[0]} copies={times.length} width={devices.find((d) => d.id === barOn)!.width} shown={shown} files={files} page={words} parts={design.isOpen && <PartList design={design} picked={current} onPick={onDesign.pick} />} part={entered ? null : part} spread={entered ? null : spread} onCopy={standsIn && (() => revealNode(standsIn))} picture={picture} tree={frame?.tree} icon={iconDoing} paints={paints} outcomes={outcomes} things={things} onThing={onThings} actions={actions} doing={doing} send={send} onSelect={pick} onSwap={swapPicture} onMove={movePicture} onUnbend={() => unbend([picture!])} onLighten={(src, file) => void photos.lighten([{ src, file }])} onTake={() => photos.take([picture!])} />
+                <ElementInspector key={current} model={model} id={current} block={blocks[0]} made={made} own={own} isReading={!design.written} onOwn={onOwn} free={loose === current} match={matches[current] ?? null} dom={chosen?.doms[0]} copies={times.length} width={devices.find((d) => d.id === barOn)!.width} shown={shown} files={files} page={words} parts={design.isOpen && <PartList design={design} picked={current} doing={onDesign} />} part={entered ? null : part} spread={entered ? null : spread} onCopy={standsIn && (() => revealNode(standsIn))} picture={picture} tree={frame?.tree} icon={iconDoing} paints={paints} outcomes={outcomes} things={things} onThing={onThings} actions={actions} doing={doing} send={send} onSelect={pick} onSwap={swapPicture} onMove={movePicture} onUnbend={() => unbend([picture!])} onLighten={(src, file) => void photos.lighten([{ src, file }])} onTake={() => photos.take([picture!])} />
               ) : (
                 <div className="flex flex-col gap-2 p-2">
                   <PanelNote className="p-2">{tool === "view" ? `Включите правку${hint("edit")} и нажмите на элемент ${CALLED.of}.` : `Нажмите на элемент ${CALLED.of}, и здесь будут его свойства.`}</PanelNote>
@@ -2518,7 +2636,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                     caption={devices.length > 1}
                     scale={scale}
                     bar={
-                      at && (design.look || design.dress?.slots.length) && !staged && !model.showOriginal && device.id === barOn && !choosingNow ? (
+                      at && (design.look || design.dress?.slots.length) && !design.isHidden && !staged && !model.showOriginal && device.id === barOn && !choosingNow ? (
                         <SkinContext value={openSkin}>
                           {design.look ? <PieceBar key={design.label} design={design} model={model} full={seen("props")} doing={onDesign} onFull={() => toggleTab("props")} /> : <DressBar design={design} model={model} full={seen("props")} doing={onDesign} onFull={() => toggleTab("props")} />}
                         </SkinContext>

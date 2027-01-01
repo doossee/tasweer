@@ -11,15 +11,15 @@ import { everyClass } from './looks.js'
 import { lookEdit, targetOf } from './native/looks.js'
 import { isSfc } from './nodes.js'
 import { apply } from './render.js'
-import { alikeIn, hasStyles, isBound, placeFor, roomIn, ruleAt, ruleFor, rulesIn, sheetsIn, takesFrom, toldIn, wordsIn } from './sheets.js'
+import { alikeIn, hasStyles, isBound, placeFor, roomIn, ruleAt, ruleFor, rulesIn, sheetsIn, takesFrom, toldIn, tells, wordsIn } from './sheets.js'
 import { STYLES } from './skin.js'
 
 const newId = () => randomBytes(4).toString('hex')
 
 /**
  * @typedef {{ file: string, sheet?: number, line: number, selector: string, at: string[], around?: string[], nth: number, says: [name: string, value: string, important?: true][], applies: string }} SheetRule
- * @typedef {{ to: 'rule', file: string, selector: string, at?: string[], nth?: number } | { to: 'new', selector: string, at?: string[], after?: string, behind?: { at: string[], nth: number }, isInside?: boolean, before?: string, file?: string, sheet?: number } | { to: 'library', component: string, token: string, px?: number, text?: string | number } | { to: 'own', selector: string, at?: string[], after?: string, behind?: { at: string[], nth: number }, isInside?: boolean, file: string, sheet?: number } | { to: 'style' }} Way
- *   Any rule may have `isImportant`, where the line has to win over one that is.
+ * @typedef {{ to: 'rule', file: string, selector: string, at?: string[], nth?: number } | { to: 'new', selector: string, at?: string[], after?: string, behind?: { at: string[], nth: number }, isInside?: boolean, before?: string, file?: string, sheet?: number, isBeside?: boolean } | { to: 'library', component: string, token: string, px?: number, text?: string | number } | { to: 'own', selector: string, at?: string[], after?: string, behind?: { at: string[], nth: number }, isInside?: boolean, file: string, sheet?: number } | { to: 'style' }} Way
+ *   Any rule may have `isImportant`, where the line has to win over one that is. With `isBeside` a rule in the same words keeps what it says of the same thing, and has it again once the new one is gone
  *   `around` is `at` with the layers, for a rule that is in any. With `isInside` a new one stands in the same layer as the rule that it goes behind
  *   `own` is a rule for the block alone, which gets a class for that: the sign `&` in its selector, `h1&`, stands for this class. `style` is the attribute of its tag
  * @typedef {{ css: Record<string, string | null>, util?: string | null, color?: string, isTurned?: boolean, ways: Way[] }} Wish `css` has the lines, and `color` is the name of a colour of the site that stands in those of them that are empty.
@@ -200,7 +200,10 @@ export async function stagePiece(project, { name, piece, id, changes }, together
       // One that goes by its lines has no braces for a new rule.
       if (isNew && (way.after || !isSfc(file) || roomIn(file, code)) && sheets[place.sheet ?? 0]?.isLined) return false
       const isOther = (rule) => isFar(rule) || !rule.selectors.some((one) => mayMeet((worn ??= classesWorn(project, together?.ids ?? [id], dubbed ? [dubbed.name] : [])), way.selector, one))
-      const { nth, rule, isNear } = isNew ? ruleFor(file, code, { ...place, ...spotOf(way) }, Object.keys(lines), { isFar, isOther }) : { nth: alikeIn(rules, place).indexOf(found), rule: found }
+      const names = Object.keys(lines)
+      const kept = way.isBeside ? alikeIn(rules, place).findLast((one) => tells(one, key, names)) : undefined
+      const spot = kept && placeFor(file, code, { ...place, ...spotOf(way) }) < kept.top.end ? { after: way.selector } : spotOf(way)
+      const { nth, rule, isNear } = isNew ? ruleFor(file, code, { ...place, ...spot, beside: kept && key }, names, { isFar, isOther }) : { nth: alikeIn(rules, place).indexOf(found), rule: found }
       place.nth = nth
       // One that is made above others moves them down by one.
       const isUpper = !rule && Boolean(way.before)
@@ -208,7 +211,7 @@ export async function stagePiece(project, { name, piece, id, changes }, together
       if (other) (isUpper ? other.edit : place).nth++
       /** One that is there stays there. Of two places for a new one the later one is good for both. */
       const spotWith = (last) => {
-        const [its, mine] = [last ?? way, way].map(spotOf)
+        const [its, mine] = [last ? spotOf(last) : spot, spot]
         return rule || placeFor(file, code, { ...place, ...its }) >= placeFor(file, code, { ...place, ...mine }) ? its : mine
       }
       add((e) => isSameRule(e, place) && Boolean(rule || !before.includes(e)), (last) => {
