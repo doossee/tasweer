@@ -1,188 +1,251 @@
-// The styles of text of a whole app of Flutter: where the panel finds them, and what comes into the code when a person gives one another size.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { shop } from './flutter.js'
+import { pageWith, shop } from './flutter.js'
 
-const [MAIN, COLORS] = ['lib/main.dart', 'lib/theme/colors.dart']
-const GOOGLE = "import 'package:google_fonts/google_fonts.dart';\n"
-/** The file that the app starts from. `told` is what the call of the app is told of its themes, and `before` stands over it. */
-const app = (told, before = '', imports = '') => `import 'package:flutter/material.dart';
-${imports}
-import 'pages/home_page.dart';
-import 'theme/colors.dart';
+process.env.TASWEER_OFFLINE = '1'
+const PAGE = 'lib/page.dart'
+/** Styles of text that such an app has beside those of Flutter: functions, names for a change, and what the theme of the app does with letters. */
+const STYLES = `import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
 
-void main() => runApp(const ShopApp());
-${before}
-class ShopApp extends StatelessWidget {
-  const ShopApp({super.key});
+TextStyle boldText({double size = 16, Color? color}) => TextStyle(fontSize: size, color: color, fontWeight: FontWeight.bold);
+TextStyle plain(double size, [Color? textColor, FontWeight? w]) => TextStyle(fontSize: size, color: textColor, fontWeight: w);
+TextStyle tall({double? lineHeight, double fontSize = 14}) => TextStyle(fontSize: fontSize, height: lineHeight == null ? null : lineHeight / fontSize);
+TextStyle airy({double? lineHeight}) => TextStyle(height: lineHeight);
 
-  @override
-  Widget build(BuildContext context) {
-    return MaterialApp(${told}${told.startsWith('\n') ? ',\n      home: const HomePage(),\n    ' : ', home: const HomePage()'});
-  }
+class AppText {
+  static const TextStyle title = TextStyle(fontSize: 24);
+  static TextStyle body(BuildContext context, {double? fontSize, required Color color}) => TextStyle(fontSize: fontSize, color: color);
+}
+
+extension Changes on TextStyle {
+  TextStyle get bold => copyWith(fontWeight: FontWeight.bold);
+  TextStyle get quiet => this.copyWith(color: const Color(0xFF888888), fontSize: 12);
+  TextStyle tinted(Color color) => copyWith(color: color);
 }
 `
-const THEME = 'ShopApp > build > return > theme'
-const texts = (told) => app(`theme: ThemeData(textTheme: const TextTheme(${told}))`)
+const lab = await shop({ 'lib/theme/styles.dart': STYLES })
+const imports = `import 'package:google_fonts/google_fonts.dart';\nimport 'theme/styles.dart';\n`
+const inText = (style) => `Text('а', style: ${style})`
 
-/** A project with such a file. */
-async function opened(files) {
-  const lab = await shop(typeof files === 'string' ? { [MAIN]: files } : files)
-  const styleOf = async (name) => (await lab.project.model()).skin.styles?.find((one) => one.name === name)
-  return Object.assign(lab, {
-    /** `text-20 font-bold = AppText.title, main.dart: AppText > title` */
-    async of(name, theme) {
-      const value = Object.entries((await styleOf(name))?.values ?? {}).find(([id]) => !theme || id === theme)?.[1]
-      return value && `${value.isMade ? 'Flutter' : value.classes}${value.of ? ` = ${value.of}` : ''}, ${value.at.map(({ file, way }) => `${file.slice(4)}: ${way.join(' > ')}`).join(' и ')}`
-    },
-    /** As the panel does it: there where the style of the first theme is written, and in the others that `also` names. */
-    async dress(name, changes, { theme, also = [] } = {}) {
-      const { values } = await styleOf(name)
-      const [first, ...more] = [theme ?? Object.keys(values)[0], ...also].map((id) => ({ file: values[id].at[0].file, way: values[id].at[0].way }))
-      return lab.project.stage({ type: 'style', ...first, changes, name, ...(more.length && { also: more }) }, 'стиль')
-    },
-    /** The lines of the code that were not there before. */
-    fresh(before, file = MAIN) {
-      const old = before.split('\n')
-      return lab.code(file).split('\n').filter((line) => !old.includes(line)).join('\n')
-    },
-  })
-}
-
-test('стиль темы стоит там, где код о нём говорит', async () => {
-  const own = (body, told = 'theme: ThemeData(textTheme: AppText.theme)') => app(told, `\nabstract final class AppText {\n  ${body}\n}\n`)
-  const cases = [
-    [texts('titleLarge: TextStyle(fontSize: 20, fontWeight: FontWeight.w600, height: 1.2)'), `text-20 font-semibold leading-1.2, main.dart: ${THEME} > textTheme > titleLarge`],
-    [own('static const TextTheme theme = TextTheme(titleLarge: TextStyle(fontSize: 20));'), 'text-20, main.dart: AppText > theme > titleLarge'],
-    // A constant is changed where it stands, and then it is another one everywhere.
-    [own('static const TextTheme theme = TextTheme(titleLarge: title);\n  static const TextStyle title = TextStyle(fontSize: 20);'), 'text-20 = AppText.title, main.dart: AppText > title'],
-    [own('static const TextStyle title = TextStyle(fontSize: 20);', 'theme: ThemeData(textTheme: TextTheme(titleLarge: AppText.title.copyWith(letterSpacing: 0.5)))'), `textstyle-AppText.title tracking-[0.5px], main.dart: ${THEME} > textTheme > titleLarge`],
-    [app('theme: themeOf(const TextStyle(fontSize: 20))', '\nThemeData themeOf(TextStyle title) => ThemeData(textTheme: TextTheme(titleLarge: title));\n'), `text-20, main.dart: ${THEME} > told`],
-    [app('theme: ThemeData(textTheme: GoogleFonts.interTextTheme().copyWith(titleLarge: GoogleFonts.inter(fontSize: 20)))', '', GOOGLE), `text-20, main.dart: ${THEME} > textTheme > titleLarge`],
-    [app('theme: ThemeData.light().copyWith(textTheme: const TextTheme(bodyLarge: TextStyle(fontSize: 16)).merge(const TextTheme(titleLarge: TextStyle(fontSize: 20))))'), `text-20, main.dart: ${THEME} > textTheme > merge > titleLarge`],
-  ]
-  for (const [code, title] of cases) assert.equal(await (await opened(code)).of('titleLarge'), title, code)
-})
-
-test('о чём тема молчит, то у стиля от Flutter, и место для него известно', async () => {
-  const cases = [
-    [texts('bodyLarge: TextStyle(fontSize: 16)'), `${THEME} > textTheme > titleLarge`],
-    [app('theme: ThemeData(colorSchemeSeed: AppColors.brand)'), `${THEME} > textTheme > titleLarge`],
-    [app("title: 'Лавка'"), `${THEME} > textTheme > titleLarge`],
-    [app('theme: ThemeData(textTheme: GoogleFonts.interTextTheme())', '', GOOGLE), `${THEME} > textTheme > merge > titleLarge`],
-  ]
-  for (const [code, way] of cases) assert.equal(await (await opened(code)).of('titleLarge'), `Flutter, main.dart: ${way}`, code)
-})
-
-test('у стиля меняется то, о чём просят, а остальное в строке остаётся как было', async () => {
-  const size = { '/fontSize': 'text-22' }
-  const cases = [
-    [texts('titleLarge: TextStyle(fontSize: 20, fontWeight: FontWeight.w600)'), size, '    return MaterialApp(theme: ThemeData(textTheme: const TextTheme(titleLarge: TextStyle(fontSize: 22, fontWeight: FontWeight.w600))), home: const HomePage());'],
-    [texts('\n      titleLarge: TextStyle(\n        fontSize: 20,\n        height: 1.2, // as on the drawing\n      ),\n    '), { ...size, '/leading': 'leading-1.4', '/italic': 'italic' }, '        fontSize: 22,\n        height: 1.4, // as on the drawing\n        fontStyle: FontStyle.italic,'],
-    [texts('bodyLarge: TextStyle(fontSize: 16)'), size, '    return MaterialApp(theme: ThemeData(textTheme: const TextTheme(bodyLarge: TextStyle(fontSize: 16), titleLarge: TextStyle(fontSize: 22))), home: const HomePage());'],
-    [app('theme: ThemeData(\n        colorSchemeSeed: AppColors.brand,\n      )'), size, '        textTheme: const TextTheme(\n          titleLarge: TextStyle(fontSize: 22),\n        ),'],
-    // Without a theme there is one from now on, and one that is only dark says so in words then.
-    [app("\n      title: 'Лавка'"), size, '      theme: ThemeData(\n        textTheme: const TextTheme(\n          titleLarge: TextStyle(fontSize: 22),\n        ),\n      ),'],
-    [app('theme: ThemeData.dark()'), size, '    return MaterialApp(theme: ThemeData(\n      brightness: Brightness.dark,\n      textTheme: const TextTheme(\n        titleLarge: TextStyle(fontSize: 22),\n      ),\n    ), home: const HomePage());'],
-    // A style of a theme that somebody hands over is changed, and not written anew: it has more than that.
-    [app('theme: themed(Theme.of(context))', '\nThemeData themed(ThemeData base) => base.copyWith(\n      scaffoldBackgroundColor: AppColors.sand,\n    );\n'), size, '      textTheme: base.textTheme.merge(const TextTheme(\n        titleLarge: TextStyle(fontSize: 22),\n      )),'],
-  ]
-  for (const [code, changes, lines] of cases) {
-    const lab = await opened(code)
-    await lab.dress('titleLarge', changes)
-    assert.equal(lab.fresh(code), lines, code)
-    assert.match(await lab.of('titleLarge'), /^text-22\b/)
+/** Reads and changes the style of one text of a project. */
+function talker(lab, { imports, before = '' }) {
+  const look = async (style, more = {}) => {
+    lab.put(PAGE, pageWith(inText(style), { imports, before, ...more }))
+    lab.project.load({ edits: [], sources: {} })
+    return (await lab.project.model()).elements[lab.at(PAGE, 'Text')].className
   }
-})
-
-test('жирность стиля знает библиотека его букв: у каждой свой файл', async () => {
-  const code = app('theme: ThemeData(textTheme: GoogleFonts.interTextTheme())', '', GOOGLE)
-  const lab = await opened(code)
-  await lab.dress('titleLarge', { '/fontSize': 'text-22' })
-  assert.equal(lab.fresh(code).trim(), 'return MaterialApp(theme: ThemeData(textTheme: GoogleFonts.interTextTheme().merge(const TextTheme(\n      titleLarge: TextStyle(fontSize: 22),\n    ))), home: const HomePage());')
-  await lab.dress('titleLarge', { '/weight': 'font-bold' })
-  assert.match(lab.code(MAIN), /\.merge\(TextTheme\(\n {6}titleLarge: GoogleFonts\.inter\(fontSize: 22, fontWeight: FontWeight\.bold\),/)
-  // A style that the code gives no such letters gets none with its weight.
-  const plain = await opened(app('theme: ThemeData(textTheme: GoogleFonts.interTextTheme().copyWith(titleLarge: const TextStyle(fontSize: 20)))', '', GOOGLE))
-  await plain.dress('titleLarge', { '/weight': 'font-bold' })
-  assert.match(plain.code(MAIN), /titleLarge: const TextStyle\(fontSize: 20, fontWeight: FontWeight\.bold\)/)
-})
-
-test('правка уходит, когда всё снова как было', async () => {
-  for (const code of [texts('titleLarge: TextStyle(fontSize: 20)'), app('theme: ThemeData(colorSchemeSeed: AppColors.brand)'), app('theme: ThemeData(textTheme: GoogleFonts.interTextTheme())', '', GOOGLE)]) {
-    const lab = await opened(code)
-    await lab.dress('titleLarge', { '/fontSize': 'text-22', '/weight': 'font-bold' })
-    await lab.dress('titleLarge', { '/weight': null })
-    assert.deepEqual(lab.project.edits.map(({ changes }) => changes), [{ '/fontSize': 'text-22', '/weight': null }], 'what follows is one edit with what was before')
-    await lab.dress('titleLarge', { '/fontSize': code.includes('20') ? 'text-20' : null })
-    assert.deepEqual([lab.project.edits.length, lab.code(MAIN)], [0, code])
+  const change = async (style, changes, more) => {
+    await look(style, more)
+    await lab.project.stage({ type: 'class', target: lab.at(PAGE, 'Text'), changes })
+    const code = lab.code(PAGE)
+    const own = code.slice(code.indexOf('return ') + 7, code.lastIndexOf(';\n  }\n}'))
+    return own.match(/^Text\('а', style: (.+)\)$/s)?.[1] ?? own
   }
-  // A constant stays, also when it says nothing any more: others go by it.
-  const lab = await opened(app('theme: ThemeData(textTheme: const TextTheme(titleLarge: kTitle))', '\nconst TextStyle kTitle = TextStyle(fontSize: 20);\n'))
-  await lab.dress('titleLarge', { '/fontSize': null })
-  assert.match(lab.code(MAIN), /^const TextStyle kTitle = TextStyle\(\);$/m)
-})
-
-test('светлая и тёмная тема меняются вместе, и возвращаются тоже', async () => {
-  const code = app('theme: ThemeData(textTheme: const TextTheme(titleLarge: TextStyle(fontSize: 20))), darkTheme: ThemeData(brightness: Brightness.dark)')
-  const lab = await opened(code)
-  assert.deepEqual([await lab.of('titleLarge', 'light'), await lab.of('titleLarge', 'dark')], [`text-20, main.dart: ${THEME} > textTheme > titleLarge`, 'Flutter, main.dart: ShopApp > build > return > darkTheme > textTheme > titleLarge'])
-  await lab.dress('titleLarge', { '/fontSize': 'text-22' }, { theme: 'light', also: ['dark'] })
-  const [first, second] = lab.project.edits
-  assert.deepEqual([lab.project.edits.length, first.pair && first.pair === second.pair, Boolean(first.quiet), second.quiet], [2, true, false, true], 'for a person it is one edit')
-  assert.deepEqual([await lab.of('titleLarge', 'light'), await lab.of('titleLarge', 'dark')].map((one) => one.split(',')[0]), ['text-22', 'text-22'])
-  // Then only the dark one gets something else. That is an edit of its own for the person.
-  await lab.dress('titleLarge', { '/weight': 'font-bold' }, { theme: 'dark' })
-  assert.deepEqual(lab.project.edits.map(({ changes, quiet }) => [Object.keys(changes).join(), Boolean(quiet)]), [['/fontSize', false], ['/fontSize,/weight', false]])
-  lab.project.unstage(first.uid)
-  assert.equal(lab.code(MAIN), code)
-})
-
-test('стили, у которых в коде есть имя, тоже в списке, и правятся там, где стоят', async () => {
-  const code = app('theme: ThemeData(useMaterial3: true)', `
-const TextStyle kTitle = TextStyle(fontSize: 20);
-
-abstract final class AppText {
-  static const TextStyle note = TextStyle(fontSize: 12, height: 1.3);
-  static TextStyle get bold => note.copyWith(fontWeight: FontWeight.w700);
+  return { look, change }
 }
-`)
-  const lab = await opened(code)
-  assert.deepEqual([await lab.of('lib__main.kTitle'), await lab.of('AppText.note'), await lab.of('AppText.bold')], ['text-20, main.dart: kTitle', 'text-12 leading-1.3, main.dart: AppText > note', 'font-bold, main.dart: AppText > bold'])
-  await lab.dress('AppText.note', { '/fontSize': 'text-13', '/leading': null })
-  await lab.dress('AppText.bold', { '/fontSize': 'text-14' })
-  assert.equal(lab.fresh(code), '  static const TextStyle note = TextStyle(fontSize: 13);\n  static TextStyle get bold => note.copyWith(fontWeight: FontWeight.w700, fontSize: 14);')
+const { look, change } = talker(lab, { imports })
+
+test('стиль текста читается по слоям: функция шрифта, copyWith, названные изменения', async () => {
+  for (const [style, classes] of [
+    [`GoogleFonts.inter(fontSize: 16, fontWeight: FontWeight.w600, color: Colors.red)`, 'text-16 font-semibold text-Colors.red'],
+    [`GoogleFonts.getFont('Lato', fontSize: 16)`, 'text-16'],
+    [`GoogleFonts.outfit(textStyle: Theme.of(context).textTheme.titleLarge, letterSpacing: 0.5)`, 'textstyle-titleLarge tracking-[0.5px]'],
+    [`GoogleFonts.inter(fontSize: 16, height: 1.2).copyWith(fontSize: 20)`, 'text-20 leading-1.2'],
+    [`boldText(size: 18)`, 'text-18'],
+    [`plain(18, Colors.red, FontWeight.w500)`, 'text-18 font-medium text-Colors.red'],
+    [`AppText.body(context, color: Colors.red)`, 'text-Colors.red'],
+    [`AppText.title.bold`, 'textstyle-AppText.title font-bold'],
+    [`AppText.title.quiet.copyWith(fontSize: 13)`, 'textstyle-AppText.title text-13 text-[#888888]'],
+    [`AppText.title.tinted(Colors.red)`, 'textstyle-AppText.title text-Colors.red'],
+    [`Theme.of(context).textTheme.titleLarge?.bold`, 'textstyle-titleLarge font-bold'],
+    // What the style below says already is nothing new.
+    [`AppText.title.copyWith(fontWeight: AppText.title.fontWeight, fontSize: 20)`, 'textstyle-AppText.title text-20'],
+    // A height in pixels is another thing than a share of the size.
+    [`tall(lineHeight: 20)`, ''],
+    [`airy(lineHeight: 1.5)`, 'leading-1.5'],
+  ]) assert.equal((await look(style)).classes, classes, style)
+  // One that the code picks itself is not for the panel, and the rest of the same style is.
+  const { classes, can, busy } = await look(`GoogleFonts.inter(fontSize: 16, color: 1 > 2 ? Colors.red : Colors.blue)`)
+  assert.deepEqual([classes, can.includes('fontSize'), can.includes('color'), busy], ['text-16', true, false, ['color']])
 })
 
-test('что собирается на экране, правит только код', async () => {
-  const lab = await opened(app('theme: ThemeData(textTheme: TextTheme(titleLarge: TextStyle(fontSize: MediaQuery.sizeOf(context).width > 600 ? 24 : 20, height: 1.2)))'))
-  const [style] = (await lab.project.model()).skin.styles.filter(({ name }) => name === 'titleLarge')
-  const [value] = Object.values(style.values)
-  assert.deepEqual([value.classes, value.busy, value.can.includes('leading')], ['leading-1.2', ['fontSize'], true])
-  await assert.rejects(lab.dress('titleLarge', { '/fontSize': 'text-22' }), /собирается в коде/)
-  await lab.dress('titleLarge', { '/leading': 'leading-1.4' })
-  assert.match(lab.code(MAIN), /\? 24 : 20, height: 1\.4\)/)
+test('и меняется там, где сказан, а остальное в коде остаётся как было', async () => {
+  for (const [style, changes, after] of [
+    [`GoogleFonts.inter(fontSize: 16)`, { '/fontSize': 'text-20' }, `GoogleFonts.inter(fontSize: 20)`],
+    // A font of the network has a file for each weight, and only its function finds that.
+    [`GoogleFonts.inter(fontSize: 16)`, { '/weight': 'font-bold' }, `GoogleFonts.inter(fontSize: 16, fontWeight: FontWeight.bold)`],
+    [`GoogleFonts.inter(fontSize: 16).copyWith(color: Colors.red)`, { '/weight': 'font-bold' }, `GoogleFonts.inter(fontSize: 16, fontWeight: FontWeight.bold).copyWith(color: Colors.red)`],
+    [`GoogleFonts.inter(fontWeight: FontWeight.w500).copyWith(fontWeight: FontWeight.w500)`, { '/weight': 'font-bold' }, `GoogleFonts.inter(fontWeight: FontWeight.bold).copyWith(fontWeight: FontWeight.bold)`],
+    [`GoogleFonts.inter(fontSize: 16)`, { '/fontSize': 'text-20', '/color': 'text-primary', '/italic': 'italic' }, `GoogleFonts.inter(fontSize: 20, color: Theme.of(context).colorScheme.primary, fontStyle: FontStyle.italic)`],
+    [`GoogleFonts.inter(fontSize: 16).copyWith(fontSize: 20)`, { '/fontSize': 'text-24' }, `GoogleFonts.inter(fontSize: 16).copyWith(fontSize: 24)`],
+    // Taken away it is said nowhere.
+    [`GoogleFonts.inter(fontSize: 16, height: 1.2).copyWith(fontSize: 20)`, { '/fontSize': null }, `GoogleFonts.inter(height: 1.2)`],
+    [`GoogleFonts.inter(fontSize: 16)`, { '/fontSize': null }, `GoogleFonts.inter()`],
+    [`boldText(size: 18)`, { '/color': 'text-Colors.red' }, `boldText(size: 18, color: Colors.red)`],
+    // A function that is not told such a thing gets it from outside.
+    [`boldText(size: 18)`, { '/weight': 'font-medium' }, `boldText(size: 18).copyWith(fontWeight: FontWeight.w500)`],
+    [`boldText(size: 18)`, { '/tracking': 'tracking-[1px]' }, `boldText(size: 18).copyWith(letterSpacing: 1)`],
+    [`plain(18)`, { '/fontSize': 'text-20' }, `plain(20)`],
+    [`plain(18)`, { '/color': 'text-Colors.red' }, `plain(18, Colors.red)`],
+    // The place before it is empty.
+    [`plain(18)`, { '/weight': 'font-bold' }, `plain(18).copyWith(fontWeight: FontWeight.bold)`],
+    [`AppText.title.bold`, { '/weight': 'font-medium' }, `AppText.title.bold.copyWith(fontWeight: FontWeight.w500)`],
+    [`AppText.title.bold`, { '/weight': null }, `AppText.title`],
+    [`AppText.title.bold`, { '/fontSize': 'text-20' }, `AppText.title.bold.copyWith(fontSize: 20)`],
+    [`AppText.title.tinted(Colors.red)`, { '/color': 'text-Colors.blue' }, `AppText.title.tinted(Colors.blue)`],
+    [`tall(lineHeight: 20)`, { '/leading': 'leading-1.5' }, `tall(lineHeight: 20).copyWith(height: 1.5)`],
+    [`Theme.of(context).textTheme.titleLarge?.bold`, { '/fontSize': 'text-20' }, `Theme.of(context).textTheme.titleLarge?.bold.copyWith(fontSize: 20)`],
+  ]) assert.equal(await change(style, changes), after, `${style} ${JSON.stringify(changes)}`)
+  await assert.rejects(() => change(`AppText.body(context, color: Colors.red)`, { '/color': null }), /Без этого виджет не работает/)
+  await assert.rejects(() => change(`AppText.title.quiet`, { '/color': null }), /собирается в коде/)
 })
 
-test('новый размер считается так же, как у соседей в теме', async () => {
-  const units = "import 'package:flutter_screenutil/flutter_screenutil.dart';\n"
-  const told = (size, more = '') => app(`theme: ThemeData(textTheme: ${more}TextTheme(titleLarge: TextStyle(fontSize: ${size})))`, '', units)
-  const grown = await opened(told('20.sp'))
-  await grown.dress('bodyLarge', { '/fontSize': 'text-15' })
-  await grown.dress('titleLarge', { '/fontSize': 'text-22' })
-  assert.match(grown.code(MAIN), /TextTheme\(titleLarge: TextStyle\(fontSize: 22\.sp\), bodyLarge: TextStyle\(fontSize: 15\.sp\)\)/)
-  const plain = await opened(told('20', 'const '))
-  await plain.dress('bodyLarge', { '/fontSize': 'text-15' })
-  assert.match(plain.code(MAIN), /bodyLarge: TextStyle\(fontSize: 15\)/)
+test('другой стиль по имени встаёт под то, что в нём изменено', async () => {
+  for (const [style, util, after] of [
+    [`GoogleFonts.inter(fontSize: 16)`, 'textstyle-titleLarge', `GoogleFonts.inter(fontSize: 16, textStyle: Theme.of(context).textTheme.titleLarge)`],
+    [`GoogleFonts.inter(textStyle: AppText.title, fontSize: 16)`, 'textstyle-titleLarge', `GoogleFonts.inter(textStyle: Theme.of(context).textTheme.titleLarge, fontSize: 16)`],
+    [`AppText.title.bold`, 'textstyle-titleLarge', `Theme.of(context).textTheme.titleLarge?.bold`],
+    [`Theme.of(context).textTheme.titleLarge?.bold`, 'textstyle-AppText.title', `AppText.title.bold`],
+    [`Theme.of(context).textTheme.titleLarge!.bold`, 'textstyle-titleSmall', `Theme.of(context).textTheme.titleSmall?.bold`],
+    [`boldText(size: 18)`, 'textstyle-AppText.title', `AppText.title.copyWith(fontSize: 18)`],
+    [`AppText.title.quiet.copyWith(fontSize: 13)`, null, `const TextStyle(fontSize: 13, color: Color(0xFF888888))`],
+  ]) assert.equal(await change(style, { '/typo': util }), after, `${style} ${util}`)
 })
 
-test('тема находится и тогда, когда она вокруг страниц, у своего класса или выбирается по режиму', async () => {
-  const around = await opened(app('builder: (context, child) => Theme(data: ThemeData(textTheme: const TextTheme(titleLarge: TextStyle(fontSize: 20))), child: child!)'))
-  assert.equal(await around.of('titleLarge'), 'text-20, main.dart: ShopApp > build > return > builder > data > textTheme > titleLarge')
-  const mode = await opened(app('theme: themeOf(), darkTheme: themeOf(isDark: true)', `
-ThemeData themeOf({bool isDark = false}) {
-  return ThemeData(brightness: isDark ? Brightness.dark : Brightness.light, textTheme: TextTheme(titleLarge: isDark ? const TextStyle(fontSize: 18) : const TextStyle(fontSize: 20)));
+test('стиль, которого виджету могли и не дать, меняется и тогда', async () => {
+  const text = (style) => `import 'package:flutter/material.dart';
+
+class Label extends StatelessWidget {
+  const Label({super.key, this.style, required this.other});
+  final TextStyle? style;
+  final TextStyle other;
+
+  @override
+  Widget build(BuildContext context) => Text('а', style: ${style});
 }
-`))
-  assert.deepEqual([(await mode.of('titleLarge', 'light')), (await mode.of('titleLarge', 'dark'))].map((one) => one.split(',')[0]), ['text-20', 'text-18'])
+
+class Tag extends StatefulWidget {
+  const Tag({super.key, this.style});
+  final TextStyle? style;
+  @override
+  State<Tag> createState() => _TagState();
+}
+
+class _TagState extends State<Tag> {
+  @override
+  Widget build(BuildContext context) => Text('б', style: widget.style);
+}
+`
+  for (const [nth, style, after] of [
+    // What a copy says itself counts for more than this.
+    [0, 'style', `Text('а', style: const TextStyle(fontSize: 20).merge(style))`],
+    [1, 'other', `Text('б', style: const TextStyle(fontSize: 20).merge(widget.style))`],
+  ]) {
+    lab.put(PAGE, text(style))
+    lab.project.load({ edits: [], sources: {} })
+    await lab.project.model()
+    await lab.project.stage({ type: 'class', target: lab.at(PAGE, 'Text', nth), changes: { '/fontSize': 'text-20' } })
+    assert.ok(lab.code(PAGE).includes(after), lab.code(PAGE))
+  }
+  // This one is told by every copy, so there is nothing to change here for all of them.
+  await assert.rejects(() => lab.project.stage({ type: 'class', target: lab.at(PAGE, 'Text'), changes: { '/fontSize': 'text-20' } }), /у каждой копии отдельно/)
+})
+
+test('стиль от класса, к которому код что-то добавляет, тоже мог быть не дан', async () => {
+  const change = async (code, nth = 0) => {
+    lab.put(PAGE, `import 'package:flutter/material.dart';\n\n${code}\n`)
+    lab.project.load({ edits: [], sources: {} })
+    await lab.project.model()
+    await lab.project.stage({ type: 'class', target: lab.at(PAGE, 'Text', nth), changes: { '/fontSize': 'text-20' } })
+    return lab.code(PAGE).match(/style: (.*)\)/)[1]
+  }
+  assert.equal(await change(`extension Loud on Text {\n  Text get loud => Text('а', style: style);\n}`), '(style ?? const TextStyle()).copyWith(fontSize: 20)')
+  assert.equal(await change(`abstract class Said extends StatelessWidget {\n  const Said({super.key, this.style});\n  final TextStyle? style;\n}\n\nclass Loud extends Said {\n  const Loud({super.key, super.style});\n  @override\n  Widget build(BuildContext context) => Text('а', style: style);\n}`), '(style ?? const TextStyle()).copyWith(fontSize: 20)')
+  // A name that the file has itself is meant before one of the other class.
+  assert.equal(await change(`const style = TextStyle(fontSize: 12);\n\nextension Loud on Text {\n  Text get loud => Text('а', style: style);\n}`), 'style.copyWith(fontSize: 20)')
+})
+
+/** A theme the way FlutterFlow writes it. Its older projects take the letters by their name, and the newer ones are told a style that has them. */
+const flowTheme = (more) => `import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
+
+abstract class FlowTheme {
+  static FlowTheme of(BuildContext context) => LightTheme();
+
+  late Color primary;
+  String get bodyMediumFamily => letters.bodyMediumFamily;
+  TextStyle get bodyMedium => letters.bodyMedium;
+  String get titleSmallFamily => letters.titleSmallFamily;
+  TextStyle get titleSmall => letters.titleSmall;
+  Letters get letters => Letters(this);
+${more.names}}
+
+class LightTheme extends FlowTheme {
+  late Color primary = const Color(0xFF4B39EF);
+}
+
+class Letters {
+  Letters(this.theme);
+  final FlowTheme theme;
+  String get bodyMediumFamily => 'Inter';
+  TextStyle get bodyMedium => GoogleFonts.inter(color: theme.primary, fontSize: 14);
+  String get titleSmallFamily => 'Outfit';
+  TextStyle get titleSmall => GoogleFonts.outfit(color: theme.primary, fontSize: 16);
+}
+
+extension StyleHelper on TextStyle {
+  TextStyle override({${more.told}}) => ${more.gives};
+}
+`
+const NEW = flowTheme({
+  names: `  bool get bodyMediumIsCustom => false;\n  bool get titleSmallIsCustom => false;\n`,
+  told: 'TextStyle? font, String? fontFamily, Color? color, double? fontSize, FontWeight? fontWeight, double? letterSpacing, FontStyle? fontStyle, bool useGoogleFonts = false, TextDecoration? decoration, double? lineHeight, String? package',
+  gives: 'copyWith(fontFamily: fontFamily, color: color, fontSize: fontSize, fontWeight: fontWeight, height: lineHeight)',
+})
+const OLD = flowTheme({
+  names: '',
+  told: 'String? fontFamily, Color? color, double? fontSize, FontWeight? fontWeight, double? letterSpacing, FontStyle? fontStyle, bool useGoogleFonts = true, TextDecoration? decoration, double? lineHeight',
+  gives: 'useGoogleFonts ? GoogleFonts.getFont(fontFamily!, fontSize: fontSize ?? this.fontSize, height: lineHeight) : copyWith(fontFamily: fontFamily)',
+})
+const BODY = 'FlowTheme.of(context).bodyMedium'
+const TITLE = 'FlowTheme.of(context).titleSmall'
+
+test('стиль темы из FlutterFlow меняется вместе со своим шрифтом', async () => {
+  const lab = await shop({ 'lib/theme/flow.dart': NEW })
+  const { look, change } = talker(lab, { imports: `import 'package:google_fonts/google_fonts.dart';\nimport 'theme/flow.dart';\n` })
+  const full = `${BODY}.override(font: GoogleFonts.inter(fontWeight: ${BODY}.fontWeight, fontStyle: ${BODY}.fontStyle), color: FlowTheme.of(context).primary, letterSpacing: 0.0, fontWeight: ${BODY}.fontWeight, fontStyle: ${BODY}.fontStyle, lineHeight: 1.4)`
+  // What is the same as in the style below is no change of it.
+  assert.equal((await look(full)).classes, 'textstyle-FlowTheme.bodyMedium text-FlowTheme.primary leading-1.4 tracking-[0px]')
+  for (const [style, changes, after] of [
+    [full, { '/weight': 'font-bold' }, full.replaceAll(`fontWeight: ${BODY}.fontWeight`, 'fontWeight: FontWeight.bold')],
+    [full.replaceAll(`fontWeight: ${BODY}.fontWeight`, 'fontWeight: FontWeight.bold'), { '/weight': null }, full.replace(`letterSpacing: 0.0, fontWeight: ${BODY}.fontWeight`, 'letterSpacing: 0.0')],
+    [full, { '/fontSize': 'text-20' }, full.replace('lineHeight: 1.4', 'lineHeight: 1.4, fontSize: 20')],
+    [full, { '/leading': 'leading-1.5' }, full.replace('1.4', '1.5')],
+    // Another style brings letters of its own.
+    [full, { '/typo': 'textstyle-FlowTheme.titleSmall' }, `${TITLE}.override(color: FlowTheme.of(context).primary, letterSpacing: 0.0, fontWeight: ${TITLE}.fontWeight, fontStyle: ${TITLE}.fontStyle, lineHeight: 1.4)`],
+    // Without a word about the letters nobody would bring those of another weight.
+    [BODY, { '/weight': 'font-bold' }, `${BODY}.override(fontFamily: ${BODY}Family, useGoogleFonts: !${BODY}IsCustom, fontWeight: FontWeight.bold)`],
+    [BODY, { '/weight': 'font-bold', '/fontSize': 'text-20' }, `${BODY}.override(fontFamily: ${BODY}Family, useGoogleFonts: !${BODY}IsCustom, fontWeight: FontWeight.bold, fontSize: 20)`],
+    [`${BODY}.copyWith(fontSize: 20)`, { '/weight': 'font-bold' }, `${BODY}.override(fontFamily: ${BODY}Family, useGoogleFonts: !${BODY}IsCustom, fontWeight: FontWeight.bold).copyWith(fontSize: 20)`],
+    [`${BODY}.override(fontSize: 20)`, { '/weight': 'font-bold' }, `${BODY}.override(fontSize: 20, fontFamily: ${BODY}Family, useGoogleFonts: !${BODY}IsCustom, fontWeight: FontWeight.bold)`],
+    [BODY, { '/fontSize': 'text-20' }, `${BODY}.copyWith(fontSize: 20)`],
+    [`${BODY}.override(fontFamily: ${BODY}Family, useGoogleFonts: !${BODY}IsCustom, fontWeight: FontWeight.bold)`, { '/typo': 'textstyle-FlowTheme.titleSmall' }, `${TITLE}.override(fontFamily: ${TITLE}Family, useGoogleFonts: !${TITLE}IsCustom, fontWeight: FontWeight.bold)`],
+    // The weight that has been chosen stays, and brings the letters of the new style.
+    [`${BODY}.override(font: GoogleFonts.inter(fontWeight: FontWeight.bold), color: Colors.red, fontWeight: FontWeight.bold)`, { '/typo': 'textstyle-FlowTheme.titleSmall' }, `${TITLE}.override(fontFamily: ${TITLE}Family, useGoogleFonts: !${TITLE}IsCustom, color: Colors.red, fontWeight: FontWeight.bold)`],
+    [`${BODY}.override(font: GoogleFonts.inter(fontWeight: ${BODY}.fontWeight), fontWeight: ${BODY}.fontWeight)`, { '/weight': 'font-bold', '/typo': 'textstyle-FlowTheme.titleSmall' }, `${TITLE}.override(fontWeight: FontWeight.bold, fontFamily: ${TITLE}Family, useGoogleFonts: !${TITLE}IsCustom)`],
+  ]) assert.equal(await change(style, changes), after, `${style} ${JSON.stringify(changes)}`)
+})
+
+test('и в проекте постарше, где шрифт назван по имени', async () => {
+  const lab = await shop({ 'lib/theme/flow.dart': OLD })
+  const { look, change } = talker(lab, { imports: `import 'package:google_fonts/google_fonts.dart';\nimport 'theme/flow.dart';\n` })
+  const own = `${BODY}.override(fontFamily: 'Inter', color: FlowTheme.of(context).primary, fontSize: 16.0)`
+  assert.equal((await look(own)).classes, 'textstyle-FlowTheme.bodyMedium text-16 text-FlowTheme.primary')
+  for (const [style, changes, after] of [
+    [own, { '/weight': 'font-bold' }, own.replace('16.0', '16.0, fontWeight: FontWeight.bold')],
+    [own, { '/typo': 'textstyle-FlowTheme.titleSmall' }, own.replace(BODY, TITLE).replace(`'Inter'`, `${TITLE}Family`)],
+    [`${BODY}.override(fontFamily: ${BODY}Family, fontSize: 16.0)`, { '/typo': 'textstyle-FlowTheme.titleSmall' }, `${TITLE}.override(fontFamily: ${TITLE}Family, fontSize: 16.0)`],
+    [BODY, { '/weight': 'font-bold' }, `${BODY}.override(fontFamily: ${BODY}Family, useGoogleFonts: GoogleFonts.asMap().containsKey(${BODY}Family), fontWeight: FontWeight.bold)`],
+  ]) assert.equal(await change(style, changes), after, `${style} ${JSON.stringify(changes)}`)
 })
