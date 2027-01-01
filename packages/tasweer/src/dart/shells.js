@@ -206,8 +206,10 @@ export function movesAs(mod, element, isInside = false) {
   const { core, members, roles } = joined(mod, element)
   if (core !== element) return element
   const isAlone = isOnly(mod, standing(members[0]))
-  return isAlone || isInside ? members[members.findLastIndex((one, i) => roles[i] === 'self' || (isAlone && classOf(one) === 'SafeArea')) + 1] : members[0]
+  return isAlone || isInside ? members[members.findLastIndex((one, i) => roles[i] === 'self' || (isAlone && one !== core && classOf(one) === 'SafeArea')) + 1] : members[0]
 }
+/** The widget of a block that is as large as the block is on the page: the outermost box of one that holds others, or words. What draws itself is seen by itself, whatever room there is around it. @param {Block} block */
+export const faceOf = ({ core, members, roles, sort }) => (/^(lays|says|box)$/.test(sort) ? members[roles.findIndex((role) => role === 'box' || role === 'core')] : core)
 /** Whether a widget only says more of a block. */
 export const isPartOf = (mod, element) => joined(mod, element).core !== element
 /** What holds the words of a badge, or nothing where there is none: an icon may come to them, and then that holds both. So it is with words that are a whole page or component, as nothing comes beside one. @param {Block} block */

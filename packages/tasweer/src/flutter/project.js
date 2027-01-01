@@ -263,8 +263,11 @@ export class FlutterProject extends Project {
   }
   /** How the sizes of the whole project are counted. */
   counts() {
+    let [n, isSame] = [0, true]
+    for (const mod of this.cache.values()) if (mod.dart && this.sum?.mods[n++] !== mod) isSame = false
+    if (isSame && this.sum?.mods.length === n) return this.sum.value
     const mods = [...this.cache.values()].filter((mod) => mod.dart)
-    if (this.sum?.mods.length !== mods.length || mods.some((mod, i) => mod !== this.sum.mods[i])) this.sum = { mods, value: sumOf(mods.map(countsOf)) }
+    this.sum = { mods, value: sumOf(mods.map(countsOf)) }
     return this.sum.value
   }
 

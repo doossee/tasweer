@@ -423,9 +423,19 @@ class Tooltip extends StatelessWidget {
   final Widget? child;
 }
 
+class Material extends StatefulWidget {
+  const Material({super.key, this.elevation = 0.0, this.color, this.borderRadius, this.shape, this.child});
+  final double elevation;
+  final Color? color;
+  final BorderRadius? borderRadius;
+  final ShapeBorder? shape;
+  final Widget? child;
+}
+
 class InkWell extends StatelessWidget {
-  const InkWell({super.key, this.onTap, this.child});
+  const InkWell({super.key, this.onTap, this.borderRadius, this.child});
   final VoidCallback? onTap;
+  final BorderRadius? borderRadius;
   final Widget? child;
 }
 

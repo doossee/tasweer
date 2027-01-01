@@ -516,7 +516,7 @@ class _Rest {
   /// `url("/a.png")`
   String? url(String name) => RegExp(r'url\("((?:[^"\\]|\\.)*)"\)').firstMatch(word(name) ?? '')?[1]?.replaceAllMapped(RegExp(r'\\(.)'), (Match m) => m[1]!);
 
-  /// Where a picture is held, `50% 20%`.
+  /// Where a picture is held, or where something stands, `50% 20%`.
   Alignment? spot(String name) {
     final List<double> at = [for (final RegExpMatch m in RegExp(r'(-?[\d.]+)%').allMatches(word(name) ?? '')) double.parse(m[1]!)];
     return at.length == 2 ? Alignment(at[0] / 50 - 1, at[1] / 50 - 1) : null;
@@ -1086,7 +1086,13 @@ class _Look {
       case RenderMouseRegion():
         if (ro.cursor == SystemMouseCursors.click) say('cursor', 'pointer');
       case RenderStack():
-        if (isOwn) say('--tasweer-place', 'relative');
+        if (!isOwn) break;
+        say('--tasweer-place', 'relative');
+        say('offset-anchor', _spotOf(ro.alignment.resolve(ro.textDirection ?? TextDirection.ltr)));
+      case RenderAligningShiftedBox():
+        // Where the words stand in a button is a matter of the button.
+        if (!isOwn && !(e.widget is Align && identical((e.widget as Align).alignment, box._container?.alignment))) break;
+        say('offset-anchor', _spotOf(ro.alignment.resolve(ro.textDirection ?? TextDirection.ltr)));
       case RenderImage():
         say('object-fit', _fitOf(ro.fit));
         say('object-position', _spotOf(ro.alignment.resolve(ro.textDirection ?? TextDirection.ltr)));
@@ -1130,7 +1136,7 @@ class _Look {
     }
   }
 
-  /// Where a picture is held, in shares of the room that is left.
+  /// Where a picture is held, or where something stands in a box, in shares of the room that is left.
   static String _spotOf(Alignment at) => '${_short((at.x + 1) * 50)}% ${_short((at.y + 1) * 50)}%';
 
   /// The address of a picture for the page. What only the app has got in its memory has none.
@@ -1547,7 +1553,8 @@ class _Look {
       final Container now = c.widget as Container;
       // The app has made it anew in the meantime.
       if (!identical(now, tried.worn)) tried.own = now;
-      final Container next = _remade(tried.own!, left);
+      final RenderObject? around = tried.outer?.renderObject;
+      final Container next = _remade(tried.own!, left, around is RenderBox ? around.constraints : const BoxConstraints());
       if (!_isAlike(now, next)) _swap(c, tried.worn = next);
     }
     if (tried.shown case final Element e when e.mounted) {
@@ -1820,7 +1827,7 @@ class _Look {
   }
 
   /// A container has only those parts that it needs, so with another look it is another one: the same that the code will make.
-  Container _remade(Container was, _Rest left) {
+  Container _remade(Container was, _Rest left, BoxConstraints around) {
     final Decoration? painted = was.decoration;
     final BoxDecoration? plain = painted is BoxDecoration ? painted : null;
     Color? color = was.color;
@@ -1849,27 +1856,37 @@ class _Look {
       }
     }
     final bool hasRoom = left.has(const ['width', 'height', 'min-width', 'max-width', 'min-height', 'max-height']);
+    final BoxConstraints? asked = hasRoom ? left.room(was.constraints ?? const BoxConstraints()) : was.constraints;
+    final Alignment? spot = left.spot('offset-anchor');
+    // One that is as large as what is in it would take all the room that there is, and the code does not let it do so.
+    final BoxConstraints room = asked?.enforce(around) ?? around;
+    bool isLoose(double least, double most) => spot != null && was.alignment == null && most.isFinite && least < most;
+    final (bool x, bool y) = (isLoose(room.minWidth, room.maxWidth), isLoose(room.minHeight, room.maxHeight));
     final Container next = Container(
       key: was.key,
-      alignment: was.alignment,
+      alignment: x || y ? null : spot ?? was.alignment,
       padding: left.has(_sidesOf('padding')) ? left.sides('padding', was.padding?.resolve(TextDirection.ltr) ?? EdgeInsets.zero) : was.padding,
       color: color,
       decoration: decoration,
       foregroundDecoration: was.foregroundDecoration,
-      constraints: hasRoom ? left.room(was.constraints ?? const BoxConstraints()) : was.constraints,
+      constraints: asked,
       margin: left.has(_sidesOf('margin')) ? left.sides('margin', was.margin?.resolve(TextDirection.ltr) ?? EdgeInsets.zero) : was.margin,
       transform: was.transform,
       transformAlignment: was.transformAlignment,
       clipBehavior: was.clipBehavior,
-      child: was.child,
+      child: x || y ? Align(alignment: spot!, widthFactor: x ? 1 : null, heightFactor: y ? 1 : null, child: was.child) : was.child,
     );
     // It is still the widget that the code has made there.
     _made[next] = _made[was];
     return next;
   }
 
+  /// Whether they hold the same. What has been put between for a look is made anew each time.
+  static bool _isSame(Widget? a, Widget? b) =>
+      identical(a, b) || (a is Align && b is Align && a.alignment == b.alignment && a.widthFactor == b.widthFactor && a.heightFactor == b.heightFactor && a.child != null && identical(a.child, b.child));
+
   bool _isAlike(Container a, Container b) =>
-      a.padding == b.padding && a.margin == b.margin && a.color == b.color && a.decoration == b.decoration && a.constraints == b.constraints && identical(a.child, b.child) && a.alignment == b.alignment && a.clipBehavior == b.clipBehavior;
+      a.padding == b.padding && a.margin == b.margin && a.color == b.color && a.decoration == b.decoration && a.constraints == b.constraints && _isSame(a.child, b.child) && a.alignment == b.alignment && a.clipBehavior == b.clipBehavior;
 
   /// A frame around a box. Where nobody says its colour, the editor writes that of lines.
   BoxBorder? _border(BoxBorder? was, _Rest left) {
@@ -2015,6 +2032,10 @@ class _Look {
         if (left.has(_corners)) ro.borderRadius = left.corners(ro.borderRadius.resolve(TextDirection.ltr));
       case RenderOpacity():
         ro.opacity = (left.size('opacity') ?? ro.opacity).clamp(0, 1);
+      case RenderStack():
+        ro.alignment = left.spot('offset-anchor') ?? ro.alignment;
+      case RenderAligningShiftedBox():
+        ro.alignment = left.spot('offset-anchor') ?? ro.alignment;
       case RenderConstrainedBox():
         ro.additionalConstraints = left.room(ro.additionalConstraints);
       case RenderImage():

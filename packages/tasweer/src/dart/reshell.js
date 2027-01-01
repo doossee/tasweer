@@ -1,6 +1,6 @@
 // Changes of a block that is several widgets in the code, one around another. Each thing goes to the widget that says it. Where none of them can, one is put there that does: a size around a button, a colour
 // behind a text. And one that has nothing left to say goes again, so that the code never has more than the block needs.
-import { changeClasses } from '../classes.js'
+import { changeClasses, MADE } from '../classes.js'
 import { EditError } from '../errors.js'
 import { markOf } from './lex.js'
 import { redress } from './look.js'
@@ -39,18 +39,12 @@ function canHold(mod, block) {
   return !ALONE.test(core.tag) && !isGap(block) && !isPiece(core) && !tag.startsWith('Sliver') && !(thing.parent && librariesNow().isSliver?.(thing)) && !isNarrow(mod, block.members[0])
 }
 
-const SIDES = ['', 'x', 'y', 't', 'r', 'b', 'l']
-/** What can be made for a block, by what it is about. */
-const MADE = {
-  paint: ['bg', 'borderWidth', 'borderColor', 'shadow'], radius: ['radius'], p: SIDES.map((side) => `p${side}`), m: SIDES.map((side) => `m${side}`),
-  size: ['w', 'h', 'minW', 'maxW', 'minH', 'maxH'], opacity: ['opacity'], at: ['innerAt'],
-}
 const makes = new WeakMap()
 /**
  * What else a block can be told than what its widgets can say now.
  * @param {object} mod
  * @param {Block} block
- * @returns {string[]}
+ * @returns {(keyof typeof MADE)[]} by what it is about
  */
 export function makesOf(mod, block) {
   if (!makes.has(block)) makes.set(block, canHold(mod, block) ? findMakes(block) : [])
@@ -58,9 +52,9 @@ export function makesOf(mod, block) {
 }
 function findMakes(block) {
   const { owners } = joinedLook(block)
-  return Object.values(MADE).flatMap((all) => {
-    const left = all.filter((property) => !owners.has(property))
-    return left.length && roomFor(block, left[0]) ? left : []
+  return Object.keys(MADE).filter((kind) => {
+    const left = MADE[kind].find((property) => !owners.has(property))
+    return left && roomFor(block, left)
   })
 }
 

@@ -3,6 +3,7 @@
 (() => {
   /** The name of its package. */
   const { app: OWN } = document.currentScript.dataset
+  const { spaced, lend, fold } = window.tasweerBoxes
   const APART = 'http://www.w3.org/2000/svg'
   const root = document.createElement('div')
   root.id = 'tasweer-mirror'
@@ -140,6 +141,8 @@
   }
   const drop = (one) => {
     known.delete(one.key)
+    // What others wear of it is over with it, and they may well stay.
+    for (const to of one.lent) if (to.given.delete(one) && known.has(to.key)) put(to)
     const index = [...sheet.cssRules].indexOf(one.rule)
     if (index >= 0) sheet.deleteRule(index)
     one.dom.remove()
@@ -261,112 +264,10 @@
     return times ? `${address}?v=${times}` : address
   }
   const freshIn = (css) => (css.includes('url(') ? css.replace(/url\("([^"]+)"\)/g, (_, address) => `url("${fresh(address)}")`) : css)
-  /** An empty box between others. One that has come from a package, `16.verticalSpace`, has no widget of the project, and the app knows it by itself. */
-  const isRoom = ({ widgets, css }) => (widgets.length ? Boolean(widgets.at(-1).gap) : css.includes('--tasweer-room'))
-  const isFill = ({ widgets }) => Boolean(widgets.at(-1)?.row)
-  /** So little may two sizes differ and still be one. */
-  const HAIR = 0.5
-  /**
-   * What keeps the widgets of a row apart may be widgets as well: the code puts one between all of them, or there are empty boxes in it. The first is no element here, but only the gap of that row.
-   * The others are elements too, for a hand to find each of them, and they are the gap of their row where they are all as large.
-   * @returns what is left without the first, each row with the `spaces` in it: what stands between two of its blocks each time
-   */
-  function spaced(boxes) {
-    const held = Map.groupBy(boxes, ({ parent }) => parent)
-    for (const row of boxes) {
-      const kids = held.get(row.key) ?? []
-      const isFilled = kids.some(isFill)
-      if (!isFilled && !row.widgets.some(({ apart }) => apart)) continue
-      const ends = []
-      const strips = []
-      let last = null
-      let open = []
-      for (const box of kids) {
-        box.isRoom = isRoom(box)
-        if (isFilled ? isFill(box) : box.isRoom) open.push(box)
-        else {
-          if (last) strips.push({ last, box, open })
-          else ends.push(...open)
-          ;[last, open] = [box, []]
-        }
-      }
-      ends.push(...open)
-      const [first] = strips
-      row.isAcross = row.css.includes('flex-direction:') ? row.css.includes('flex-direction:row') : Boolean(first && first.box.y < first.last.y + first.last.height - 1 && first.last.y < first.box.y + first.box.height - 1)
-      // Those that the code puts between all things are as large everywhere.
-      const all = strips.flatMap(({ open }) => (isFilled ? open.map((box) => [box]) : open.length ? [open] : []))
-      const sizes = all.map((open) => open.reduce((sum, { width, height }) => sum + (row.isAcross ? width : height), 0))
-      if (sizes.length && Math.max(...sizes) - Math.min(...sizes) < HAIR) row.gap = sizes[0]
-      // What a loop has behind the last of its blocks is one of those that stand between them.
-      const what = ({ widgets }) => widgets.map(({ id }) => id).join(' ')
-      const between = new Set(all.flat().map(what))
-      row.spaces = [...all, ...ends.flatMap((box) => (what(box) && between.has(what(box)) ? [[box]] : []))].map((open) => open.map(({ key }) => key))
-    }
-    return boxes.filter((box) => !isFill(box))
-  }
-  /** What each property of a look is in a style, the way that the app tells it and the way that the editor tries it on. */
-  const BORDER = 'border(-(top|right|bottom|left))?(-(width|color|style))?'
-  const STYLE = Object.fromEntries(Object.entries({
-    bg: 'background-color', bgAt: 'background-position', color: 'color', radius: 'border-(\\w+-\\w+-)?radius', borderWidth: BORDER, borderColor: BORDER, shadow: 'box-shadow', opacity: 'opacity',
-    p: 'padding(-\\w+)?|--taken', m: 'margin(-\\w+)?', w: 'width', h: 'height', size: 'width|height', minW: 'min-width', maxW: 'max-width', minH: 'min-height', maxH: 'max-height',
-    typo: 'font-(family|size|weight|style)|line-height|letter-spacing', fontSize: 'font-size|line-height', weight: 'font-weight', leading: 'line-height', tracking: 'letter-spacing', italic: 'font-style', line: 'text-decoration-line', align: 'text-align',
-    gap: '(row|column)-gap', justify: 'justify-content', items: 'align-items', fit: 'object-fit', spot: 'object-position',
-  }).map(([property, names]) => [property, new RegExp(`^(${names})$`)]))
-  /** `color:red;background-image:url("a;b")` → each name with all that is said of it */
-  const saidIn = (css) => (css.match(/(?:[^;"]|"(?:[^"\\]|\\.)*")+/g) ?? []).map((one) => [one.slice(0, one.indexOf(':')), one])
-  /**
-   * A copy of a widget of the project is told its look in one, and what wears that may stand in it: a button is a box, a button in that, and words. So the copy
-   * says of itself what those look like, and hands on to them what is tried on, see `wear`. A widget that shares the box and only holds them all has no such look:
-   * `--lent` tells the last one that has, `bg/0`.
-   */
-  function lend(boxes) {
-    const depths = new Map()
-    for (const box of boxes) depths.set(box.key, (box.depth = (depths.get(box.parent) ?? 0) + 1))
-    // The inner ones go first: one that wears something may be a copy itself.
-    for (let at = boxes.length - 1; at >= 0; at--) {
-      const box = boxes[at]
-      const lends = new Map()
-      const last = new Map()
-      const root = box.widgets.at(-1)?.id
-      const inside = (id) => {
-        const found = []
-        for (let i = at + 1, skip = Infinity; boxes[i]?.depth > box.depth; i++) {
-          if (boxes[i].depth > skip) continue
-          const ids = boxes[i].widgets.map((widget) => widget.id)
-          // Another copy of the same widget has its own look.
-          skip = ids.includes(root) ? boxes[i].depth : Infinity
-          if (skip === Infinity && ids.includes(id)) found.push(boxes[i])
-        }
-        return found
-      }
-      for (const [n, { of }] of [...box.widgets.entries()].reverse()) {
-        for (const [id, properties] of Object.entries((of && wears[of.slice(4, of.indexOf(' '))]?.[of]) ?? {})) {
-          const wearers = box.widgets.some((widget) => widget.id === id) ? [] : inside(id)
-          if (wearers.length) for (const property of properties) lends.set(property, [...new Set([...(lends.get(property) ?? []), ...wearers])]), last.has(property) || last.set(property, n)
-        }
-      }
-      const own = new Set(saidIn(box.css).map(([name]) => name))
-      box.lends = [...lends].flatMap(([property, [first, ...others]]) => {
-        const test = STYLE[property]
-        if (!test) return []
-        let isLent = false
-        for (const [name, said] of saidIn(first.css)) {
-          if (!test.test(name) || own.has(name)) continue
-          own.add(name)
-          box.css += `;${said}`
-          isLent = true
-        }
-        if (!isLent) last.delete(property)
-        return [{ test, keys: [first, ...others].flatMap((one) => one.lends.find((lent) => lent.test === test)?.keys ?? [one.key]) }]
-      })
-      if (last.size && box.widgets.length > 1) box.css += `;--lent:${[...last].map(([property, n]) => `${property}/${n}`).join(' ')}`
-    }
-    return boxes
-  }
   /** A list that does not scroll says nothing of being a row. */
   const asRow = ({ isAcross, css }, gap) => `${css.includes('display:') ? css : `${css};display:flex;flex-direction:${isAcross ? 'row' : 'column'}`}${gap === undefined ? '' : `;${isAcross ? 'column' : 'row'}-gap:${n(gap)}`}`
   /** How far the blocks of a row are apart as the app has drawn them. The editor may have another gap on it already, and the app shows that with its next picture. */
-  function drawnGaps(one, { css, spaces, isAcross, gap }) {
+  function drawnGaps(one, { css, drawn: { spaces, isAcross, gap } }) {
     const said = [...css.matchAll(/(?:^|;)((?:row|column)-gap):([^;]+)/g)].map(([, name, size]) => [name, triedOn(one, name, null) ?? size])
     const gaps = spaces ? (gap === undefined ? [] : [[isAcross ? 'column-gap' : 'row-gap', gap]]) : said
     return gaps.map(([name, size]) => `;--tasweer-${name}:${typeof size === 'number' ? n(size) : size}`).join('')
@@ -381,17 +282,35 @@
       box.over = box.over ? windowOf(box.over) : null
       box.widgets = box.made.map((made) => widgetAt(made, box.text, box.over)).filter(Boolean)
     }
-    let hasMoved = false
+    const all = spaced(boxes)
     const seen = new Set()
-    const places = new Map([[0, { x: 0, y: 0, left: 0, top: 0, dom: root }]])
-    const after = new Map()
-    const others = []
-    for (const box of lend(spaced(boxes))) {
+    for (const box of all) {
       let one = known.get(box.key)
       if (one && one.kind !== box.kind) drop(one), (one = null)
       one ??= make(box)
-      seen.add(box.key)
+      seen.add(one)
+      // The code is another one, and nothing is tried on over it yet.
+      if (isNew || !(one.worn || one.given.size)) one.still = { width: box.width, height: box.height, gap: box.gap }
+      if (box.spaces) box.css = asRow(box, one.still.gap)
+    }
+    let hasMoved = false
+    const places = new Map([[0, { x: 0, y: 0, left: 0, top: 0, dom: root }]])
+    const after = new Map()
+    const others = []
+    for (const box of fold(lend(all, wears))) {
+      const one = known.get(box.key)
       const { dom } = one
+      // Something else may wear what is tried on by now.
+      if (one.worn && (box.into !== undefined || String(one.lends.map(({ keys }) => keys)) !== String(box.lends.map(({ keys }) => keys)))) others.push(one)
+      Object.assign(one, { over: box.over, widgets: box.whole, spaces: box.spaces ?? [], isAcross: box.isAcross, lends: box.lends, isPiece: Boolean(box.lines) })
+      // Another element stands for it, and what was tried on here is over.
+      if (box.into !== undefined) {
+        places.set(box.key, places.get(box.into) ?? places.get(0))
+        dom.remove()
+        dom.removeAttribute('style')
+        one.kept = one.looks = null
+        continue
+      }
       const holder = places.get(box.parent) ?? places.get(0)
       const [left, top] = box.scroll ? box.scroll : [0, 0]
       places.set(box.key, { x: box.x, y: box.y, left, top, dom })
@@ -400,18 +319,12 @@
       const next = before ? before.nextSibling : [...holder.dom.childNodes].find((node) => node.nodeType === 1) ?? null
       if (dom.parentNode !== holder.dom || (before ? dom.previousSibling !== before : dom !== next)) holder.dom.insertBefore(dom, next)
       after.set(holder.dom, dom)
-      // Something else may wear what is tried on by now.
-      if (one.worn && String(one.lends.map(({ keys }) => keys)) !== String(box.lends.map(({ keys }) => keys))) others.push(one)
-      Object.assign(one, { over: box.over, widgets: box.widgets, spaces: box.spaces ?? [], isAcross: box.isAcross, lends: box.lends, isPiece: Boolean(box.lines) })
       if (typed?.whole === one) {
         typed.box = box
         lay()
       }
       if (typed?.one === one) one.own = box.text
       if (typed && (typed.one === one || typed.whole === one)) continue
-      // The code is another one, and nothing is tried on over it yet.
-      if (isNew || !one.worn) one.still = { width: box.width, height: box.height, gap: box.gap }
-      if (box.spaces) box.css = asRow(box, one.still.gap)
       const own = `${box.css};${box.margin}`
       if (one.over) keep(one, own, isNew)
       const css = standing(one, box, holder) + drawnGaps(one, box)
@@ -431,10 +344,10 @@
         one.look = look
       }
       dom.toggleAttribute('data-tasweer-gap', Boolean(box.isRoom))
-      dom.tasweer = one.widgets.map(({ id }) => id)
+      dom.tasweer = box.ids
       const said = dom.tasweer.join(' ')
       if (dom.getAttribute('data-tsv') !== said) said ? dom.setAttribute('data-tsv', said) : dom.removeAttribute('data-tsv')
-      if (box.text !== null) read(one, box.text, one.widgets.at(-1))
+      if (box.text !== null) read(one, box.text, box.widgets.at(-1))
       if (box.scroll) {
         const [x, y, right, bottom] = box.scroll
         one.end ??= Object.assign(document.createElement('div'), { className: 'tasweer-end' })
@@ -446,7 +359,7 @@
         }
       } else if (one.end) one.end = void one.end.remove()
     }
-    for (const one of [...known.values()]) if (!seen.has(one.key)) drop(one)
+    for (const one of [...known.values()]) if (!seen.has(one)) drop(one)
     if (!root.isConnected) document.body?.append(root)
     // Rules change without a sign, and the editor follows those of the style.
     if (hasMoved) root.style.setProperty('--moved', ++moves)
@@ -643,8 +556,10 @@
     one.worn = worn
     const shares = new Map([one, ...one.lent].map((to) => [to, null]))
     for (const [name, value] of Object.entries(all)) {
-      const wearers = (one.lends.find(({ test }) => test.test(name))?.keys ?? []).flatMap((key) => known.get(key) ?? [])
-      for (const to of wearers.length ? wearers : [one]) shares.set(to, { ...shares.get(to), [name]: value })
+      const { keys = [], as } = one.lends.find(({ test }) => test.test(name)) ?? {}
+      const wearers = keys.flatMap((key) => known.get(key) ?? [])
+      const named = as && wearers.length ? name.replace(...as) : name
+      for (const to of wearers.length ? wearers : [one]) shares.set(to, { ...shares.get(to), [named]: value })
     }
     one.lent = [...shares.keys()].filter((to) => to !== one && shares.get(to))
     for (const [to, share] of shares) {

@@ -52,7 +52,7 @@ beforeEach(async () => {
 })
 
 test('скрипты страницы приложения читаются браузером', () => {
-  for (const name of ['phone', 'mirror', 'starts']) assert.doesNotThrow(() => new Script(code(name)), name)
+  for (const name of ['phone', 'boxes', 'mirror', 'starts']) assert.doesNotThrow(() => new Script(code(name)), name)
 })
 
 test('чего Dart в браузере только называет, то получает ответ при каждом запуске приложения', async (t) => {

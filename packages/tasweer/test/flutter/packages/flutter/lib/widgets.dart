@@ -280,18 +280,45 @@ class DefaultTextStyle extends StatelessWidget {
 }
 
 class Container extends StatelessWidget {
-  Container({super.key, this.alignment, this.padding, this.color, this.decoration, double? width, double? height, this.margin, this.child});
+  Container({super.key, this.alignment, this.padding, this.color, this.decoration, double? width, double? height, this.constraints, this.margin, this.child});
   final Alignment? alignment;
   final EdgeInsets? padding;
   final Color? color;
   final BoxDecoration? decoration;
+  final BoxConstraints? constraints;
   final EdgeInsets? margin;
   final Widget? child;
 }
 
+class DecoratedBox extends Widget {
+  const DecoratedBox({super.key, required this.decoration, this.child});
+  final BoxDecoration decoration;
+  final Widget? child;
+}
+
+class ClipRRect extends Widget {
+  const ClipRRect({super.key, this.borderRadius = BorderRadius.zero, this.child});
+  final BorderRadius borderRadius;
+  final Widget? child;
+}
+
+class Opacity extends Widget {
+  const Opacity({super.key, required this.opacity, this.child});
+  final double opacity;
+  final Widget? child;
+}
+
+class AspectRatio extends Widget {
+  const AspectRatio({super.key, required this.aspectRatio, this.child});
+  final double aspectRatio;
+  final Widget? child;
+}
+
 class Align extends StatelessWidget {
-  const Align({super.key, this.alignment = Alignment.center, this.child});
+  const Align({super.key, this.alignment = Alignment.center, this.widthFactor, this.heightFactor, this.child});
   final AlignmentGeometry alignment;
+  final double? widthFactor;
+  final double? heightFactor;
   final Widget? child;
 }
 
@@ -301,9 +328,8 @@ class Padding extends Widget {
   final Widget? child;
 }
 
-class Center extends Widget {
-  const Center({super.key, this.child});
-  final Widget? child;
+class Center extends Align {
+  const Center({super.key, super.widthFactor, super.heightFactor, super.child});
 }
 
 class SafeArea extends StatelessWidget {

@@ -203,6 +203,13 @@ function isShared(one, other) {
   return a && b ? [...a].some((side) => b.includes(side)) : one === other || PART_OF[one] === other || PART_OF[other] === one
 }
 
+const ROOM = ['', 'x', 'y', ...SIDES]
+/** What a block of an app can have where none of its widgets says it so far, by what it is about: one that does is put there when a person asks for it. */
+export const MADE = {
+  paint: ['bg', 'borderWidth', 'borderColor', 'shadow'], radius: ['radius'], p: ROOM.map((side) => `p${side}`), m: ROOM.map((side) => `m${side}`),
+  size: ['w', 'h', 'minW', 'maxW', 'minH', 'maxH'], opacity: ['opacity'], at: ['innerAt'],
+}
+
 /** "primary/90" and "primary/[0.04]" are the token "primary" with some transparency. */
 export const colorName = (value) => value.replace(/\/(\d+(\.\d+)?|\[[\d.]+%?\])$/, '')
 
