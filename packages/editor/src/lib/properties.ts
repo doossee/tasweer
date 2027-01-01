@@ -13,7 +13,7 @@ export type Step = {
   name: string
   /** What the design system calls it, when that is something else. */
   code?: string
-  /** So many pixels, or per cent for a share of the screen. */
+  /** So many pixels, or per cent for a share of the screen or of the letters. */
   px?: number
   /** What it is a share of. */
   of?: string
@@ -128,7 +128,7 @@ export const PROPERTIES: Record<string, Property> = {
   color: { label: "Цвет", group: "text", color: "text", css: ["color"] },
   align: { label: "Выравнивание", group: "text", css: ["textAlign"], icons: { "text-left": [AlignLeft, "Слева", "left"], "text-center": [AlignCenter, "По центру", "center"], "text-right": [AlignRight, "Справа", "right"] } },
   leading: { label: "Высота строки", group: "text", css: ["lineHeight"], steps: leading },
-  tracking: { label: "Между буквами", group: "text", css: ["letterSpacing"], steps: (t) => Object.entries(t.tracking).map(([code, value]) => ({ util: `tracking-${code}`, name: String(value).replace(/^(-?[\d.]+)em$/, (_, n) => `${round(n * 100)}%`), code, css: String(value) })) },
+  tracking: { label: "Между буквами", group: "text", css: ["letterSpacing"], steps: (t) => Object.entries(t.tracking).map(([code, value]) => ({ util: `tracking-${code}`, name: String(value).replace(/^(-?[\d.]+)em$/, (_, n) => `${round(n * 100)}%`), code, px: t.plain ? Number.parseFloat(String(value)) : undefined, css: String(value) })) },
   font: { label: "Вид шрифта", group: "text", steps: (t) => Object.keys(t.font).map((code) => ({ util: `font-${code}`, name: FONTS[code] ?? code, code })) },
   italic: { label: "Наклон", group: "text", css: ["fontStyle"], steps: words({ italic: "Курсив", "not-italic": "Прямой" }, { italic: "italic", "not-italic": "normal" }) },
   line: { label: "Черта", group: "text", css: ["textDecorationLine"], steps: words({ underline: "Подчёркнут", "line-through": "Зачёркнут", "no-underline": "Без черты" }, { underline: "underline", "line-through": "line-through", "no-underline": "none" }) },
@@ -204,7 +204,7 @@ export function listOf(properties: string[], { can, busy = [] }: Pick<Slot, "can
 
 function leading(theme: Theme): Step[] {
   const rows = sizes(theme.leading)
-  const share = rows.filter(([, n]) => n < 4).map(([code, n]) => ({ util: `leading-${code}`, name: `${round(n * 100)}%`, code, css: String(n) }))
+  const share: Step[] = rows.filter(([, n]) => n < 4).map(([code, n]) => ({ util: `leading-${code}`, name: `${round(n * 100)}%`, code, px: theme.plain ? n * 100 : undefined, css: String(n) }))
   if (!share.some((s) => s.util === "leading-none")) share.unshift({ util: "leading-none", name: "100%", code: "none", css: "1" })
   // Without words of CSS a height of a line is always a share of its letters.
   if (theme.plain) return share
@@ -356,9 +356,11 @@ export function stepBy(property: string, util: string, theme: Theme): Step | nul
     return { ...(x ? spotAt(property, Number(x), Number(y)) : { name: corner?.[1] ?? util, css: corner?.[0] }), util }
   }
   const [, sign, tail] = util.match(/^(-?)[a-z]+(?:-[a-z]+)*?-(\[.+\]|\d.*)$/) ?? []
+  if (theme.plain && property === "leading" && Number(tail)) return { util, name: `${round(Number(tail) * 100)}%`, code: tail, px: Number(tail) * 100, css: tail }
+  const apart = theme.plain && property === "tracking" && tail?.match(/^\[((-?[\d.]+)px)\]$/)
+  if (apart) return { util, name: apart[1], code: tail, px: Number(apart[2]), css: apart[1] }
   const its = isOfLetters(property) && !sign && tail?.startsWith("[") ? ofLetters(property, tail.slice(1, -1)) : null
   if (its) return { util, ...its }
-  if (theme.plain && property === "leading" && Number(tail)) return { util, name: `${round(Number(tail) * 100)}%`, code: tail, css: tail }
   if (theme.plain && property === "stretch" && tail) return { util, name: `Свободное место, долей: ${tail}` }
   const count = theme.plain && (PROPERTIES[property].sized || property.startsWith("border")) ? countOf(util) : null
   if (count && isShare(count.unit)) return shareOf(util, sign ? -count.n : count.n, count.unit)
@@ -387,6 +389,21 @@ function ofScreen(property: string, typed: string, theme: Theme): Step | null {
 }
 /** These may go below nothing. */
 const BACK = /^(m[xytrbl]?|top|right|bottom|left)$/
+/** An app says how high its lines are and how far its letters stand apart in numbers of its own, and a design has any: these may be typed there too. */
+const isLettered = (property: string, theme: Theme) => Boolean(theme.plain) && isOfLetters(property)
+/** Whether it may be typed. Otherwise there is only the list. */
+export const isTyped = (property: string, theme: Theme) => Boolean(PROPERTIES[property].sized) || isLettered(property, theme)
+/** The way a design tells of it: "130%", "1.3" or "21 px" for lines of 16, and "-2%" or "0.4" for the room between letters. */
+function letteredFor(property: string, typed: string, theme: Theme, letters = 0): Step | null {
+  const [, amount, sign] = typed.replace(",", ".").match(/^(-?\d*\.?\d+)\s*(%|px|пикс\S*)?$/) ?? []
+  const n = Number(amount)
+  const by = (size: number) => Math.round(size * 1000) / 1000
+  if (!amount || (!letters && (property === "leading" ? sign && sign !== "%" : sign === "%"))) return null
+  if (property === "tracking") return stepBy(property, `tracking-[${by(sign === "%" ? (n / 100) * letters : n)}px]`, theme)
+  // A bare number is what it can only mean: a share, per cent, or else pixels.
+  const share = sign === "%" || (!sign && n >= 100) ? n / 100 : !sign && n < 5 ? n : n / letters
+  return share > 0 && Number.isFinite(share) ? stepBy(property, `leading-${by(share)}`, theme) : null
+}
 /** A share of the room around, of the window or of the letters: `42%`, `60vh`, `70ch`. Null where a size cannot be one. */
 function shareFor(property: string, typed: string, theme: Theme): Step | null {
   const [, count, unit] = typed.replace(",", ".").match(/^(\d*\.?\d+)\s*(%|[sd]?v[wh]|ch)$/) ?? []
@@ -394,8 +411,12 @@ function shareFor(property: string, typed: string, theme: Theme): Step | null {
   if (!count || !named || theme.plain || property === "fontSize" || (property === "radius" && unit !== "%")) return null
   return stepBy(property, `${named.util.slice(0, -named.code!.length)}[${Number(count)}${unit}]`, theme)
 }
-/** The step that was asked for by its name, or a size exactly as it was typed: a step of the design system where there is one. The blocks of a row in an app may have a gap each, "8, 16, 8", and one that is said as it is now stays what it is. */
-export function stepFor(property: string, typed: string, theme: Theme, now?: Step | null): Step | null {
+/**
+ * The step that was asked for by its name, or a size exactly as it was typed: a step of the design system where there is one. The blocks of a row in an app may have a gap each, "8, 16, 8", and one that is said as it is now stays what it is.
+ * @param letters how large the letters are that it is about
+ */
+export function stepFor(property: string, typed: string, theme: Theme, now?: Step | null, letters?: number): Step | null {
+  if (isLettered(property, theme)) return stepsOf(property, theme).find((s) => s.name === typed.trim()) ?? letteredFor(property, typed.trim().toLowerCase(), theme, letters)
   const several = theme.plain && property === "gap" ? severalIn(typed) : []
   if (several.length > 1) {
     const was = now?.each?.length === several.length ? now.each : []
@@ -424,7 +445,7 @@ export function stepFor(property: string, typed: string, theme: Theme, now?: Ste
 }
 /** The closest step to a size that the design system does not have. None where every step is far from it. */
 export function nearestTo(property: string, step: Step | null, theme: Theme): Step | null {
-  if (!step?.util.includes("[") || step.px === undefined) return null
+  if (!PROPERTIES[property].sized || !step?.util.includes("[") || step.px === undefined) return null
   const size = Math.abs(step.px)
   const near = stepsOf(property, theme).reduce<Step | null>((best, s) => (s.px === undefined || (best && Math.abs(best.px! - size) <= Math.abs(s.px - size)) ? best : s), null)
   const far = Math.abs((near?.px ?? 0) - size)
@@ -501,6 +522,7 @@ export function paintNow(property: string, style: CSSStyleDeclaration): string {
 /** What the page has for a property that has no class of its own, in the same words: "14" or "Обычная". */
 export function shownNow(property: string, style: CSSStyleDeclaration | null, theme: Theme): string {
   const { css, sized } = PROPERTIES[property]
+  if (style && isLettered(property, theme)) return letteredNow(property, style)
   // An icon of an app may stand in a box that is larger than itself.
   const value = (property === "size" && style?.getPropertyValue("--tasweer-icon")) || (css && style?.[css[0] as "color"]) || ""
   const step = value && stepsOf(property, theme).find((s) => s.css === (property === "self" ? endIn(value) : value))
@@ -522,6 +544,13 @@ export function variesNow(property: string, styles: CSSStyleDeclaration[], theme
   // The height of lines goes by the size of the text.
   const plain = (style: CSSStyleDeclaration) => (property === "leading" ? String(round(Number.parseFloat(style.lineHeight) / Number.parseFloat(style.fontSize))) : PROPERTIES[property].color ? paintNow(property, style) : name ? style[name as "color"] : "")
   return new Set(styles.map((style) => iconNow(property, style) ?? (shownNow(property, style, theme) || plain(style)))).size > 1
+}
+
+/** The same of the lines and letters of an app. Its page says a height in pixels, and its theme as a share. */
+function letteredNow(property: string, { lineHeight, fontSize, letterSpacing }: Pick<CSSStyleDeclaration, "lineHeight" | "fontSize" | "letterSpacing">): string {
+  if (property === "tracking") return letterSpacing === "normal" ? "0px" : letterSpacing
+  const share = Number(lineHeight) || Number.parseFloat(lineHeight) / Number.parseFloat(fontSize)
+  return share ? `${Math.round(share * 100)}%` : "Обычная"
 }
 
 export type Acting = { condition: string; property: string; util: string }

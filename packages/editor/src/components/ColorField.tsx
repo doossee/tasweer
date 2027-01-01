@@ -1,8 +1,8 @@
 import { useContext, useState } from "react"
-import { ArrowLeft, ChevronDown, Palette, SwatchBook } from "lucide-react"
+import { ArrowLeft, ChevronDown, Palette } from "lucide-react"
 
 import { ColorPicker } from "@/components/ColorPicker"
-import { PickList } from "@/components/StepField"
+import { ListFoot, PickList } from "@/components/StepField"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverClose, PopoverTrigger } from "@/components/ui/popover"
 import { RowButton } from "@/components/ui/row-button"
@@ -121,22 +121,14 @@ export function ColorField({ label, title, look = "field", ink = false, value, n
           </PopoverClose>
         )}
         {onTurn && !turning && (
-          <div className="sticky -bottom-1.5 -mx-1.5 mt-1 -mb-1.5 border-t bg-popover p-1.5" onPointerEnter={() => onPreview?.(null)}>
-            <RowButton onClick={() => setTurning(true)}>
-              <SwatchBook className="text-muted-foreground" />
-              {onTurn.label}
-            </RowButton>
-          </div>
+          <ListFoot isLast={false} onLook={() => onPreview?.(null)} onClick={() => setTurning(true)}>
+            {onTurn.label}
+          </ListFoot>
         )}
         {openSkin && colors.length > 0 && !onTurn && !mixing && (
-          <div className="sticky -bottom-1.5 -mx-1.5 mt-1 -mb-1.5 border-t bg-popover p-1.5" onPointerEnter={() => onPreview?.(null)}>
-            <PopoverClose asChild>
-              <RowButton title={whole && `Изменить «${colorWords(whole)}» сразу везде`} onFocus={() => onPreview?.(null)} onClick={() => openSkin(whole)}>
-                <SwatchBook className="text-muted-foreground" />
-                {whole ? `Изменить ${isApp ? "во всём приложении" : "на всём сайте"}` : `Цвета всего ${CALLED.of}`}
-              </RowButton>
-            </PopoverClose>
-          </div>
+          <ListFoot title={whole && `Изменить «${colorWords(whole)}» сразу везде`} onLook={() => onPreview?.(null)} onClick={() => openSkin(whole)}>
+            {whole ? `Изменить ${isApp ? "во всём приложении" : "на всём сайте"}` : `Цвета всего ${CALLED.of}`}
+          </ListFoot>
         )}
       </PickList>
     </Popover>

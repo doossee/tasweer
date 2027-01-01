@@ -63,6 +63,7 @@ enum BoxFit { fill, contain, cover, fitWidth, fitHeight, none, scaleDown }
 enum BlendMode { clear, src, srcOver, srcIn, modulate }
 enum BoxShape { rectangle, circle }
 enum FontStyle { normal, italic }
+enum Brightness { dark, light }
 enum TextAlign { left, right, center, justify, start, end }
 enum TextOverflow { clip, fade, ellipsis, visible }
 
@@ -183,12 +184,15 @@ class BoxConstraints {
 
 class Radius {
   const Radius.circular(double radius);
+  static const Radius zero = Radius.circular(0);
 }
 
 class BorderRadius {
   BorderRadius.circular(double radius);
   const BorderRadius.all(Radius radius);
   const BorderRadius.only({Radius topLeft, Radius topRight, Radius bottomLeft, Radius bottomRight});
+  const BorderRadius.vertical({Radius top, Radius bottom});
+  static const BorderRadius zero = BorderRadius.all(Radius.zero);
 }
 
 class BorderSide {

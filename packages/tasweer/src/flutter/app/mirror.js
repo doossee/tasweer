@@ -968,9 +968,9 @@
     get isDark() {
       return isDark
     },
-    /** All colours that the app has painted its page with. */
+    /** All colours that the app has painted its page with, and the fonts of its words. */
     get seen() {
-      return JSON.parse(app?.seen() ?? '{ "grounds": [], "inks": [], "lines": [] }')
+      return JSON.parse(app?.seen() ?? '{ "grounds": [], "inks": [], "lines": [], "fonts": [] }')
     },
     fault,
     /** An app calls its pages what it likes, and not all of that is an address of this one: `//cart` would be the page of another server. */

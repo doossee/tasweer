@@ -7,7 +7,7 @@ import { freeNames, homeOf } from './names.js'
 import { narrowAt, widen } from './narrow.js'
 import { cut, indented, insert, remove, rowOf } from './rows.js'
 import { askersOf, isMixed, isPicked, isTold, markOf, openIn, real, reliedOn, typeOf } from './told.js'
-import { argOf, bare, canBeConst, colorIn, constAt, fixedBy, inWordsOf, isLiving, isSettled, isUsual, madeIn, placesOf, saysConst, shareBy, shareIn, solid, unfix, unseen, valueOf, withShares } from './values.js'
+import { argOf, bare, canBeConst, colorIn, constAt, constsIn, fixedBy, inWordsOf, isLiving, isSettled, isUsual, madeIn, placesOf, saysConst, shareBy, shareIn, solid, unfix, unseen, valueOf, withShares } from './values.js'
 
 export const elsewhere = () => new EditError('Это значение собирается в коде, здесь его не изменить. Попросите Claude.')
 export const apiece = () => new EditError('Это задаётся у каждой копии отдельно. Выберите копию и поменяйте у неё.')
@@ -49,6 +49,14 @@ export function isPlain(node, at) {
     case 'Index': return /^(Number|String)$/.test(bare(e.at)?.type) && isPlain(e.value, at)
   }
   return true
+}
+
+/** A value without the word `const` in it. */
+function unsaid(text) {
+  const { code, node } = /\bconst\b/.test(text) ? valueOf(text) : {}
+  if (!node) return text
+  const words = constsIn(node).toSorted((a, b) => b.start - a.start)
+  return words.reduce((now, one) => now.slice(0, one.start) + now.slice(one.start + constAt(code, one).length), code).slice(code.indexOf(text), -1)
 }
 
 const NUMBER = /^-?\d+(\.\d+)?$/
@@ -127,9 +135,10 @@ export class Pen {
     }
     return way
   }
-  /** `const` goes before a value where nothing around it says so already. */
+  /** `const` goes before a value where nothing around it says so already, and is said only once then. */
   worded({ text, isConst }, way) {
-    return isConst && ((MADE.test(text) && text.endsWith(')')) || (isUsual(way) && /^[[{]/.test(text))) && !fixedBy(way) ? `const ${text}` : text
+    if (isConst && fixedBy(way)) return unsaid(text)
+    return isConst && ((MADE.test(text) && text.endsWith(')')) || (isUsual(way) && /^[[{]/.test(text))) ? `const ${unsaid(text)}` : text
   }
   /**
    * New code as it can be said where it stands: a share of the screen in the words that are there for it.

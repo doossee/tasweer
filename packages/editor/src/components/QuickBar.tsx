@@ -29,6 +29,7 @@ import type { Shown } from "@/lib/paints"
 import { fewFor } from "@/lib/pieces"
 import type { Look } from "@/lib/preview"
 import { acting, chainTo, conditionFor, conditionLabel, paintNow, PROPERTIES, shownNow, themeFor } from "@/lib/properties"
+import { shapeOf } from "@/lib/shapes"
 import { decides, restated, sideChanges, sidesOf } from "@/lib/sides"
 import { useStyle } from "@/lib/style"
 import { nameOfThing, type Thing, type ThingDoing } from "@/lib/things"
@@ -146,12 +147,14 @@ type FieldsProps = {
   /** Width of the screen it is changed on. */
   width: number
   model: Pick<Model, "theme" | "colors">
+  /** The corners of the whole app that it has: see `shapeOf`. */
+  shape?: string | null
   resolveColor(token: string): string
   onPreview(look: Look | null): void
   onChange(changes: Changes): void
 }
 /** A few properties in a row, each with nothing but its value. */
-export function QuickFields({ properties, slot, style, width, model, resolveColor, onPreview, onChange }: FieldsProps) {
+export function QuickFields({ properties, slot, style, width, model, shape, resolveColor, onPreview, onChange }: FieldsProps) {
   const { classes } = slot
   return properties.map((property) => {
     const sides = sidesOf(property)
@@ -169,6 +172,7 @@ export function QuickFields({ properties, slot, style, width, model, resolveColo
         shown={shownNow(property, style, theme)}
         now={PROPERTIES[property].color && style ? paintNow(property, style) : undefined}
         kept={Boolean(at && at.condition !== condition)}
+        inSkin={property === "radius" ? shape : null}
         theme={theme}
         colors={model.colors}
         resolveColor={resolveColor}
@@ -381,6 +385,7 @@ export function QuickBar({ model, id, dom, copies, width, match, made, own: worn
               style={style}
               width={width}
               model={model}
+              shape={model.elements[slot.target] && shapeOf(model.skin.shapes, model.elements[slot.target], slot.classes)}
               resolveColor={actions.resolveColor}
               onPreview={actions.preview}
               onChange={(changes) => actions.stage({ type: "class", target: slot.target, picked: slot.picked, changes })}

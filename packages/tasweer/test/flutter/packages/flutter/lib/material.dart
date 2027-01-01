@@ -42,11 +42,25 @@ class ColorScheme {
 }
 
 class TextTheme {
-  const TextTheme({this.headlineSmall, this.titleMedium, this.bodyLarge, this.bodyMedium});
+  const TextTheme({this.displayLarge, this.displayMedium, this.displaySmall, this.headlineLarge, this.headlineMedium, this.headlineSmall, this.titleLarge, this.titleMedium, this.titleSmall, this.bodyLarge, this.bodyMedium, this.bodySmall, this.labelLarge, this.labelMedium, this.labelSmall});
+  final TextStyle? displayLarge;
+  final TextStyle? displayMedium;
+  final TextStyle? displaySmall;
+  final TextStyle? headlineLarge;
+  final TextStyle? headlineMedium;
   final TextStyle? headlineSmall;
+  final TextStyle? titleLarge;
   final TextStyle? titleMedium;
+  final TextStyle? titleSmall;
   final TextStyle? bodyLarge;
   final TextStyle? bodyMedium;
+  final TextStyle? bodySmall;
+  final TextStyle? labelLarge;
+  final TextStyle? labelMedium;
+  final TextStyle? labelSmall;
+  TextTheme copyWith({TextStyle? displayLarge, TextStyle? displayMedium, TextStyle? displaySmall, TextStyle? headlineLarge, TextStyle? headlineMedium, TextStyle? headlineSmall, TextStyle? titleLarge, TextStyle? titleMedium, TextStyle? titleSmall, TextStyle? bodyLarge, TextStyle? bodyMedium, TextStyle? bodySmall, TextStyle? labelLarge, TextStyle? labelMedium, TextStyle? labelSmall}) => throw '';
+  TextTheme merge(TextTheme? other) => throw '';
+  TextTheme apply({String? fontFamily, double fontSizeFactor = 1.0, double fontSizeDelta = 0.0, Color? displayColor, Color? bodyColor}) => throw '';
 }
 
 abstract class ThemeExtension<T extends ThemeExtension<T>> {
@@ -59,17 +73,55 @@ class AppBarThemeData {
   final Color? foregroundColor;
 }
 
+class CardThemeData {
+  const CardThemeData({this.color, this.elevation, this.margin, this.shape});
+  final Color? color;
+  final double? elevation;
+  final EdgeInsets? margin;
+  final ShapeBorder? shape;
+}
+
+class ChipThemeData {
+  const ChipThemeData({this.backgroundColor, this.side, this.shape});
+  final Color? backgroundColor;
+  final BorderSide? side;
+  final ShapeBorder? shape;
+}
+
+class BottomSheetThemeData {
+  const BottomSheetThemeData({this.backgroundColor, this.elevation, this.shape});
+  final Color? backgroundColor;
+  final double? elevation;
+  final ShapeBorder? shape;
+}
+
+class FilledButtonThemeData {
+  const FilledButtonThemeData({this.style});
+  final ButtonStyle? style;
+}
+
+class OutlinedButtonThemeData {
+  const OutlinedButtonThemeData({this.style});
+  final ButtonStyle? style;
+}
+
 class ThemeData {
-  factory ThemeData({Iterable<ThemeExtension<dynamic>>? extensions, bool? useMaterial3, Brightness? brightness, Color? colorSchemeSeed, ColorScheme? colorScheme, Color? scaffoldBackgroundColor, TextTheme? textTheme, TextTheme? primaryTextTheme, AppBarThemeData? appBarTheme}) => throw '';
+  factory ThemeData({Iterable<ThemeExtension<dynamic>>? extensions, bool? useMaterial3, Brightness? brightness, Color? colorSchemeSeed, ColorScheme? colorScheme, Color? scaffoldBackgroundColor, TextTheme? textTheme, TextTheme? primaryTextTheme, AppBarThemeData? appBarTheme, CardThemeData? cardTheme, ChipThemeData? chipTheme, BottomSheetThemeData? bottomSheetTheme, FilledButtonThemeData? filledButtonTheme, OutlinedButtonThemeData? outlinedButtonTheme, InputDecorationTheme? inputDecorationTheme}) => throw '';
   factory ThemeData.from({required ColorScheme colorScheme, TextTheme? textTheme, bool? useMaterial3}) => throw '';
   factory ThemeData.light({bool? useMaterial3}) => ThemeData(brightness: Brightness.light, useMaterial3: useMaterial3);
   factory ThemeData.dark({bool? useMaterial3}) => ThemeData(brightness: Brightness.dark, useMaterial3: useMaterial3);
-  ThemeData copyWith({Iterable<ThemeExtension<dynamic>>? extensions, Brightness? brightness, ColorScheme? colorScheme, Color? scaffoldBackgroundColor, TextTheme? textTheme, TextTheme? primaryTextTheme, AppBarThemeData? appBarTheme}) => throw '';
+  ThemeData copyWith({Iterable<ThemeExtension<dynamic>>? extensions, Brightness? brightness, ColorScheme? colorScheme, Color? scaffoldBackgroundColor, TextTheme? textTheme, TextTheme? primaryTextTheme, AppBarThemeData? appBarTheme, CardThemeData? cardTheme, ChipThemeData? chipTheme, BottomSheetThemeData? bottomSheetTheme, FilledButtonThemeData? filledButtonTheme, OutlinedButtonThemeData? outlinedButtonTheme, InputDecorationTheme? inputDecorationTheme}) => throw '';
   final ColorScheme? colorScheme;
   final Color scaffoldBackgroundColor;
   final TextTheme? textTheme;
   final TextTheme? primaryTextTheme;
   final AppBarThemeData appBarTheme;
+  final CardThemeData cardTheme;
+  final ChipThemeData chipTheme;
+  final BottomSheetThemeData bottomSheetTheme;
+  final FilledButtonThemeData filledButtonTheme;
+  final OutlinedButtonThemeData outlinedButtonTheme;
+  final InputDecorationTheme inputDecorationTheme;
 }
 
 class Theme extends StatelessWidget {
@@ -324,6 +376,11 @@ abstract class WidgetStateProperty<T> {
   static WidgetStateProperty<T> all<T>(T value) => throw '';
 }
 
+class WidgetStatePropertyAll<T> implements WidgetStateProperty<T> {
+  const WidgetStatePropertyAll(this.value);
+  final T value;
+}
+
 abstract class ShapeBorder {
   const ShapeBorder();
 }
@@ -332,6 +389,11 @@ class RoundedRectangleBorder extends ShapeBorder {
   const RoundedRectangleBorder({this.side, this.borderRadius});
   final BorderSide? side;
   final BorderRadius? borderRadius;
+}
+
+class StadiumBorder extends ShapeBorder {
+  const StadiumBorder({this.side});
+  final BorderSide? side;
 }
 
 class ButtonStyle {
@@ -442,12 +504,13 @@ class InputDecoration {
 }
 
 class InputDecorationTheme {
-  const InputDecorationTheme({this.filled = false, this.fillColor, this.contentPadding, this.border, this.enabledBorder});
+  const InputDecorationTheme({this.filled = false, this.fillColor, this.contentPadding, this.border, this.enabledBorder, this.focusedBorder});
   final bool filled;
   final Color? fillColor;
   final EdgeInsetsGeometry? contentPadding;
   final InputBorder? border;
   final InputBorder? enabledBorder;
+  final InputBorder? focusedBorder;
 }
 
 class TextField extends StatefulWidget {

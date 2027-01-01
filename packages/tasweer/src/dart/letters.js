@@ -32,6 +32,11 @@ export const PARTS = {
   italic: ['', 'fontStyle', picked('FontStyle', { italic: 'italic', 'not-italic': 'normal' })],
   line: ['', 'decoration', picked('TextDecoration', { underline: 'underline', 'line-through': 'lineThrough', 'no-underline': 'none' })],
 }
+/** What TextStyle is told for a class: `text-20` is `fontSize: 20`. @returns {{ name: string, text: string, isConst: boolean }} */
+export function toldFor(property, util, d) {
+  const [prefix, name, how] = PARTS[property]
+  return { name, ...how.write(util.slice(prefix.length), d) }
+}
 const PROPS = ['typo', ...Object.keys(PARTS)]
 const isFont = (property) => property === 'weight' || property === 'italic'
 
@@ -401,9 +406,10 @@ export const letters = (path) => ({
     const { layers, root } = style
     const isNeeded = !missing?.[1] && !pen.mayMiss(holder, path.at(-1))
     const writtenAs = (property) => {
-      const [prefix, , how] = PARTS[property]
       const util = look.get(property)
-      return util ? how.write(util.slice(prefix.length), d) : null
+      if (!util) return null
+      const { text, isConst } = toldFor(property, util, d)
+      return { text, isConst }
     }
     const isTyped = changed.includes('typo')
     const heavier = isTyped ? null : changed.find((property) => isFont(property) && look.get(property))
@@ -416,9 +422,12 @@ export const letters = (path) => ({
       return
     }
     const call = layers[0]?.call
-    const said = changed.filter((property) => property !== 'typo').map((property) => ({ name: PARTS[property][1], written: writtenAs(property) }))
-    if (!isTyped && call && said.length === 1) {
-      // Nothing but one thing of the style changes, and all around it stays the way it was written.
+    // One thing of the style changes after the other, and all around it stays the way it was written. What comes goes first, so that it never stands there empty in between.
+    const one = !isTyped && call ? (changed.find((property) => look.get(property)) ?? changed[0]) : null
+    const now = one ? [one] : changed.filter((property) => property !== 'typo')
+    if (now.length < changed.length && one) pen.again(() => {}, changed.filter((property) => property !== one))
+    const said = now.map((property) => ({ name: PARTS[property][1], written: writtenAs(property) }))
+    if (one) {
       const [{ name, written }] = said
       const own = argOf(call, name)
       if (own && written) return pen.swap(own.value, written)
@@ -431,7 +440,8 @@ export const letters = (path) => ({
     // What is changed in the style, as it is written now and with the news.
     const kept = (call?.args.list ?? []).filter((a) => !said.some((one) => one.name === a.name)).map((a) => [a.name, { text: textOf(at, a.value), isConst: canBeConst(a.value, at) }])
     const all = new Map([...kept, ...said.flatMap(({ name, written }) => (written ? [[name, written]] : []))])
-    if (!next && !all.size) return pen.clear(d.call, path)
+    // One that stands alone is told of nothing that it could be taken from.
+    if (!next && !all.size && !d.isAlone) return pen.clear(d.call, path)
     const written = { ...made(next, all), isStyle: true }
     arg ? pen.swap(arg.value, written) : pen.put(d.call, path, written)
   },

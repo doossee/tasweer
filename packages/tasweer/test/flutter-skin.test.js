@@ -112,6 +112,19 @@ ThemeData themeOf(bool isDark) {
   }
 })
 
+test('две темы, которые функция даёт вместе, находятся обе', async () => {
+  const [light, dark] = ['ThemeData(scaffoldBackgroundColor: const Color(0xFFFAFAFA))', 'ThemeData(scaffoldBackgroundColor: const Color(0xFF101010))']
+  const cases = [
+    [`({ThemeData light, ThemeData dark}) themes() {\n  final light = ${light};\n  return (light: light, dark: ${dark});\n}`, 'themes().light', 'themes().dark'],
+    [`final both = (${light}, ${dark});`, 'both.$1', 'both.$2'],
+    [`typedef Themes = ({ThemeData light, ThemeData dark});\nThemes get themes => (light: ${light}, dark: ${dark});`, 'themes.light', 'themes.dark'],
+  ]
+  for (const [before, one, other] of cases) {
+    const lab = await opened(app(`theme: ${one}, darkTheme: ${other}`, `\n${before}\n`))
+    assert.deepEqual(['light', 'dark'].map((name) => lab.of('scaffoldBackgroundColor', name)?.split(',')[0]), ['#fafafa', '#101010'], before)
+  }
+})
+
 test('код, который ведёт сам к себе, открывается', async () => {
   const bodies = [
     'var color = Colors.teal;\n  if (isDark) color = color.shade700;\n  return ThemeData(primaryColor: color);',
@@ -238,4 +251,35 @@ test('приложение, которое само выбирает тему, �
   assert.match(run('m.MaterialApp.router(darkTheme: night, themeMode:\n  ThemeMode.light\n)', 'lib/app/app.dart'), /^import '\.\.\/tasweer_bridge\/bridge\.dart'[^\n]*\n.*themeMode:\n {2}tasweerMode\(ThemeMode\.light, m\.ThemeMode\.values\)\n\)/)
   // With one theme there is nothing to choose, a constant asks nobody, and what stands on the line after it would not be where the project has it.
   for (const told of ['MaterialApp(\n  themeMode: mode,\n)', `const ${tall('ThemeMode.dark,')}`, 'MaterialApp(darkTheme: night, themeMode: mode, home: page)', 'Settings(\n  darkTheme: night,\n  themeMode: mode,\n)']) assert.equal(run(told), code(told))
+})
+
+test('тема находится вокруг страниц, у функции без слова о режиме и у того приложения, у которого она есть', async () => {
+  const around = await opened(app('builder: (context, child) => Theme(data: ThemeData(colorSchemeSeed: const Color(0xFF1565C0)), child: child!)'))
+  assert.equal(around.of('seed'), '#1565c0, main.dart: ShopApp > build > return > builder > data > seed')
+  // What the function usually is does not say that the dark theme is light.
+  const usual = await opened(app('theme: themeOf(), darkTheme: themeOf(isDarkMode: true)', `
+ThemeData themeOf({bool isDarkMode = false}) => ThemeData(
+  brightness: isDarkMode ? Brightness.dark : Brightness.light,
+  scaffoldBackgroundColor: isDarkMode ? const Color(0xFF101010) : AppColors.sand,
+);
+`))
+  assert.deepEqual([usual.of('scaffoldBackgroundColor', 'light'), usual.of('scaffoldBackgroundColor', 'dark')], ['#f6f1e7 = AppColors.sand, theme/colors.dart: AppColors > sand', '#101010, main.dart: themeOf > scaffoldBackgroundColor > yes'])
+  const picked = await opened(app('theme: themeOf(ThemeMode.light), darkTheme: themeOf(ThemeMode.dark)', `
+ThemeData themeOf(ThemeMode themeMode) => ThemeData(scaffoldBackgroundColor: themeMode == ThemeMode.dark ? const Color(0xFF101010) : AppColors.sand);
+`))
+  assert.match(picked.of('scaffoldBackgroundColor', 'dark'), /^#101010/)
+  // One that only says what has gone wrong has none.
+  const two = await opened({ [MAIN]: app('theme: ThemeData(colorSchemeSeed: const Color(0xFF1565C0))', `
+class Trouble extends StatelessWidget {
+  const Trouble({super.key});
+  @override
+  Widget build(BuildContext context) => const MaterialApp(home: Text('Не вышло'));
+}
+`) })
+  assert.match(two.of('seed'), /^#1565c0/)
+})
+
+test('цвет в стилях текста виден и тогда, когда после него меняли размеры', async () => {
+  const lab = await opened(app('theme: ThemeData(textTheme: const TextTheme(titleLarge: TextStyle(color: Color(0xFF1565C0))).apply(bodyColor: const Color(0xFF263238)).merge(const TextTheme(bodyLarge: TextStyle(fontSize: 16))))'))
+  assert.deepEqual([lab.of('textTheme.bodyColor'), lab.of('textTheme.titleLarge.color')].map((one) => one?.split(',')[0]), ['#263238', '#1565c0'])
 })

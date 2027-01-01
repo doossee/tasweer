@@ -14,13 +14,13 @@ const RARE = new Set([
   ...['primary', 'secondary', 'tertiary'].flatMap((name) => [`${name}Fixed`, `${name}FixedDim`].concat([`on${name[0].toUpperCase()}${name.slice(1)}Fixed`, `on${name[0].toUpperCase()}${name.slice(1)}FixedVariant`])),
 ])
 /** Styles of text of the same theme, with the sizes that they have unless the app says something else. */
-const STYLES = {
+export const STYLES = {
   displayLarge: 57, displayMedium: 45, displaySmall: 36, headlineLarge: 32, headlineMedium: 28, headlineSmall: 24, titleLarge: 22, titleMedium: 16, titleSmall: 14,
   bodyLarge: 16, bodyMedium: 14, bodySmall: 12, labelLarge: 14, labelMedium: 12, labelSmall: 11,
 }
 
 /** What a constant is the size of, by its name or by that of the class around it. `Sizes.p16` is a padding too, and so is `AppSizes.md`. */
-const KINDS = [['radius', /radius|round|corner/i], ['text', /font|text|typo/i], ['spacing', /spac|gap|pad|inset|margin|indent/i]]
+const KINDS = [['radius', /radio?us|radii|(?<![ga]|sur)round|corner/i], ['text', /font|text|typo/i], ['spacing', /spac|gap|pad|inset|margin|indent/i]]
 const kindOf = (home, key) => KINDS.find(([, name]) => name.test(key))?.[0] ?? KINDS.find(([, name]) => name.test(home))?.[0] ?? (/siz|dimen/i.test(home) && /^([a-z]{1,3}\d+|x*[sl]|m|\d*x[sl]|sm|md|lg|small|medium|large)$/i.test(key) ? 'spacing' : null)
 
 /**

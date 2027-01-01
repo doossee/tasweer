@@ -41,6 +41,7 @@ import { paintsIn, type Shown } from "@/lib/paints"
 import type { Within } from "@/lib/grips"
 import type { Look } from "@/lib/preview"
 import { acting, laidAgain, splitKey, worksOn } from "@/lib/properties"
+import { shapeOf } from "@/lib/shapes"
 import { useStyle } from "@/lib/style"
 import { ALONE, canDetach, sharing } from "@/lib/twins"
 import { nextTo, type Tree, type TreeNode } from "@/lib/tree"
@@ -400,6 +401,7 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
             style={style}
             usual={instance && !slot.can && !free ? [] : usualOf(wearer, dom, model.theme.pair)}
             only={onlyIn(slot, Boolean(instance) && !free)}
+            shapeOf={(classes) => shapeOf(model.skin.shapes, el, classes)}
             onPreview={actions.preview}
             onChange={([given]) => stage({ type: "class", ...given })}
             onAsk={actions.ask}

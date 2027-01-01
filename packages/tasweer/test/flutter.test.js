@@ -28,7 +28,10 @@ test('вид текста пишется в его стиль, а стиль т�
   // What depends on the theme cannot be made once for the whole app.
   [`const Text('а')`, { '/color': 'text-primary' }, `Text('а', style: TextStyle(color: Theme.of(context).colorScheme.primary))`],
   [`const Text('а')`, { '/fontSize': 'text-20' }, `const Text('а', style: TextStyle(fontSize: 20))`],
-  [`Text('а', style: TextStyle(fontSize: 14))`, { '/fontSize': 'text-20', '/weight': 'font-semibold' }, `Text('а', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600))`],
+  // Each thing is changed where it stands, and what is new comes behind.
+  [`Text('а', style: TextStyle(fontSize: 14, height: 1.2))`, { '/fontSize': 'text-20', '/weight': 'font-semibold' }, `Text('а', style: TextStyle(fontSize: 20, height: 1.2, fontWeight: FontWeight.w600))`],
+  [`Text('а', style: TextStyle(fontSize: 14, height: 1.2))`, { '/fontSize': null, '/leading': null, '/weight': 'font-semibold' }, `Text('а', style: TextStyle(fontWeight: FontWeight.w600))`],
+  [`Text('а', style: TextStyle(fontSize: 14, height: 1.2))`, { '/fontSize': null, '/leading': null }, `Text('а')`],
   [`Text('а', style: TextStyle(fontSize: 14))`, { '/fontSize': null }, `Text('а')`],
   [`Text('а', style: Theme.of(context).textTheme.bodyMedium)`, { '/weight': 'font-bold' }, `Text('а', style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.bold))`],
   [`Text('а', style: Theme.of(context).textTheme.bodyMedium)`, { '/typo': 'textstyle-titleMedium' }, `Text('а', style: Theme.of(context).textTheme.titleMedium)`],
@@ -75,8 +78,34 @@ test('что не прочитать, стоит в коде как стояло
   [`Container(decoration: BoxDecoration(border: Border.all(color: colorOf(context), width: 2)))`, { '/borderB': 'border-b-0' }, `Container(decoration: BoxDecoration(border: Border(top: BorderSide(color: colorOf(context), width: 2), right: BorderSide(color: colorOf(context), width: 2), left: BorderSide(color: colorOf(context), width: 2))))`],
   // What it is told besides goes on, and so does the way in which somebody has written a colour.
   [`Container(decoration: BoxDecoration(border: Border.all(color: Color(0xffe5e7eb), width: 1.0, strokeAlign: BorderSide.strokeAlignOutside)))`, { '/borderWidth': 'border-4' }, `Container(decoration: BoxDecoration(border: Border.all(color: Color(0xffe5e7eb), width: 4.0, strokeAlign: BorderSide.strokeAlignOutside)))`],
+  // What is made once as a whole says so only once.
+  [`ElevatedButton(style: ElevatedButton.styleFrom(side: BorderSide(color: const Color(0xffe5e7eb))), child: Text('а'), onPressed: null)`, { '/borderWidth': 'border-2' }, `ElevatedButton(style: ElevatedButton.styleFrom(side: const BorderSide(color: Color(0xffe5e7eb), width: 2)), child: Text('а'), onPressed: null)`],
   [`ElevatedButton(style: ElevatedButton.styleFrom(side: BorderSide(color: colorOf(context))), child: Text('а'), onPressed: null)`, { '/borderWidth': 'border-2' }, `ElevatedButton(style: ElevatedButton.styleFrom(side: BorderSide(color: colorOf(context), width: 2)), child: Text('а'), onPressed: null)`],
 ]))
+
+test('у формы блока меняется скругление, а рамка вокруг неё остаётся', () => looks([
+  [`Card(shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8), side: BorderSide(color: Colors.red, width: 2)), child: Text('а'))`, { '/radius': 'rounded-full' }, `Card(shape: const StadiumBorder(side: BorderSide(color: Colors.red, width: 2)), child: Text('а'))`],
+  [`Card(shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8), side: BorderSide(color: colorOf(context))), child: Text('а'))`, { '/radius': 'rounded-full' }, `Card(shape: StadiumBorder(side: BorderSide(color: colorOf(context))), child: Text('а'))`],
+  [`Card(shape: const StadiumBorder(side: BorderSide(color: Colors.red)), child: Text('а'))`, { '/radius': 'rounded-12' }, `Card(shape: RoundedRectangleBorder(side: const BorderSide(color: Colors.red), borderRadius: BorderRadius.circular(12)), child: Text('а'))`],
+  [`Card(shape: StadiumBorder(side: const BorderSide(color: Colors.red)), child: Text('а'))`, { '/radius': 'rounded-0' }, `Card(shape: const RoundedRectangleBorder(side: BorderSide(color: Colors.red), borderRadius: BorderRadius.zero), child: Text('а'))`],
+  [`Card(shape: const StadiumBorder(side: BorderSide(color: Colors.red)), child: Text('а'))`, { '/radius': null }, `Card(shape: const RoundedRectangleBorder(side: BorderSide(color: Colors.red)), child: Text('а'))`],
+  [`Card(shape: const StadiumBorder(), child: Text('а'))`, { '/radius': null }, `Card(child: Text('а'))`],
+  [`Card(shape: const StadiumBorder(), child: Text('а'))`, { '/radius': 'rounded-12' }, `Card(shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)), child: Text('а'))`],
+]))
+
+test('если рамку копиям говорят снаружи, у формы меняется только скругление', async () => {
+  const own = (shape) => `${pageWith(`Column(children: [Box(tone: Colors.red), Box(tone: Colors.white)])`)}\nclass Box extends StatelessWidget {\n  const Box({super.key, required this.tone});\n  final Color tone;\n\n  @override\n  Widget build(BuildContext context) => Card(shape: ${shape}, child: Text('а'));\n}\n`
+  for (const [before, util, after] of [
+    ['StadiumBorder(side: BorderSide(color: tone))', 'rounded-12', 'RoundedRectangleBorder(side: BorderSide(color: tone), borderRadius: BorderRadius.circular(12))'],
+    ['StadiumBorder(side: BorderSide(color: tone))', null, 'RoundedRectangleBorder(side: BorderSide(color: tone))'],
+    ['RoundedRectangleBorder(borderRadius: BorderRadius.circular(8), side: BorderSide(color: tone))', 'rounded-full', 'RoundedRectangleBorder(borderRadius: BorderRadius.circular(999), side: BorderSide(color: tone))'],
+  ]) {
+    lab.put('lib/page.dart', own(before))
+    lab.project.load({ edits: [], sources: {} })
+    await lab.project.stage({ type: 'class', target: lab.at('lib/page.dart', 'Card'), changes: { '/radius': util } })
+    assert.ok(lab.code('lib/page.dart').includes(`Card(shape: ${after}, child`), lab.code('lib/page.dart'))
+  }
+})
 
 test('сторону, о которой решает телефон или код, поменять нельзя, а остальные можно', async () => {
   for (const [widget, tag, can, busy] of [

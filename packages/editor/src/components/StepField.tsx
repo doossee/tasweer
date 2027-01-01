@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState, type ComponentProps, type KeyboardEvent, type PointerEvent } from "react"
-import { ChevronDown, type LucideIcon } from "lucide-react"
+import { useEffect, useRef, useState, type ComponentProps, type KeyboardEvent, type PointerEvent, type ReactNode } from "react"
+import { ChevronDown, SwatchBook, type LucideIcon } from "lucide-react"
 
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { RowButton } from "@/components/ui/row-button"
 import { codeName } from "@/lib/names"
 import { goOn, isSame, nextTo, stepsWith, toCome, type Step } from "@/lib/properties"
@@ -34,12 +34,14 @@ type Props = {
   /** The list is open from the start. */
   fresh?: boolean
   className?: string
+  /** The last line of its list. */
+  foot?: ReactNode
   onPreview?(step: Step | null): void
   onChange(util: string | null): void
 }
 
 /** One size or word: typed, picked from the steps of the design system, or pulled by the icon. Arrows go through the steps. */
-export function StepField({ label, title, step, steps, shown = "", find, kept, icon: Icon, focus, fresh = false, className, onPreview, onChange }: Props) {
+export function StepField({ label, title, step, steps, shown = "", find, kept, icon: Icon, focus, fresh = false, className, foot, onPreview, onChange }: Props) {
   const [open, setOpen] = useState(fresh)
   const [typed, setTyped] = useState<string | null>(null)
   /** What is chosen already, while the code does not have it yet. Null is a choice too: nothing. */
@@ -174,6 +176,7 @@ export function StepField({ label, title, step, steps, shown = "", find, kept, i
         now={now}
         near={now?.px ?? (Number.parseFloat(shown) || 0)}
         kept={kept}
+        foot={foot}
         onPreview={onPreview}
         onPick={(chosen) => {
           setOpen(false)
@@ -218,17 +221,18 @@ type StepListProps = {
   /** What the page has in pixels while nothing is chosen: the list opens there. */
   near?: number
   kept?: boolean
+  foot?: ReactNode
   align?: "start" | "end"
   onPreview?(step: Step | null): void
   onPick(step: Step | null): void
 }
 
 /** The steps in a list. */
-export function StepList({ steps, now, near, kept, align = "end", onPreview, onPick }: StepListProps) {
+export function StepList({ steps, now, near, kept, foot, align = "end", onPreview, onPick }: StepListProps) {
   const off = (s: Step) => (s.px === undefined ? Infinity : Math.abs(s.px - near!))
   const closest = now || !near ? null : steps.reduce<Step | null>((best, s) => (best && off(best) <= off(s) ? best : s), null)
   return (
-    <PickList align={align} className="w-52" onPointerLeave={() => onPreview?.(null)}>
+    <PickList align={align} className={foot ? "w-64" : "w-52"} onPointerLeave={() => onPreview?.(null)}>
       {steps.map((s) => (
         <RowButton key={s.util} data-step={s.util} data-near={s === closest || undefined} aria-selected={isSame(s, now)} title={s.of ? `${s.name} ${s.of}` : codeName(s.util)} onPointerEnter={() => onPreview?.(s)} onFocus={() => onPreview?.(s)} onClick={() => onPick(s)}>
           <span className="flex-1 truncate">{s.name}</span>
@@ -240,6 +244,22 @@ export function StepList({ steps, now, near, kept, align = "end", onPreview, onP
           Убрать
         </RowButton>
       )}
+      {foot}
     </PickList>
+  )
+}
+
+/** The last line of a list, which stays in sight: what is picked there can look different in the whole app. */
+export function ListFoot({ title, isLast = true, onClick, onLook, children }: { title?: string; /** The list is done with it. */ isLast?: boolean; onClick(): void; /** Nothing of the list is tried on the page any more. */ onLook?(): void; children: ReactNode }) {
+  const row = (
+    <RowButton title={title} onFocus={onLook} onClick={onClick}>
+      <SwatchBook className="text-muted-foreground" />
+      {children}
+    </RowButton>
+  )
+  return (
+    <div className="sticky -bottom-1.5 -mx-1.5 mt-1 -mb-1.5 border-t bg-popover p-1.5" onPointerEnter={onLook}>
+      {isLast ? <PopoverClose asChild>{row}</PopoverClose> : row}
+    </div>
   )
 }

@@ -19,10 +19,12 @@ import { isAddress, packageOf, placesIn as picturesIn } from '../dart/pictures.j
 import { reach, wayToPlace } from '../dart/reach.js'
 import { readyCode, readyIn, settingsOf } from '../dart/ready.js'
 import { wideIn } from '../dart/room.js'
+import { roundAt } from '../dart/rounds.js'
 import { apartBy, thingsIn } from '../dart/spacing.js'
 import { isBar, spotFor, spotsOf } from '../dart/spots.js'
 import { asShares } from '../dart/stand.js'
 import { standing } from '../dart/standing.js'
+import { styleAt } from '../dart/styles.js'
 import { colorAt, skinIn } from '../dart/theme.js'
 import { countsOf, sizedAs, sumOf } from '../dart/units.js'
 import { isSame } from '../dart/uses.js'
@@ -36,13 +38,14 @@ import { readLocales } from '../locales.js'
 import { parseModule } from '../parse.js'
 import { hash, newId, Project } from '../project.js'
 import { fileOf } from '../renames.js'
+import { isSameWay } from '../skin.js'
 import { isPicture } from '../sources.js'
 import { assetsIn, isTaken, PUBSPEC, withAssets, withOther } from './assets.js'
 import { FlutterImages } from './images.js'
 import { movedIn, packagesOf } from './packages.js'
 import { sampleOf } from './samples.js'
 import { entryOf, usedOn } from './shadow.js'
-import { constantsOf, rareIn, rolesOf, rolesUsed, stockIn, themeOf } from './tokens.js'
+import { constantsOf, rareIn, rolesOf, rolesUsed, stockIn, STYLES, themeOf } from './tokens.js'
 import { detach } from './twins.js'
 import { codeOf, isLeftOut, isWords, madeOfWords } from './words.js'
 
@@ -178,9 +181,9 @@ export class FlutterProject extends Project {
     if (files.some((file) => /\.dart$/.test(file) && units.get(path.join(this.root, file))?.code !== (this.drafts(file) ?? this.disk(file)))) this.learn()
   }
 
-  /** A file that the drafts have rewritten as a whole, by Claude for one, that has a picture or a colour with a name for all of the app, or a widget more. Any other edit changes nothing that the rest of the project knows of. */
+  /** A file that the drafts have rewritten as a whole, by Claude for one, that has a picture, a colour or a size with a name for all of the app, or a widget more. Any other edit changes nothing that the rest of the project knows of. */
   drafts(file) {
-    if (!this.edits.some((e) => e.file === file && (['patch', 'token', 'twin'].includes(e.type) || (e.type === 'picture' && !e.id)))) return null
+    if (!this.edits.some((e) => e.file === file && (['patch', 'token', 'twin'].includes(e.type) || (e.type === 'picture' && !e.id) || (e.type === 'style' && e.changes['/radius'])))) return null
     const mod = this.isModule(file) ? this.readOrNull(file) : null
     return mod ? unmarked(this.live(mod).code) : null
   }
@@ -602,7 +605,7 @@ export class FlutterProject extends Project {
     const { version } = this.libraries
     const last = this.skinned
     if (last?.version !== version || last.mods.length !== mods.length || mods.some((mod, i) => mod !== last.mods[i])) {
-      const app = { root: this.root, main: entryOf(this.root, this.options), roles: Object.keys(rolesOf(this.drawn('ColorScheme'))), given: Object.keys(this.constants().given), rare: Object.keys(rareIn(mods)), isByRoles: this.goesByRoles('colors') }
+      const app = { root: this.root, main: entryOf(this.root, this.options), roles: Object.keys(rolesOf(this.drawn('ColorScheme'))), given: Object.keys(this.constants().given), rare: Object.keys(rareIn(mods)), isByRoles: this.goesByRoles('colors'), text: { roles: Object.keys(this.theme().typo).filter((name) => Object.hasOwn(STYLES, name)), styles: Object.keys(this.constants().styles) }, rounds: Object.keys(this.constants().sizes.radius) }
       this.skinned = { version, mods, value: skinIn({ mods, libraries: this.libraries, ...app }) }
     }
     return this.skinned.value
@@ -646,7 +649,37 @@ export class FlutterProject extends Project {
     return { ...model, colorValues: { ...used, ...model.colorValues }, icons: [...this.iconSets().keys()], ready: readyIn(stands('CupertinoApp') && !stands('MaterialApp')), onPhone: usedOn(this.root).isOnPhone }
   }
 
+  /**
+   * A style of text of the whole app may be written in two places, for a light theme and for a dark one. Both go together then, and the second one is told of only where it says something else.
+   * @param {object} input one edit of the page. `also` are other places with the same style
+   */
+  async stage(input) {
+    if (input.type !== 'style') return super.stage(input)
+    const { type, name, theme, changes, also = [] } = input
+    const spots = [input, ...also].map(({ file, way }) => ({ file, way }))
+    const before = this.edits
+    const isOne = (e) => e.type === type && spots.some(({ file, way }) => e.file === file && isSameWay(e.way, way))
+    const pair = before.find((e) => e.pair && isOne(e))?.pair ?? (also.length ? newId() : null)
+    try {
+      const files = new Set()
+      for (const spot of spots) for (const file of (await super.stage({ type, name, changes, ...spot, ...(theme && { theme }), ...(pair && { pair }) })).files) files.add(file)
+      const [first, ...others] = this.edits.filter((e) => pair && e.type === type && e.pair === pair)
+      const gist = (e) => JSON.stringify(Object.entries(e.changes).toSorted())
+      this.edits = this.edits.map((e) => (others.includes(e) ? { ...e, quiet: gist(e) === gist(first) } : e))
+      return { files: [...files], select: null }
+    } catch (error) {
+      this.edits = before
+      throw error
+    }
+  }
+  /** How a style begins at a place that has its letters from a library. */
+  lettersAt({ file, way }) {
+    const values = this.skin().styles.flatMap((style) => Object.values(style.values))
+    return values.find(({ at }) => at.some((one) => one.file === file && isSameWay(one.way, way)))?.font
+  }
+
   async prepare(edit, live, mods) {
+    if (edit.type === 'style') return void Object.assign(edit, edit.changes['/radius'] ? { was: roundAt(live, edit.way, this.libraries) } : { was: styleAt(live, edit.way, this.libraries), font: this.lettersAt(edit) })
     if (edit.type === 'class' && live.elements.has(edit.target)) edit.changes = asShares(live, live.elements.get(edit.target), edit.changes)
     if (edit.type === 'text') edit.was = live.elements.get(edit.id)?.texts.find((t) => t.index === edit.index)?.value
     if (edit.type === 'wrap') {

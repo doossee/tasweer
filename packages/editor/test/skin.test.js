@@ -22,7 +22,7 @@ globalThis.MutationObserver = class {
 }
 globalThis.CSS = { supports: (_, value) => /^(#|rgb)/.test(value) }
 
-const { groundUnder, namedOn, paintSkin, shownOn, toldOn, turnOf } = await import('../src/lib/skin.ts')
+const { askedBy, groundUnder, namedOn, paintSkin, shownOn, toldOn, turnOf } = await import('../src/lib/skin.ts')
 const { linesOf } = await import('../src/lib/words.ts')
 
 class Style {
@@ -104,6 +104,13 @@ test('an edit of the skin is said in words, with its colours before and after', 
   assert.equal(linesOf({ skin: SKIN }, { ...edit, way: ['radii', 'card'], name: 'card', theme: undefined })[0].text, 'Скругление углов «Карточки» на всём сайте')
 })
 
+test('an edit of a whole app leads back to its row in the panel', () => {
+  assert.equal(askedBy({ type: 'style', changes: { '/fontSize': 'text-22' }, name: 'titleLarge' }), 'type titleLarge')
+  assert.equal(askedBy({ type: 'style', changes: { '/radius': 'rounded-16' }, name: 'AppRadius.card' }), 'shape AppRadius.card')
+  // On a site a colour is no such edit, and a look of one block is none anywhere.
+  for (const edit of [{ type: 'token', name: 'primary' }, { type: 'class', target: 'a', changes: { '/radius': 'rounded-16' } }]) assert.equal(askedBy(edit), null)
+})
+
 test('colours of a page are those that its classes name', () => {
   const doc = { querySelectorAll: () => [{ classList: ['hover:bg-primary/90', 'text-muted-foreground', 'rounded-lg'] }] }
   assert.deepEqual([...namedOn(doc, ['background', 'primary', 'muted', 'muted-foreground', 'ring'])].sort(), ['background', 'muted-foreground', 'primary'])
@@ -130,10 +137,7 @@ test('colours of an app are on its page when a look names them, or when somethin
   const css = new Map(Object.entries({
     primary: '#2e7d5b', onPrimary: '#ffffff', secondary: '#4d6357', onSecondary: '#ffffff', surface: '#fbfdf9', onSurface: '#191c1a', outlineVariant: '#c0c9c1', error: '#ba1a1a', 'AppColors.brand': '#2e7d5b', 'appBarTheme.backgroundColor': '#fafafa', 'appBarTheme.foregroundColor': '#101010',
   }))
-  const shown = (classes, seen) => {
-    const doc = { defaultView: { tasweerMirror: { seen: { grounds: [], inks: [], lines: [], ...seen } } } }
-    return [...shownOn({ doc, tree: { byId: new Map([['a', {}], ['b', {}]]) } }, { elements: { a: { className: { classes } }, b: {}, c: { className: { classes: 'bg-error' } } } }, css)]
-  }
+  const shown = (classes, seen) => [...shownOn({ tree: { byId: new Map([['a', {}], ['b', {}]]) } }, { elements: { a: { className: { classes } }, b: {}, c: { className: { classes: 'bg-error' } } } }, css, { grounds: [], inks: [], lines: [], fonts: [], ...seen })]
   // What a widget that is not on this page names does not count.
   assert.deepEqual(shown('p-16 bg-surface', {}), ['surface'])
   assert.deepEqual(shown('', { grounds: ['#fbfdf9', '#fafafa'], inks: ['#191c1a', '#101010'], lines: ['#c0c9c1'] }), ['surface', 'onSurface', 'outlineVariant', 'appBarTheme.backgroundColor', 'appBarTheme.foregroundColor'])

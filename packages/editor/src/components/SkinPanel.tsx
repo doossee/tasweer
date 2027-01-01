@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { ChevronDown, Undo2, WandSparkles } from "lucide-react"
 
 import { ColorPicker, Slider } from "@/components/ColorPicker"
+import { ShapeSection } from "@/components/ShapeSection"
+import { TypeSection, type StyleEdit } from "@/components/TypeSection"
 import { Button } from "@/components/ui/button"
 import { PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
@@ -10,10 +12,10 @@ import { Swatch } from "@/components/ui/swatch"
 import type { Edit, EditInput, Model, Skin, SkinColor, SkinPlace, SkinValue } from "@/lib/api"
 import { CALLED } from "@/lib/called"
 import { contrastOf, hexOf, paint, rgbOf, writtenLike, type Rgb } from "@/lib/colors"
-import { isApp, turnDark } from "@/lib/flutter"
+import { isApp, mirrorOf, turnDark } from "@/lib/flutter"
 import { pressOf } from "@/lib/keys"
 import { colorWords, cornerName, inCode, rawName, wordsAmong } from "@/lib/names"
-import { cssOf, groundUnder, isStyles, namedOn, onPage, shownOn, themeOn, toldOn, type Trial } from "@/lib/skin"
+import { cssOf, groundUnder, isStyles, namedOn, onPage, SHAPE, shownOn, themeOn, toldOn, TYPE, type Trial } from "@/lib/skin"
 import type { Tree } from "@/lib/tree"
 import { cn } from "@/lib/utils"
 import { plural } from "@/lib/words"
@@ -23,11 +25,11 @@ type Props = {
   model: Model
   /** The page and what stands on it now. */
   page?: { doc: Document; tree: Tree }
-  /** A colour that was asked for in another place. */
+  /** A colour that was asked for in another place, a style of text or some corners: `type titleLarge`, `shape cardTheme`. */
   asked: { name: string } | null
   onTry(trial: Trial | null): void
   /** Resolves when the page has it. */
-  onChange(edit: Token): Promise<unknown>
+  onChange(edit: Token | StyleEdit): Promise<unknown>
   onDrop(edits: string[]): void
   onLeave(): void
 }
@@ -58,7 +60,12 @@ const TURNS = 1200
 
 const Title = ({ children }: { children: ReactNode }) => <h3 className="px-2 pb-1 text-xs font-medium text-muted-foreground">{children}</h3>
 
-/** The colours of the whole site or app, and how round the corners of a site are. Whatever is changed here changes on every page. */
+const NONE: string[] = []
+
+/** What of the panel is no colour. */
+const isOther = (name: string) => name.startsWith(TYPE) || name.startsWith(SHAPE)
+
+/** The colours of the whole site or app, the styles of text of an app, and how round the corners are. Whatever is changed here changes on every page. */
 export function SkinPanel({ model, page, asked, onTry, onChange, onDrop, onLeave }: Props) {
   const { skin } = model
   const doc = page?.doc
@@ -105,13 +112,17 @@ export function SkinPanel({ model, page, asked, onTry, onChange, onDrop, onLeave
   const led = new Set(skin.colors.flatMap(({ values, isConst }) => (theme && !isConst && values[theme.id]?.of) || []))
   const colors = skin.colors.filter(({ name, values, isConst }) => theme && values[theme.id] && !(isConst && led.has(name)) && (!values[theme.id].isMade || now === theme.id))
   /** The colour that is open. What was asked for may go by another name here. */
-  const opened = !isApp || !open || colors.some(({ name }) => name === open) ? open : (colors.find(({ values }) => values[theme.id].of === open)?.name ?? (colors[0]?.name === "seed" ? "seed" : null))
+  const opened = !isApp || !open || isOther(open) || colors.some(({ name }) => name === open) ? open : (colors.find(({ values }) => values[theme.id].of === open)?.name ?? (colors[0]?.name === "seed" ? "seed" : null))
   const box = useRef<HTMLDivElement>(null)
   useEffect(() => void (asked && setOpen(asked.name)), [asked])
   useEffect(() => {
     if (!asked || !opened || open !== asked.name) return
-    const row = box.current?.querySelector<HTMLElement>(`[data-token="${CSS.escape(opened)}"]`)
+    const find = (...places: string[]) => places.map((place) => box.current?.querySelector<HTMLElement>(place)).find(Boolean)
+    // A browser may have more to say of a scroll, and that is nothing to end this effect with.
+    if (opened.startsWith(TYPE)) return void find("[data-type]:has([aria-expanded=true])", "[data-types]")?.scrollIntoView({ block: "start" })
+    const row = opened.startsWith(SHAPE) ? find("[data-shape].bg-accent", "[data-shapes]") : find(`[data-token="${CSS.escape(opened)}"]`)
     row?.scrollIntoView({ block: "nearest" })
+    if (opened.startsWith(SHAPE)) row?.querySelector("input")?.focus({ preventScroll: true })
   }, [asked, open, opened])
   // After a press with the mouse no part of the panel has the keyboard, and Esc still closes what is open here first.
   useEffect(() => {
@@ -127,6 +138,7 @@ export function SkinPanel({ model, page, asked, onTry, onChange, onDrop, onLeave
     return () => window.removeEventListener("keydown", onKey, true)
   }, [open])
   const css = (color: SkinColor, id = theme.id) => cssOf(isApp ? onPage(doc, color.values[id].color) : color.values[id].color, color.within)
+  const seen = useMemo(() => (isApp && page ? mirrorOf(page.doc)?.seen : undefined), [page, skin, told])
   /** Those that have been on the page of an app stay in their place while it gets another colour. */
   const been = useRef({ on: "", names: new Set<string>() })
   const named = useMemo(() => {
@@ -134,13 +146,13 @@ export function SkinPanel({ model, page, asked, onTry, onChange, onDrop, onLeave
     if (!isApp) return model.theme.mute ? toldOn(page.doc, skin.colors) : namedOn(page.doc, skin.colors.map(({ name }) => name))
     const on = `${theme?.id} ${page.doc.location.pathname}`
     const names = new Map(colors.flatMap((color) => [color.name, color.values[theme.id].of ?? color.name].map((name) => [name, css(color)] as const)))
-    been.current = { on, names: new Set([...(been.current.on === on ? been.current.names : ["seed", "scaffoldBackgroundColor"]), ...shownOn(page, model, names)]) }
+    been.current = { on, names: new Set([...(been.current.on === on ? been.current.names : ["seed", "scaffoldBackgroundColor"]), ...shownOn(page, model, names, seen)]) }
     return been.current.names
-  }, [page, skin, told, theme?.id])
+  }, [page, skin, seen, theme?.id])
   const isHere = ({ name, values }: SkinColor) => !named.size || named.has(name) || (isApp && named.has(values[theme.id].of ?? ""))
   const [here, others] = [colors.filter(isHere), colors.filter((color) => !isHere(color))]
 
-  if (!theme || !skin.colors.length) return <PanelNote className="p-4">Цвета {isApp ? "этого приложения" : "этого сайта"} записаны не в одном месте, поэтому сразу все их не поменять. Попросите об этом Claude в чате.</PanelNote>
+  if (!theme || !(skin.colors.length || skin.styles?.length || skin.shapes?.length)) return <PanelNote className="p-4">Цвета {isApp ? "этого приложения" : "этого сайта"} записаны не в одном месте, поэтому сразу все их не поменять. Попросите об этом Claude в чате.</PanelNote>
 
   const isOne = skin.themes.length < 2
   const wordsOf = wordsAmong(colors.map(({ name }) => name))
@@ -215,17 +227,43 @@ export function SkinPanel({ model, page, asked, onTry, onChange, onDrop, onLeave
           {now !== null && now !== theme.id && (!isApp || isLate) && <PanelNote className="px-2">{isApp ? "Приложение само решает, какую тему показывать. Включите в нём эту, и правка будет видна сразу." : "На сайте сейчас другая тема. Включите эту на самом сайте, и правка будет видна сразу."}</PanelNote>}
         </div>
       )}
-      <section>
-        <Title>{others.length ? "На этой странице" : "Цвета"}</Title>
-        {here.map(token)}
-        {others.length > 0 && (
-          <RowButton aria-expanded={all} onClick={() => setAll(!all)}>
-            <span className="flex-1 text-muted-foreground">{all ? "Остальные цвета" : `Ещё ${plural(others.length, "цвет", "цвета", "цветов")}`}</span>
-            <ChevronDown className={cn("text-muted-foreground transition-transform", all && "rotate-180")} />
-          </RowButton>
-        )}
-        {(all || others.some(({ name }) => name === opened)) && others.map(token)}
-      </section>
+      {colors.length > 0 && (
+        <section>
+          <Title>{!others.length ? "Цвета" : skin.styles?.length ? "Цвета на этой странице" : "На этой странице"}</Title>
+          {here.map(token)}
+          {others.length > 0 && (
+            <RowButton aria-expanded={all} onClick={() => setAll(!all)}>
+              <span className="flex-1 text-muted-foreground">{all ? "Остальные цвета" : `Ещё ${plural(others.length, "цвет", "цвета", "цветов")}`}</span>
+              <ChevronDown className={cn("text-muted-foreground transition-transform", all && "rotate-180")} />
+            </RowButton>
+          )}
+          {(all || others.some(({ name }) => name === opened)) && others.map(token)}
+        </section>
+      )}
+      {isApp && (
+        <TypeSection
+          model={model}
+          page={page}
+          theme={theme}
+          fonts={seen?.fonts ?? NONE}
+          open={open?.startsWith(TYPE) ? open.slice(TYPE.length) : null}
+          onOpen={(name) => setOpen(name && TYPE + name)}
+          onChange={(edit) => void onChange(edit)}
+          back={(edits) => <Back onPress={() => onDrop(edits.map((e) => e.uid))} />}
+          title={(words) => <Title>{words}</Title>}
+        />
+      )}
+      {isApp && (
+        <ShapeSection
+          model={model}
+          page={page}
+          theme={theme}
+          open={open?.startsWith(SHAPE) ? open.slice(SHAPE.length) : null}
+          onChange={(edit) => void onChange(edit)}
+          back={(edits) => <Back isSmall onPress={() => onDrop(edits.map((e) => e.uid))} />}
+          title={(words) => <Title>{words}</Title>}
+        />
+      )}
       {raws.length > 0 && (
         <section>
           <Title>Палитра</Title>
@@ -263,11 +301,7 @@ export function SkinPanel({ model, page, asked, onTry, onChange, onDrop, onLeave
                 )}
                 <Slider label={corners.length > 1 ? `Скругление: ${cornerName(one.name)}` : "Скругление"} value={size} most={32} said={`${size} пикселей`} onChange={(px, isEnd) => (isEnd ? void save({ type: "token", file: one.file, way: one.way, value: text(px), name: one.name }) : onTry({ text: text(px), on: [{ prop: one.way.at(-1)!, theme: null }] }))} />
                 <span className="w-9 text-right text-xs text-muted-foreground tabular-nums">{size}px</span>
-                {mine.length > 0 && (
-                  <Button variant="ghost" size="icon-xs" aria-label="Вернуть как было" title="Вернуть как было" onClick={() => onDrop(mine)}>
-                    <Undo2 />
-                  </Button>
-                )}
+                {mine.length > 0 && <Back isSmall onPress={() => onDrop(mine)} />}
               </div>
             )
           })}
@@ -277,10 +311,11 @@ export function SkinPanel({ model, page, asked, onTry, onChange, onDrop, onLeave
   )
 }
 
-const Back = ({ onPress }: { onPress(): void }) => (
-  <Button variant="secondary" size="sm" className="self-start" onClick={onPress}>
+const BACK = "Вернуть как было"
+const Back = ({ isSmall, onPress }: { isSmall?: boolean; onPress(): void }) => (
+  <Button {...(isSmall ? { variant: "ghost", size: "icon-xs", "aria-label": BACK, title: BACK } : { variant: "secondary", size: "sm", className: "self-start" })} onClick={onPress}>
     <Undo2 />
-    Вернуть как было
+    {!isSmall && BACK}
   </Button>
 )
 

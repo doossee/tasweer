@@ -92,7 +92,7 @@ import { isAmong, learnPages, learnRoutes, likeness, pageName, pageOf, placeName
 import { refuse } from "@/lib/refused"
 import { shootPage } from "@/lib/shot"
 import { withRoom } from "@/lib/sides"
-import { paintSkin, SkinContext, type Trial } from "@/lib/skin"
+import { askedBy, IN_SKIN, paintSkin, SkinContext, type Trial } from "@/lib/skin"
 import { isGliding, useGlide, useMovingSite } from "@/lib/glide"
 import { hasLooks, standsApart, useStage, type Look } from "@/lib/stage"
 import { calledOf, itemOf, listEdit, nameOfThing, stepsOf, thingAt, useThings } from "@/lib/things"
@@ -1181,6 +1181,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const showEdit = (e: Edit) => {
     if (e.type === "head") return showTab("about")
     if (isPieceEdit(e)) return showPiece(e)
+    const asked = askedBy(e)
+    if (asked !== null) return openSkin(asked)
     const { id, key, look } = seenAt(model, e)
     if (key) return actions.open(key, { look, stage: true })
     if (id && isShown(frame?.tree, id)) return reveal(id)
@@ -1285,7 +1287,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     const shared = tag && model.components[model.elements[tag.id].component!]
     const parted = shared && sharing(model, shared).length > 1 ? labelOf(model, tag.id) : parting.current
     // An icon in a variable, say, has no line of its own that could go, and is only taken out of sight.
-    const held = why && !tag && node && !el.loop && !el.page && isHeld(model, node) ? node.doms[0] : undefined
+    const held = why && !tag && node && !isFlutter(model) && !el.loop && !el.page && isHeld(model, node) ? node.doms[0] : undefined
     const slot = held && slotOf(model, el, held)
     const hiding: EditInput | null = slot ? { type: "class", target: slot.target, changes: { [DISPLAY]: "hidden" } } : held && held === own?.dom ? own.editHere({ [DISPLAY]: "hidden" }) : null
     if (hiding) {
@@ -2260,7 +2262,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     props: { label: "Свойства", icon: SlidersHorizontal },
     layers: { label: "Слои", icon: LayersIcon },
     changes: { label: "Изменения", icon: FileDiff },
-    skin: { label: `Цвета ${CALLED.of}`, short: isApp ? "Цвета" : undefined, icon: SwatchBook },
+    skin: { label: `${IN_SKIN} ${CALLED.of}`, short: isApp ? "Стили" : undefined, icon: SwatchBook },
     about: { label: "Название и значок", icon: AppWindow, hidden: !model.about },
     check: { label: "Проверка", icon: ScanSearch },
     system: { label: "Компоненты", icon: Component },
@@ -2314,10 +2316,10 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                 <div className="flex flex-col gap-2 p-2">
                   <PanelNote className="p-2">{tool === "view" ? `Включите правку${hint("edit")} и нажмите на элемент ${CALLED.of}.` : `Нажмите на элемент ${CALLED.of}, и здесь будут его свойства.`}</PanelNote>
                   <div>
-                    {model.skin.colors.length > 0 && (
+                    {(model.skin.colors.length > 0 || model.skin.styles?.length || model.skin.shapes?.length) && (
                       <RowButton onClick={() => openSkin()}>
                         <SwatchBook className="text-muted-foreground" />
-                        Цвета всего {CALLED.of}
+                        {IN_SKIN} всего {CALLED.of}
                       </RowButton>
                     )}
                     {model.about && (
@@ -2356,7 +2358,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
           />
         )
       case "skin":
-        return <SkinPanel model={model} page={frame} asked={tone} onTry={trySkin} onChange={(edit) => send("edit", { edit, title: `Цвета ${CALLED.of}` })} onDrop={(uid) => send("unstage", { uid })} onLeave={() => setTone(null)} />
+        return <SkinPanel model={model} page={frame} asked={tone} onTry={trySkin} onChange={(edit) => send("edit", { edit, title: edit.type === "token" ? `Цвета ${CALLED.of}` : edit.changes["/radius"] ? "Скругление" : "Стиль текста" })} onDrop={(uid) => send("unstage", { uid })} onLeave={() => setTone(null)} />
       case "about":
         return (
           <AboutPanel

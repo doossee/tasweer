@@ -1,10 +1,10 @@
-import { Fragment, useState } from "react"
+import { Fragment, useContext, useState } from "react"
 import { ChevronDown } from "lucide-react"
 import { classKey, isToken, propertyOf, splitClass, tokens } from "tasweer/classes"
 
 import { ColorField } from "@/components/ColorField"
 import { Field } from "@/components/Field"
-import { StepField, StepList } from "@/components/StepField"
+import { ListFoot, StepField, StepList } from "@/components/StepField"
 import { Button } from "@/components/ui/button"
 import { PanelNote } from "@/components/ui/panel"
 import { Popover, PopoverTrigger } from "@/components/ui/popover"
@@ -12,8 +12,11 @@ import { Segmented, SegmentedItem } from "@/components/ui/segmented"
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select"
 import type { Changes, Slot, Theme } from "@/lib/api"
 import type { Own } from "@/lib/copies"
+import { isApp } from "@/lib/flutter"
+import { shapeWords, typeWords } from "@/lib/names"
 import type { Look } from "@/lib/preview"
-import { addable, conditionLabel, isOfLetters, letterStep, listOf, nearestTo, PROPERTIES, propertiesOf, splitKey, stepBy, stepFor, stepsOf, stepsWith, themeFor, type Step } from "@/lib/properties"
+import { addable, conditionLabel, isOfLetters, isTyped, letterStep, listOf, nearestTo, PROPERTIES, propertiesOf, splitKey, stepBy, stepFor, stepsOf, stepsWith, themeFor, type Step } from "@/lib/properties"
+import { SHAPE, SkinContext, TYPE } from "@/lib/skin"
 import { cn } from "@/lib/utils"
 
 /** The component says one thing of it, and the copy that is looked at another. */
@@ -39,7 +42,13 @@ type ControlProps = {
   kept?: boolean
   /** When it applies, for controls without a label of their own. */
   note?: string
+  /** What has it, where there are several such fields: "Карточки". */
+  about?: string
+  /** What of the whole app stands behind it: the corners of all cards, or a size that has a name. */
+  inSkin?: string | null
   theme: Theme
+  /** How large the letters are there, for what a design may tell as a share of them. */
+  letters?: number
   colors: string[]
   resolveColor(token: string): string
   look?: "field" | "bare"
@@ -48,10 +57,12 @@ type ControlProps = {
 }
 
 /** Picks one step of the design system for one property. */
-export function ClassControl({ property, util, shown, faint, now, fresh, kept, note, theme, colors, resolveColor, look = "field", onPreview, onChange }: ControlProps) {
+export function ClassControl({ property, util, shown, faint, now, fresh, kept, note, about, inSkin, theme, letters, colors, resolveColor, look = "field", onPreview, onChange }: ControlProps) {
   const def = PROPERTIES[property]
   const [open, setOpen] = useState(false)
-  const title = def.label + (note ? ` ${note}` : "")
+  const openSkin = useContext(SkinContext)
+  const label = about ? `${def.label}: ${about}` : def.label
+  const title = label + (note ? ` ${note}` : "")
   const paint = (css?: string) => onPreview?.(css && def.css ? Object.fromEntries(def.css.map((name) => [name, css])) : null)
   const show = onPreview && ((step: Step | null) => paint(step?.css))
   /** The page shows it at once, and not only when the code has it. */
@@ -75,6 +86,18 @@ export function ClassControl({ property, util, shown, faint, now, fresh, kept, n
     )
   const steps = stepsOf(property, theme)
   const step = stepBy(property, util, theme)
+  // What a style looks like is changed for the whole app at once, as a colour is.
+  const style = util.replace(/^textstyle-/, "")
+  const foot =
+    isApp && openSkin && property === "typo" ? (
+      <ListFoot title={style && `Изменить «${typeWords(style)}» сразу везде`} onLook={() => show?.(null)} onClick={() => openSkin(TYPE + style)}>
+        {style ? "Изменить во всём приложении" : "Стили всего приложения"}
+      </ListFoot>
+    ) : isApp && openSkin && inSkin ? (
+      <ListFoot title={`Изменить «${shapeWords(inSkin)}» сразу везде`} onLook={() => show?.(null)} onClick={() => openSkin(SHAPE + inSkin)}>
+        Изменить во всём приложении
+      </ListFoot>
+    ) : undefined
   if (look === "bare")
     return (
       <Popover
@@ -96,6 +119,7 @@ export function ClassControl({ property, util, shown, faint, now, fresh, kept, n
           steps={stepsWith(steps, step)}
           now={step}
           kept={kept}
+          foot={foot}
           onPreview={show}
           onPick={(chosen) => {
             setOpen(false)
@@ -104,7 +128,7 @@ export function ClassControl({ property, util, shown, faint, now, fresh, kept, n
         />
       </Popover>
     )
-  return <StepField label={def.label} title={title} fresh={fresh} step={step} steps={steps} shown={shown} kept={kept} find={def.sized ? (typed) => stepFor(property, typed, theme, step) : isOfLetters(property) && !theme.plain ? (typed) => letterStep(property, typed, theme) : undefined} onPreview={show} onChange={onChange} />
+  return <StepField label={label} title={title} fresh={fresh} step={step} steps={steps} shown={shown} kept={kept} find={isTyped(property, theme) ? (typed) => stepFor(property, typed, theme, step, letters) : isOfLetters(property) ? (typed) => letterStep(property, typed, theme) : undefined} foot={foot} onPreview={show} onChange={onChange} />
 }
 
 /** Said under a size that the design system does not have, where the site has one. A press takes the closest one of those it has. */
