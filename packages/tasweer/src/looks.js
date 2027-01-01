@@ -16,7 +16,7 @@ import { bare, children } from './nodes.js'
  */
 
 /** Functions that make one string of all their classes. */
-const JOINS = new Set(['cn', 'clsx', 'cx', 'classNames', 'classnames', 'twMerge', 'twJoin'])
+export const JOINS = new Set(['cn', 'clsx', 'cx', 'classNames', 'classnames', 'twMerge', 'twJoin'])
 
 const words = (start, raw, put) => ({ start, raw, classes: raw.trim(), put })
 /** Words that are new stand in quotes like those beside them. */
@@ -155,7 +155,7 @@ function waysOf(node, at, quote = quoteIn(node, at)) {
 }
 
 /** The items of `[…].filter(Boolean).join(" ")`. */
-function itemsOf({ callee, arguments: [by] }) {
+export function itemsOf({ callee, arguments: [by] }) {
   const list = callee.property?.name === 'join' && by?.value === ' ' ? callee.object : null
   const all = list?.type === 'CallExpression' && list.callee.property?.name === 'filter' && list.arguments[0]?.name === 'Boolean' ? list.callee.object : list
   return all?.type === 'ArrayExpression' ? all.elements.filter(Boolean) : null
@@ -343,7 +343,8 @@ export function lookOfTag(attrs, at, target) {
     else if (at.lists && mayBeList(value.expression, at)) s.appendRight(value.expression.start, `[${inQuotes(classes, quoteIn(value, at), value.expression.start, at)}, `).appendLeft(value.expression.end, ']')
     else s.appendLeft(start, `"${classes} `).appendRight(value.end, '"')
   })
-  return { target, classes: all.filter((part) => !part.ways).map((part) => part.classes).join(' '), parts: all, spare: spare ?? (value && isPlain({ value }) ? undefined : made) }
+  const beside = value && isPlain({ value }) ? undefined : made
+  return { target, classes: all.filter((part) => !part.ways).map((part) => part.classes).join(' '), parts: all, spare: spare ?? beside, beside }
 }
 
 /**
@@ -394,8 +395,8 @@ export function lookOfList(attrs, at, target) {
     const list = `[${inQuotes(classes, quoteIn(value, at), value.expression.start, at)}, `
     s.overwrite(name.start, name.end, 'class:list').appendRight(value.expression.start, list).appendLeft(value.expression.end, ']')
   })
-  const spare = found.map((one) => one.spare).find(Boolean) ?? (isPlain({ value }) ? undefined : made)
-  return { target, classes: parts.filter((part) => !part.ways).map((part) => part.classes).join(' '), parts, spare }
+  const beside = isPlain({ value }) ? undefined : made
+  return { target, classes: parts.filter((part) => !part.ways).map((part) => part.classes).join(' '), parts, spare: found.map((one) => one.spare).find(Boolean) ?? beside, beside }
 }
 
 /** The classes that come with other things, `<Icon {...ICON} />`: where they are written, null when that is not known, and undefined when there are none. */
@@ -407,6 +408,12 @@ export function classIn(spread, at) {
 
 /** Every class that an element may wear here. */
 export const everyClass = (look) => (look?.parts ?? []).flatMap((part) => part.ways ?? [part]).flatMap((way) => tokens(way?.classes ?? ''))
+
+/** What of a look stands in the tag itself: words behind a name, `const box = 'box'`, may be those of other blocks too. */
+export function ownOf({ parts, spare, beside }, { start, end }) {
+  const isIn = (one) => Boolean(one) && one.start >= start && one.start < end
+  return { parts: parts.filter(({ ways, ...words }) => (ways ? ways.every((way) => !way || isIn(way)) : isIn(words))), spare: [spare, beside].find(isIn) }
+}
 
 /** The words that are on the page now. `picked` says which of the ways it shows, choice by choice. */
 function shownIn(parts, picked) {

@@ -402,7 +402,7 @@ export async function openNext(root, { bundler, port: wanted = FIRST, isOnly = f
     proxy = null
     const mine = (running = launch(RUN, {
       title: 'Next.js',
-      settings: { root, src, port, bundler, dist: path.relative(root, dist), loader, options: { version, classFile, touchFile }, hosts },
+      settings: { root, src, port, bundler, dist: path.relative(root, dist), loader, options: { version, classFile, touchFile, partsDir: aside(root, 'parts'), bundler }, hosts },
       env: { ...env, NODE_ENV: 'development', PORT: String(port), ...(bundler === 'turbopack' && { TURBOPACK: '1' }) },
       heard,
     }))

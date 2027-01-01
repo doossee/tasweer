@@ -182,7 +182,7 @@ const scopeOf = (model: Model, node: TreeNode, { key, block }: Open): TreeNode =
 type User = { id: string | null; owner: string | null }
 const users = new WeakMap<Model["elements"], Map<string, User[]>>()
 /** All classes that code may put there, also those that depend on something. */
-const wordsIn = (slot: Slot | null | undefined): string[] => (slot ? [slot.classes, ...(slot.parts ?? []).flat()].flatMap((classes) => tokens(classes ?? "")) : [])
+export const wordsIn = (slot: Slot | null | undefined): string[] => (slot ? [slot.classes, ...(slot.parts ?? []).flat()].flatMap((classes) => tokens(classes ?? "")) : [])
 function usersOf({ elements, components }: Model, name: string): User[] {
   if (!users.has(elements)) {
     const all = new Map<string, User[]>()
@@ -230,6 +230,8 @@ const SHARE = 6
 function useWritten(doc: Document | undefined, scope: TreeNode | null, model: Model, on: boolean): Written | null {
   const [sheets, setSheets] = useState<Sheets | null>(null)
   const [beat, again] = useReducer((n: number) => n + 1, 0)
+  /** On a screen of another width other rules are on. */
+  const [turn, turned] = useReducer((n: number) => n + 1, 0)
   const told = useRef("")
   const took = useRef(0)
   // The server goes through all stylesheets for an answer. So it is asked again once it has given the one before, and that one is used too: a page that moves all the time would never get any.
@@ -258,14 +260,19 @@ function useWritten(doc: Document | undefined, scope: TreeNode | null, model: Mo
   const top = (first && samplesAround(first)) ?? first
   useEffect(() => {
     if (!on || !doc) return
-    let timer = 0
+    let [timer, turning] = [0, 0]
     const watch = new MutationObserver(() => (timer ||= window.setTimeout(() => ((timer = 0), again()), Math.max(SOON, took.current * SHARE))))
     watch.observe(doc.head, { subtree: true, childList: true, characterData: true })
     // The page may dress its parts by other classes.
     if (top) watch.observe(top, { subtree: true, attributes: true, attributeFilter: ["class"] })
+    const win = doc.defaultView
+    const onResize = () => void (turning ||= window.setTimeout(() => ((turning = 0), turned()), took.current * SHARE))
+    win?.addEventListener("resize", onResize)
     return () => {
       watch.disconnect()
+      win?.removeEventListener("resize", onResize)
       clearTimeout(timer)
+      clearTimeout(turning)
     }
   }, [on, doc, top])
   return useMemo(() => {
@@ -274,7 +281,7 @@ function useWritten(doc: Document | undefined, scope: TreeNode | null, model: Mo
     const written = without(() => writtenOn(doc, sheets))
     took.current = performance.now() - from
     return written
-  }, [on, doc, sheets, beat])
+  }, [on, doc, sheets, beat, turn])
 }
 
 /** So many blocks of a component are looked through for its parts. */
@@ -283,6 +290,32 @@ const MANY = 400
 const MOST = 14
 /** So long the page may take to get a new look from the code. */
 const PENDING = 4000
+
+/** What has been chosen and is not on the page yet, and the looks with that, one for each thing that it is about. `of` tells which those are. */
+export function useHeldAll(of: string, looks: PieceLook[]) {
+  const [pending, setPending] = useState<{ of: string; changes: Changes[] } | null>(null)
+  const held = pending?.of === of ? pending.changes : null
+  const classes = looks.map(({ slot }, i): string => (held?.[i] ? changeClasses(slot.classes, held[i]) : slot.classes))
+  useEffect(() => {
+    if (held && classes.every((one, i) => one === looks[i].slot.classes)) setPending(null)
+  }, [looks])
+  useEffect(() => {
+    if (!pending) return
+    const timer = setTimeout(() => setPending(null), PENDING)
+    return () => clearTimeout(timer)
+  }, [pending])
+  return {
+    slots: looks.map(({ slot }, i) => ({ ...slot, classes: classes[i] })),
+    hold: (changes: Changes[] | null) => setPending(changes && { of, changes: changes.map((one, i) => ({ ...held?.[i], ...one })) }),
+  }
+}
+export function useHeld(of: string, look: PieceLook | null) {
+  const looks = useMemo(() => (look ? [look] : []), [look])
+  const { slots, hold } = useHeldAll(of, looks)
+  return { slot: slots[0] ?? null, hold: (changes: Changes | null) => hold(changes && [changes]) }
+}
+
+export const inWords = (changes: Changes, { theme }: Pick<Model, "theme">) => Object.entries(changes).map(([key, util]) => describeChange(key, util, theme)).join(", ")
 
 type Asked = {
   model: Model
@@ -309,7 +342,7 @@ export function useDesign({ model, frame, open, at, chosen, soon, isAway }: Aske
     const inside = node ?? chosen
     return inside ? scopeOf(model, inside, open) : (tree.all.find((n) => model.elements[n.id]?.component === key && n.doms[0]?.isConnected && isMeant(model, n, mark)) ?? null)
   }, [isOpen, tree, node, chosen, open, model])
-  const written = useWritten(doc, scope, model, (isOpen || soon) && Boolean(frame) && !isFlutter(model))
+  const written = useWritten(doc, scope ?? (model.theme.mute ? chosen : null) ?? null, model, (isOpen || soon) && Boolean(frame) && !isFlutter(model))
   const holds = (tree: Tree, node: TreeNode) => isOpen && isTaken(model, tree, node, open, written)
 
   const ground = node && tree && at?.path && written && holds(tree, node) ? groundIn(model, tree, node, open) : null
@@ -320,20 +353,7 @@ export function useDesign({ model, frame, open, at, chosen, soon, isAway }: Aske
     [piece?.[0], piece?.length, written, reach]
   )
 
-  /** What has been chosen and is not on the page yet. */
-  const [pending, setPending] = useState<{ of: string; changes: Changes } | null>(null)
-  const now = JSON.stringify(at)
-  const held = pending?.of === now ? pending.changes : null
-  const classes: string = look ? (held ? changeClasses(look.slot.classes, held) : look.slot.classes) : ""
-  useEffect(() => {
-    if (held && classes === look?.slot.classes) setPending(null)
-  }, [look])
-  useEffect(() => {
-    if (!pending) return
-    const timer = setTimeout(() => setPending(null), PENDING)
-    return () => clearTimeout(timer)
-  }, [pending])
-
+  const { slot, hold } = useHeld(JSON.stringify(at), look)
   /** What a part is called: by its look, and where that tells nothing, as the block of the code that it is. */
   const wordsFor = (piece: Piece, { id }: TreeNode, path: number[]) => {
     const told = nameOf(piece, written!)
@@ -411,7 +431,7 @@ export function useDesign({ model, frame, open, at, chosen, soon, isAway }: Aske
     /** It is known what is meant, but not yet how that looks. */
     isReading: Boolean(node && at?.path && !written),
     /** The look of the part, with what has just been chosen. */
-    slot: look && { ...look.slot, classes },
+    slot,
     nameOf: (piece: Piece) => (written ? fullName(nameOf(piece, written)) : ""),
     /** What the page calls the part, for whoever looks for it in the code. */
     selector: (piece && written && [...(mark ? [`.${mark}`] : []), piece.flatMap((dom) => written.wordsFor(dom) ?? []).join(" > ")].join(" ")) || "",
@@ -422,8 +442,8 @@ export function useDesign({ model, frame, open, at, chosen, soon, isAway }: Aske
     tryOn: (shown: Record<string, string>) => look!.tryOn(shown, spread),
     /** The change as an edit, or null where the code has no place for it. */
     editOf: (changes: Changes): EditInput | null => look && without(() => look.editOf(changes, { name: title, piece: label, id: at!.id })),
-    hold: (changes: Changes | null) => setPending(changes && { of: now, changes: { ...held, ...changes } }),
+    hold,
     /** The same change in words, for Claude. */
-    inWords: (changes: Changes) => Object.entries(changes).map(([key, util]) => describeChange(key, util, model.theme)).join(", "),
+    inWords: (changes: Changes) => inWords(changes, model),
   }
 }

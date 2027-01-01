@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import './alias.js'
 import { dom, pageOf } from './page.js'
 
-const { cascadeOn, hasRules, nested, posed, split, variablesIn, weigh } = await import('../src/lib/cascade.ts')
+const { cascadeOn, hasRules, nested, posed, roundOf, split, turnsIn, variablesIn, weigh, windowsIn } = await import('../src/lib/cascade.ts')
 const { variableOf, writtenOn } = await import('../src/lib/written.ts')
 
 test('a selector weighs as much as in the browser', () => {
@@ -41,8 +41,7 @@ test('the line that wins is found the way the browser finds it', () => {
   assert.equal(value(on, 'margin-top'), '1px')
   assert.equal(said(off, 'border-top-width'), null)
   // What a box says of its text goes for all in it, and its room does not.
-  const words = dom('span')
-  words.parentElement = off
+  const words = Object.assign(dom('span'), { parentElement: off, ownerDocument: doc })
   assert.deepEqual([said(words, 'color').dom === off, said(words, 'padding-left')], [true, null])
   assert.deepEqual([value(list, 'color'), said(off, '--gap').dom === list], ['gray', true])
   // A button takes only what somebody says of it: the browser has a colour for it, and the size of a heading is told by itself too.
@@ -50,6 +49,30 @@ test('the line that wins is found the way the browser finds it', () => {
   for (const one of [bare, title]) one.parentElement = list
   assert.deepEqual([value(bare, 'color'), value(title, 'color'), value(title, 'font-size'), said(bare, '--gap')?.value], [undefined, 'gray', undefined, '4px'])
   assert.deepEqual(trail({ dom: off, rule: null, by: { text: '', weight: 0 }, name: 'gap', value: 'var(--gap)', important: false }).map(({ name, said }) => [name, said.value]), [['--gap', '4px']])
+})
+
+test('a condition tells at which widths it turns, in whatever words it is said', () => {
+  const all = {
+    '@media (max-width: 767px)': [[[767, 768]], [null, 767]], '@media screen and (min-width: 48em)': [[[767, 768]], [768, null]], '@media (width < 600px)': [[[599, 600]], [null, 599]], '@media (1000px > width)': [[[999, 1000]], [null, 999]],
+    '@media (400px <= width <= 900px)': [[[399, 400], [900, 901]], [400, 900]], '@media only screen and (min-width: 640px) and (max-width: 1023.98px)': [[[639, 640], [1023.98, 1024]], [640, 1023.98]],
+    // What asks for something else as well is about no windows alone.
+    '@media (min-width: 600px) and (orientation: landscape)': [[[599, 600]], null], '@media (max-width: 600px), print': [[[600, 601]], null], '@media (prefers-color-scheme: dark)': [[], null], '@media print': [[], null],
+  }
+  const told = (one) => { const windows = windowsIn(one); return [turnsIn(one).map(({ to, from }) => [to, from]), windows && [windows.from, windows.to]] }
+  assert.deepEqual(Object.fromEntries(Object.keys(all).map((one) => [one, told(one)])), all)
+  // People say the round one of the two.
+  assert.deepEqual([roundOf({ to: 767, from: 768 }), roundOf({ to: 1024, from: 1025 }), roundOf({ to: 1023.98, from: 1024 })], [768, 1024, 1024])
+})
+
+test('a line is known for windows of other widths as well', () => {
+  const title = dom('h1.title')
+  const css = '.title { font-size: 32px } @media (max-width: 600px) { .title { font-size: 20px } } @media screen { @media (min-width: 1600px) { .title { font-size: 48px } } } @media (min-width: 1700px) { .row { gap: 2px } }'
+  const { all, rules, isOnAt, saidOn, turnsOf } = cascadeOn(pageOf(dom('body', [title]), { 'a.css': css }))
+  assert.deepEqual([undefined, 390, 600, 601, 1599, 1600].map((width) => saidOn(title, 'font-size', '', [], width).value), ['32px', '20px', '20px', '32px', '32px', '48px'])
+  // What is for other windows is no rule of this one.
+  assert.deepEqual([all.length, rules.length], [4, 1])
+  assert.deepEqual([390, 1200, 1650].map((width) => all.map((one) => Number(isOnAt(one, width))).join('')), ['1100', '1000', '1010'])
+  assert.deepEqual(turnsOf(title), [{ to: 600, from: 601 }, { to: 1599, from: 1600 }], 'the others say nothing of it')
 })
 
 const rule = (selector, more = {}) => ({ file: 'src/tabs.css', selector, at: [], nth: 0, says: [], applies: '', ...more })
@@ -81,10 +104,15 @@ test('a new look goes where the old one is written, and otherwise into a rule fo
 test('one sheet of the page may hold several files, and each of them ends with a rule that says which one it was', () => {
   const words = dom('h1.title')
   const root = dom('body', [words])
-  const doc = pageOf(root, { 'http://localhost/styles.css': '.title { color: gray } tasweer-sheet { --file: "src/a%20b.css"; } .title { color: black } tasweer-sheet[_ngcontent-ng-c1] { --file: "src/styles.css"; } .title { margin-top: 1px }' })
+  const doc = pageOf(root, { 'http://localhost/styles.css': '.title { color: gray } tasweer-sheet { --tasweer-file: "src/a%20b.css"; } .title { color: black } tasweer-sheet[_ngcontent-ng-c1] { --tasweer-file: "src/styles.css"; } .title { margin-top: 1px }' })
   const { rules, said } = cascadeOn(doc)
   assert.deepEqual(rules.map(({ file }) => file), ['src/a b.css', 'src/styles.css', 'http://localhost/styles.css'])
   assert.equal(said(words, 'color').rule.file, 'src/styles.css')
+  const unset = pageOf(root, { 'http://localhost/styles.css': '.title { color: gray } .chip { all: unset } .title { gap: 0 } tasweer-sheet { --tasweer-file: "src/a.css"; }' })
+  assert.deepEqual(cascadeOn(unset).rules.map(({ file, selector }) => [file, selector]), ['.title', '.chip', '.title'].map((selector) => ['src/a.css', selector]), 'one that takes all away is no sign')
+  // Those of packages stand between them. In a CSS module the rule has a class, and that gets another name like all of them.
+  const mixed = pageOf(root, { 'http://localhost/page.css': '.lib { gap: 0 } .x1 { --tasweer-file: ""; } .title { color: gray } .x2 { --tasweer-file: "src/a.module.css"; } .lib { gap: 1px } .x1 { --tasweer-file: ""; } .title { color: black } .x2 { --tasweer-file: "src/b.css"; }' })
+  assert.deepEqual(cascadeOn(mixed).rules.map(({ file }) => file), ['', 'src/a.module.css', '', 'src/b.css'])
 })
 
 test('a list of names is the same one in whatever order the page has it', () => {
@@ -155,7 +183,7 @@ test('Svelte names what is not its own in another way, and gives a tag of a libr
   assert.deepEqual(placeOf(page, page.label, own), { to: 'new', selector: ':global(.save .lib-label)', after: ':global(.save)', file: 'src/Card.svelte' })
 })
 
-const sign = (file) => `tasweer-sheet { --file: "${file}"; }`
+const sign = (file) => `tasweer-sheet { --tasweer-file: "${file}"; }`
 
 test('the styles of a component of Angular reach only its own tags, and all else goes to a sheet for all of the site', () => {
   const page = inside('[_ngcontent-ng-c1]')
@@ -240,6 +268,62 @@ test('a rule of the page is from the file that it says, and not from another one
   // Names that end alike are told apart by the longest of them.
   const two = { '/app/projects/shop/src/main.css': '.card { border-radius: 2px }' }
   assert.equal(placeOf(page, page.card, { sheets: two, rules: [['src/main.css', '.card'], ['projects/shop/src/main.css', '.card']] }).file, 'projects/shop/src/main.css')
+})
+
+test('a sheet of the page also holds those that its file takes in', () => {
+  const title = dom('h1.title')
+  const root = dom('body', [title])
+  const [a, b, main] = ['src/a.css', 'src/deep/_b.scss', 'src/main.scss'].map((file) => rule('.title', { file }))
+  const more = { library: null, parts: { 'src/main.scss': ['src/a.css', 'src/deep/_b.scss'] } }
+  const from = (sheets, rules, given = more) => {
+    const { cascade, sourceOf } = writtenOn(pageOf(root, sheets), { rules, ...given })
+    return cascade.rules.map((one) => sourceOf(one) && `${sourceOf(one).file} ${sourceOf(one).nth}`)
+  }
+  const three = '.title { color: gray } .title { color: black } .title { margin: 0 }'
+  // In this order they stand on the page, in whatever order the server has read them.
+  assert.deepEqual(from({ '/app/src/main.scss': three }, [main, b, a]), ['src/a.css 0', 'src/deep/_b.scss 0', 'src/main.scss 0'])
+  assert.deepEqual(from({ '/app/src/main.scss': three }, [main, b, a], { library: null }), ['src/main.scss 0', 'src/main.scss 0', 'src/main.scss 0'])
+  // One may be taken in only for some screens, and has conditions of its own in there.
+  const narrow = rule('.title', { file: 'src/a.css', at: ['@media (min-width: 640px)'], nth: 0 })
+  assert.deepEqual(from({ '/app/src/main.scss': '@media screen { .title { color: gray } @media (min-width: 640px) { .title { color: black } } }' }, [a, narrow].map((one, n) => ({ ...one, nth: n }))), ['src/a.css 0', 'src/a.css 1'])
+  // Where a file says at its end that it was that one, what stands in it without a name is from its parts.
+  assert.deepEqual(from({ 'http://localhost/page.css': `.title { color: gray } .x { --tasweer-file: ""; } .title { color: black } ${sign('src/main.scss')}` }, [main, a]), ['src/a.css 0', 'src/main.scss 0'])
+  // Somebody else's rule in the same words is none of them, as long as the page has theirs.
+  assert.deepEqual(from({ '/app/src/main.scss': '.title { color: gray }', '': '.title { margin: 0 }' }, [a]), ['src/a.css 0', null])
+})
+
+test('a condition is said in the words that the sheet has for it', () => {
+  const root = dom('body', [dom('h1.title'), dom('p.lead')])
+  const at = '@media (max-width: $phone)'
+  const [title, narrow, lead] = [rule('.title', { file: 'src/a.scss', says: [['opacity', '1']] }), rule('.title', { file: 'src/a.scss', at: [at], says: [['gap', '2px']] }), rule('.lead', { file: 'src/a.scss', says: [['gap', '4px']] })]
+  const { cascade, conditionFor, saysOf, sourceOf, turns } = writtenOn(pageOf(root, { '/app/src/a.scss': '.title { opacity: 1 } @media (max-width: 600px) { .title { gap: 2px } } .lead { gap: 4px }' }), { rules: [title, narrow, lead], library: null })
+  // Nobody here knows what `$phone` is, but the page does.
+  assert.deepEqual(cascade.all.map(sourceOf), [title, narrow, lead])
+  assert.deepEqual([conditionFor('src/a.scss', { from: null, to: 600 }), conditionFor('src/a.scss', { from: null, to: 700 }), conditionFor('src/b.css', { from: 601, to: 700 })], [at, '@media (max-width: 700px)', '@media (min-width: 601px) and (max-width: 700px)'])
+  assert.deepEqual(turns, [{ to: 600, from: 601 }])
+  // What a class says for some windows is a part of what it says.
+  assert.deepEqual([title, narrow, lead].map((one) => [...saysOf(one)].join()), ['opacity,gap', 'opacity,gap', 'gap'])
+})
+
+test('a rule for some screens is found in a file that is taken in, in whatever words it says which', () => {
+  const root = dom('body', [dom('h1.hero')])
+  const [plain, phone, wide] = [[], ['@include phone'], ['@include wide']].map((at) => rule('.hero', { file: 'src/_hero.scss', at }))
+  const from = (css, rules, more = { parts: { 'src/main.scss': ['src/_hero.scss'] } }) => {
+    const { cascade, sourceOf } = writtenOn(pageOf(root, { '/app/src/main.scss': css }), { rules, library: null, ...more })
+    return cascade.all.map((one) => sourceOf(one)?.at.join() ?? null)
+  }
+  const [all, narrow] = ['.hero { gap: 40px }', '@media (max-width: 600px) { .hero { gap: 12px } }']
+  assert.deepEqual(from(`${all} ${narrow}`, [plain, phone]), ['', '@include phone'])
+  assert.deepEqual(from(`${narrow} ${all}`, [plain, phone]), ['@include phone', ''])
+  assert.deepEqual(from(`${all} ${narrow} @media (min-width: 900px) { .hero { gap: 50px } }`, [plain, phone, wide]), ['', '@include phone', '@include wide'])
+  // One word may stand for several conditions.
+  assert.deepEqual(from(`${all} ${narrow} @media (max-width: 300px) { .hero { gap: 2px } }`, [plain, phone]), ['', '@include phone', '@include phone'])
+  // CSS has several words for the same windows too, and the browser may say them in others.
+  const [first, second] = ['@media not all and (min-width: 601px)', '@media not all and (max-width: 899px)'].map((at) => rule('.hero', { file: 'src/hero.css', at: [at] }))
+  const two = `${all} ${narrow} @media (min-width: 900px) { .hero { gap: 50px } }`
+  const parts = { 'src/main.scss': ['src/hero.css'] }
+  assert.deepEqual(from(two, [{ ...plain, file: 'src/hero.css' }, first, second], { parts }), ['', ...[first, second].map(({ at }) => at.join())])
+  assert.deepEqual(from(`${all} ${narrow}`, [{ ...plain, file: 'src/hero.css' }, first, second], { parts }), ['', null], 'nobody can tell which of them it is')
 })
 
 test('nothing new comes into a CSS module, where every name is another one on the page', () => {

@@ -1,13 +1,14 @@
 // A page as far as a stylesheet needs one: elements with tags, classes and places, and sheets with the rules that a browser would make of them.
 
 const NAME = String.raw`(?:\\.|[\w-])+`
-const PART = new RegExp(String.raw`\.(?<cls>${NAME})|\[(?<mark>[\w-]+)\]|:where\((?<where>[^)]*)\)|:not\((?<not>[^)]*)\)|:(?<state>[\w-]+)|(?<tag>\*|${NAME})`, 'g')
+const WITHIN = String.raw`(?:[^()]|\([^()]*\))*`
+const PART = new RegExp(String.raw`\.(?<cls>${NAME})|\[(?<mark>[\w-]+)\]|:where\((?<where>${WITHIN})\)|:not\((?<not>${WITHIN})\)|:(?<state>[\w-]+)|(?<tag>\*|${NAME})`, 'g')
 
 /** Whether one element fits a selector without spaces in it. */
 const isOne = (dom, selector) =>
   [...selector.matchAll(PART)].every(({ groups: { cls, mark, where, not, state, tag } }) => {
     if (cls) return dom.classList.contains(cls.replace(/\\(.)/g, '$1'))
-    if (mark) return dom.marks.includes(mark)
+    if (mark) return dom.hasAttribute(mark)
     if (where !== undefined) return where.split(',').some((one) => dom.matches(one.trim()))
     if (not !== undefined) return !dom.matches(not)
     if (state) return state === 'first-child' ? dom.parentElement?.children[0] === dom : state === 'last-child' ? dom.parentElement?.children.at(-1) === dom : state === 'root' && !dom.parentElement
@@ -27,15 +28,19 @@ function fits(dom, selector) {
 
 /** A line like `padding: 4px 8px !important` as the browser keeps it. */
 const styleOf = (text, parentRule) => {
-  const lines = new Map(text.split(';').filter((line) => line.trim()).map((line) => {
+  const read = (text) => new Map(text.split(';').filter((line) => line.trim()).map((line) => {
     const at = line.indexOf(':')
     const value = line.slice(at + 1).trim()
     return [line.slice(0, at).trim(), { value: value.replace(/\s*!important$/, ''), priority: value.endsWith('!important') ? 'important' : '' }]
   }))
+  let lines = read(text)
   return {
     parentRule,
     get length() { return lines.size },
-    getPropertyValue: (name) => lines.get(name)?.value ?? '',
+    get cssText() { return [...lines].map(([name, { value, priority }]) => `${name}: ${value}${priority && ' !important'};`).join(' ') },
+    set cssText(text) { lines = read(text) },
+    // What is said of all is the answer to everything, whatever it is called.
+    getPropertyValue: (name) => (lines.get(name) ?? lines.get('all'))?.value ?? '',
     getPropertyPriority: (name) => lines.get(name)?.priority ?? '',
     setProperty: (name, value, priority = '') => void lines.set(name, { value, priority }),
     removeProperty: (name) => void lines.delete(name),
@@ -44,13 +49,22 @@ const styleOf = (text, parentRule) => {
 }
 
 /** What an element says itself, by the names that scripts have for it: `{ marginTop: '4px' }`. */
-export const inline = (says) => ({
+const keyOf = (name) => name.replace(/-(\w)/g, (_, letter) => letter.toUpperCase())
+export const inline = (says) => new Proxy({
   ...says,
   important: new Set(),
+  getPropertyPriority(name) { return this.important.has(keyOf(name)) ? 'important' : '' },
   setProperty(name, value, priority) {
-    const key = name.replace(/-(\w)/g, (_, letter) => letter.toUpperCase())
+    const key = keyOf(name)
     this[key] = value
-    this.important[value && priority === 'important' ? 'add' : 'delete'](key)
+    if (value && priority === 'important') this.important.add(key)
+  },
+}, {
+  // `style.color = 'red'` is no important one any more, whatever it was.
+  set(style, key, value) {
+    style.important.delete(key)
+    style[key] = value
+    return true
   },
 })
 
@@ -91,6 +105,7 @@ export function dom(what, children = [], style = '') {
     style: styleOf(style),
     attributes: marks.map((name) => ({ name, value: '' })),
     getAttribute: (name) => (name === 'class' ? one.className : null),
+    hasAttribute: (name) => (name === 'class' ? classes.length > 0 : marks.includes(name)),
     matches: (selector) => selector.split(/,(?![^(]*\))/).some((part) => fits(one, part)),
     closest: (selector) => { for (let at = one; at; at = at.parentElement) if (at.matches(selector)) return at; return null },
     querySelectorAll: (selector) => children.flatMap((child) => [...(child.matches(selector) ? [child] : []), ...child.querySelectorAll(selector)]),
@@ -101,16 +116,26 @@ export function dom(what, children = [], style = '') {
   return one
 }
 
+const MEETS = { '<': (a, b) => a < b, '<=': (a, b) => a <= b, '>': (a, b) => a > b, '>=': (a, b) => a >= b }
+/** Whether a window of some width meets a condition, `(min-width: 600px) and (width < 900px)`. It is a light one and no paper, and all else that is no width is met. */
+const isMetBy = (query, width) =>
+  !/\bprint\b|prefers-color-scheme: dark/.test(query) && [...query.matchAll(/\(([^()]*)\)/g)].every(([, said]) => {
+    const [, side, limit] = said.match(/^(min|max)-width: ([\d.]+)px$/) ?? []
+    const [, sign, n] = said.match(/^width ([<>]=?) ([\d.]+)px$/) ?? []
+    return side ? MEETS[side === 'min' ? '>=' : '<='](width, Number(limit)) : !sign || MEETS[sign](width, Number(n))
+  })
+
 /** The page with these sheets, each with the file that it comes from. */
 export function pageOf(root, sheets, width = 1200) {
-  const defaultView = { matchMedia: (query) => ({ matches: (query.match(/min-width: (\d+)px/)?.[1] ?? 0) <= width }), CSS: { supports: () => true } }
+  const defaultView = { innerWidth: width, matchMedia: (query) => ({ matches: isMetBy(query, width) }), CSS: { supports: () => true }, getComputedStyle: () => ({ direction: 'ltr' }) }
   const styleSheets = Object.entries(sheets).map(([file, text]) => {
     const sheet = { disabled: false, media: { mediaText: '' }, ownerNode: { getAttribute: () => file } }
     return Object.assign(sheet, { cssRules: rulesIn(text, sheet) })
   })
-  const doc = { defaultView, styleSheets, adoptedStyleSheets: [], querySelectorAll: (selector) => root.querySelectorAll(selector) }
+  const doc = { defaultView, styleSheets, adoptedStyleSheets: [], querySelectorAll: (selector) => root.querySelectorAll(selector), createElement: (name) => dom(name) }
   const visit = (one) => { one.ownerDocument = doc; one.children.forEach(visit) }
   visit(root)
+  doc.documentElement = Object.assign(dom('html'), { ownerDocument: doc })
   return doc
 }
 
@@ -120,3 +145,13 @@ globalThis.CSSStyleSheet = class {
   deleteRule() {}
 }
 globalThis.CSS = { escape: (name) => name.replace(/[^\w-]/g, '\\$&') }
+/** A canvas that knows `#142878` and some colours by their names, and paints nothing for the rest. */
+const PAINTS = { black: '#000000', gray: '#808080', white: '#ffffff', red: '#ff0000', blue: '#0000ff' }
+const brush = {
+  clearRect() {}, fillRect() {},
+  getImageData() {
+    const parts = (PAINTS[brush.fillStyle] ?? brush.fillStyle).match(/^#(..)(..)(..)$/)
+    return { data: parts ? [...parts.slice(1).map((two) => Number.parseInt(two, 16)), 255] : [0, 0, 0, 0] }
+  },
+}
+globalThis.document ??= { documentElement: { dataset: {} }, createElement: () => ({ getContext: () => brush }) }

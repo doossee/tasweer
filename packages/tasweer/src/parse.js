@@ -153,18 +153,26 @@ const isLooks = ({ callee, arguments: [first] }) => callee.name === 'cva' || (ca
 /** All of a look in one object: `tv({ base: "…", variants: {…} })`. */
 const isWhole = (node) => node?.type === 'ObjectExpression' && node.properties.some((p) => /^(base|variants)$/.test(p.key?.name))
 /** Context of an element that has no siblings to change places with. */
-const ALONE = { parent: null, list: null, slot: null, unit: -1, unitNode: null, seat: null, isSite: false }
+const ALONE = { parent: null, list: null, slot: null, unit: -1, unitNode: null, seat: null, isSite: false, byPage: false }
+
+/** Words of a condition that is about the page that is open: `pathname === '/login'`, `route.meta.bare`, `!isHome`. */
+const OF_PAGE = /path(?!s\b)|route|router|location|\bpage(?!s\b)|[a-z]Page(?!s)|url|href|segment|useMatch|matches|params|isHome|isLanding/i
 
 /** Where a router keeps its pages: `{ path: '/', element: <Page /> }`, `<Route component={Page}>`. */
 const PAGE = /^((error|pending|notFound|hydrateFallback)?(element|component)|layout)$/i
 const isRoute = (tag) => /Route$/.test(tag)
 /** Packages that show a page of the site by its address. */
 export const ROUTERS = /^(react-router(-dom)?|@tanstack\/react-router|wouter|@remix-run\/react)$/
-/** The place where those pages come: `<Outlet />`, `<RouterView />`, or `<slot />` in the frame that a framework puts around them. */
-const showsPages = (tag, { file, sfc, imports }) =>
+/** The place where those pages come: `<Outlet />`, `<RouterView />`, or `<slot />` in the frame that a framework puts around them. What goes to a slot with a name is a part of the page. */
+const showsPages = (tag, { file, sfc, imports }, name = 'default') =>
   sfc
-    ? /^(router-?(view|outlet)|nuxt-?page)$/i.test(tag) || (tag === 'slot' && /(^|\/)(layouts\/|\+layout\.)/.test(file))
-    : /^(Routes|Switch|Outlet|\w*Router(Provider)?)$/.test(tag) && imports.some(({ local, source }) => local === tag && ROUTERS.test(source))
+    ? /^(router-?(view|outlet)|nuxt-?page)$/i.test(tag) || (tag === 'slot' && name === 'default' && /(^|\/)(layouts\/|\+layout\.)/.test(file))
+    : (/^(Routes|Switch|Outlet|\w*Router(Provider)?)$/.test(tag) && imports.some(({ local, source }) => local === tag && ROUTERS.test(source))) || (tag === 'Component' && /(^|\/)pages\/_app\.\w+$/.test(file))
+/** The same in a frame that is given them by name: `{@render children()}` of SvelteKit, `{children}` of Next.js. */
+const takesPages = (node, { file, exports }, owner) =>
+  node.type === 'RenderExpression'
+    ? node.argument.callee?.name === 'children' && /(^|\/)\+layout\.svelte$/.test(file)
+    : node.type === 'Identifier' && node.name === 'children' && owner === exports.get('default') && /(^|\/)app\/(.+\/)?(layout|template)\.[jt]sx?$/.test(file)
 const isFunction = ({ type }) => type.includes('Function')
 /** The function that something is, also one that is handed on by a call: `memo(() => …)`. */
 const functionOf = (node) => (node?.type === 'CallExpression' ? node.arguments : [node]).find((one) => one && isFunction(one)) ?? null
@@ -263,10 +271,24 @@ export function parseModule(file, code, draft = false, brought = undefined) {
     return from && (from.type === 'ClassMethod' || bases.has(from)) ? null : handedOn(node, way)
   }
 
-  /** Without this block and all that it stands in no page of the site would be shown. */
-  const holdPages = (block) => {
+  /** Without this block and all that it stands in no page of the site would be shown. The component is the frame of those pages. */
+  const holdPages = (block, owner) => {
     for (let at = block; at; at = mod.elements.get(at.parent)) at.pages = true
+    if (owner) mod.components.get(owner).frame = true
   }
+
+  /** Whether it is about the page that is open: in its own words, or in those that the names in it stand for. */
+  const isOfPage = (test, left = 3) => {
+    const words = test ? code.slice(test.start, test.end) : ''
+    return OF_PAGE.test(words) || (left > 0 && [...new Set(words.match(/[a-z_$][\w$]*/gi))].some((name) => values.get(name) && values.get(name) !== test && isOfPage(values.get(name), left - 1)))
+  }
+  /** What goes one way or the other by a condition, and what comes after a way out: `if (pathname === '/login') return null`. */
+  const turns = (node) => {
+    if (node.type === 'LogicalExpression') return [node.left, [node.right]]
+    if (/^(ConditionalExpression|IfStatement)$/.test(node.type)) return [node.test, [node.consequent, node.alternate]]
+    return node.type === 'SwitchStatement' ? [node.discriminant, node.cases] : null
+  }
+  const isWayOut = (node) => node.type === 'IfStatement' && /^(Return|Throw)/.test((node.consequent.type === 'BlockStatement' ? node.consequent.body.at(-1) : node.consequent)?.type ?? '') && isOfPage(node.test)
 
   const visitElement = (node, ctx) => {
     const open = node.openingElement
@@ -329,6 +351,7 @@ export function parseModule(file, code, draft = false, brought = undefined) {
       moves: Boolean(row && whole && !node.slot && !isPage),
       ...(slot && { alone: true }),
       ...(isPage && { page: true }),
+      ...(ctx.byPage && { byPage: true }),
       loop: ctx.loop,
       props, dynamic, phrases, className, hasClassName,
       units: units.length,
@@ -345,7 +368,7 @@ export function parseModule(file, code, draft = false, brought = undefined) {
       whole, slot,
     }
     mod.elements.set(id, element)
-    if (ctx.isSite || showsPages(tag, mod)) holdPages(element)
+    if (ctx.isSite || showsPages(tag, mod, dynamic.includes('name') ? null : props.name)) holdPages(element, ctx.owner)
     if (ctx.owner) {
       const component = mod.components.get(ctx.owner)
       component.root ??= id
@@ -360,7 +383,8 @@ export function parseModule(file, code, draft = false, brought = undefined) {
       visit(attr, { ...ctx, ...ALONE, ...(attr.value && { slot: { attr, holder: element, isPage }, unit: 0, unitNode: attr.value }) })
     }
     // `<template v-if>` is not on the page, and what is in it stands in the block around. The same goes for `<svelte:boundary>`.
-    visitChildren(node, { ...ctx, parent: ((mod.sfc && tag === 'template') || node.passes) && ctx.parent ? ctx.parent : element })
+    const isNone = (mod.sfc && tag === 'template') || node.passes
+    visitChildren(node, { ...ctx, parent: isNone && ctx.parent ? ctx.parent : element, byPage: Boolean(isNone && ctx.byPage) })
   }
 
   const visitChildren = (node, ctx) => {
@@ -402,11 +426,16 @@ export function parseModule(file, code, draft = false, brought = undefined) {
       // Code that is read later may do anything.
       if (next.owner && /^(use[A-Z]|Import$)/.test(called)) mod.components.get(next.owner).hooks.add(called)
     }
-    if (node.type === 'RenderExpression' && node.argument.callee?.name === 'children' && /\+layout\.svelte$/.test(file)) holdPages(ctx.parent)
+    if (takesPages(node, mod, ctx.owner)) holdPages(ctx.parent, ctx.owner)
     if (mod.sfc && node.type === 'CallExpression' && node.callee.type === 'Identifier') mod.calls.set(node.callee.name, [...(mod.calls.get(node.callee.name) ?? []), node.arguments[0]])
     const seat = seatIn(node, next.way)
     if (seat) next = { ...next, seat }
-    for (const child of children(node)) visit(child, next)
+    const [test, ways] = (!next.byPage && turns(node)) || []
+    const byPage = ways && isOfPage(test) ? { ...next, byPage: true } : next
+    for (const child of children(node)) {
+      visit(child, ways?.includes(child) ? byPage : next)
+      if (node.type === 'BlockStatement' && !next.byPage && isWayOut(child)) next = { ...next, byPage: true }
+    }
   }
 
   const enter = (name, node, ctx) => {

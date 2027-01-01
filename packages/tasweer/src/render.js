@@ -4,17 +4,19 @@ import { keyIn, writtenAs } from './angularfile.js'
 import { attrNode, setAttr } from './attrs.js'
 import { become, rename } from './become.js'
 import { changeClasses, classKey, layoutClasses, tokens } from './classes.js'
+import { askFor, classesAsked, putAsked, putWord, quoteOf, sheetsTaken } from './cssmodules.js'
 import { applyDart } from './dart/change.js'
 import { dialectOf, isInCode, langOf } from './dialect.js'
 import { changeDrawing } from './drawings.js'
 import { changeIcon } from './icons.js'
 import { missing, placeOf, sourceOf, unmarked } from './ids.js'
 import { addImports, tidied } from './imports.js'
-import { around, beside, brackets, cut, inside, pair, remove, startOf } from './layout.js'
+import { putInTag } from './inline.js'
+import { around, beside, brackets, cut, inside, pair, remove, startOf, stepped } from './layout.js'
 import { EditError } from './errors.js'
 import { libraryPuts } from './library.js'
 import { changeList } from './lists.js'
-import { classesNow, inQuotes, redress } from './looks.js'
+import { classesNow, everyClass, inQuotes, ownOf, redress } from './looks.js'
 import { namesOf, renamed } from './names.js'
 import { readMarkup } from './nodes.js'
 import { withOwnNames } from './ownnames.js'
@@ -22,7 +24,7 @@ import { changePaint } from './paints.js'
 import { children, looksIn, MARK, namedIn, oneMore, ownKeys, tagName, VOID, ways } from './parse.js'
 import { outOfQuotes, penFor } from './pen.js'
 import { addHooks, checkGuards, reach } from './reach.js'
-import { putsFor } from './sheets.js'
+import { marksOf, putsFor } from './sheets.js'
 import { changeOf } from './skin.js'
 import { plainName, said } from './selectors.js'
 import { placesOf } from './sources.js'
@@ -37,7 +39,6 @@ function need(map, id) {
   if (!found) throw missing(id)
   return found
 }
-
 
 const slots = (cva) => [cva.base, ...Object.values(cva.groups).flatMap(Object.values)].filter(Boolean)
 /** The classes that an edit of classes changes. `picked` are the ways of the look that the page shows. */
@@ -240,6 +241,10 @@ const change = {
   rule: (s, mod, edit) => putsFor(mod.file, mod.code, edit).forEach((one) => write(s, one)),
   library: (s, mod, edit) => libraryPuts(mod.file, mod.code, edit).forEach((one) => write(s, one)),
   paint: (s, mod, edit) => changePaint(s, mod.file, mod.code, mod.ast, edit, mod),
+  /** Another look in the tag of the block itself: `style={{ gap: 8 }}`. */
+  inline(s, mod, { id, changes }) {
+    putInTag(s, mod, need(mod.elements, id), Object.assign({}, ...Object.values(changes).map(({ css }) => css)), marksOf(changes))
+  },
   prop(s, mod, edit) {
     const element = need(mod.elements, edit.id)
     // Without what it is known by, `<button appButton>`, it would be no component any more.
@@ -292,6 +297,22 @@ const change = {
     const classes = changeClasses('', edit.changes)
     if (classes) setAttr(s, mod, element, 'className', classes, edit.kind)
   },
+  /** A class beside those that a block has, for a rule that is to be about it alone. With `from` it is one of a sheet that the file calls by a name of its own. */
+  dub(s, mod, { id, name, from }) {
+    const element = need(mod.elements, id)
+    const { className: look, hasClassName } = element
+    const sheet = from === undefined ? null : sheetsTaken(mod).find(({ source }) => source === from)
+    if (sheet === undefined) throw new EditError('Этот файл больше не берёт свой вид из того файла стилей.')
+    if (sheet ? classesAsked(mod).blocks.get(id)?.some((ask) => ask.source === from && ask.name === name) : everyClass(look).includes(name)) return
+    if (!hasClassName) return setAttr(s, mod, element, 'className', sheet ? { code: askFor(sheet.local, name, quoteOf(mod.code)) } : name)
+    const its = !sheet && look && ownOf(look, element.node.openingElement)
+    // Words that are always there take one more, and so do all of those that the code picks from.
+    if (its && (its.spare || its.parts.some((part) => !part.ways) || its.parts.find(({ ways }) => ways.some(Boolean))?.ways.every(Boolean))) return redress(s, its, { changes: { [name]: name } })
+    if (sheet && langOf(mod) === 'vue') return putAsked(s, mod, element, sheet.local, name)
+    const attr = attrNode(element, 'className')
+    const isSaid = Boolean(look?.parts.length) && look.parts.every(({ ways }) => !ways)
+    if (mod.sfc || !attr?.value || !putWord(s, mod, attr, { isSaid, ...(sheet ? { ask: askFor(sheet.local, name, quoteOf(mod.code)) } : { text: name }) })) throw new EditError('Вид этого элемента собирается в коде, здесь его не изменить.')
+  },
   move(s, mod, edit) {
     const element = standing(mod, edit.id)
     const goal = need(mod.elements, edit.place.into ?? edit.place.before ?? edit.place.after)
@@ -342,7 +363,8 @@ const change = {
     const locals = addImports(s, mod, edit.needs, edit.place)
     addHooks(s, mod, edit.place, edit.hooks?.map((hook) => ({ ...hook, line: renamed(hook.line, locals) })))
     const at = mod.elements.get(edit.place.into ?? edit.place.before ?? edit.place.after)?.node.start ?? 0
-    put(s, mod, edit.place, s.typed(at, named(mod, edit.place, renamed(edit.code, locals, langOf(mod)), undefined, edit.along)))
+    const code = stepped(renamed(edit.code, locals, langOf(mod)), mod.code, langOf(mod))
+    put(s, mod, edit.place, s.typed(at, named(mod, edit.place, code, undefined, edit.along)))
   },
   /** What a template has come to use, or does no longer, for the class of it in another file. */
   uses(s, mod, edit) {

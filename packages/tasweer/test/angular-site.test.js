@@ -724,10 +724,10 @@ exports.context = async ({ plugins }) => {
   const ask = `
     require('node:module').createRequire(at('x.js'))('esbuild').context({ plugins: [] }).then(async (load) =>
       say([...(await Promise.all(['src/styles.css', 'src/look.module.css', 'node_modules/kit/kit.css'].map((name) => load(at(name))))), ...['src/theme.scss', 'src/note.ts', 'src/shop.ts'].map((name) => fs.readFileSync(at(name), 'utf8'))]))`
-  const sign = (file) => `\ntasweer-sheet { --file: "${file}"; }\n`
+  const sign = (file, called = 'tasweer-sheet') => `\n${called} { --tasweer-file: "${file}"; }\n`
   const [common, own, kit, values, ...classes] = inside(root, ask)
-  assert.deepEqual([common, own, kit, values], [`css: body { margin: 0 }\n${sign('src/styles.css')}`, `local-css: .a { gap: 0 }\n${sign('src/look.module.css')}`, null, '$gap: 4px;\n'])
-  assert.deepEqual(classes.map((code) => code.match(/styles: '(.*)'/)[1]), ['note', 'shop'].map((name) => `.note { color: red } tasweer-sheet { --file: "src/${name}.ts"; }`))
+  assert.deepEqual([common, own, kit, values], [`css: body { margin: 0 }\n${sign('src/styles.css')}`, `local-css: .a { gap: 0 }\n${sign('src/look.module.css', '.tasweer-sheet')}`, null, '$gap: 4px;\n'])
+  assert.deepEqual(classes.map((code) => code.match(/styles: '(.*)'/)[1]), ['note', 'shop'].map((name) => `.note { color: red } tasweer-sheet { --tasweer-file: "src/${name}.ts"; }`))
   new Copies(root, { isExact: true }).keep(new Map([[changedAt('src/styles.css'), JSON.stringify({ rev: revOf('body { margin: 0 }\n'), code: 'body { margin: 8px }\n' })]]))
   assert.equal(inside(root, ask)[0], `css: body { margin: 8px }\n${sign('src/styles.css')}`)
 })

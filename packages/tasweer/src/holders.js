@@ -48,15 +48,25 @@ function takenBy(full) {
   return taken.get(full).all
 }
 
-/** Those who bring a sheet along by themselves. `null` stands for somebody of whom nobody knows where they are, and `''` for all of the site. */
+/**
+ * Those who bring a sheet along by themselves. `null` stands for somebody of whom nobody knows where they are, and `''` for all of the site.
+ * @returns {{ bringers: Map<string, Set<string | null>>, takes: Record<string, string[]> }} `takes` has the sheets that each file of the code, or component of Angular, names itself
+ */
 function bringersOf(project, homes, find, codeOf) {
   const all = new Map()
+  const takes = {}
   const add = (sheet, holder) => all.set(sheet, (all.get(sheet) ?? new Set()).add(holder))
+  const take = (sheet, by) => (takes[by] = [...new Set([...(takes[by] ?? []), sheet])])
   if (project.selectors) {
     const { classes, codes } = project.selectors
     for (const sheet of homes) add(sheet, '')
     const keyOf = ({ file, name, template }) => `${template ?? file}#${name}`
-    for (const one of classes.values()) for (const sheet of one.sheets) add(sheet, keyOf(one))
+    for (const one of classes.values()) for (const sheet of one.sheets) add(sheet, keyOf(one)), take(sheet, keyOf(one))
+    const templates = [...project.selectors.templates].map(([file, by]) => ({ file, by, code: codeOf(file) }))
+    for (const { file, by, code } of templates) {
+      if (!hasStyles(file, code)) continue
+      sheetsIn(file, code).forEach((_, n) => by.forEach((one) => (add(`${file}?${n}`, keyOf(one)), take(`${file}?${n}`, keyOf(one)))))
+    }
     // Those between quotes are counted through all of the file.
     for (const [file, code] of codes) {
       if (!hasStyles(file, code)) continue
@@ -64,9 +74,10 @@ function bringersOf(project, homes, find, codeOf) {
       sheetsIn(file, code).forEach(({ start }, n) => {
         const one = its.find(({ one: { meta } }) => meta && meta.start <= start && start < meta.end)
         add(`${file}?${n}`, one ? keyOf(one) : null)
+        if (one) take(`${file}?${n}`, keyOf(one))
       })
     }
-    return all
+    return { bringers: all, takes }
   }
   const files = project.filesLike(CODE)
   // Code that asks for `./Card` means code, and a stylesheet is always called with its ending.
@@ -74,26 +85,38 @@ function bringersOf(project, homes, find, codeOf) {
   const next = new Map(files.map((file) => [file, takenBy(path.join(project.root, file)).flatMap((source) => find(source, file).filter(isMeant(source)))]))
   const always = new Set(files.filter((file) => BEGINS.test(posix.relative(project.rel(project.src), file))))
   for (const file of always) for (const one of next.get(file) ?? []) if (CODE.test(one)) always.add(one)
-  for (const [file, its] of next) for (const sheet of its) if (STYLES.test(sheet)) add(sheet, always.has(file) ? '' : isSfc(file) || isMarkup(file) ? file : null)
-  return all
+  for (const [file, its] of next) {
+    for (const sheet of its) {
+      if (!STYLES.test(sheet)) continue
+      add(sheet, always.has(file) ? '' : isSfc(file) || isMarkup(file) ? file : null)
+      take(sheet, file)
+    }
+  }
+  return { bringers: all, takes }
 }
 
 /**
- * Who has which sheet, by the names of the files. One in the class of a component has its number there after the name: `src/card.ts?1`. Those that nobody is known to have are left out.
+ * Who has which sheet, by the names of the files. One in the class or in the template of a component of Angular has its number there after the name: `src/card.ts?1`. Those that nobody is known to have are left out.
  * @param {import('./project.js').Project} project
  * @param {{ sheets: string[], homes: string[], codeOf: (file: string) => string }} known `homes` are there on all of the site
- * @returns {Record<string, string[]>} components by their keys or their files, and `''` for all of the site
+ * @returns {{ held: Record<string, string[]>, takes: Record<string, string[]>, parts: Record<string, string[]> }} `held` has components by their keys or their files, and `''` for all of the site.
+ *   `takes` is the other way round, with those alone that a file names itself. `parts` are the sheets that another one takes in, with those that they take in, in the order of the page
  */
 export function holdersOf(project, { sheets, homes, codeOf }) {
   const files = [...new Set([...sheets, ...homes])]
   const find = finder([...files, ...(project.selectors ? [] : project.filesLike(CODE))])
-  const bringers = bringersOf(project, homes, find, codeOf)
+  const { bringers, takes } = bringersOf(project, homes, find, codeOf)
   /** The sheets that take this one in: it is there with each of them. */
   const around = new Map()
+  const inside = new Map()
   for (const file of files) {
     broughtIn(file, codeOf(file)).forEach((all, n) => {
-      const by = /\.[cm]?ts$/.test(file) ? `${file}?${n}` : file
-      for (const part of all.flatMap((source) => find(source, file))) if (STYLES.test(part) && part !== file) around.set(part, (around.get(part) ?? new Set()).add(by))
+      const by = /\.([cm]?ts|html?)$/i.test(file) ? `${file}?${n}` : file
+      for (const part of all.flatMap((source) => find(source, file))) {
+        if (!STYLES.test(part) || part === file) continue
+        around.set(part, (around.get(part) ?? new Set()).add(by))
+        inside.set(by, [...(inside.get(by) ?? []), part])
+      }
       // The styles in a component of Vue are there with it, and so is what they take in.
       if (isSfc(file)) bringers.set(file, new Set([file]))
     })
@@ -113,5 +136,7 @@ export function holdersOf(project, { sheets, homes, codeOf }) {
     if (holders.has('')) found[sheet] = ['']
     else if (holders.size && !holders.has(null)) found[sheet] = [...holders]
   }
-  return found
+  /** What stands before a sheet on the page: those that it takes in come first, each of them once. */
+  const before = (one, seen) => (inside.get(one) ?? []).flatMap((part) => (seen.has(part) ? [] : [...before(part, seen.add(part)), part]))
+  return { held: found, takes, parts: Object.fromEntries([...inside.keys()].map((one) => [one, before(one, new Set([one]))])) }
 }
