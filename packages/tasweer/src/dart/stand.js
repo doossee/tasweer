@@ -13,7 +13,7 @@ import { isPiece } from './spans.js'
 import { standing } from './standing.js'
 import { inSteps } from './steps.js'
 import { countsOf, habitOf, sizedAs } from './units.js'
-import { argOf, bare, isCounted, madeIn, unfix } from './values.js'
+import { argOf, bare, fixedBy, fixPoints, isCounted, madeIn, unfix } from './values.js'
 
 /**
  * @typedef {import('./room.js').Axis} Axis
@@ -81,8 +81,12 @@ const penOf = (s, mod, { way, look }) => new Pen(s, mod, way, look ?? { needs: n
 function around(s, mod, element, name, told = '') {
   const { cover, way } = element
   const isConst = !isCounted(told)
-  if (!isConst) unfix(s, mod, [...way.slice(0, way.indexOf(cover)), { type: 'New' }])
-  penOf(s, mod, element).wrap(cover, name, told, isConst)
+  const up = way.slice(0, way.indexOf(cover))
+  const points = isConst || !fixedBy(up) ? [] : fixPoints(cover)
+  const isWhole = points[0] === cover.start
+  if (!isConst) unfix(s, mod, [...up, cover])
+  if (!isWhole) for (const at of points) s.appendRight(at, 'const ')
+  penOf(s, mod, element).wrap(cover, name, told, isConst, isWhole ? 'const ' : '')
 }
 /** The same for something that others can see, and that can be chosen later. */
 const holding = (mod, edit, name, n) => `${name}${markOf(bornId(mod.file, edit.uid, 1010 + n))}`

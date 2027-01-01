@@ -765,6 +765,7 @@ const change = {
         all.forEach((element, n) => {
           const code = (isFixed, form) => {
             const copy = copies.of(shown[n])
+            if (isFixed) sayConst(copy, mod, shown[n], false, true)
             if (form) inForm(copy, shown[n], form, { ...placeIn(mod, above(element.way, shown[n])), isFixed })
             return copies.words(shown[n], { s: copy, start: shown[n].start })
           }

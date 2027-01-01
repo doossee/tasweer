@@ -201,7 +201,7 @@ test('условие идёт за блоком и пишется так, как
 })
 
 test('чего может не быть, то в списке стоит под условием', async () => {
-  const files = { 'lib/item.dart': `import 'package:flutter/material.dart';\n\nclass Item {\n  const Item({this.badge, required this.title, this.more = const {}});\n  final Widget? badge;\n  final Widget title;\n  final Map<String, Widget> more;\n}\n` }
+  const files = { 'lib/item.dart': `import 'package:flutter/material.dart';\n\nclass Item {\n  const Item({this.badge, required this.title, this.more = const {}, this.next});\n  final Widget? badge;\n  final Widget title;\n  final Map<String, Widget> more;\n  final Item? next;\n  Widget card(BuildContext context) => title;\n  Widget? stamp(BuildContext context) => badge;\n}\n` }
   const page = (value) => `import 'package:flutter/material.dart';\n\nimport 'item.dart';\n\nclass Page extends StatelessWidget {\n  const Page({super.key, required this.item, required this.items, this.child});\n  final Item item;\n  final List<Item> items;\n  final Widget? child;\n\n  @override\n  Widget build(BuildContext context) {\n    final Widget? own = child;\n    return Column(children: [Center(child: ${value}), Text('а')]);\n  }\n}\n`
   for (const [value, inside] of [
     // Dart follows what is said of a name that only this function has, and not of what others may change.
@@ -211,6 +211,13 @@ test('чего может не быть, то в списке стоит под 
     ['items[0].badge', 'if (items[0].badge != null) items[0].badge!'],
     ['item.title', 'item.title'],
     ["item.more['а']", "item.more['а'] ?? const SizedBox.shrink()"],
+    ['item.card(context)', 'item.card(context)'],
+    ['item.stamp(context)', 'item.stamp(context) ?? const SizedBox.shrink()'],
+    // Without the next one nothing is left of all that comes behind it, however sure that is by itself.
+    ['item.next?.card(context)', 'item.next?.card(context) ?? const SizedBox.shrink()'],
+    ['item.next?.title', 'item.next?.title ?? const SizedBox.shrink()'],
+    ['item.next?.next!.title', 'item.next?.next!.title ?? const SizedBox.shrink()'],
+    ['(item.next?.next)!.title', '(item.next?.next)!.title'],
   ]) assert.equal(await shownBy(page(value), move('Text', 0, (at) => ({ into: at('Center') })), { files }), `Column(children: [Center(child: Column(mainAxisSize: MainAxisSize.min, children: [${inside}, Text('а')]))])`, value)
   // A builder tells no types, and may be handed no child.
   const built = (code) => page(`AnimatedBuilder(animation: null, builder: (context, child) => Center(child: ${code}), child: Icon(Icons.home))`)
@@ -360,6 +367,14 @@ test('значение по умолчанию остаётся известны
   assert.equal(await put(loader('const Center()'), copy('Text')), loader('const Center()', "const [Text('в'), Text('в')]"))
   // A box is made by the app each time anew.
   for (const nth of [0, 1]) await assert.rejects(put(loader("const Text('а')"), wrap('Text', nth, 'box')), { message: /^В этом месте кода может стоять только то, что известно ещё до запуска приложения/ })
+})
+
+test('копия не повторяет const, который уже сказан вокруг обеих', async () => {
+  const both = (one, other = one) => `Column(mainAxisSize: MainAxisSize.min, children: [${one}, ${other}])`
+  assert.equal(await shownBy(`Center(child: const Text('а'))`, copy('Text')), `Center(child: const ${both(`Text('а')`)})`)
+  assert.equal(await shownBy(`Center(child: const Padding(padding: EdgeInsets.all(8), child: Text('а')))`, copy('Padding')), `Center(child: const ${both(`Padding(padding: EdgeInsets.all(8), child: Text('а'))`)})`)
+  assert.equal(await shownBy(`Center(child: Padding(padding: const EdgeInsets.all(8), child: Text('а')))`, copy('Padding')), `Center(child: ${both(`Padding(padding: const EdgeInsets.all(8), child: Text('а'))`)})`)
+  assert.equal(await shownBy(`const Center(child: Text('а'))`, copy('Text')), `const Center(child: ${both(`Text('а')`)})`)
 })
 
 test('строка постоянна, только пока в ней слова и числа', async () => {

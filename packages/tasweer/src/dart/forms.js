@@ -1,7 +1,7 @@
 // The same block in the two kinds of places that the code has for it: among others in a list, where a condition is `if (a) b`, and alone, where it is `a ? b : null`.
 import { kindOf } from './libraries.js'
 import { homeOf, typeAround } from './names.js'
-import { handedAs } from './narrow.js'
+import { givenIn, handedAs } from './narrow.js'
 import { heldBy } from './sure.js'
 import { bare, madeOnce } from './values.js'
 
@@ -44,10 +44,14 @@ function typeOfValue(node, at) {
   const kind = libraries.fieldOf(thing, e.name)
   return kind && { kind, scope: thing.unit }
 }
-/** What a function of the code around gives. */
-const typeGiven = (name, { way }) => homeOf(way, name)?.list?.find((line) => /^(Method|NamedFunction)$/.test(line.type) && line.name === name)?.returns ?? null
+/** Whether nothing is left of a value without what it comes from: of `user?.badge(context)` where there is no user. */
+function isLeftOut(node) {
+  for (let one = node; one; one = one.type === 'Call' ? one.callee : /^(Member|Index|Sure|Typed)$/.test(one.type) ? one.value : null) if (one.sign === '?.' || (one.type === 'Index' && one.maybe)) return true
+  return false
+}
 /** Whether a value may turn out to be nothing, as far as the code says it. */
 function isOpen(node, at) {
+  if (isLeftOut(node)) return true
   switch (node?.type) {
     case 'Null': return true
     case 'Brackets': case 'Const': return isOpen(node.value, at)
@@ -57,7 +61,7 @@ function isOpen(node, at) {
     case 'Name': return (typeAround(node.name, at) ?? handedAs(node.name, at))?.maybe ?? isOpen(madeOnce(node.name, at)?.node, at)
     case 'Member': return Boolean(typeOfValue(node, at)?.kind.maybe)
     case 'Index': return typeOfValue(node, at)?.kind.maybe ?? (node.value.type === 'Name' && bare(madeOnce(node.value.name, at)?.node)?.type === 'Table')
-    case 'Call': return node.callee.type === 'Name' && Boolean(typeGiven(node.callee.name, at)?.maybe)
+    case 'Call': return Boolean(givenIn(node, at)?.maybe)
   }
   return false
 }
@@ -96,7 +100,7 @@ function asOneOfMany(s, node, at) {
     if (bare(node.no).type === 'Null') return asOneOfMany(s, listed(s, node, false), at)
     if (bare(node.yes).type === 'Null') return asOneOfMany(s, listed(s, node, true), at)
   }
-  if (node.type === 'Name' || node.type === 'Member') {
+  if (node.type === 'Name' || (node.type === 'Member' && !isLeftOut(node))) {
     const text = at.code.slice(node.start, node.end)
     // Dart follows what a condition says of a name that a function has, but not of one that others may change.
     const isFollowed = node.type === 'Name' && homeOf(at.way, node.name)?.type !== 'Class'

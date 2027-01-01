@@ -24,6 +24,10 @@ const COLUMN = 'Column(mainAxisSize: MainAxisSize.min, spacing: AppSpacing.md, c
 test('в ряду и колонке блок, которому нужна граница, получает свою долю места', async () => {
   assert.equal(await shownBy(inBody(`Column(children: [Text('а'), TextField()])`), wrap('TextField')), inBody(`Column(children: [Text('а'), ${ROW}[Expanded(child: TextField())])])`))
   assert.equal(await shownBy(inBody(`Column(children: [Text('а'), const TextField()])`), wrap('TextField')), inBody(`Column(children: [Text('а'), ${ROW}[const Expanded(child: TextField())])])`))
+  // Here only what stands before the dot is a constant, and not what comes out of all of it.
+  const files = { 'lib/framed.dart': `import 'package:flutter/material.dart';\n\nextension Framed on Widget {\n  Widget framed() => Padding(padding: const EdgeInsets.all(8), child: this);\n}\n` }
+  const framed = [inBody(`Column(children: [Text('а'), const TextField().framed(), Row(children: [])])`), move('TextField', 0, into('Row')), { files, imports: "import 'framed.dart';\n" }]
+  assert.equal(await shownBy(...framed), inBody(`Column(children: [Text('а'), Row(children: [Expanded(child: const TextField().framed())])])`))
   for (const [direction, begin] of [['row', ROW], ['column', COLUMN]]) {
     assert.equal(await shownBy(inBody(`ListView(children: [Text('а')])`), wrap('ListView', 0, direction)), inBody(`${begin}[Expanded(child: ListView(children: [Text('а')]))])`))
   }
