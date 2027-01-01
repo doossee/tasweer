@@ -178,9 +178,10 @@ const PAINTS: Record<string, string> = {
   "style.color": "Цвет текста", "style.background": "Фон", "style.backgroundColor": "Фон", "style.borderColor": "Цвет рамки",
 }
 export const paintName = (name: string) => known(PAINTS, name) ?? propName(name.split(".").at(-1)!)
-/** `icon-sm` is made of two known words. */
+/** `icon-sm` is made of two known words, and `number-pad` is one. */
 export const valueName = (value: string | number) => {
-  const words = String(value).split("-").map((part) => known(VALUES, part))
+  const whole = known(VALUES, String(value))
+  const words = whole ? [whole] : String(value).split("-").map((part) => known(VALUES, part))
   return words.every(Boolean) ? words.map((word, i) => (i ? word!.toLowerCase() : word)).join(", ") : String(value)
 }
 /** `hideBelow: "lg"` hides a thing on every screen that is narrower than a laptop. */

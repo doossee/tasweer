@@ -72,6 +72,33 @@ test('редактору сказано, какие стили есть в ко�
   assert.deepEqual(takes, ['App.tsx#Card'])
 })
 
+test('про блок внутри ссылки, которая отдаёт ему своё место, сказано, чей вид сверху', async () => {
+  const app = appWith({ 'App.tsx': `import { Link } from 'expo-router'
+import { Pressable, StyleSheet, Text } from 'react-native'
+
+export function Go({ href, style }) {
+  return (
+    <Link href={href} asChild>
+      <Pressable style={StyleSheet.flatten([styles.go, style])} />
+    </Link>
+  )
+}
+export default function Page() {
+  return (
+    <Link href="/tea" asChild>
+      <Pressable style={({ pressed }) => pressed && styles.go}><Text>Чай</Text></Pressable>
+    </Link>
+  )
+}
+const styles = StyleSheet.create({ go: { padding: 8 } })
+` })
+  const { tags, takes } = await looksFor(app.project)
+  assert.deepEqual(tags['App.tsx:7:7'].style, { own: ['App.tsx#styles.go'], isGiven: true, isOver: true })
+  // Стиль, который считает функция, до такого места не доходит: вид там только у ссылки.
+  assert.deepEqual([tags['App.tsx:13:5'].style, tags['App.tsx:14:7'].style], [{ own: [] }, { own: [], isLost: true, isOver: true }])
+  assert.deepEqual(takes, ['App.tsx#Go'], 'вид снаружи получает тот, кто стоит на месте ссылки')
+})
+
 test('другой вид пишется в стиль, который в коде уже есть', async () => {
   const app = appWith({ 'App.tsx': CARD })
   await app.edit(look('App.tsx:7:7', { 'font-size': '20px' }, styleOf('title')))

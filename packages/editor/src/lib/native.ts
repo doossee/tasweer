@@ -68,16 +68,27 @@ const USUAL: [RegExp, string][] = [
   [/^flex-direction$/, "column"], [/^align-items$/, "stretch"], [/^justify-content$/, "flex-start"], [/^flex-wrap$/, "nowrap"],
 ]
 
-/** The block whose tag is given another look: a component that takes a style gets it where it stands, and one that stands in a single place is changed in what it starts with. Null for what takes none. */
-export function nativeWearer(model: Model, { tags, takes }: NativeLooks, el: ElementInfo, dom: Element | undefined, seen = new Set<string>()): ElementInfo | null {
+/**
+ * The block whose tag is given another look: a component that takes a style gets it where it stands, and one that stands in a single place is changed in what it starts with. Null for what takes none.
+ * `<Link asChild>` gives its place to what is in it, and has a look of its own only as far as the other one leaves it that.
+ */
+export function nativeWearer(model: Model, looks: NativeLooks, el: ElementInfo, dom: Element | undefined, seen = new Set<string>()): ElementInfo | null {
+  const { tags, takes } = looks
+  const styleOf = ({ id }: ElementInfo) => tags[id]?.style
+  if (styleOf(el)?.isLost) { const around = model.elements[el.parent!]; return styleOf(around) ? around : null }
+  const heir = el.props.asChild && !seen.has(el.id) ? Object.values(model.elements).find(({ parent }) => parent === el.id) : undefined
+  if (heir && !styleOf(heir)?.isLost) {
+    const its = nativeWearer(model, looks, heir, dom, new Set([...seen, el.id]))
+    if (!its || styleOf(its)?.own.length || !styleOf(el)?.own.length) return its
+  }
   const component = el.component ? model.components[el.component] : null
   if (!component || seen.has(el.id)) return tags[el.id] ? el : null
-  if (takes.includes(component.key) && (component.kind !== "single" || tags[el.id]?.style?.own.length)) return el
+  if (takes.includes(component.key) && (component.kind !== "single" || styleOf(el)?.own.length)) return el
   if (component.kind !== "single") return null
   const starts = Object.values(model.elements).filter((one) => one.owner === component.key && !one.parent)
   const there = new Set(dom && starts.length > 1 ? makersOf(dom).map(idOf) : [])
   const start = starts.length > 1 ? starts.find(({ id }) => there.has(id)) : starts[0]
-  return start ? nativeWearer(model, { tags, takes } as NativeLooks, start, dom, seen.add(el.id)) : null
+  return start ? nativeWearer(model, looks, start, dom, new Set([...seen, el.id])) : null
 }
 
 /** Phones count how high a line is and the room between letters in pixels, whatever the letters are. */
@@ -132,20 +143,23 @@ export function nativeOn(written: Written, model: Model, block: Block, domsOf: D
     const { id, host, prop } = seat ?? { id: "", host: one, prop: "style" }
     const outers = makersOf(host)
     const mine = seat ? makerIn(outers, model, model.elements[id]) : -1
-    const { own: keys, maybe = [], isSafe, isGiven: takes } = ownIn(prop, id)
+    const { own: keys, maybe = [], isSafe, isOver, isGiven: takes } = ownIn(prop, id)
     const told = seat ? objectsIn(outers[mine]?.memoizedProps?.[prop]) : []
     const own = told.filter(keyOf)
     // Some hand on a copy of each one that they are told.
     const copied: typeof own = []
     const all = shown.map((style) => { const one = keyOf(style) ? undefined : own.find((one) => !shown.includes(one) && !copied.includes(one) && isCopy(style, one)); if (one) copied.push(one); return one ?? style })
+    const given = one === host && takes ? outers.slice(mine + 1).flatMap(({ memoizedProps }) => objectsIn(memoizedProps?.style)) : []
     // Some make one object of all that they are told, and then it is not known any more. Where that comes before the block itself, the code has to say what it is told.
-    const lost = (own.length || !seat ? own : keys.flatMap((key): Record<string, unknown>[] => { const made = maybe.includes(key) ? undefined : win.__tasweerLook?.by(key); return made ? [made] : [] })).filter((style) => !all.includes(style))
+    const isMerged = (style: Record<string, unknown>) => { const keys = Object.keys(style); return keys.length > 0 && all.some((whole) => !keyOf(whole) && keys.every((key) => whole[key] === style[key])) }
+    const lost = [...(own.length || !seat ? own : keys.flatMap((key): Record<string, unknown>[] => { const made = maybe.includes(key) ? undefined : win.__tasweerLook?.by(key); return made ? [made] : [] })), ...given.filter(isMerged)].filter((style) => !all.includes(style))
     if (isSafe && seat && all.length > 1 && !keyOf(all.at(-1)!) && Object.keys(all.at(-1)!).every((key) => /^(padding|margin)(Top|Right|Bottom|Left)$/.test(key))) all.pop()
     const sum: Record<string, unknown> = Object.assign({}, ...lost)
     const at = lost.length ? all.findIndex((style) => !keyOf(style) && Object.keys(sum).some((key) => style[key] === sum[key])) : -1
-    const styles = at < 0 ? all : [...all.slice(0, at), ...lost, Object.fromEntries(Object.entries(all[at]).filter(([key, value]) => sum[key] !== value)), ...all.slice(at + 1)]
+    const rest = Object.fromEntries(Object.entries(all[at] ?? {}).filter(([key, value]) => sum[key] !== value))
+    const styles = at < 0 ? all : [...all.slice(0, at), ...(isOver ? [rest, ...lost] : [...lost, rest]), ...all.slice(at + 1)]
     const layers = styles.map((style) => ({ ...layerOf(style), ...((lost.includes(style) || copied.includes(style)) && { isInline: true }) }))
-    const outer = new Set(one === host && takes ? outers.slice(mine + 1).flatMap(({ memoizedProps }) => objectsIn(memoizedProps?.style)) : [])
+    const outer = new Set(given)
     const isGiven = ({ style, key }: Layer) => outer.has(style) && !isNamed(key, "style", id)
     const rules = (some: Layer[]) => some.map(({ rule }) => rule)
     return { layers, given: rules(layers.filter(isGiven)), told: rules(layers.filter((layer) => (told.includes(layer.style) || lost.includes(layer.style)) && !isGiven(layer))) }
@@ -212,8 +226,8 @@ export function nativeOn(written: Written, model: Model, block: Block, domsOf: D
   const waysTo = (isAll: boolean, { dom: one, names, state, want }: Pick<Parameters<Written["waysTo"]>[0], "dom" | "names" | "state" | "want">): Look[] => {
     if (state) return []
     const but: But = [...stateOf(one).given, ...(isAll ? stateOf(one).layers.flatMap(({ place, rule }) => (place && isMine(place) ? [rule] : [])) : [])]
-    const tops = names.map((name) => saidOn(one, name, "", but))
-    const now = entryBy(tops.find((line) => line !== null) ?? null)?.layer ?? null
+    // Several lines may be said in different places. The one that goes before the others has them all from now on.
+    const now = topOf(names.flatMap((name) => topOf(entriesOn(one, name, but), true) ?? []), true)?.layer ?? null
     const isNow = now !== null && isNamed(now.key, propOf(one)) && isIts(now.place, isAll) && isPlain(now.place, names)
     if (want && "gone" in want) return isNow ? [{ to: "look", ...addressOf(now.place!) }] : []
     const way = (spot: Spot): Look[] => {
@@ -332,12 +346,14 @@ export function nativeOn(written: Written, model: Model, block: Block, domsOf: D
     const comesAs = (lines: Record<string, string>) => Object.entries(lines).every(([name, value]) => USUAL.some(([test, usual]) => test.test(name) && usual === value))
     const changes: Record<string, Wish> = {}
     const missed: { state: string; property: string }[] = []
-    const all = linesTo(lines, linesAt(), { stands: () => false, isShared: together.length > 1, isAlone, comesAs }).filter(({ state, name, value, isGone }) => !state && (isGone || isOnPhones(name, value)))
+    const all = linesTo(lines, linesAt(), { stands: () => false, isShared: together.length > 1, isAlone, comesAs }).filter(({ state }) => !state)
     for (const { property, lines } of gathered(all)) {
       const names = lines.map(({ name }) => name)
       const css = Object.fromEntries(lines.map(({ name, value, isGone }) => [name, isGone ? null : value]))
       const isGone = Object.values(css).every((value) => value === null)
-      const ways = waysTo(false, { dom: wearer(names[0]), names, state: "", want: isGone ? { gone: true } : null })
+      // Where nobody says how high a line is, a phone has no word for that.
+      const isKnown = lines.every(({ name, value, isGone }) => isGone || isOnPhones(name, value))
+      const ways = isKnown ? waysTo(false, { dom: wearer(names[0]), names, state: "", want: isGone ? { gone: true } : null }) : []
       if (!ways.length) {
         missed.push({ state: "", property })
         continue

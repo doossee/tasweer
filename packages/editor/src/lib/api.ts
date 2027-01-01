@@ -404,7 +404,7 @@ export type Wish = { css: Record<string, string | null>; util?: string | null; c
  */
 export type NativeLooks = {
   places: Record<string, { file?: string; of?: string; id?: string; prop?: string; nth?: number; says: Record<string, 0 | 1>; by: string[]; isMade?: true }>
-  tags: Record<string, Partial<Record<string, { own: string[]; maybe?: string[]; of?: string[]; isGiven?: true; isCode?: true; /** It adds the edges of the screen to the room that its style says. */ isSafe?: true }>>>
+  tags: Record<string, Partial<Record<string, { own: string[]; maybe?: string[]; of?: string[]; isGiven?: true; isCode?: true; /** It adds the edges of the screen to the room that its style says. */ isSafe?: true; /** It stands in the place of the tag around it, and lays its look over that of the other. */ isOver?: true; /** Nothing comes of what it says itself there. */ isLost?: true }>>>
   takes: string[]
 }
 /** A rule in a stylesheet of the project. `nth` tells rules with the same selector apart, and `applies` are the classes that it takes from Tailwind. */

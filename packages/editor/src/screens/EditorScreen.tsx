@@ -1776,7 +1776,13 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       if (!own) return
       const { isAll, el, setAll, editHere, label } = own
       const [alone, times] = [isAll ? editHere(changes) : null, own.timesFor(changes)]
-      const next = await dress({ ...own, refused: own.whyNot(changes) }, changes)
+      // Something else may say this of the block than what all of them have in common, and then it cannot change for all of them at once.
+      const isHere = alone !== null && !own.editOf(changes)
+      const next = await dress({ ...own, ...(isHere && { editOf: () => alone }), refused: own.whyNot(changes) }, changes)
+      if (next && isHere) {
+        setAll(false)
+        return say("Изменено только здесь: у этого блока это значение из другого стиля, чем у остальных")
+      }
       if (!next || times < 2 || toldAll.current === el.id) return
       toldAll.current = el.id
       say(`Изменено в ${places(times)}`, false, alone ? { label: "Только здесь", run: async () => {

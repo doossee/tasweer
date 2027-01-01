@@ -12,6 +12,11 @@ test('settings of a component are called by words, and what nobody but its devel
   assert.deepEqual(['onPressed', 'hintText', 'runSpacing', 'crossAxisAlignment'].map(propName), ['Что делает нажатие', 'Подсказка в поле', 'Промежуток между рядами', 'crossAxisAlignment'])
 })
 
+test('what the tags of an app on React Native are told goes by words as well', () => {
+  assert.deepEqual(['themeColor', 'numberOfLines', 'secureTextEntry', 'keyboardType', 'onChangeText'].map(propName), ['Цвет из темы', 'Строк не больше', 'Скрывать буквы', 'Клавиатура', 'Что делает ввод'])
+  assert.deepEqual([valueOf('email-address', 'keyboardType'), valueOf('number-pad', 'keyboardType')], ['Для почты', 'Для чисел'])
+})
+
 test('a switch that puts something in says so', () => {
   assert.deepEqual(['showIcon', 'withTime', 'hasOldPrice', 'showFooter', 'showLabel', 'showControls', 'showLoadingIndicator', 'showBackButton'].map(propName), ['Показать иконку', 'Показать время', 'Показать старую цену', 'Показать нижнюю часть', 'Показать подпись', 'Показать кнопки управления', 'Показать значок загрузки', 'Показать кнопку назад'])
   // "Показать не больше" would be no Russian.
