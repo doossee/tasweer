@@ -827,7 +827,8 @@
 
   /** The page hears of every code that is going to run a moment before it does. */
   const learn = ({ version, files, wears: worn, gone: words = [] }) => {
-    bare()
+    // It may be told more of the code that runs already, and then nothing is left to wait for.
+    if (!versions.has(version)) bare()
     gone = new Map(words)
     filled = words.flatMap(([, , was, is, others]) => (was ? [fill(was, is, others)] : []))
     const told = Object.fromEntries(Object.entries(files).map(([file, places]) => [file, new Map(places.map((place) => [place.at, place]))]))

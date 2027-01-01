@@ -119,6 +119,30 @@ test('страница приложения слышит, где в коде е�
   await assert.rejects(lab.listen('two', () => {}, 'http://elsewhere.test'), /403/)
 })
 
+test('страница узнаёт виджет, файл которого появился вместе с ней или позже неё', async (t) => {
+  const lab = await openShop(t)
+  const news = []
+  const line = await lab.listen('one', (...one) => news.push(one))
+  await lab.wait(() => news.length)
+  /** How many widgets with such a name the page knows by now. */
+  const known = (tag) => news.findLast(([name, { files }]) => name === 'places' && files['pages/home_page.dart'])[1].files['pages/home_page.dart'].filter((place) => place.tag === tag).length
+  const note = (name) => `import 'package:flutter/material.dart';\n\nclass ${name} extends StatelessWidget {\n  const ${name}({super.key});\n\n  @override\n  Widget build(BuildContext context) => const Text('Заметка');\n}\n`
+  const put = (name) => lab.put(HOME, `import '../widgets/${name}.dart';\n${lab.onDisk(HOME).replace('const SizedBox(height: 8),', `const SizedBox(height: 8),\n          const ${name}(),`)}`)
+
+  put('Note')
+  lab.put('lib/widgets/Note.dart', note('Note'))
+  await lab.wait(() => known('Note') === 1)
+  put('Later')
+  await lab.wait(() => lab.shown(HOME).includes('const Later()'))
+  assert.equal(known('Later'), 0)
+  const reloads = lab.asked().length
+  lab.put('lib/widgets/Later.dart', note('Later'))
+  await lab.wait(() => known('Later') === 1)
+  assert.match(lab.shown('lib/widgets/Later.dart') ?? '', /class Later/)
+  assert.ok(lab.asked().length > reloads)
+  line.close()
+})
+
 test('пока приложение на странице ещё запускается, новая правка его ждёт, но не вечно', async (t) => {
   const lab = await openShop(t)
   /** A page of the app: it hears the news, and says when its app is there. */
