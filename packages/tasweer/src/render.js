@@ -18,6 +18,7 @@ import { libraryPuts } from './library.js'
 import { changeList } from './lists.js'
 import { classesNow, everyClass, inQuotes, ownOf, redress } from './looks.js'
 import { namesOf, renamed } from './names.js'
+import { putLook } from './native/write.js'
 import { readMarkup } from './nodes.js'
 import { withOwnNames } from './ownnames.js'
 import { changePaint } from './paints.js'
@@ -245,6 +246,8 @@ const change = {
   inline(s, mod, { id, changes }) {
     putInTag(s, mod, need(mod.elements, id), Object.assign({}, ...Object.values(changes).map(({ css }) => css)), marksOf(changes))
   },
+  /** Another look of a block in an app on React Native. */
+  look: putLook,
   prop(s, mod, edit) {
     const element = need(mod.elements, edit.id)
     // Without what it is known by, `<button appButton>`, it would be no component any more.

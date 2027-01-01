@@ -8,6 +8,7 @@ import { EditError } from './errors.js'
 import { holdersOf } from './holders.js'
 import { libraryEdit, libraryOf } from './library.js'
 import { everyClass } from './looks.js'
+import { lookEdit, targetOf } from './native/looks.js'
 import { isSfc } from './nodes.js'
 import { apply } from './render.js'
 import { alikeIn, hasStyles, isBound, placeFor, roomIn, ruleAt, ruleFor, rulesIn, sheetsIn, takesFrom, toldIn, wordsIn } from './sheets.js'
@@ -90,11 +91,11 @@ const isSameRule = (e, { file, sheet, selector, at = [], nth = 0 }) => e.type ==
 const isSameToken = (e, { file, component, token }) => e.type === 'library' && e.file === file && e.component === component && e.token === token
 
 /** One more change behind all others. What they have said of the same lines since the last one of its kind counts. */
-function withChange(before = {}, key, { css, util, isTurned, isImportant }) {
+function withChange(before = {}, key, { css, util, ...more }) {
   const { [key]: last, ...others } = before
   const keys = Object.keys(before)
   const since = last ? keys.slice(keys.indexOf(key) + 1).flatMap((one) => Object.keys(before[one].css)) : []
-  return { ...others, [key]: { css: { ...Object.fromEntries(Object.entries(last?.css ?? {}).filter(([name]) => !since.includes(name))), ...css }, util, ...(isTurned && { isTurned }), ...(isImportant && { isImportant }) } }
+  return { ...others, [key]: { css: { ...Object.fromEntries(Object.entries(last?.css ?? {}).filter(([name]) => !since.includes(name))), ...css }, util, ...Object.fromEntries(Object.entries(more).filter(([, value]) => value)) } }
 }
 /** Whether some stylesheet of the project takes its lines from the rules about these classes. */
 function isTaken(project, selector) {
@@ -153,9 +154,20 @@ export async function stagePiece(project, { name, piece, id, changes }, together
     if (color !== undefined && paint === null) throw new EditError('Такого цвета на сайте нет.')
     const lines = Object.fromEntries(Object.entries(css).map(([line, value]) => [line, value === '' && paint !== null ? paint : value]))
     const isGone = Object.values(lines).every((value) => value === null)
+    const looks = new Map()
+    for (const way of ways) if (way.to === 'look') looks.set(way, await lookEdit(project, way, lines))
     const done = ways.some((given) => {
       const way = given.to === 'own' ? ownPlace(given) : given
       if (!way) return false
+      if (way.to === 'look') {
+        const { names, exact, ...put } = looks.get(way) ?? {}
+        const wish = { css: lines, util, isTurned, names, exact }
+        const isSame = (e) => e.type === 'look' && targetOf(e) === targetOf(put)
+        const mod = put.file && project.isModule(put.file) ? project.live(project.read(put.file)) : null
+        if (!mod || !fits(mod, { type: 'look', ...put, changes: withChange({}, key, wish) })) return false
+        add(isSame, (last) => ({ type: 'look', ...told, ...(last?.born ? { ...last, ...told } : put), changes: withChange(last?.changes, key, wish) }))
+        return true
+      }
       if (way.to === 'style') {
         const { live, element } = project.find(id)
         const change = { type: 'inline', id, changes: { [key]: { css: lines, util, isTurned } } }

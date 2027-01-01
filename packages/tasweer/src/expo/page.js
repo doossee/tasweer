@@ -47,8 +47,20 @@ function pageLine(address, ...ways) {
   open()
 }
 
+/** Keeps where in the code each style of the app comes from, for the editor: the code tells of them as it makes them, see native/places.js. Runs in the page, so it may use nothing from this file. */
+function keepLooks() {
+  const known = new WeakMap()
+  const keep = (key, style) => { if (style && typeof style === 'object') known.set(style, key) }
+  window.__tasweerLook = Object.assign((key, made, isTable) => {
+    if (isTable) for (const entry of Object.keys(made ?? {})) keep(`${key}.${entry}`, made[entry])
+    else keep(key, made)
+    return made
+  }, { of: (style) => known.get(style) })
+}
+
 const lineAt = (base) => JSON.stringify(base.replace(/\/$/, '') + LINE)
 export const pageScript = (base) => `(${pageLine})(${lineAt(base)}, ${unchanged}, ${patient});
+(${keepLooks})();
 (${pageScroll})((save) => addEventListener('pagehide', save))`
 /** For the note that stands there while the app cannot be built: it goes as soon as that is mended. */
 export const waitScript = (base) => `(${pageLine})(${lineAt(base)})`

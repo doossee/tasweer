@@ -76,16 +76,22 @@ function nameFor(project, live, element, { file, sheet, source, busy = [] }) {
     for (const mod of project.scan().mods.values()) for (const one of project.live(mod).elements.values()) add(everyClass(one.className))
   }
   const style = styleOf(own, source === null ? 'kebab' : 'camel')
-  const word = wordFor(element)
+  return freeName(live, element, { word: wordFor(element), style, taken, isSmall: isAlone && (source !== null || busy !== true), namesOf: (at) => wornBy(live, at, source) })
+}
+
+/**
+ * The simplest name for a look of its own that nothing else goes by: a word for the block, or with what stands around it, or with its component.
+ * @param {{ word: string, style: keyof STYLES, taken: Set<string>, isSmall: boolean, namesOf(element: object): string[] }} how `isSmall` where a word alone will do, and `namesOf` gives what another block goes by already
+ */
+function freeName(live, element, { word, style, taken, isSmall, namesOf }) {
   /** What stands before the word: the nearest thing around it that has a name, and the component. */
   const around = []
   for (let at = live.elements.get(element.parent); at && !around.length; at = live.elements.get(at.parent)) {
-    const all = wornBy(live, at, source).filter((name) => /^[a-z][\w-]*$/i.test(name) && !classKey(name) && !/\d{3}|__[\w-]*\d/.test(name)).map(wordsOf)
+    const all = namesOf(at).filter((name) => /^[a-z][\w-]*$/i.test(name) && !classKey(name) && !/\d{3}|__[\w-]*\d/.test(name)).map(wordsOf)
     const words = all.find((one) => one.length && one.length < LONG && one.at(-1) !== word) ?? []
     around.push(...(words.length > 1 && EMPTY.test(words.at(-1)) ? words.slice(0, -1) : words))
   }
   const component = wordsOf(element.owner ?? '').slice(0, LONG)
-  const isSmall = isAlone && (source !== null || busy !== true)
   const longer = [around, component].filter((words) => words.length && /^[a-z]/.test(words[0]) && words.at(-1) !== word).map((words) => [...words, word])
   // `top-bar-title` would pass for a place on the page, and `topbar-title` is a name.
   const glued = longer.flatMap(([first, second, ...rest]) => (rest.length ? [[first + second, ...rest]] : []))
@@ -99,6 +105,15 @@ function nameFor(project, live, element, { file, sheet, source, busy = [] }) {
   let n = 2
   while (!isFree(base ? next(base, n) : `${word}${n}`)) n++
   return base ? next(base, n) : `${word}${n}`
+}
+
+/** What the tags of an app on React Native are called, where their own last word says something else. */
+const PARTS = new Map(Object.entries({ view: 'box', pressable: 'button', opacity: 'button', highlight: 'button', feedback: 'button', linking: 'link', input: 'input', image: 'image', background: 'image', media: 'image' }))
+/** A name for a new style in a table that has some already. `namesOf` gives those that another block goes by. */
+export function entryFor(live, element, taken, namesOf) {
+  const last = wordsOf(element.tag.split('.').at(-1)).at(-1) ?? ''
+  const word = /^h[1-6]$/.test(last) ? 'title' : (PARTS.get(last) ?? (/^[a-z][a-z\d]{0,11}$/.test(last) ? last : 'box'))
+  return freeName(live, element, { word, style: styleOf([...taken], 'camel'), taken, isSmall: true, namesOf })
 }
 
 /** What the code of a file calls a sheet that has other names on the page. Null for one that everybody knows by its classes, and undefined for one that the file does not take. */

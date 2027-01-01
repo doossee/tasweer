@@ -1,0 +1,203 @@
+// Another look of a block in an app on React Native: into a style that the code has, or into a new one for this block alone.
+import { attrNode, setAttr } from '../attrs.js'
+import { EditError } from '../errors.js'
+import { quoteOf } from '../imports.js'
+import { changed, ofLines } from '../inline.js'
+import { step } from '../layout.js'
+import { bare } from '../nodes.js'
+import { placesIn } from './places.js'
+import { aboutOf, FAMILIES, isShare, sayAll, valueFor } from './styles.js'
+
+const worked = () => new EditError('Это значение считает код, здесь его не изменить. Попросите Claude.')
+const strange = (value) => new EditError(`На телефоне нет такого значения: ${value}.`)
+const NUMBER = /^-?(\d+\.?\d*|\.\d+)$/
+
+/** Whether a value is only written down here, and no choice is made with it. Names that the file has for its own numbers may be added up. */
+function isPlain(node, isFixed) {
+  const e = bare(node)
+  if (/^(String|Numeric|Null|Boolean)Literal$/.test(e.type) || (e.type === 'TemplateLiteral' && !e.expressions.length)) return true
+  if (e.type === 'ObjectExpression') return e.properties.every((p) => p.type === 'ObjectProperty' && !p.computed && isPlain(p.value, isFixed))
+  if (e.type === 'ArrayExpression') return e.elements.every((one) => one && one.type !== 'SpreadElement' && isPlain(one, isFixed))
+  if (e.type === 'UnaryExpression') return isPlain(e.argument, isFixed)
+  let root = e
+  while (root.type === 'MemberExpression' && (!root.computed || /Literal$/.test(root.property.type))) root = bare(root.object)
+  if (root.type === 'Identifier') return true
+  const isSum = (one) => /^(Numeric|String)Literal$/.test(one.type) || isFixed(one) || (one.type === 'BinaryExpression' && [one.left, one.right].map(bare).every(isSum))
+  return e.type === 'BinaryExpression' && isSum(e)
+}
+
+/** What a style says, name by name. `text` is null where the code works the value out. */
+function saidIn(mod, object) {
+  const { code, imports, ast } = mod
+  const fixed = new Set([...imports.map(({ local }) => local), ...ast.program.body.flatMap((line) => (line.declaration ?? line).declarations?.map(({ id }) => id.name) ?? [])])
+  const isFixed = (node) => { let root = bare(node); while (root.type === 'MemberExpression') root = bare(root.object); return root.type === 'Identifier' && fixed.has(root.name) }
+  return ofLines(code, object, (key, said) => ({ name: key, key, text: isPlain(said, isFixed) ? code.slice(said.start, said.end) : null, isNumber: said.type === 'NumericLiteral' }))
+}
+
+/** The names in a style, each with 0 where the code works its value out. */
+export const saysOf = (mod, object) => Object.fromEntries(saidIn(mod, object).lines.flatMap(({ key, text }) => (key ? [[key, text === null ? 0 : 1]] : [])))
+
+/** How the code writes words: between the quotes that the file has, and weights of letters as it has those. */
+function writerOf(mod) {
+  const quote = quoteOf(mod)
+  const isHeavy = /\bfontWeight:\s*\d/.test(mod.code)
+  /** @param {[string, number][]} [names] what the project calls its sizes, where the code has one of them here */
+  return (key, css, names = []) => {
+    if (isShare(key, css)) return css.replace(/ ?\/ ?/, ' / ')
+    const value = valueFor(key, css)
+    if (value === undefined) throw strange(css)
+    if (typeof value === 'number') return names.find(([, size]) => size === value)?.[0] ?? String(value)
+    if (key === 'fontWeight' && isHeavy && NUMBER.test(value)) return value
+    return quote + value.replace(/\\/g, '\\\\').replaceAll(quote, `\\${quote}`) + quote
+  }
+}
+
+/**
+ * What the names of a style are to say, for lines of CSS that are to be others.
+ * @param {{ key: string, text: string | null }[]} said
+ * @param {Record<string, { value: string | null, names?: [string, number][], isExact?: boolean }>} wanted
+ * @returns {Map<string, string | null>} null for a name that goes
+ */
+export function putsFor(said, wanted, write) {
+  const puts = new Map()
+  const put = (all) => { for (const [key, text] of all) puts.set(key, text) }
+  const left = new Set(Object.keys(wanted))
+  for (const family of FAMILIES) {
+    if (!family.lines.some((line) => left.has(line))) continue
+    const names = [...family.all, ...family.pairs.flatMap((pair) => pair.names), ...family.each.flat()]
+    const wishes = family.lines.map((line, i) => { const wish = wanted[line]; return wish && (wish.value === null ? null : write(family.each[i][0] ?? family.all[0], wish.value, wish.names)) })
+    const found = sayAll(family, said.filter(({ key }) => names.includes(key)), wishes, family.lines.map((line) => Boolean(wanted[line]?.isExact)))
+    if (!found) throw worked()
+    put(found)
+    for (const line of family.lines) left.delete(line)
+  }
+  /** Some names that say one thing together get others in their place. */
+  const instead = (there, next) => {
+    if (there.some(({ text }) => text === null)) throw worked()
+    put(there.filter(({ key }) => !(key in next)).map(({ key }) => [key, null]))
+    put(Object.entries(next).filter(([key, text]) => said.find((one) => one.key === key)?.text !== text))
+  }
+  for (const line of left) {
+    const { value, names } = wanted[line]
+    const there = said.filter(({ key }) => aboutOf(key).lines.includes(line))
+    if (line === 'flex') {
+      const all = said.filter(({ key }) => /^flex(Grow|Shrink|Basis)?$/.test(key))
+      const [grow, shrink, basis] = value?.split(' ') ?? []
+      const isShared = basis === '0%' && shrink === '1'
+      instead(all, value === null ? {} : isShared ? { flex: grow } : { flexGrow: grow, flexShrink: shrink, ...(basis !== 'auto' && { flexBasis: write('flexBasis', basis, names) }) })
+    } else if (line === 'box-shadow') {
+      const all = [...there, ...said.filter(({ key }) => key === 'elevation')]
+      instead(all, value === null || (value === 'none' && all.length) ? {} : { boxShadow: write('boxShadow', value) })
+    } else {
+      const key = there.at(-1)?.key ?? line.replace(/-(\w)/g, (_, letter) => letter.toUpperCase())
+      // `flex: 1` says more than how it grows.
+      if (value === null && there.some((one) => aboutOf(one.key).lines.length > 1)) throw worked()
+      instead(there.filter((one) => aboutOf(one.key).lines.length < 2), value === null ? {} : { [aboutOf(key).lines.length > 1 ? 'flexGrow flexShrink flexBasis'.split(' ').find((one) => aboutOf(one).lines[0] === line) : key]: write(key, value, names) })
+    }
+  }
+  return puts
+}
+
+/** What all changes of an edit come to, line by line. */
+const wantedIn = (changes) => Object.fromEntries(Object.values(changes).flatMap(({ css, names, exact }) => Object.entries(css).map(([line, value]) => [line, { value, ...(names && { names }), ...(exact?.includes(line) && { isExact: true }) }])))
+
+/** A style of the code with other lines in it. Null when nothing is left of it. */
+function restyled(mod, object, wanted) {
+  const style = { ...saidIn(mod, object), isReady: true, quote: quoteOf(mod) }
+  const puts = putsFor(style.lines.filter(({ key }) => key), wanted, writerOf(mod))
+  const lineOf = (key) => style.lines.findLast((line) => line.key === key)
+  /** What is about the same sides or corners stands together. */
+  const nearOf = (key) => { const family = FAMILIES.find((one) => one.lines.includes(aboutOf(key).lines[0])); return family && style.lines.findLast((line) => line.key && family.lines.includes(aboutOf(line.key).lines[0])) }
+  const [own, more] = [new Map(), []]
+  const gone = new Set()
+  for (const [key, text] of puts) {
+    const line = lineOf(key)
+    if (text === null) for (const one of style.lines) one.key === key && gone.add(one)
+    else if (line) own.set(line, text)
+    else more.push([key, text, nearOf(key)])
+  }
+  return { start: style.start, end: style.end, text: changed(style, { puts: own, gone, more }) }
+}
+
+/** A new style, on one line or, where it is one of a table, like the others there. */
+const freshOf = (mod, wanted) => [...putsFor([], wanted, writerOf(mod))].filter(([, text]) => text !== null).map(([key, text]) => `${key}: ${text}`)
+
+/** Puts one more style into a table, behind all others and written the way that they are. */
+function addTo(s, { code }, { node }, entry, lines) {
+  const last = node.properties.at(-1)
+  if (!last) return s.overwrite(node.start, node.end, `{\n${step(code)}${entry}: {\n${lines.map((line) => `${step(code).repeat(2)}${line},\n`).join('')}${step(code)}},\n}`)
+  const lead = code.slice(0, last.start).match(/\s*$/)[0]
+  const indent = lead.match(/[^\n]*$/)[0]
+  const inner = last.value?.type === 'ObjectExpression' && last.value.properties.length ? code.slice(0, last.value.properties[0].start).match(/\s*$/)[0] : `\n${indent}${step(code)}`
+  const isApart = lead.includes('\n') && inner.includes('\n')
+  const body = isApart ? `{${lines.map((line) => `${inner}${line},`).join('')}\n${indent}}` : `{ ${lines.join(', ')} }`
+  const [ended] = code.slice(last.end, node.end - 1).match(/^\s*,([ \t]*(\/\/[^\n]*|\/\*[^\n]*?\*\/))?/) ?? []
+  s.appendLeft(last.end + (ended?.length ?? 0), `${ended === undefined ? ',' : ''}${lead}${entry}: ${body}${ended === undefined ? '' : ','}`)
+}
+
+/** Gives a tag one more style, behind its own and before what the code puts on for a while and what comes from outside. With `isLast` only that stays behind it. */
+function wear(s, mod, element, prop, text, isLast) {
+  const attr = attrNode(element, prop)
+  if (!attr) return setAttr(s, mod, element, prop, { code: text })
+  if (attr.value?.type !== 'JSXExpressionContainer') throw worked()
+  const { given } = placesIn(mod).dresses.find((one) => one.attr === attr) ?? { given: new Set() }
+  const isLater = (node) => given.has(bare(node)) || (!isLast && /^(Conditional|Logical)Expression$/.test(bare(node).type))
+  const put = (node) => {
+    const e = bare(node)
+    if (/Function/.test(e.type)) {
+      const back = e.body.type === 'BlockStatement' ? e.body.body.filter((line) => line.type === 'ReturnStatement') : [{ argument: e.body }]
+      if (back.length !== 1 || !back[0].argument) throw worked()
+      return put(back[0].argument)
+    }
+    if (e.type !== 'ArrayExpression') return isLater(e) ? s.appendLeft(node.start, `[${text}, `).appendRight(node.end, ']') : s.appendLeft(node.start, '[').appendRight(node.end, `, ${text}]`)
+    const all = e.elements
+    if (!all.length) return s.overwrite(e.start, e.end, `[${text}]`)
+    let at = all.length
+    while (at && all[at - 1] && isLater(all[at - 1])) at--
+    // Each of them may stand on a line of its own.
+    const gap = all.length > 1 ? mod.code.slice(all.at(-2).end, all.at(-1).start) : ', '
+    if (at) s.appendLeft(all[at - 1].end, `${/^\s*,\s*$/.test(gap) ? gap : ', '}${text}`)
+    else s.appendLeft(all[0].start, `${text}${/^\s*,\s*$/.test(gap) ? gap : ', '}`)
+  }
+  put(attr.value.expression)
+}
+
+/** Takes a style without any lines out of its tag. */
+function shed(s, mod, element, { node, prop }) {
+  const attr = attrNode(element, prop)
+  const all = bare(attr.value.expression)
+  if (all === node) return s.remove(attr.start - mod.code.slice(0, attr.start).match(/\s*$/)[0].length, attr.end)
+  const at = all.type === 'ArrayExpression' ? all.elements.findIndex((one) => one && bare(one) === node) : -1
+  if (at < 0) return s.overwrite(node.start, node.end, '{}')
+  const { elements } = all
+  // One that stays needs no list around it.
+  if (elements.length === 2 && elements[1 - at] && elements[1 - at].type !== 'SpreadElement') return s.remove(all.start, elements[1 - at].start).remove(elements[1 - at].end, all.end)
+  return at ? s.remove(elements[at - 1].end, elements[at].end) : s.remove(elements[0].start, elements[1]?.start ?? elements[0].end)
+}
+
+/**
+ * @typedef {{ css: Record<string, string | null>, names?: [string, number][], exact?: string[] }} Change lines of CSS: `names` are what the project calls its sizes, and `exact` the lines that have to be said by a name of their own
+ * @typedef {{ of?: string, id?: string, prop?: string, nth?: number, born?: { table?: string, entry?: string }, changes: Record<string, Change> }} LookEdit
+ *   `of` is a style of the file by its name, `styles.card`, and `nth` one of those in a tag. One that is `born` comes into the tag `id`, as an entry of a table or right there
+ */
+/** @param {import('../render.js').Draft} s */
+export function putLook(s, mod, { of, id, prop = 'style', nth, born, changes }) {
+  const { places, tables } = placesIn(mod)
+  const wanted = wantedIn(changes)
+  const element = id === undefined ? null : mod.elements.get(id)
+  if (born) {
+    if (!element) throw new EditError('Этого блока в коде больше нет.')
+    const lines = freshOf(mod, wanted)
+    if (!lines.length) return
+    if (!born.entry) return wear(s, mod, element, prop, `{ ${lines.join(', ')} }`, born.isLast)
+    const table = tables.get(`${mod.file}#${born.table}`)
+    if (!table || places.has(`${table.key}.${born.entry}`)) throw new EditError('Таблицы стилей, куда это записать, больше нет.')
+    addTo(s, mod, table, born.entry, lines)
+    return wear(s, mod, element, prop, `${table.name}.${born.entry}`, born.isLast)
+  }
+  const place = places.get(of === undefined ? `${id}/${prop}/${nth}` : `${mod.file}#${of}`)
+  if (!place?.node) throw new EditError('Этого стиля в коде больше нет.')
+  const { start, end, text } = restyled(mod, place.node, wanted)
+  if (text !== null) return start < end ? s.overwrite(start, end, text) : s.appendLeft(start, text)
+  return element ? shed(s, mod, element, place) : s.overwrite(place.node.start, place.node.end, '{}')
+}

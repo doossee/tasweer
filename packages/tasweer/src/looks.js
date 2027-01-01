@@ -51,7 +51,7 @@ const isUnquoted = (node) => node?.type === 'OpaqueExpression' && typeof node.va
 const isPlain = ({ value }) => value?.type === 'StringLiteral' || isUnquoted(value?.expression)
 
 /** What a framework works out anew when something changes: `computed(() => …)` and `useMemo(() => …, [])` give what their function does, and `$derived(…)` is the value itself. */
-function workedOut(node) {
+export function workedOut(node) {
   if (node?.type !== 'CallExpression') return null
   const { callee, arguments: [made] } = node
   const name = callee.type === 'MemberExpression' ? `${callee.object.name}.${callee.property.name}` : callee.name
@@ -60,7 +60,7 @@ function workedOut(node) {
 }
 
 /** What the code of this file calls by a name, once and for all. One that other files know too is not only its own. */
-function called(name, at) {
+export function called(name, at) {
   const inner = at.way.findLastIndex((node) => node.type !== 'Program' && madeBy(node).has(name))
   const home = at.way[Math.max(0, inner)]
   // A block of Svelte may have lines of its own among its markup: `{@const tone = …}`.
@@ -75,7 +75,7 @@ function called(name, at) {
 }
 
 /** All that a function may give back. */
-function returnsOf(made, at) {
+export function returnsOf(made, at) {
   if (made.body.type !== 'BlockStatement') return [{ ...at, node: made.body, way: [...at.way, made] }]
   const found = []
   const visit = (node, way) => {
@@ -94,7 +94,7 @@ function tablesOf(node, at) {
   if (either) return either.flatMap((way) => tablesOf(way, at))
   return behind(e, at).flatMap((found) => (found ? tablesOf(found.node, found) : null))
 }
-const nameOf = ({ computed, key }) => (computed ? null : (key?.name ?? key?.value))
+export const nameOf = ({ computed, key }) => (computed ? null : (key?.name ?? key?.value))
 
 /** So many names may lead from one to another. More of them is one that leads to itself. */
 const DEEP = 12

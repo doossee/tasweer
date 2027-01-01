@@ -79,6 +79,8 @@ const CODE = /(?<!\.(d|test|spec|stories))\.[cm]?[jt]sx?$/
 const SHOWS = /\.([jt]sx?|vue|svelte|astro)$/
 /** Files that may hold a class of Angular. */
 const CLASSES = /(?<!\.(d|test|spec|stories))\.ts$/
+/** A file without markup that holds styles of React Native. */
+const SAYS_STYLES = /\b(StyleSheet|ViewStyle|TextStyle|ImageStyle)\b/
 
 /** All files of a folder, without those of the folders in `apart`. */
 function* walk(dir, apart = new Set(), isInner = false) {
@@ -388,6 +390,7 @@ export class Project {
       return CLASSES.test(file) && (hasClasses(codeOf()) || /\b(cva|tv)\s*\(/.test(codeOf()))
     }
     if (this.lang !== 'jsx') return /(?<!\.(d|test|spec|stories))\.[jt]s$/.test(file) && /\b(cva|tv)\s*\(/.test(codeOf())
+    if (this.known.native && /(?<!\.(d|test|spec|stories))\.[cm]?[jt]s$/.test(file) && SAYS_STYLES.test(codeOf())) return true
     return Boolean(this.known.loose) && /\.[cm]?js$/.test(file) && hasMarkup(file, codeOf())
   }
 

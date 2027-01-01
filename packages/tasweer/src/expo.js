@@ -15,6 +15,7 @@ import { pageScript, waitScript } from './expo/page.js'
 import { pagesIn } from './expo/pages.js'
 import { frontOf, launcher, scriptsOf } from './front.js'
 import { IconBook } from './iconbook.js'
+import { signLooks } from './native/places.js'
 import { srcOf } from './platforms/expo.js'
 import { listen } from './ports.js'
 import { proxyTo } from './proxy.js'
@@ -106,7 +107,8 @@ export async function openExpo(root, { port: given = FIRST, isOnly = false, env 
     // Metro says better what is wrong with it.
     if (!mod) return null
     project.follow(new Map([[file, mod]]))
-    return preview(project.shown(mod)).code
+    const shown = project.shown(mod)
+    return preview(shown, null, (s) => signLooks(s, shown)).code
   }
   const said = ({ id, file }) => {
     let text = null
@@ -143,7 +145,7 @@ export async function openExpo(root, { port: given = FIRST, isOnly = false, env 
       base: BASE,
       publicDir: path.join(root, 'public'),
       src: srcOf(root),
-      known: { loose: true, made: () => MADE, behind, ...(config.routes && { pages: () => pagesIn(filesNow(), config.routes) }) },
+      known: { loose: true, native: true, made: () => MADE, behind, ...(config.routes && { pages: () => pagesIn(filesNow(), config.routes) }) },
       logger: { info: console.log, error: console.error },
       listening,
       resolve: async (source, importer) => resolve(source, importer),
