@@ -125,7 +125,7 @@ function broughtBy(from, files) {
  */
 const AS_THERE = new Set(['http', 'dio', 'dio_cookie_manager', 'cookie_jar', 'web_socket', 'web_socket_channel', 'socket_io_client', 'universal_io', 'grpc', 'sqflite_common', 'sembast', 'logger'])
 /** Those that call a library for processors by themselves, and have an engine here for it: see ffi.js. They do their work on other threads too. */
-const ON_MACHINE = new Set(['sqlite3', 'drift', 'drift_flutter', 'sqlite_async', 'sqflite_common_ffi'])
+const ON_MACHINE = new Set(['sqlite3', 'drift', 'drift_flutter', 'sqlite_async', 'sqflite_common_ffi', 'isar', 'isar_community'])
 
 /** Each thing that the compiler has found wrong begins with its place. Those in the code of the app itself, and not in what is added to it here. */
 const ERRORS = /^(?=\S.*?\.dart:\d+:\d+: Error:)/m
@@ -133,7 +133,7 @@ const OWN_CODE = /^(?:org-dartlang-app:\/*)?lib[\\/](?!tasweer_bridge[\\/])/
 
 /** What stands behind that library in the page, and by what code shows that it has use for it: the engines are those of app/native.js. */
 const PART = new URL('./app/native.dart', import.meta.url)
-const ENGINES = { sqlite: /\bsqlite3_open_v2\b/ }
+const ENGINES = { sqlite: /\bsqlite3_open_v2\b/, isar: /\bisar_instance_create\b/ }
 
 const written = (text) => JSON.stringify(text).replaceAll('$', '\\$')
 /** What a phone says of the place that it is in, for a plugin that asks in a language of its own. */
@@ -152,6 +152,22 @@ const placesOf = (home, { name, country, latitude, longitude }) => {
 }
 const silent = (names) => Object.fromEntries(names.split(' ').map((name) => [name, null]))
 const CHROME = 'Mozilla/5.0 (Linux; Android 15; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36'
+const ISAR = {
+  swaps: [
+    // On a phone each thread has databases of its own, and one may open there what another has open.
+    [/^import 'dart:developer';$/m, "$& import 'dart:isolate' show Isolate;"],
+    [/\bstatic final Map<String, Isar> _instances = <String, Isar>\{\};/, 'static final Expando<Map<String, Isar>> _instancesOf = Expando<Map<String, Isar>>(); static Map<String, Isar> get _instances => _instancesOf[Isolate.current] ??= <String, Isar>{};'],
+    // In a page a list of what lies in the memory has all of that for its buffer, and on a phone no more than itself.
+    [/\.asTypedList\(maxBufferSize\)\.buffer;/, '.asTypedList(maxBufferSize);'],
+    [/\bbuffer\.asUint8List\(writtenBytes\)/, 'Uint8List.sublistView(buffer, writtenBytes)'],
+    // Each number that has nothing behind its point is a whole one and a broken one there at once. So whether the database is asked for broken ones is told by the kind of the property.
+    [/\bif \(firstVal is double\)/g, 'if (firstVal is double && _hasBroken(schema.property(index.properties.first.name).type))'],
+    [/\bif \((val is int|lower is int && upper is int)\)(?= \{\s+if \(propertyId == null\))/g, 'if ($1 && !_isBroken)'],
+    [/\bfinal filterPtr = alloc<Pointer<CFilter>>\(\);(?=\s+switch \(condition\.type\))/, '$& _isBroken = _hasBroken(property?.type);'],
+    [/^Object _prepareValue\(/m, 'bool _isBroken = false; bool _hasBroken(IsarType? type) => const <IsarType>{IsarType.float, IsarType.double, IsarType.floatList, IsarType.doubleList}.contains(type); $&'],
+  ],
+}
+
 /**
  * What some packages need beside that, by their names. `swaps` are words for others, and `own` is what the functions of a class do here, null for nothing. `isOnlyThere` says that the Firebase of the app is
  * for phones alone, and `phone` that all of it is.
@@ -225,6 +241,8 @@ const MORE = {
   geocoding_darwin: ({ town }) => placesOf('GeocodingDarwin', town),
   nfc_manager: () => ({ own: { HostApiPigeon: Object.fromEntries(['nfcAdapterIsEnabled', 'tagSessionReadingAvailable'].map((name) => [name, 'async { return true; }'])) } }),
   firebase_app_check_web: ({ isOnlyThere }) => isOnlyThere && { own: { FirebaseAppCheckWeb: silent('activate getToken getLimitedUseToken setTokenAutoRefreshEnabled onTokenChange') } },
+  isar: ({ phone }) => phone && ISAR,
+  isar_community: ({ phone }) => phone && ISAR,
 }
 
 /** The part of a plugin for browsers that does nothing. */

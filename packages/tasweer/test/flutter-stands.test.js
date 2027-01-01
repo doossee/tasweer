@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
-import { forBrowser } from '../src/flutter/browser.js'
+import { forBrowser, shortened } from '../src/flutter/browser.js'
 import { ffiOf, isNative, withNative } from '../src/flutter/ffi.js'
 import { isForWeb, optionsIn } from '../src/flutter/firebase.js'
 import { packagesOf } from '../src/flutter/packages.js'
@@ -501,6 +501,73 @@ test('слишком длинные для браузера числа в пак
   assert.deepEqual([...all.put().keys()], ['bridge'])
   assert.equal(read('copy/.dart_tool/tasweer/bridge/lib/bridge.dart'), `${is}${code.split('\n')[1]}\n`)
   assert.equal(all.learn(`${at('bridge/lib/bridge.dart')}:2:1: Error: x`), false)
+})
+
+test('сумма текста, которую браузер считает лишь примерно, считается точно', () => {
+  const code = `int fastHash(String string) {
+  var hash = 0xcbf29ce484222325;
+
+  var i = 0;
+  while (i < string.length) {
+    final codeUnit = string.codeUnitAt(i++); // the hash of each letter
+    hash ^= codeUnit >> 8;
+    hash *= 0x100000001b3;
+    hash ^= codeUnit & 0xFF;
+    hash *= 0x100000001b3;
+  }
+
+  return hash;
+}
+`
+  const next = shortened(code)
+  assert.equal(next.split('\n').length, code.split('\n').length)
+  // The same in JavaScript, where numbers are those that Dart has in a page.
+  const own = new Function('string', next.slice(next.indexOf('{') + 1, next.lastIndexOf('}'))
+    .replaceAll('final ', 'const ').replaceAll('codeUnitAt', 'charCodeAt').replace(/([\w.]+(?: \* \w+)?) ~\/ (\w+)/g, 'Math.floor($1 / $2)').replace(/hash \^= ([^;]+);/g, 'hash = (hash ^ ($1)) >>> 0;'))
+  const exact = (text) => {
+    let hash = 0xcbf29ce484222325n
+    for (let i = 0; i < text.length; i++) for (const part of [text.charCodeAt(i) >> 8, text.charCodeAt(i) & 255]) hash = BigInt.asUintN(64, (hash ^ BigInt(part)) * 0x100000001b3n)
+    return Number(BigInt.asIntN(64, hash))
+  }
+  for (const text of ['', 'a', 'Anna', 'ANNA', 'Чай зелёный', 'чай '.repeat(300)]) assert.equal(own(text), exact(text), text.slice(0, 20))
+  // Where more is done with the number, nobody knows what of it is meant.
+  const other = code.replace('return', 'hash = hash.abs();\n  return')
+  assert.match(shortened(other), /var hash = \d{19};/)
+})
+
+test('база isar берёт свою часть для телефона, и то, что страница понимает иначе, в ней сказано яснее', (t) => {
+  const isar = {
+    'app/lib/main.dart': "import 'package:isar_community/isar.dart';\nvoid main() => open();\n",
+    'isar_community/lib/isar.dart': "import 'dart:developer';\nimport 'src/web.dart' if (dart.library.ffi) 'src/core.dart';\npart 'src/isar.dart';\n",
+    'isar_community/lib/src/isar.dart': "part of '../isar.dart';\nclass Isar {\n  static final Map<String, Isar> _instances = <String, Isar>{};\n}\n",
+    'isar_community/lib/src/web.dart': 'void open() {}\n',
+    'isar_community/lib/src/core.dart': `import 'dart:ffi';
+import 'dart:typed_data';
+final class CObject extends Struct {
+  @Int64()
+  external int id;
+  external Pointer<Uint8> buffer;
+}
+void open() => lib.lookupFunction<Uint32 Function(), int Function()>('isar_instance_create')();
+void write() {
+    final buffer = bufferPtr.asTypedList(maxBufferSize).buffer;
+      final objBuffer = buffer.asUint8List(writtenBytes);
+}
+`,
+    'sdk/bin/cache/dart-sdk/lib/ffi/ffi.dart': 'library dart.ffi;\nabstract final class NativeType {}\n',
+    'sdk/bin/cache/dart-sdk/lib/libraries.json': JSON.stringify({ dartdevc: { libraries: {} }, vm_common: { libraries: { ffi: {} } } }),
+  }
+  const { all, read } = stands(t, isar, { phone: 'ios', others: ['isar_community'] })
+  all.put()
+  assert.deepEqual(all.engines, ['isar'])
+  const made = (file) => read(`copy/.dart_tool/tasweer/${file}`)
+  // Each thread has its own ones, as on a phone.
+  assert.match(made('isar_community/lib/isar.dart'), /^import 'dart:developer'; import 'dart:isolate' show Isolate;\nimport 'src\/core\.dart';\n/)
+  assert.match(made('isar_community/lib/src/isar.dart'), /static Map<String, Isar> get _instances => _instancesOf\[Isolate\.current\] \?\?= <String, Isar>\{\};$/m)
+  assert.match(made('isar_community/lib/src/core.dart'), /^ {4}final buffer = bufferPtr\.asTypedList\(maxBufferSize\);\n {6}final objBuffer = Uint8List\.sublistView\(buffer, writtenBytes\);$/m)
+  assert.match(made('tasweer_ffi/lib/structs.dart'), /^import 'package:isar_community\/src\/core\.dart' as part0;$/m)
+  // One that is made for browsers too has the part for those.
+  assert.equal(stands(t, isar, { others: ['isar_community'] }).all.put().size, 0)
 })
 
 test('на страницу попадает то, что плагин просит туда вставить', (t) => {

@@ -11,8 +11,23 @@ import { isPigeon, quieted } from './quiet.js'
 const LAST = BigInt(2 ** 63 - 1024)
 const LONG = /\b(\d[\d_]{15,}|0[xX][\da-fA-F_]{14,})\b/
 
+/** The sum that the database isar has in its handbook for numbers out of texts, and which many others have as well: it begins with this number, and goes on by the other. */
+const SUM = /\b(?:var|int) (\w+) = 0xcbf29ce484222325;([^]*?)\breturn \1;/gi
+/**
+ * A browser has it only nearly, and very different texts get the same number then, so that one object takes the place of another. Here its two halves are reckoned each by itself.
+ * @param {string} code
+ */
+const withSums = (code) => code.replace(SUM, (all, name, within) => {
+  const [above, times] = [`${name}Above`, new RegExp(`\\b${name} \\*= 0x100000001b3;`, 'gi')]
+  const next = within.replace(times, `{ ${above} = ${above} * 435 + ${name} * 256 + ${name} * 435 ~/ 0x100000000; ${name} = ${name} * 435 % 0x100000000; ${above} %= 0x100000000; }`)
+  // Where something else is done with it, it stays as it is.
+  if (next === within || new RegExp(`\\b${name}\\b(?! \\^= )`).test(within.replace(times, '').replace(/\/\/.*/g, ''))) return all
+  return `var ${name} = 0x84222325, ${above} = 0xcbf29ce4;${next}return (${above} < 0x80000000 ? ${above} : ${above} - 0x100000000) * 0x100000000 + ${name};`
+})
+
 /** A browser has no exact number for many of the long ones, and code with such a number is refused. Programs that write code like to put them there, as the names of things, and there the nearest one does. */
-export function shortened(code) {
+export function shortened(long) {
+  const code = withSums(long)
   if (!LONG.test(code)) return code
   let words
   try {
