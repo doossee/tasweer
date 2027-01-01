@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import './alias.js'
 
-const { dresserOf, isForeign, isMade, isTaken, lineOf, ownAt } = await import('../src/lib/design.ts')
+const { dresserOf, groundIn, isForeign, isMade, isTaken, lineOf, ownAt } = await import('../src/lib/design.ts')
 const { slotFor, slotsFor, variantsOn, wearers } = await import('../src/lib/dress.ts')
 const { hasClasses } = await import('../src/lib/kinds.ts')
 const { homeOfPiece, linesOf, nameOf } = await import('../src/lib/words.ts')
@@ -163,6 +163,34 @@ test('a press goes to a block of the component that is open, and to nothing besi
   const words = chain(['page'], ['copy'], ['row'], ['words'])
   assert.deepEqual([at(words, { key: 'Tabs' }), at(words.parent.parent, { key: 'Tabs' }), at(chain(['page'], ['beside']), { key: 'Tabs' }), at(null, { key: 'Tabs' })], ['words', 'copy', null, null])
   assert.deepEqual([at(words, { block: 'words' }), at(words.parent, { block: 'words' })], ['words', null])
+})
+
+test('where only one place is open all that it shows is a part of it, and another copy lies beside it', () => {
+  globalThis.CSS ??= { escape: String }
+  const model = modelOf(
+    [
+      element('card', { component: 'Card', owner: 'Page' }), element('title', { owner: 'Card' }), element('send', { tag: 'Button', component: 'Button', owner: 'Card' }), element('face', { tag: 'button', owner: 'Button' }),
+      element('rows', { component: 'Rows', owner: 'Card' }), element('line', { owner: 'Rows' }), element('given', { owner: 'Page' }),
+    ],
+    { Card: { key: 'Card', kind: 'component', usages: ['card'] }, Button: { key: 'Button', kind: 'component', usages: ['send', 'x'] }, Rows: { key: 'Rows', kind: 'single', usages: ['rows'] } }
+  )
+  /** One copy of the card with all that is in it. The class of its place is on the outermost element. */
+  const cardWith = (mark) => {
+    const made = (id, parent) => ({ id, parent, children: [], doms: [{ closest: (one) => (mark && one === `.${mark}` ? {} : null), querySelector: () => null }] })
+    const card = made('card', null)
+    const [title, send, rows, given] = ['title', 'send', 'rows', 'given'].map((id) => made(id, card))
+    return { card, title, send, face: made('face', send), rows, line: made('line', rows), given }
+  }
+  const [front, other] = [cardWith('front-card'), cardWith(null)]
+  const tree = treeOf(...Object.values(front), ...Object.values(other))
+  const open = { key: 'Card', block: null, stage: false, mark: 'front-card' }
+  const taken = (nodes) => Object.values(nodes).filter((node) => isTaken(model, tree, node, open, {})).map(({ id }) => id)
+  assert.deepEqual([taken(front), taken(other)], [['card', 'title', 'send', 'rows', 'line'], []])
+  const at = (hit, mark) => ownAt(model, hit, { ...open, mark })?.id ?? null
+  assert.deepEqual([at(front.face, 'front-card'), at(front.given, 'front-card'), at(other.title, 'front-card'), at(other.title, undefined)], ['send', 'card', null, 'title'])
+  // What another component has made of it is found in it, and what the page has put there is not.
+  const isIn = (within, node, mark) => groundIn(model, tree, within, { key: 'Card', mark }).isIn(node.doms[0])
+  assert.deepEqual([isIn(front.card, front.face, 'front-card'), isIn(front.card, front.line, 'front-card'), isIn(front.card, front.given, 'front-card'), isIn(front.send, front.title, 'front-card'), isIn(front.card, front.face, undefined)], [true, true, false, false, false])
 })
 
 const slot = (target, classes) => ({ target, classes })
