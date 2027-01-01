@@ -24,7 +24,7 @@ import { asShares } from '../dart/stand.js'
 import { colorAt, skinIn } from '../dart/theme.js'
 import { countsOf, sizedAs, sumOf } from '../dart/units.js'
 import { isSame } from '../dart/uses.js'
-import { contextAt, themed, UNITS, valueOf } from '../dart/values.js'
+import { knowsTheme, themed, UNITS, valueOf } from '../dart/values.js'
 import { EditError } from '../errors.js'
 import { letterOf } from '../glyphs.js'
 import { closest, LEVELS } from '../icons.js'
@@ -205,7 +205,7 @@ export class FlutterProject extends Project {
 
   /** The parser asks what is known of the project that it reads for. */
   introduce() {
-    knowProject({ libraries: this.libraries, root: this.root, name: this.name, way: this.takes.way, homes: (name) => this.home(name), uriOf: (file) => this.uriOf(this.rel(file)), addressOf: (set) => this.addressOfSet(set), isSliver: (thing) => this.isSliver(thing), counts: () => this.counts(), fields: () => this.fields(), copiesOf: (thing, unit) => this.copiesOf(thing, unit), wide: () => this.wide(), nowIn: (unit) => this.nowIn(this.rel(unit.path)) })
+    knowProject({ libraries: this.libraries, root: this.root, name: this.name, way: this.takes.way, homes: (name) => this.home(name), uriOf: (file) => this.uriOf(this.rel(file)), addressOf: (set) => this.addressOfSet(set), isSliver: (thing) => this.isSliver(thing), counts: () => this.counts(), fields: () => this.fields(), copiesOf: (thing, unit) => this.copiesOf(thing, unit), wide: () => this.wide(), nowIn: (unit) => this.nowIn(this.rel(unit.path)), isTested: (name) => this.isTested(name) })
   }
   parse(rel, code) {
     this.introduce()
@@ -220,6 +220,12 @@ export class FlutterProject extends Project {
 
   nowIn(file) {
     return this.isModule(file) ? this.live(this.read(file)) : null
+  }
+  /** The tests are no part of the app, and nobody else reads them here. */
+  isTested(name) {
+    const word = new RegExp(`(?<![\\w$])${name}(?![\\w$:])`)
+    const isAsking = (dir) => fs.readdirSync(dir, { recursive: true }).some((file) => file.endsWith('.dart') && word.test(fs.readFileSync(path.join(dir, file), 'utf8')))
+    return ['test', 'integration_test'].some((dir) => this.exists(dir) && isAsking(path.join(this.root, dir)))
   }
 
   /** What the app may count its sizes in, beside pixels. An older package does not have all of them. */
@@ -660,10 +666,11 @@ export class FlutterProject extends Project {
 
   /** The code of a plain block, as this version of Flutter has it. */
   block(kind, live, goal) {
-    const hasTheme = Boolean(goal && contextAt(goal.way) && this.drawn('Theme'))
+    const at = goal && { code: live.code, scope: live.unit, libraries: this.libraries, way: goal.way }
+    const hasTheme = Boolean(at && this.drawn('Theme') && knowsTheme(at))
     const units = unitsIn(live)
     const sized = (size, of) => sizedAs(size, of, units)
-    const style = (name, px) => (hasTheme ? themed(['textTheme', name], { code: live.code, scope: live.unit, libraries: this.libraries, way: goal.way }) : `TextStyle(fontSize: ${sized(String(px), 'text')}, fontWeight: FontWeight.w600)`)
+    const style = (name, px) => (hasTheme ? themed(['textTheme', name], at) : `TextStyle(fontSize: ${sized(String(px), 'text')}, fontWeight: FontWeight.w600)`)
     const row = this.drawn('Row')
     const gap = (of) => (row && this.libraries.toldBy(row).some((t) => t.name === 'spacing') ? `  spacing: ${sized(this.nameOfRoom(ROOM), of)},\n` : '')
     const text = "Text('Текст')"

@@ -107,6 +107,8 @@ export function countOf(util) {
   const [, n, unit = ''] = util?.match(COUNTED) ?? []
   return n === undefined ? null : { n: Number(n), unit }
 }
+/** A share of the screen in per cent, as CSS calls it: `w-50.vw` is half of its width. @param {string} unit */
+export const isShare = (unit) => unit === 'vw' || unit === 'vh'
 /** Several sizes one after another, `gap-[8,16,8]`, for something that has one for each of its parts. */
 const LISTED = /^(-?[a-z]+(?:-[a-z]+)*-)\[([^\],]+(?:,[^\],]+)+)\]$/
 const PREFIX = /^-?[a-z]+(?:-[a-z]+)*-/
@@ -117,13 +119,18 @@ const PREFIX = /^-?[a-z]+(?:-[a-z]+)*-/
  */
 export function sizesOf(util) {
   const [, prefix, list] = util?.match(LISTED) ?? []
-  return list ? list.split(',').map((size) => prefix + size) : null
+  return list ? list.split(',').map((size) => prefix + size.replace(/^-?[\d.]+px$/, '[$&]')) : null
 }
-/** One class for all of these sizes, `gap-[8,16,8]`, or the one that says it where they are the same. @param {string[]} utils @returns {string} */
+/**
+ * One class for all of these sizes, `gap-[8,16,8]`, or the one that says it where they are the same. Beside a share of the screen one in pixels says that it is no share.
+ * @param {string[]} utils
+ * @returns {string}
+ */
 export function listed(utils) {
   const [first] = utils
   const [prefix] = first.match(PREFIX)
-  return utils.every((util) => util === first) ? first : `${prefix}[${utils.map((util) => util.slice(prefix.length).replace(/^\[(.+?)(?:px)?\]$/, '$1')).join(',')}]`
+  const bare = utils.some((util) => isShare(countOf(util)?.unit)) ? '$1px' : '$1'
+  return utils.every((util) => util === first) ? first : `${prefix}[${utils.map((util) => util.slice(prefix.length).replace(/^\[(.+?)(?:px)?\]$/, bare)).join(',')}]`
 }
 /** The same size counted in something else, where nothing says yet what it is counted in. Nothing is nothing in any of them. */
 export function inUnit(util, unit) {
@@ -155,7 +162,9 @@ export function sizeKind(property, classes = '') {
  * @returns {string}
  */
 export function unitFor(property, now, units, classes = '') {
-  const count = (sizesOf(now) ?? [now]).map(countOf).find((one) => one?.n)
+  const counts = (sizesOf(now) ?? [now]).map(countOf).filter((one) => one?.n)
+  // One size for all of them is no share of the screen where some are none.
+  const count = counts.find(({ unit }) => !isShare(unit)) ?? counts[0]
   return count ? count.unit : (units?.[sizeKind(property, classes)] ?? '')
 }
 

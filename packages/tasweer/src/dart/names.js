@@ -58,7 +58,7 @@ export function madeBy(node) {
       add(node.makes)
       for (const name of membersOf(node)) names.add(name)
       for (const name of ['this', 'super']) names.add(name)
-      if (/State$/.test(node.parent?.name) && node.parent.args) for (const name of OF_STATE) names.add(name)
+      if ([node.parent, ...node.on].some((type) => /State$/.test(type?.name) && type.args)) for (const name of OF_STATE) names.add(name)
       break
     case 'Function': case 'NamedFunction': case 'Method': case 'Setter': case 'Constructor':
       add(node.makes)
@@ -97,6 +97,15 @@ export function topNames(file) {
     if (line.type === 'Import' && line.as) names.add(line.as)
   }
   return names
+}
+
+/** The type that the code around gives to a name: a field, or what a function is told. Null where it does not say. */
+export function typeAround(name, at) {
+  const home = at.way.findLast((node) => node.type !== 'File' && madeBy(node).has(name))
+  const param = home?.params?.list.find((p) => p.name === name)
+  if (param) return param.of ?? null
+  const line = home?.type === 'Class' ? home.list.find((m) => (m.type === 'Getter' && m.name === name) || (m.type === 'Field' && m.list.some((f) => f.name === name))) : home?.type === 'Block' ? home.list.find((l) => l.type === 'Making' && l.list.some((one) => one.name === name)) : null
+  return line?.returns ?? line?.of ?? null
 }
 
 /** What is inside a node, without the names that it makes. */
@@ -141,6 +150,13 @@ export function* usedIn(name, way, isHome = true) {
   // Something nearer has the name for itself.
   if (!isHome && madeBy(node).has(name)) return
   for (const child of children(node)) yield* usedIn(name, [...way, child], false)
+}
+
+/** The ways to all places in the code that have such a name, whatever it stands for there: `_top()`, `this._top()` and `builder: _top`. */
+export function* namedIn(name, way) {
+  const node = way.at(-1)
+  if (['Name', 'Member'].includes(node.type) && node.name === name) yield way
+  for (const child of children(node)) yield* namedIn(name, [...way, child])
 }
 
 /** Names used in `node` and not made in it. */

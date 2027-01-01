@@ -6,8 +6,10 @@ import { indentAt } from '../layout.js'
 import { setPhrase } from '../locales.js'
 import { children } from '../nodes.js'
 import { brokenBy } from './asserts.js'
+import { contextFor } from './context.js'
 import { inForm, isMany, NOTHING, shownIn } from './forms.js'
 import { gapOf, kindOfBlock, listedAt, spacedFor } from './gaps.js'
+import { handContext } from './hand.js'
 import { iconNamed, isFixedIcon, placeFor, setBy, widgetFor, widgetOf } from './icons.js'
 import { addImports, isFromFar, lackOf, nameConstants, stringOf } from './imports.js'
 import { MARKED, markOf, written } from './lex.js'
@@ -33,7 +35,7 @@ import { copyOf, inSteps, pieceOf } from './steps.js'
 import { unsure } from './sure.js'
 import { tint } from './tint.js'
 import { counted, countsOf, habitOf, sizedAs } from './units.js'
-import { argOf, bare, canBeConst, constAt, constsIn, contextAt, fixedBy, fixPoints, isCounted, isUsual, madeIn, placesOf, saysConst, unfix, unready, valueOf } from './values.js'
+import { argOf, bare, canBeConst, constAt, constsIn, fixedBy, fixPoints, hasUnsaid, isCounted, isUsual, madeIn, placesOf, saysConst, unfix, unready, unseen, valueOf } from './values.js'
 import { ways } from './ways.js'
 
 /**
@@ -789,7 +791,7 @@ const change = {
     })
   },
   insert(mod, edit) {
-    const context = contextAt(need(mod, edit.place.into ?? edit.place.before ?? edit.place.after).way)
+    const context = contextFor(placeIn(mod, need(mod, edit.place.into ?? edit.place.before ?? edit.place.after).way))
     return inSteps(mod, (s) => {
       const locals = addImports(s, mod, edit.needs)
       const { node } = valueOf(edit.code)
@@ -844,7 +846,10 @@ const isMoving = ({ type, changes = {} }) => ['insert', 'move', 'duplicate', 'wr
 /** Source of the file after one edit. */
 export function applyDart(mod, edit) {
   if (!Object.hasOwn(change, edit.type)) throw new EditError('Во Flutter такую правку сделать нельзя. Попросите Claude.')
-  const changed = withOwn(mod, withPairs(mod, change[edit.type](mod, edit), edit))
+  const told = (now) => inSteps(now, (s, one) => handContext(s, one, mod))
+  const changed = told(withOwn(mod, withPairs(mod, told(change[edit.type](mod, edit)), edit)))
   const named = inSteps(isMoving(edit) ? withRoom(mod, changed, edit) : changed, nameConstants)
-  return checkAsserts(mod, withSureNames(mod, withImports(mod, named))).code
+  const { code } = checkAsserts(mod, withSureNames(mod, withImports(mod, named)))
+  if (hasUnsaid(code) && !hasUnsaid(mod.code)) throw unseen()
+  return code
 }

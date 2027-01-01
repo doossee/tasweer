@@ -107,6 +107,19 @@ test('a hand goes by what the app counts its sizes in', () => {
   assert.equal(pull(card, 'tl', { x: 8, y: 8 }), 'px-16.w py-8 rounded-12.r')
 })
 
+test('a share of the screen is pulled from one share to the next', () => {
+  const theme = { ...old, any: true, plain: true, spacing: { 0: 0, 1: 1, 8: 8, 16: 16 }, radius: {}, maxW: {}, screens: {} }
+  // One per cent of the screen is four pixels.
+  const share = { '--tasweer-unit-vw': '4', '--tasweer-unit-vh': '8' }
+  const look = { paddingTop: '16px', paddingRight: '20px', paddingBottom: '16px', paddingLeft: '20px', backgroundColor: 'rgb(255, 255, 255)', getPropertyValue: (name) => share[name] ?? '' }
+  const card = subject(block(look, (style) => ({ width: pixels(style.width) ?? 200, height: 160 })), 'w-50.vw px-5.vw py-16', { theme, units: {} })
+  const nameAt = (key) => gripsOf(card, edgesOf(card)).find((grip) => grip.key === key).name
+  assert.deepEqual([nameAt('edge-r'), nameAt('pl'), nameAt('pt')], ['50%', '5%', '16'])
+  assert.equal(pull(card, 'edge-r', { x: 44 }), 'px-5.vw py-16 w-60.vw')
+  assert.equal(pull(card, 'edge-r', { x: 44 }, { exact: true }), 'px-5.vw py-16 w-61.vw')
+  assert.equal(pull(card, 'pl', { x: 9 }, { both: true }), 'px-8.vw py-16 w-50.vw')
+})
+
 test('the side of a block follows the hand, also where the block grows both ways', () => {
   const inside = [block({}, () => ({ width: 0, height: 0 }))]
   const wide = (style) => ({ width: pixels(style.width) ?? 300, height: pixels(style.minHeight) ?? 200 })

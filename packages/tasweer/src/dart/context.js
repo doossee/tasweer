@@ -1,0 +1,138 @@
+// What the code calls the thing that tells a widget where it stands, and how a function can get it that has none, `Widget _title() => …`: whoever calls it hands on its own.
+import { homeOf, knowsItself, madeBy, membersOf, namedIn, typeAround } from './names.js'
+
+/**
+ * @typedef {{ way: object[], scope: object, libraries: import('./libraries.js').Libraries, codeOf?: (unit: object) => string }} Place what stands around a piece of the code. `codeOf` tells what is written in another file by now
+ * @typedef {{ call: object, name: string }[]} Calls all calls of a function, and what each of them can call the context
+ */
+
+/**
+ * What the code there calls the thing that tells a widget where it stands, or null where there is none.
+ * @param {object[]} way
+ * @param {boolean} [isSure] false to name also one that may be missing, `BuildContext? context`: nothing new can count on that
+ */
+export function contextAt(way, isSure = true) {
+  for (const [i, node] of [...way.entries()].reverse()) {
+    const params = node.params?.list ?? []
+    const own = params.find((p) => p.of?.name === 'BuildContext') ?? params.find((p) => p.name === 'context')
+    if (own && own.name !== '_') return isSure && own.of?.maybe ? null : own.name
+    // A state that is only being made has a context, but may ask nothing of it yet.
+    if (node.type === 'Class') return madeBy(node).has('context') && !(isSure && typeAround('context', { way: way.slice(0, i + 1) })?.maybe) && knowsItself(way) && (way[i + 1]?.name !== 'initState' || way.slice(i + 2).some((one) => one.type === 'Function')) ? 'context' : null
+  }
+  return null
+}
+
+/** The function of a file or of a class that a place is in, by its number on the way. */
+function outerIn(way) {
+  const i = way.findIndex(({ type }) => type === 'NamedFunction' || type === 'Method')
+  return i > 0 && way[i + 1] === way[i].body && /^(File|Class)$/.test(way[i - 1].type) ? i : -1
+}
+const isOwn = (name) => name.startsWith('_')
+
+/** Whether some other file asks for something by this name. One with a line before it is known to its own library only. */
+function isKnownElsewhere(name, { scope, libraries, codeOf = ({ code }) => code }) {
+  const unit = libraries.unit(scope.path)
+  const files = !isOwn(name) ? [...libraries.units.values()].filter((one) => !libraries.host.isFixed(one.path)) : unit ? libraries.libraryOf(unit) : []
+  // What is only told something by that name, `padding(top: 8)`, asks for nothing.
+  const word = new RegExp(`(?<![\\w$])${name}(?![\\w$:])`)
+  return files.some((one) => one.path !== scope.path && word.test(codeOf(one)))
+}
+/** Whether a class has a function of this name from one that it is made of. */
+function isFromBefore(home, name, { way: [file], scope, libraries }) {
+  const line = new RegExp(`^[ \\t]*(?:[\\w<>?,.()[\\] ]+ )?${name}\\s*[<(=;]`, 'm')
+  const visit = ({ parent, mixed = [], keeps = [], also = [] }, from, deep) => [parent, ...mixed, ...keeps, ...also].some((type) => {
+    if (!type || deep > 20) return false
+    const near = from === scope ? file.list.find((line) => line.type === 'Class' && line.name === type.name) : null
+    if (near) return membersOf(near).includes(name) || visit(near, scope, deep + 1)
+    const thing = libraries.find(from, type.name, type.prefix)
+    // Nobody can tell what a class has that is not found.
+    if (!thing) return !isOwn(name)
+    return (!isOwn(name) && line.test(thing.unit.code)) || visit(thing, thing.unit, deep + 1)
+  })
+  return visit(home, scope, 0)
+}
+
+/** Whether a name in the code is that of a function of `home`, and null where nobody can tell. */
+function isItsOwn(use, name, home, others) {
+  const node = use.at(-1)
+  const around = use.findLast((one) => one.type === 'Class')
+  if (node.type === 'Name' || ['This', 'Super'].includes(node.value?.type)) {
+    const owner = node.type === 'Name' ? homeOf(use, name) : around && membersOf(around).includes(name) ? around : null
+    // What nobody around has may be what the class is made of.
+    return owner ? owner === home : home.type === 'Class' && around?.parent ? null : false
+  }
+  if (home.type === 'File') return false
+  const of = ['Name', 'Member'].includes(node.value?.type) ? node.value.name : ''
+  if (/^_?[A-Z]/.test(of)) return of === home.name
+  return isOwn(name) && !others.length ? true : null
+}
+/**
+ * All calls of the function at the end of a way, where nothing else asks for it: it can be told something more then.
+ * @returns {object[][] | null} the ways to what is called there
+ */
+function callsOf(way, at) {
+  const [home, { name, words, notes }] = way.slice(-2)
+  const [file] = way
+  const isClass = (line) => line.type === 'Class'
+  if (!/^\w+$/.test(name) || words?.has('external') || notes?.some((note) => note.name === 'override')) return null
+  const others = file.list.filter((line) => isClass(line) && line !== home && membersOf(line).includes(name))
+  // One that stands for this one in a class made of it has to be told the same.
+  const isMadeOfOurs = ({ parent, mixed, keeps }) => [parent, ...mixed, ...keeps].some((type) => type && file.list.some((line) => isClass(line) && line.name === type.name))
+  if (isClass(home) && !words.has('static') && (others.some(isMadeOfOurs) || isFromBefore(home, name, at))) return null
+  if (isKnownElsewhere(name, at)) return null
+  const calls = []
+  for (const use of namedIn(name, [file])) {
+    const isOurs = isItsOwn(use, name, home, others)
+    if (isOurs === false) continue
+    if (!isOurs || use.at(-2).type !== 'Call' || use.at(-2).callee !== use.at(-1)) return null
+    calls.push(use)
+  }
+  return calls
+}
+
+/**
+ * The functions that have to be told the context so that a place knows it.
+ * @param {Place} at
+ * @returns {Map<object, Calls> | null} null where it is not to be had
+ */
+export function hearersOf(at, found = new Map()) {
+  const { way } = at
+  const i = outerIn(way)
+  if (i < 0) return null
+  if (found.has(way[i])) return found
+  // Something else goes by that name there.
+  if (homeOf(way, 'context') || !at.libraries?.find(at.scope, 'BuildContext')) return null
+  const uses = callsOf(way.slice(0, i + 1), { ...at, way })
+  if (!uses?.length) return null
+  const calls = []
+  found.set(way[i], calls)
+  for (const use of uses) {
+    const name = contextAt(use)
+    if (!name && !hearersOf({ ...at, way: use }, found)) return null
+    calls.push({ call: use.at(-2), name: name ?? 'context' })
+  }
+  return found
+}
+
+const kept = new WeakMap()
+/** What new code may call the context there: the name that it has, or the one that it gets when the function is told it. @param {Place} at @returns {string | null} */
+export function contextFor(at) {
+  const name = contextAt(at.way)
+  if (name || !at.libraries) return name
+  const fn = at.way[outerIn(at.way)]
+  if (!fn || homeOf(at.way, 'context')) return null
+  const { version } = at.libraries
+  if (kept.get(fn)?.version !== version) kept.set(fn, { version, isHeard: Boolean(hearersOf(at)) })
+  return kept.get(fn).isHeard ? 'context' : null
+}
+
+/** The functions of a file that ask for a context which nothing around them has. @returns {Map<string, object[]>} by their names, with the way to the first of these places */
+export function askingIn(file) {
+  const found = new Map()
+  for (const way of namedIn('context', [file])) {
+    const i = way.at(-1).type === 'Name' ? outerIn(way) : -1
+    const key = i > 0 ? `${way[i - 1].name ?? way[i - 1].start} ${way[i].name}` : null
+    if (key && !found.has(key) && !homeOf(way, 'context')) found.set(key, way)
+  }
+  return found
+}

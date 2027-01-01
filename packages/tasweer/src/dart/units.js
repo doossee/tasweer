@@ -1,5 +1,5 @@
 // What the sizes of an app are counted in: pixels, or something that grows with the screen, as `16.w` of the package flutter_screenutil does.
-import { changeClasses, classKey, countOf, inUnit, listed, sizeKind, sizesOf, tokens, unitFor } from '../classes.js'
+import { changeClasses, classKey, countOf, inUnit, isShare, listed, sizeKind, sizesOf, tokens, unitFor } from '../classes.js'
 
 /** What stands behind a number of each kind, where nobody has written one yet. */
 const USUAL = { across: 'w', along: 'h', all: 'w', text: 'sp', radius: 'r', icon: 'r' }
@@ -15,7 +15,8 @@ export function countsOf(mod) {
       const classes = className?.classes ?? ''
       for (const cls of tokens(classes)) {
         const count = countOf(cls)
-        const kind = count?.n && sizeKind(classKey(cls)?.slice(1), classes)
+        // A share of the screen is meant for one place, and says nothing of the others.
+        const kind = count?.n && !isShare(count.unit) && sizeKind(classKey(cls)?.slice(1), classes)
         if (kind) (counts[kind] ??= {})[count.unit] = (counts[kind][count.unit] ?? 0) + 1
       }
     }

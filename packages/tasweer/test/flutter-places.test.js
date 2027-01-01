@@ -240,7 +240,7 @@ test('блок не уходит туда, где нет того, что он �
   const files = { 'lib/search.dart': `import 'package:flutter/material.dart';\n\nabstract class SearchPage extends StatelessWidget {\n  String get query => '';\n}\n` }
   await assert.rejects(edited(search, move('Text', 0, (at) => ({ into: at('Row') })), { files }), LACKS)
   // What is once for the whole class knows nothing of the thing itself.
-  const once = classOf(`  int count = 0;\n  static Widget head() => Row(children: [Text('а')]);\n\n${BUILD(`    return Column(children: [head(), Text('$count'), Text('б', style: Theme.of(context).textTheme.bodyLarge)]);`)}`)
+  const once = classOf(`  int count = 0;\n  static Widget get head => Row(children: [Text('а')]);\n\n${BUILD(`    return Column(children: [head, Text('$count'), Text('б', style: Theme.of(context).textTheme.bodyLarge)]);`)}`)
   await assert.rejects(edited(once, move('Text', 1, (at) => ({ into: at('Row') }))), LACKS)
   await assert.rejects(edited(once, move('Text', 2, (at) => ({ into: at('Row') }))), LACKS)
   await assert.rejects(edited(once, dress('Text', { '/typo': 'textstyle-bodyLarge' })), { message: 'Здесь код не знает темы приложения. Выберите цвет или стиль, который не из неё.' })
@@ -359,7 +359,7 @@ test('там, где стиль нужен обязательно, код гов
     ['final TextStyle?', 'boldText.copyWith(fontSize: size)', `${letters}.bodyLarge?.copyWith(fontSize: size)`],
     ['final', `${letters}.bodyMedium?.copyWith(fontSize: size)`, `${letters}.bodyLarge?.copyWith(fontSize: size)`],
   ]) {
-    const own = await edited(`Column(children: [Text('а', style: title), SizedBox(height: title.fontSize)])`, dress('Text', { '/typo': 'textstyle-bodyLarge' }), { before: `    final size = MediaQuery.of(context).size.width / 20;\n    ${type} title = ${style};\n`, files: { 'lib/bold.dart': `import 'package:flutter/material.dart';\n\nfinal boldText = make();\nTextStyle make() => TextStyle(fontSize: 14);\n` }, imports: `import 'bold.dart';\n` })
+    const own = await edited(`Column(children: [Text('а', style: title), SizedBox(height: title.fontSize)])`, dress('Text', { '/typo': 'textstyle-bodyLarge' }), { before: `    final size = MediaQuery.of(context).size.width - 20;\n    ${type} title = ${style};\n`, files: { 'lib/bold.dart': `import 'package:flutter/material.dart';\n\nfinal boldText = make();\nTextStyle make() => TextStyle(fontSize: 14);\n` }, imports: `import 'bold.dart';\n` })
     assert.equal(own.code(PAGE).match(/ title = (.*);/)[1], after, `${type} ${style}`)
   }
   // In a text it may be missing, and then the one from around it stays.

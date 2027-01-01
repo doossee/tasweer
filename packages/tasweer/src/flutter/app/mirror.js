@@ -900,6 +900,13 @@
   })
   addEventListener('pageshow', () => line ?? connect())
 
+  /** A share of the screen is counted in these: how many pixels one per cent of a side is. */
+  const measure = () => {
+    for (const [name, size] of [['vw', innerWidth], ['vh', innerHeight]]) document.documentElement.style.setProperty(`--tasweer-unit-${name}`, String(size / 100))
+  }
+  measure()
+  addEventListener('resize', measure)
+
   window.tasweerMirror = {
     show(json, version) {
       if (start) {

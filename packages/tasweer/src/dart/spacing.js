@@ -14,7 +14,7 @@ import { elsewhere, isPlain } from './pen.js'
 import { mainOf, sideBy, siteOf, widgetOf } from './room.js'
 import { cut, indented, insert, isTall, remove, rowOf } from './rows.js'
 import { isTold, real } from './told.js'
-import { argOf, bare, constAt, countsInUnits, fixedBy, isTaken, madeIn, madeOnce, placesOf, ROOMS, textOf, unfix, valueOf } from './values.js'
+import { argOf, bare, constAt, countsInUnits, fixedBy, isTaken, madeIn, madeOnce, placesOf, ROOMS, textOf, unfix, valueOf, withShares } from './values.js'
 import { ways } from './ways.js'
 
 /**
@@ -300,7 +300,7 @@ function wantedOf(util, gaps) {
   const said = util?.slice('gap-'.length) ?? '0'
   const [, list] = said.match(/^\[([^\]]*,[^\]]*)\]$/) ?? []
   if (!list) return gaps.map(() => said.replace(/^\[(-?[\d.]+)(px)?\]$/, '$1'))
-  const wanted = list.split(',')
+  const wanted = list.split(',').map((one) => one.replace(/px$/, ''))
   if (wanted.length !== gaps.length)
     throw new EditError(gaps.length > 1 ? `Промежутков между блоками здесь ${gaps.length}, а размеров задано ${wanted.length}. Напишите один размер для всех или по одному на каждый.` : `Промежуток между блоками здесь один, а размеров задано ${wanted.length}. Напишите один размер.`)
   return wanted
@@ -455,12 +455,13 @@ function putIn(pen, d, fresh, like) {
   const made = (value, list, way) => {
     const text = codeOf(value, like, pen, d)
     const isConst = pen.isOnce(text)
+    const told = pen.said(bornIn(text, d), way, like?.sized)
     if (!isConst && fixedBy(way)) {
       if (loose && loose !== list) return null
       if (!loose) unfix(s, mod, [...way, { type: 'New' }])
       loose = list
     }
-    return pen.worded({ text: bornIn(text, d), isConst }, way)
+    return pen.worded({ text: told, isConst }, way)
   }
   const inside = [...fresh].find(([, { first, last }]) => first ?? last)
   if (inside) {
@@ -528,7 +529,9 @@ export function writeGaps(pen, d, util) {
     const value = sizes.get(box)
     // What only these boxes ask for is said anew where it is made.
     const alike = box.shared ? others.filter((one) => one.shared?.sized === box.shared.sized) : []
-    const told = alike.length && alike.length === box.shared.uses() && alike.every((one) => sizes.get(one) === value) ? box.shared : box
+    // That may be a place where the code does not know the screen, and the size is a share of it.
+    const isSaid = () => withShares(size.write(value).text, { ...d.at, way: pen.wayTo(box.shared.sized) }, box.shared.sized) !== null
+    const told = alike.length && alike.length === box.shared.uses() && alike.every((one) => sizes.get(one) === value) && isSaid() ? box.shared : box
     if (told === box.shared && takes(told, value) && alike[0] !== box) continue
     const isInside = told.sized && takes(told, value)
     const goal = isInside ? told.sized : box.node

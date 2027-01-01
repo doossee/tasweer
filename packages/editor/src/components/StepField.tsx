@@ -125,7 +125,7 @@ export function StepField({ label, title, step, steps, shown = "", find, kept, i
   }
 
   const value = typed ?? now?.name ?? ""
-  const hint = [title ?? label, now && codeName(now.util)].filter(Boolean).join(": ")
+  const hint = [title ?? label, now && (now.of ? `${now.name} ${now.of}` : codeName(now.util))].filter(Boolean).join(": ")
   return (
     <Popover
       open={open}
@@ -230,9 +230,9 @@ export function StepList({ steps, now, near, kept, align = "end", onPreview, onP
   return (
     <PickList align={align} className="w-52" onPointerLeave={() => onPreview?.(null)}>
       {steps.map((s) => (
-        <RowButton key={s.util} data-step={s.util} data-near={s === closest || undefined} aria-selected={isSame(s, now)} title={codeName(s.util)} onPointerEnter={() => onPreview?.(s)} onFocus={() => onPreview?.(s)} onClick={() => onPick(s)}>
+        <RowButton key={s.util} data-step={s.util} data-near={s === closest || undefined} aria-selected={isSame(s, now)} title={s.of ? `${s.name} ${s.of}` : codeName(s.util)} onPointerEnter={() => onPreview?.(s)} onFocus={() => onPreview?.(s)} onClick={() => onPick(s)}>
           <span className="flex-1 truncate">{s.name}</span>
-          {s.code && s.code !== s.name && <span className="text-xs text-muted-foreground">{codeName(s.code)}</span>}
+          {(s.of ?? s.code ?? s.name) !== s.name && <span className="text-xs text-muted-foreground">{s.of ?? codeName(s.code!)}</span>}
         </RowButton>
       ))}
       {now && !kept && (

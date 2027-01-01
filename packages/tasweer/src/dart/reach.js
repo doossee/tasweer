@@ -2,11 +2,12 @@
 import { EditError } from '../errors.js'
 import { unmarked } from '../ids.js'
 import { children } from '../nodes.js'
+import { contextFor } from './context.js'
 import { librariesNow } from './module.js'
 import { askedOf, freeNames, homeOf, isStatic, madeBy, references, topNames } from './names.js'
 import { isSureAt } from './narrow.js'
 import { heldBy, isDoubted } from './sure.js'
-import { bare, contextAt, isSettledBy, textOf } from './values.js'
+import { bare, isSettledBy, textOf } from './values.js'
 
 const elementAt = (mod, place) => mod.elements.get(place.into ?? place.before ?? place.after)
 /** All that stands around a place, from the whole file down to the block that it is beside, or in. */
@@ -122,7 +123,7 @@ export function reach(from, node, to, place) {
   const names = new Map()
   const open = new Set()
   const missing = []
-  const context = contextAt(there)
+  const context = contextFor({ way: there, scope: to.unit, libraries: librariesNow().libraries })
   // The block may be copied from the same file as it was a little earlier.
   const isHome = from.file === to.file
   const [ours, theirs] = [outer, there].map((way) => way.findLast((n) => n.type === 'Class'))

@@ -302,6 +302,18 @@ class AnimatedBuilder extends Widget {
   final Widget? child;
 }
 
+class MediaQueryData {
+  final Size size;
+}
+
+class MediaQuery extends Widget {
+  const MediaQuery({super.key, required this.data, required this.child});
+  final MediaQueryData data;
+  final Widget child;
+  static MediaQueryData of(BuildContext context) => throw '';
+  static Size sizeOf(BuildContext context) => throw '';
+}
+
 class SizedBox extends Widget {
   const SizedBox({super.key, this.width, this.height, this.child});
   const SizedBox.shrink({super.key, this.child}) : width = 0.0, height = 0.0;
