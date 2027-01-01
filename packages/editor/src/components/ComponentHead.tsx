@@ -22,7 +22,7 @@ type Props = {
   children?: ReactNode
 } & Reaching
 
-/** Stands in the middle of the top line while a component is open: what it is, where to see it, and the way back. */
+/** Stands in the middle of the top line while a component is open: what it is, where to see it, and the way back. Where there is little room the buttons lose their words before the name does. */
 export function ComponentHead({ name, reach, stage, back, onStage, onBack, onAlone, onShared, onInsert, children }: Props) {
   return (
     <div data-head="" className="app-no-drag flex min-w-0 items-center gap-2">
@@ -37,13 +37,13 @@ export function ComponentHead({ name, reach, stage, back, onStage, onBack, onAlo
       {onAlone && (
         <Button variant="component" size="sm" aria-label="Изменить только здесь" title={ALONE} onClick={onAlone}>
           <MapPin />
-          <span className="@max-[860px]:hidden">Только здесь</span>
+          <span className="@max-[1000px]:hidden">Только здесь</span>
         </Button>
       )}
       {onShared && (
         <Button variant="component" size="sm" aria-label="Изменить везде" title={SHARED} onClick={onShared}>
           <Component />
-          <span className="@max-[860px]:hidden">Везде</span>
+          <span className="@max-[1000px]:hidden">Везде</span>
         </Button>
       )}
       {stage !== null && (
@@ -61,7 +61,7 @@ export function ComponentHead({ name, reach, stage, back, onStage, onBack, onAlo
       {onInsert && (
         <Button variant="component" size="sm" aria-label="Вставить на страницу" title={`Вставить ещё один ${name}: место покажете сами`} onClick={onInsert}>
           <Plus />
-          <span className="@max-[860px]:hidden">Вставить</span>
+          <span className="@max-[1100px]:hidden">Вставить</span>
         </Button>
       )}
       {children}
