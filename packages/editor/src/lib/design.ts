@@ -7,10 +7,10 @@ import { isAbout, isKept, wornFrom } from "@/lib/copies"
 import { slotFor, slotsFor, variantsOn, wearers, type Variants } from "@/lib/dress"
 import { isFlutter } from "@/lib/flutter"
 import { hasClasses, isWorded, ownLook, PLACING, propsIn } from "@/lib/kinds"
-import { around, commonIn, fewFor, fullName, groundOf, hasFrame, inside, kindsIn, NAMELESS, nameOf, pathTo, pieceBy, readPiece, type Ground, type Piece, type PieceLook } from "@/lib/pieces"
+import { allIn, around, commonIn, fewFor, fullName, groundOf, hasFrame, hiddenIn, inside, kindsIn, NAMELESS, nameOf, pathTo, pieceBy, pieceOf, readPiece, seenOf, type Ground, type Piece, type PieceLook } from "@/lib/pieces"
 import { without } from "@/lib/preview"
 import { describeChange } from "@/lib/properties"
-import { blockOf, chainOf, isOpen as isOpenIn, lookOf, reachable, samplesAround, speaks, toldAt, typeOf, type Tree, type TreeNode } from "@/lib/tree"
+import { blockOf, chainOf, firstWords, isOpen as isOpenIn, isThere, lookOf, reachable, samplesAround, speaks, toldAt, typeOf, type Tree, type TreeNode } from "@/lib/tree"
 import { HERE } from "@/lib/twins"
 import { nameOf as calledOf, nodeOn, places, pressedOn, timesSeen } from "@/lib/words"
 import { writtenOn, type Reach, type Written } from "@/lib/written"
@@ -28,7 +28,9 @@ export const CLOSED: Open = { key: null, block: null, stage: false }
 /** What is meant in it: a part of what a library has made, by the way to it from its outermost element. Without a way it is all of the block. */
 export type At = { id: string; copy: number; path: number[] | null }
 /** A part to choose from. One without a `path` is a block of the code. */
-export type PartOf = { id: string; copy: number; path?: number[]; name: string; state: string }
+export type PartOf = { id: string; copy: number; path?: number[]; name: string; state: string; /** All of what is open, and not only a part of it. */ isWhole?: boolean; /** The first words in it. Nobody sees what is hidden, and several may be called the same. */ words?: string; /** A block of the code that is there, but not seen. */ isUnseen?: boolean }
+/** What hiding a part comes to, or showing it again. `doms` is all that goes with it, and `here` what is seen of that in the copy that is looked at. */
+export type Turn = { name: string; edit: EditInput; doms: HTMLElement[]; here: HTMLElement[]; isCommon: boolean; /** How it is shown then. */ display: string }
 
 /** A package draws it, and nothing of what is in it stands in the code. `motion.div` is a tag of the page like any other. */
 export const isForeign = ({ component, icon, tag }: Pick<ElementInfo, "component" | "icon" | "tag">) => !component && !icon && /^[A-Z]|-/.test(tag.replace(/^[a-z]\w*\./, ""))
@@ -348,10 +350,8 @@ export function useDesign({ model, frame, open, at, chosen, soon, isAway }: Aske
   const ground = node && tree && at?.path && written && holds(tree, node) ? groundIn(model, tree, node, open) : null
   const piece = ground && (pieceBy(at!.path!, ground) ?? pieceBy([0], ground))
   const reach = useMemo(() => (scope?.doms.length ? reachFor(model, open, scope, tree) : null), [scope, open, model, tree])
-  const look: PieceLook | null = useMemo(
-    () => (piece && written && reach ? without(() => readPiece(piece, written, { theme: model.theme, colorValues: model.colorValues, reach, copy: model.elements[scope!.id] })) : null),
-    [piece?.[0], piece?.length, written, reach]
-  )
+  const read = (piece: Piece) => without(() => readPiece(piece, written!, { theme: model.theme, colorValues: model.colorValues, reach: reach!, copy: model.elements[scope!.id] }))
+  const look: PieceLook | null = useMemo(() => (piece && written && reach ? read(piece) : null), [piece?.[0], piece?.length, written, reach])
 
   const { slot, hold } = useHeld(JSON.stringify(at), look)
   /** What a part is called: by its look, and where that tells nothing, as the block of the code that it is. */
@@ -402,12 +402,19 @@ export function useDesign({ model, frame, open, at, chosen, soon, isAway }: Aske
     return dress?.quick.length ? worn(dress.quick[0]).filter((dom) => dom !== dress.dom) : []
   }, [look, spread, dress])
 
-  /** All that the component is made of, one of each kind, for those who do not see what there is to press. */
-  const parts: PartOf[] = useMemo(() => {
-    if (!isOpen || !tree || !written || !scope) return []
+  const isWhole = (piece: Piece) => Boolean(scope && allIn(scope.doms).some((dom) => piece.includes(dom as HTMLElement)))
+  /** All that the component is made of, one of each kind, for those who do not see what there is to press. And what of it has been hidden, which nobody sees. */
+  const [parts, hidden]: PartOf[][] = useMemo(() => {
+    if (!isOpen || !tree || !written || !scope) return [[], []]
     const found = new Map<string, PartOf>()
+    const gone = new Map<string, PartOf>()
     let left = MANY
-    const add = (part: PartOf) => void (found.size < MOST && !found.has(fullName(part)) && found.set(fullName(part), part))
+    const add = (part: PartOf, all = found) => {
+      const called = [fullName(part), part.words].join(" ")
+      if (all.size < MOST && !all.has(called)) all.set(called, part)
+    }
+    // What stands by itself in the code, like the arrow of all lists, is the same for all places.
+    const isForOne = Boolean(mark) && key === null
     const visit = (n: TreeNode) => {
       if (left-- < 0) return
       const el = model.elements[n.id]
@@ -416,18 +423,40 @@ export function useDesign({ model, frame, open, at, chosen, soon, isAway }: Aske
         const ground = groundIn(model, tree, n, open)
         for (const one of kindsIn(ground, written)) {
           const path = pathTo(one, ground) ?? [0]
-          add({ id: n.id, copy, path, ...wordsFor(one, n, path) })
+          add({ id: n.id, copy, path, ...wordsFor(one, n, path), isWhole: isWhole(one) })
         }
-      } else if (el && el.owner === key && n !== scope && n.doms.length && (el.component || el.texts.length || el.phrases.length || el.icon)) add({ id: n.id, copy, name: calledOf(model, el), state: "" })
+        for (const dom of hiddenIn(ground, written)) {
+          const path = pathTo([dom], ground)!
+          add({ id: n.id, copy, path, ...written.asShown(dom, () => wordsFor(pieceOf(dom, ground), n, path)), words: firstWords({ doms: [dom] }) }, gone)
+        }
+      } else if (el && el.owner === key && !isForOne && n !== scope && n.doms.length && (el.component || el.texts.length || el.phrases.length || el.icon)) add({ id: n.id, copy, name: calledOf(model, el), state: "", isUnseen: !n.doms.some(isThere) })
       n.children.forEach(visit)
     }
     without(() => visit(scope))
-    return [...found.values()]
+    return [[...found.values()], [...gone.values()]]
   }, [isOpen, tree, written, scope, model])
+
+  /** The edit that hides a part, or shows one that is hidden. With `isAlone` it is about this one only, as far as one place has a class of its own. Null where the code has no place for it. */
+  const turn = ({ id, copy, path }: Omit<At, "path"> & { path?: number[] | null }, isHiding: boolean, isAlone = false): Turn | null => {
+    if (isAlone && !mark) return null
+    const n = tree?.byId.get(id)?.[copy]
+    const ground = n && path && groundIn(model, tree!, n, open)
+    const part = ground && written && reach && pieceBy(path, ground)
+    if (!part) return null
+    return without(() => {
+      const how = written.asShown(part[0], () => ({ name: fullName(wordsFor(isHiding ? part : pieceOf(part[0], ground), n, path)), display: lookOf(part[0]).display }))
+      const about = { name: title, piece: how.name, id }
+      // What hides it in all places is no part of this one. It is told here how it was before.
+      const done = isHiding ? read(part).turn("none", about, isAlone) : (read(part).turn(null, about) ?? read(part).turn(how.display, about))
+      return done && { ...how, ...done, here: seenOf(done.doms.filter((dom) => scope!.doms.some((top) => top.contains(dom)))) }
+    })
+  }
 
   const label = called ? fullName(called) : ""
   return {
-    isOpen, open, component, title, label, node, piece, look, parts, outer, inner, alike, written, scope, holds, dress, mine, decider, wearing, worn, keeps, width,
+    isOpen, open, component, title, label, node, piece, look, parts, hidden, outer, inner, alike, written, scope, holds, dress, mine, decider, wearing, worn, keeps, width, turn,
+    at, isWhole: Boolean(node && isWhole(piece ?? (node.doms as HTMLElement[]))),
+    isHidden: Boolean(piece && written?.hiderOf(piece[0])),
     /** It is known what is meant, but not yet how that looks. */
     isReading: Boolean(node && at?.path && !written),
     /** The look of the part, with what has just been chosen. */
