@@ -33,7 +33,18 @@
     }
     return known.get(origin)
   }
-  const isPlain = (method, body) => /^(GET|HEAD)$/.test(method) && (body ?? null) === null
+  const isRead = (method) => /^(GET|HEAD)$/.test(method)
+  const isPlain = (method, body) => isRead(method) && (body ?? null) === null
+  /** The same, unless the app gives up before that. */
+  const unless = (signal, work) => {
+    if (!signal) return work
+    signal.throwIfAborted()
+    return new Promise((done, failed) => {
+      const stop = () => failed(signal.reason)
+      signal.addEventListener('abort', stop, { once: true })
+      work.then(done, failed).finally(() => signal.removeEventListener('abort', stop))
+    })
+  }
 
   const { fetch: ask, XMLHttpRequest: Asking } = window
   window.fetch = function (what, how = {}) {
@@ -44,26 +55,27 @@
     return url ? askOut(url, from, what, how) : ask.call(window, what, how)
   }
   async function askOut(url, from, what, how) {
-    if (how.mode === 'no-cors') return ask(what, how)
-    const method = (how.method ?? from?.method ?? 'GET').toUpperCase()
-    const body = how.body ?? (from?.body ? await from.blob() : null)
-    if (!(await isNear(url))) {
-      const got = method === 'GET' ? await askApp(url, [...new Headers(how.headers ?? from?.headers)]) : null
-      return got ? new Response(got.bytes, { status: got.status, headers: { 'content-type': got.kind } }) : ask(what, how)
+    const one = (name) => how?.[name] ?? from?.[name]
+    if (one('mode') === 'no-cors') return ask(what, how)
+    const [method, signal, headers] = [(one('method') ?? 'GET').toUpperCase(), one('signal'), [...new Headers(one('headers'))]]
+    if (!(await unless(signal, isNear(url)))) {
+      const got = method === 'GET' ? await unless(signal, askApp(url, headers)) : null
+      return got ? Object.defineProperty(new Response(got.bytes, { status: got.status, headers: { 'content-type': got.kind } }), 'url', { value: url.href }) : ask(what, how)
     }
-    const redirect = how.redirect ?? from?.redirect ?? 'follow'
+    // Firefox does not say whether a request has a body.
+    const body = how?.body ?? (from && !isRead(method) ? await from.blob() : null)
     const res = await ask(OUT + encodeURIComponent(url.href), {
-      method: isPlain(method, body) ? method : 'POST', body, signal: how.signal ?? from?.signal, credentials: 'omit',
-      headers: { [HEAD]: pack({ method, headers: [...new Headers(how.headers ?? from?.headers)], stays: redirect !== 'follow' }) },
+      method: isPlain(method, body) ? method : 'POST', body, signal, cache: one('cache'), credentials: 'omit',
+      headers: { [HEAD]: pack({ method, headers, stays: (one('redirect') ?? 'follow') !== 'follow' }) },
     })
     const told = unpack(res.headers.get(HEAD))
     if (!told || told.failed) throw new TypeError('Failed to fetch')
-    const headers = new Headers(told.headers)
-    const all = Map.groupBy(told.headers, ([name]) => name)
+    const given = new Headers(told.headers)
     // Two cookies are one line for an app, and two for a page.
-    headers.forEach = (run) => all.forEach((list, name) => run(list.map(([, value]) => value).join(','), name, headers))
+    const valueOf = (name) => told.headers.flatMap(([one, value]) => (one === name ? [value] : [])).join(',')
+    given.forEach = (run) => new Set(told.headers.map(([name]) => name)).forEach((name) => run(valueOf(name), name, given))
     const answer = new Response([204, 205, 304].includes(told.status) ? null : res.body, { status: told.status, statusText: told.said })
-    return Object.defineProperties(answer, { url: { value: told.url }, redirected: { value: told.url !== url.href }, headers: { value: headers } })
+    return Object.defineProperties(answer, { url: { value: told.url }, redirected: { value: told.url !== url.href }, headers: { value: given } })
   }
 
   /** A picture on a phone comes the way of all requests. So where the app has said whom to trust, it is the one that gets there. */
@@ -96,10 +108,13 @@
     }
     async #go(out, body) {
       const { method, headers, url } = out
+      // The time that the app has for it runs already.
+      const [since, { timeout }] = [performance.now(), this]
       const isThere = await isNear(url)
       const got = isThere || method !== 'GET' ? null : await askApp(url, headers)
       // It may have been given up by now, or begun anew.
       if (this.#out !== out || out.isOver) return
+      if (timeout) this.timeout = Math.max(1, Math.round(timeout - (performance.now() - since)))
       if (isThere) {
         super.open(isPlain(method, body) ? method : 'POST', OUT + encodeURIComponent(url.href))
         super.setRequestHeader(HEAD, pack({ method, headers }))
@@ -303,6 +318,8 @@
         put(all, { writable: true, value(...told) { run(this); return was.apply(this, told) } })
       } else home[name] = function (...told) { return run(...told) }
     },
+    /** Bytes that one thread hands to another. Dart has a class for them of which nobody can make one. */
+    handed: (materialize) => Object.assign(Object.create(libraryOf('dart:isolate').TransferableTypedData.prototype), { materialize }),
     /** Asks the database of a plugin, in its own words. @returns {Promise<{ said?: unknown, failed?: { code: string, message: string, details: unknown } }>} */
     async askBase(channel, name, told) {
       try {
@@ -320,7 +337,7 @@
     async haveMachine(names) {
       const [{ machineOf }, { begin }, ...more] = await Promise.all(['native', 'sqlite', ...names].map((name) => import(`/__tasweer/flutter/${name}.js`)))
       window.tasweerPhone.machine?.end()
-      window.tasweerPhone.machine = machineOf(await begin(files), more.map(({ libraryOn }) => libraryOn), files)
+      window.tasweerPhone.machine = machineOf(await begin(files), more.map(({ libraryOn }) => libraryOn), files, () => this.threadNow())
     },
     /** Lets Dart read and write numbers of eight bytes. See longs.js. */
     openLongs() {

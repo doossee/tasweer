@@ -239,7 +239,10 @@ final class Row extends ffi.Struct {
   @ffi.Array(3)
   external ffi.Array<Pair> pairs;
   external Pair first;
+  @row_id()
+  external int next;
 }
+typedef row_id = ffi.Uint64;
 
 @ffi.Packed(1)
 final class Pair extends ffi.Union {
@@ -258,7 +261,7 @@ final class Empty extends ffi.Opaque {}
   assert.equal(shapesIn(next), 'tasweerShapesOfRow')
   assert.ok(next.endsWith(`
 final Map<Type, ffi.TasweerShape> tasweerShapesOfRow = <Type, ffi.TasweerShape>{\
-Row: ffi.TasweerShape(() => Row.tasweer(), <Object>['Int64', 'Pointer', 'Uint32', 'Uint32', ffi.TasweerMany('Uint8', <int>[4, 2]), ffi.TasweerMany(Pair, <int>[3]), Pair]), \
+Row: ffi.TasweerShape(() => Row.tasweer(), <Object>['Int64', 'Pointer', 'Uint32', 'Uint32', ffi.TasweerMany('Uint8', <int>[4, 2]), ffi.TasweerMany(Pair, <int>[3]), Pair, row_id]), \
 Pair: ffi.TasweerShape(() => Pair.tasweer(), <Object>['Double', 'Bool'], isUnion: true, most: 1)};
 `))
   assert.equal(shapesIn(withNative("import 'dart:ffi';\nexternal void open();\n")), null)

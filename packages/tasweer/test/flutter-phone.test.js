@@ -34,18 +34,18 @@ const make = (name) => new Promise((done) => (indexedDB.open(name).onsuccess = (
 const browser = () => ({ localStorage: storage(), sessionStorage: storage(), navigator: { locks: locks(), onLine: true, language: 'ru' }, caches: { all: new Set(['old']), keys: async () => [...caches.all], delete: async (name) => caches.all.delete(name) } })
 let caches
 
-/** Opens the page and gives what the app finds there. */
-function open(kept) {
+/** Opens the page and gives what the app finds there. @param {any} kept @param {(address: string, how?: RequestInit) => Promise<Response>} [fetch] that of the browser */
+function open(kept, fetch = async () => new Response('')) {
   caches = kept.caches
   const heard = new Map()
   const page = {
-    ...kept, fetch: async () => new Response(''), XMLHttpRequest: class {}, WebSocket: class {}, HTMLMediaElement: class { set src(_) {} },
+    ...kept, fetch, XMLHttpRequest: class {}, WebSocket: class {}, HTMLMediaElement: class { set src(_) {} },
     document: { currentScript: { src: 'http://localhost:5273/__tasweer/flutter/phone.js' }, baseURI: 'http://localhost:5273/' }, location: new URL('http://localhost:5273/'),
     addEventListener: (what, run) => heard.set(what, run),
     bring: async (address) => ({ 'shelf.js': { Shelf }, 'longs.js': longs })[address.replace('/__tasweer/flutter/', '')],
   }
   new Function('window', ...Object.keys(page), code('phone').replaceAll('import(', 'bring('))(page, ...Object.values(page))
-  return Object.assign(page.tasweerPhone, { press: (isTrusted) => heard.get('pointerdown')({ isTrusted }) })
+  return Object.assign(page.tasweerPhone, { press: (isTrusted) => heard.get('pointerdown')({ isTrusted }), fetch: page.fetch })
 }
 beforeEach(async () => {
   for (const name of await bases()) await new Promise((done) => (indexedDB.deleteDatabase(name).onsuccess = done))
@@ -146,4 +146,40 @@ test('из двух открытых страниц приложения хра�
   late.press(true)
   await late.files.settled()
   assert.equal(await said(), 'новая')
+})
+
+test('что приложение говорит о запросе к своему серверу, то он и слышит, а ждать ответа оно может перестать в любую минуту', async () => {
+  const OUT = '/__tasweer/flutter/out/'
+  const pack = (data) => encodeURIComponent(JSON.stringify(data))
+  const asked = []
+  /** Tasweer reaches one of the servers, and nobody knows whether it reaches the slow one. */
+  const net = async (what, how) => {
+    const address = what.url ?? what
+    if (address === `${OUT}?to=${encodeURIComponent('http://slow.test')}`) return new Promise(() => {})
+    if (address.startsWith(`${OUT}?to=`)) return Response.json(address.includes('near'))
+    asked.push({ address, what, how })
+    return new Response('ok', { headers: { 'x-tasweer-out': pack({ status: 200, said: 'OK', url: 'http://near.test/new', headers: [['set-cookie', 'a=1'], ['set-cookie', 'b=2']] }) } })
+  }
+  const phone = open(browser(), net)
+  const { fetch } = phone
+  const request = (address) => new Request(address, { method: 'PUT', body: 'чай', headers: { 'x-own': '1' }, cache: 'no-store', redirect: 'manual' })
+  const answer = await fetch(request('http://near.test/old'))
+  const [{ address, how }] = asked
+  assert.deepEqual([address, how.method, how.cache, how.credentials, await how.body.text()], [`${OUT}${encodeURIComponent('http://near.test/old')}`, 'POST', 'no-store', 'omit', 'чай'])
+  assert.deepEqual(JSON.parse(decodeURIComponent(how.headers['x-tasweer-out'])), { method: 'PUT', headers: [['content-type', 'text/plain;charset=UTF-8'], ['x-own', '1']], stays: true })
+  assert.deepEqual([answer.url, answer.redirected, answer.status, await answer.text()], ['http://near.test/new', true, 200, 'ok'])
+
+  // One that only the browser may know a way to gets what the app has sent, and nobody has read that before.
+  const sent = request('http://far.test/')
+  await fetch(sent)
+  assert.deepEqual([asked.at(-1).what === sent, sent.bodyUsed], [true, false])
+  // Where the app itself has said whom it trusts, it is the one that asks.
+  phone.bring = async () => ({ bytes: new Uint8Array([1, 2]), status: 200, kind: 'image/png' })
+  const picture = await fetch('http://far.test/a.png')
+  assert.deepEqual([picture.url, (await picture.arrayBuffer()).byteLength, asked.length], ['http://far.test/a.png', 2, 2])
+
+  const given = new AbortController()
+  const waits = fetch('http://slow.test/', { signal: given.signal })
+  given.abort()
+  await assert.rejects(waits, { name: 'AbortError' })
 })

@@ -1,7 +1,7 @@
 // The database isar, for an app that is made for phones and runs in a page. On a phone it is an engine in Rust that the package of it calls by itself, and there is none for browsers. This one keeps the same objects,
-// places and links, says the same when something goes wrong, and lies in a file of the app: see isar.js for how the package asks it, and isarfile.js for the file. All of it is in the memory of the page, in tables
+// places and links, says the same when something goes wrong, and lies in a file of the app: see isar.js for how the package asks it, and book.js for the file. All of it is in the memory of the page, in tables
 // that nobody changes who only reads, so that who reads goes on seeing what was there when they began.
-import { Book, DONE, wholeOf } from './isarfile.js'
+import { Book, DONE } from './book.js'
 import { elementOf, firstPart, fromJson, idOf, idOfLink, illegal, keysOf, kindOf, notJson, sizeOf, Thing, Wrong } from './isarobject.js'
 import { LAST } from './longs.js'
 import { Sorted } from './sorted.js'
@@ -340,7 +340,7 @@ export class Transaction {
   /** Tables that this one may change. */
   #own = new Set()
   #isOver = false
-  /** @type {import('./isarfile.js').Change[]} */
+  /** @type {import('./book.js').Change[]} */
   #changes = []
   #watching
   #heard = new Set()
@@ -381,7 +381,7 @@ export class Transaction {
     this.#own.add(number)
     return this.tables[number]
   }
-  /** @param {import('./isarfile.js').Change} change */
+  /** @param {import('./book.js').Change} change */
   note(change) {
     this.#changes.push(change)
   }
@@ -429,7 +429,7 @@ export class Base {
   constructor(files, { name, dir, schema }) {
     Object.assign(this, { name, dir, files, path: whole(`${dir}/${name}.isar`) })
     const kinds = told(schema)
-    this.#book = new Book(files, this.path)
+    this.#book = new Book(files, this.path, { head: 'Tasweer: isar 1\n', strange: () => new Wrong('Cannot open Environment: Tasweer cannot read a database file that was made on a phone.') })
     const was = this.#book.read()
     const all = kinds.map((kind) => joined(kind, was?.schema.find(({ name }) => name === kind.name)))
     this.#kinds = all.map(({ kind }) => kind)
@@ -505,7 +505,7 @@ export class Base {
     this.tables = txn.tables
   }
 
-  /** @returns {Generator<import('./isarfile.js').Change>} all that there is, as if it had just been done */
+  /** @returns {Generator<import('./book.js').Change>} all that there is, as if it had just been done */
   *all() {
     yield [SCHEMA, this.#kinds]
     for (const { table, store, links } of this.collections) {
@@ -551,7 +551,7 @@ export class Base {
   }
   copyTo(path) {
     if (this.files.known(whole(path))) throw new Wrong('MdbxError (17): File exists')
-    this.files.write(whole(path), wholeOf(this.all()))
+    this.files.write(whole(path), this.#book.whole(this.all()))
   }
   drop() {
     for (const path of [this.path, `${this.path}.lock`]) this.files.drop(path)

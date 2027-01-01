@@ -25,26 +25,29 @@ const withSums = (code) => code.replace(SUM, (all, name, within) => {
   return `var ${name} = 0x84222325, ${above} = 0xcbf29ce4;${next}return (${above} < 0x80000000 ? ${above} : ${above} - 0x100000000) * 0x100000000 + ${name};`
 })
 
-/** A browser has no exact number for many of the long ones, and code with such a number is refused. Programs that write code like to put them there, as the names of things, and there the nearest one does. */
-export function shortened(long) {
-  const code = withSums(long)
-  if (!LONG.test(code)) return code
+/** A browser has no exact number for many of the long ones, and code with such a number is refused. These are they, each with the nearest one that it has. */
+function* longIn(code) {
+  if (!LONG.test(code)) return
   let words
   try {
     ;({ words } = lex(code, []))
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error
-    return code
+    return
   }
-  let [out, at] = ['', 0]
   for (const { t, v, s, e } of words) {
     if (t !== NUMBER || !/^(\d[\d_]*|0[xX][\da-fA-F_]+)$/.test(v)) continue
     const whole = BigInt(v.replaceAll('_', ''))
     const near = BigInt(Number(whole))
-    if (near === whole) continue
-    out += code.slice(at, s) + (near > LAST ? LAST : near)
-    at = e
+    if (near !== whole) yield { s, e, near: near > LAST ? LAST : near }
   }
+}
+export const hasLong = (code) => !longIn(code).next().done
+/** Programs that write code like to put them there, as the names of things, and there the nearest one does. */
+export function shortened(long) {
+  const code = withSums(long)
+  let [out, at] = ['', 0]
+  for (const { s, e, near } of longIn(code)) [out, at] = [out + code.slice(at, s) + near, e]
   return out + code.slice(at)
 }
 

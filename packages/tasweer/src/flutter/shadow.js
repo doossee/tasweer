@@ -62,14 +62,17 @@ export function usedOn(root) {
 
 const PLAIN_PAGE = /<meta name="description" content="A new Flutter project\.">/
 const OWN_SCRIPT = /<script\b[^>]*\bsrc="(?!(?:flutter_bootstrap|flutter|main\.dart|splash\/splash)\.js")/
-const OF_BROWSERS = /\bkIsWeb\b|\bdart(?::|\.library\.)(?:html|js)|\bpackage:(?:web|flutter_web_plugins)\/|\b(?:usePathUrlStrategy|setUrlStrategy)\b/
+const ASKS = /\bkIsWeb\b/
+const OF_BROWSERS = /\bdart(?::|\.library\.)(?:html|js)|\bpackage:(?:web|flutter_web_plugins)\/|\b(?:usePathUrlStrategy|setUrlStrategy)\b/
 /**
  * Whether somebody has made the app for browsers too. A new project gets a page for them by itself, so that alone does not say it, and neither does what a program writes about Firebase.
  * @param {string} page
  * @param {string[]} codes
+ * @param {boolean} [wasForPhones] whether it was taken for one of phones alone the last time. When its code asks by now where it runs, that is how it has learned to do without something here, and no more
  */
-export function isForBrowsers(page, codes) {
-  return Boolean(page) && (!PLAIN_PAGE.test(page) || OWN_SCRIPT.test(page) || codes.some((code) => OF_BROWSERS.test(code) && !/\bclass DefaultFirebaseOptions\b/.test(code)))
+export function isForBrowsers(page, codes, wasForPhones = false) {
+  const says = (code) => (OF_BROWSERS.test(code) || (!wasForPhones && ASKS.test(code))) && !/\bclass DefaultFirebaseOptions\b/.test(code)
+  return Boolean(page) && (!PLAIN_PAGE.test(page) || OWN_SCRIPT.test(page) || codes.some(says))
 }
 
 /** A field of Material with another decoration and other letters. All else that it is told stays. */
@@ -204,12 +207,13 @@ ${parts.length ? `  beginWith(<void Function()>[${parts.map(({ made, isForBrowse
     const { phone } = usedOn(root)
     const firebase = { options: optionsIn(root, { phone, args }), isOnlyThere: ![...codes, page].some(isForWeb) }
     const read = (file) => this.texts.get(path.relative(root, file).split(path.sep).join('/')) ?? null
-    return new Stands(path.join(this.dir, '.dart_tool', 'tasweer'), {
-      // While the list of them is being written, those of before go on.
-      packages: packagesOf(root, this.stands?.packages.file) ?? this.stands?.packages, start: path.join(root, entry), own: name, read, town: townOf(), firebase, begun: this.begun ?? null,
-      // What the app is made for does not change while it runs.
-      phone: this.stands ? this.stands.phone : isForBrowsers(page, codes) ? null : phone.toLowerCase(),
-    })
+    // While the list of them is being written, those of before go on.
+    const packages = packagesOf(root, this.stands?.packages.file) ?? this.stands?.packages
+    const made = (phone) => new Stands(path.join(this.dir, '.dart_tool', 'tasweer'), { packages, start: path.join(root, entry), own: name, read, town: townOf(), firebase, begun: this.begun ?? null, phone })
+    // What the app is made for does not change while it runs.
+    if (this.stands) return made(this.stands.phone)
+    const first = isForBrowsers(page, codes, /\bforBrowsers: false\b/.test(textOf(this.start))) ? made(null) : null
+    return first && !first.isRefused ? first : made(phone.toLowerCase())
   }
 
   /** The app takes its packages from where the project does, and its own code from here. */

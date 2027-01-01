@@ -1,4 +1,4 @@
-// A table whose lines lie in an order, for the database isar: see isarbase.js. Whoever reads goes on seeing it as it was when they began, whatever is written meanwhile. So nothing that somebody else may look at
+// A table whose lines lie in an order, for the databases isar and objectbox: see isarbase.js and boxbase.js. Whoever reads goes on seeing it as it was when they began, whatever is written meanwhile. So nothing that somebody else may look at
 // is ever changed: who writes takes a copy of the table, which costs little, and of those parts of it that the writing comes to.
 
 /** So many lines lie together at most. */

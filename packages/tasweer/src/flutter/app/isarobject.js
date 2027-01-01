@@ -1,5 +1,6 @@
 // An object of the database isar, see isarbase.js. The app writes it by itself as a line of bytes: how long its first part is, in that part each number at the place of its property and for longer values the
 // place where they begin, and after it those longer values. What reads, compares and sums them here does it as the database of a phone does, down to the order of its bytes.
+import { bytesOf, inBytes, letters, textOf } from './bytes.js'
 import { FIRST, LAST, readLong, writeLong } from './longs.js'
 import { xxh3 } from './xxh3.js'
 
@@ -45,10 +46,6 @@ export const idOf = (name) => asId(xxh3(bytesOf(name)))
 /** The one of a link: the same name may be there from both sides. @param {string} from the collection that has it */
 export const idOfLink = (from, name, isBack) => asId(xxh3(bytesOf(name), xxh3(bytesOf(from), isBack ? 1n : 0n)))
 
-const writer = new TextEncoder()
-const reader = new TextDecoder('utf-8', { ignoreBOM: true })
-export const textOf = (bytes) => reader.decode(bytes)
-export const bytesOf = (text) => writer.encode(text)
 /** A text in small letters. Most have none of those outside of English. */
 export function lowered(bytes) {
   if (bytes.some((one) => one > 127)) return bytesOf(textOf(bytes).toLowerCase())
@@ -115,12 +112,6 @@ export class Thing {
   }
 }
 
-/** Which of two lines of bytes comes first. */
-export function inBytes(one, other) {
-  const count = Math.min(one.length, other.length)
-  for (let i = 0; i < count; i++) if (one[i] !== other[i]) return one[i] - other[i]
-  return one.length - other.length
-}
 /** What is no number, which stands for nothing, comes before all of them, and the zero below zero before the other one. */
 const inNumbers = (one, other) => one - other || Number.isNaN(other) - Number.isNaN(one) || Object.is(other, -0) - Object.is(one, -0)
 /** Which of two values comes first. Nothing comes before all, and of objects none does. */
@@ -130,12 +121,6 @@ export function inOrder(type) {
 }
 
 const spare = new DataView(new ArrayBuffer(8))
-/** One letter for each byte, so that the order of two is that of their letters. */
-function letters(bytes) {
-  let all = ''
-  for (let i = 0; i < bytes.length; i += LONGEST) all += String.fromCharCode(...bytes.subarray(i, i + LONGEST))
-  return all
-}
 const spared = (size) => letters(new Uint8Array(spare.buffer, 0, size))
 /** What a broken number is in an index: from the least to the greatest, and before all what is none. */
 function broken(value, size) {

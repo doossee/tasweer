@@ -68,7 +68,12 @@ const last = (name) => name.split('.').at(-1)
 /** What such a field has in it, as native.dart is told: the name of a kind of numbers, the class of another structure, or many of one of these. */
 function partOf({ of, notes }, at, textOf) {
   const inOne = (type) => (NUMBER.test(type.name) || type.name === 'Pointer' ? `'${type.name}'` : textOf(type))
-  if (of.name !== 'Array') return /^(int|double|bool)$/.test(of.name) ? `'${last(notes.find(({ name }) => last(name) !== 'Deprecated')?.name ?? '')}'` : inOne(of)
+  if (/^(int|double|bool)$/.test(of.name)) {
+    const { name } = notes.find((one) => NUMBER.test(last(one.name))) ?? notes.find((one) => last(one.name) !== 'Deprecated') ?? { name: "''" }
+    // The code may have a name of its own for a kind of numbers, and then that is a type.
+    return NUMBER.test(last(name)) ? `'${last(name)}'` : name
+  }
+  if (of.name !== 'Array') return inOne(of)
   let inner = of
   while (inner.name === 'Array' && inner.args) [inner] = inner.args.list
   const note = notes.find(({ name }) => /\bArray(\.\w+)?$/.test(name))

@@ -9,7 +9,10 @@ const HEAD = 0
 const PART = 1 << 16
 /** So many parts are read at a time. */
 const MANY = 500
-/** After a change it waits so long for the next ones, in milliseconds. When there is much to write it waits longer: the app has four fifths of the time for itself. */
+/**
+ * After a change it waits so long for the next ones, in milliseconds. When there is much to write it waits longer: the app has four fifths of the time for itself. How long the browser then writes does not hold the app up,
+ * and does not count: who opens the page again finds what was changed a moment ago.
+ */
 const SOON = 20
 const SHARE = 4
 /** So long the browser may think about giving out what it has. */
@@ -180,26 +183,27 @@ export class Shelf {
   async #follow() {
     for (let pause = SOON; this.#db && this.#isChanged && !this.#isLate; ) {
       await wait(pause)
-      const from = performance.now()
       this.#isChanged = false
+      let spent = 0
       try {
-        await this.#save()
+        spent = await this.#save()
       } catch (error) {
         // There is no room left, or the browser does not want to any more. The app goes on, and its next page begins with what was there before.
         console.warn(`Tasweer cannot keep the files of the app: ${error?.message}`)
         this.#close()
       }
-      pause = Math.max(SOON, SHARE * (performance.now() - from))
+      pause = Math.max(SOON, SHARE * spent)
     }
     this.#writing = null
   }
   /**
    * Writes what has changed. The same app may be open in another page, with files that have become others there. Half of a database from here and half from there is no database, so when that one has written since,
-   * nothing of this is kept. But once a person comes back to this page it is this one that counts, with all that it has.
+   * nothing of this is kept. But once a person comes back to this page it is this one that counts, with all that it has. Resolves with the time that the app could do nothing else meanwhile.
    */
   async #save() {
     const work = this.#db.transaction(STORE, 'readwrite', { durability: 'relaxed' })
     const store = work.objectStore(STORE)
+    let spent = 0
     const write = async () => {
       const head = await told(store.get(HEAD))
       if (head && head.name !== this.#name) {
@@ -209,9 +213,12 @@ export class Shelf {
       }
       this.#name = Math.random()
       store.put({ name: this.#name, at: Date.now() }, HEAD)
+      const from = performance.now()
       this.#put(store)
+      spent = performance.now() - from
     }
     await Promise.all([new Promise((done, failed) => Object.assign(work, { oncomplete: done, onabort: () => failed(work.error) })), write()])
+    return spent
   }
   #put(store) {
     for (const path of [...this.#there.keys()].filter((path) => !this.#all.has(path))) {
