@@ -4,6 +4,7 @@ import type { Say } from "@/App"
 import { copyBlocks, type ElementInfo, type Model } from "@/lib/api"
 import { nameAll, nthIn, type Block } from "@/lib/blocks"
 import { codeOf, isDrawing } from "@/lib/drawings"
+import type { Seen } from "@/lib/asis"
 import { firstWords, type Tree } from "@/lib/tree"
 
 /** Blocks that were copied. Their code is kept by the server, and the clipboard only says which they are: whatever is copied after them takes their place. */
@@ -14,21 +15,28 @@ export const isBeside = (clip: Clip, model: Model, el: Block) => Boolean(el.list
 
 /** Under this name the clipboard has them. */
 export const TYPE = "application/x-tasweer"
+/** A thing of a list in the code, a tab or a column of a table: it stands only among others like it. */
+export type ThingClip = { root: string; /** Which list of which file. */ list: string; index: number; /** What the code says of it. */ was: string; name: string; isCut?: boolean }
 
 type Options = {
   model: Model
   tree: Tree | undefined
   /** What is copied: nothing while the site is in use. */
   blocks: Block[]
+  /** The tab or the like that is selected instead of a block. */
+  thing: Omit<ThingClip, "root"> | null
   /** Blocks can be put on the page now. */
   open: boolean
   say: Say
+  /** What the page shows of these blocks. */
+  seen(blocks: Block[]): (Seen | null)[]
   onCut(): void
   onPaste(clip: Clip): void
+  onThing(clip: ThingClip): void
 }
 
 /** ⌘C, ⌘X and ⌘V for blocks. Text that is selected or being typed keeps its own. */
-export function useClip({ model, tree, blocks, open, say, onCut, onPaste }: Options) {
+export function useClip({ model, tree, blocks, thing, open, say, seen, onCut, onPaste, onThing }: Options) {
   const [clip, setClip] = useState<Clip | null>(null)
   const onEvent = (e: ClipboardEvent) => {
     const { clipboardData: data } = e
@@ -37,12 +45,19 @@ export function useClip({ model, tree, blocks, open, say, onCut, onPaste }: Opti
       const found = data.getData(TYPE)
       if (!found) return
       e.preventDefault()
-      const taken: Clip = JSON.parse(found)
+      const taken: Clip | ThingClip = JSON.parse(found)
       if (taken.root !== model.project.root) return say("Этот блок скопирован в другом проекте. Сюда его может перенести Claude: приложите снимок и попросите сделать так же", true)
-      return onPaste(taken)
+      return "list" in taken ? onThing(taken) : onPaste(taken)
     }
     if (!blocks.length || !getSelection()?.isCollapsed) return
     e.preventDefault()
+    if (thing) {
+      const isCut = e.type === "cut"
+      data.setData(TYPE, JSON.stringify({ ...thing, root: model.project.root, isCut } satisfies ThingClip))
+      data.setData("text/plain", thing.name)
+      setClip(null)
+      return say(`${isCut ? "Вырезано" : "Скопировано"}: ${thing.name}. Выберите соседа в том же ряду и вставьте`)
+    }
     const ids = blocks.map((el) => el.id)
     const next: Clip = { key: crypto.randomUUID(), root: model.project.root, ids, nth: nthIn(model, blocks.at(-1)!), name: nameAll(model, blocks), parents: blocks.flatMap((el) => el.parent ?? []), kinds: blocks.flatMap((el) => kindOf(model.elements[el.called]) ?? []) }
     data.setData(TYPE, JSON.stringify(next))
@@ -52,7 +67,7 @@ export function useClip({ model, tree, blocks, open, say, onCut, onPaste }: Opti
     const drawing = dom && isDrawing(dom) ? codeOf(dom) : null
     data.setData("text/plain", drawing ?? nodes.map((node) => (node.doms[0] as HTMLElement | undefined)?.innerText?.trim() || firstWords(node)).join("\n"))
     const cut = e.type === "cut"
-    copyBlocks(ids, next.key).then(
+    copyBlocks(ids, next.key, seen(blocks)).then(
       () => {
         setClip(next)
         if (cut) onCut()

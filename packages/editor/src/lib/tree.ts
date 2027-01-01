@@ -1,6 +1,7 @@
 // Maps what is on screen to source ids by walking the tree of React inside a frame, or that of another framework in the same shape, or what stands for the widgets of Flutter.
-import type { ElementInfo, Model, Place } from './api'
+import { addressOf, type ElementInfo, type Model, type Place } from './api'
 import { CALLED } from './called'
+import { hasFrame } from './colors'
 import { isFlutter, isTile, mirrorRoot, placedLook, smallName, widgetsAt } from './flutter'
 import { beyond, isDoorway, markedFiberOf, markedRoot, reactIn } from './marks'
 import { vueFiberOf, vueRoots } from './vue'
@@ -368,6 +369,12 @@ export function isFrame(model: Model, tree: Tree, node: TreeNode): boolean {
   return shareOf(rect, all) > 0.95 || (shareOf(rect, { left: 0, top: 0, right: clientWidth, bottom: clientHeight }) > 0.6 && !model.elements[wholeOf(model, tree, node.id, null)].moves)
 }
 
+/** Whether a block is a part of the frame that stands around every page of the site. */
+export function isInFrame(model: Model, tree: Tree, node: TreeNode): boolean {
+  const last = homesOf(model, node, null).at(-1)
+  return Boolean(last) && isFrame(model, tree, last!.place)
+}
+
 /**
  * What a press on this node is about. The insides of a component are closed, but not those of one whose part is selected already, while the pointer
  * stays in it. A frame gives way to its own parts, and what lies beside the component that is open is the page again.
@@ -443,7 +450,7 @@ export function step(model: Model, tree: Tree, node: TreeNode, entered: string |
   return row[row.indexOf(node) + (way === 'next' ? 1 : -1)] ?? null
 }
 
-type Sibling = { id: string; unit: number; rect: Rect; dom: Element }
+type Sibling = { id: string; unit: number; rect: Rect; dom: Element; node: TreeNode }
 
 /** What a list shows, in one rendered copy of its holder. */
 function blocksOf(model: Model, tree: Tree, list: string, holder: TreeNode | null): Sibling[] {
@@ -454,7 +461,7 @@ function blocksOf(model: Model, tree: Tree, list: string, holder: TreeNode | nul
   }
   return [...units].flatMap(([unit, nodes]) => {
     const rect = rectOf(nodes)
-    return rect ? [{ id: nodes[0].id, unit, rect, dom: nodes[0].doms[0] }] : []
+    return rect ? [{ id: nodes[0].id, unit, rect, dom: nodes[0].doms[0], node: nodes[0] }] : []
   })
 }
 
@@ -653,19 +660,21 @@ function near(r: Rect, x: number, y: number, { clientWidth, clientHeight }: Elem
   return at(r.left, r.right, clientWidth, x) || at(r.top, r.bottom, clientHeight, y)
 }
 
+const isSeeThrough = (model: Model, node: TreeNode) => /^[A-Z]/.test(model.elements[node.id].tag) && node.children.length > 0 && node.doms.every((dom) => node.children.some((c) => c.doms.includes(dom)))
 /** A provider, a router or a trigger: it shows what is inside it, and nothing of its own. */
 export function isPassage(model: Model, node: TreeNode): boolean {
   const el = model.elements[node.id]
-  return (!el.component || Boolean(el.bare)) && /^[A-Z]/.test(el.tag) && node.children.length > 0 && node.doms.every((dom) => node.children.some((c) => c.doms.includes(dom)))
+  return (!el.component || Boolean(el.bare)) && isSeeThrough(model, node)
 }
 const isWrittenIn = (model: Model, id: string, box: string): boolean => {
   const { parent } = model.elements[id]
   return parent !== null && (parent === box || isWrittenIn(model, parent, box))
 }
-/** It shows something that is written elsewhere: the frame of a site has a place for its pages. */
+/** It shows something that is written elsewhere: the frame of a site has a place for its pages, and a guard of the project lets one be seen there. */
 function isPlaceOfPage(model: Model, node: TreeNode): boolean {
-  const shown = (n: TreeNode): TreeNode[] => n.children.flatMap((c) => (model.elements[c.id] && !isPassage(model, c) ? [c] : shown(c)))
-  return isPassage(model, node) && shown(node).every((n) => !isWrittenIn(model, n.id, node.id))
+  const { component } = model.elements[node.id]
+  const shown = (n: TreeNode): TreeNode[] => n.children.flatMap((c) => (model.elements[c.id] && !isPassage(model, c) && !isPlaceOfPage(model, c) ? [c] : shown(c)))
+  return isSeeThrough(model, node) && shown(node).every(({ id }) => !isWrittenIn(model, id, node.id) && (!component || model.elements[id].owner !== component))
 }
 
 /** What a box shows: rows of blocks, its own or those that come to it through a component, and pages, which stand alone. */
@@ -691,6 +700,8 @@ function insideOf(model: Model, tree: Tree, box: TreeNode, entered: string | nul
       // A cell of a table is no place to stop at on the way over it: what is put there would be in all of its rows.
       else if (row && !(alone && node.children.some((c) => c !== n && c.id === n.id))) list(n)
       else if (isBox(model, n)) pages.push(n)
+      // A page may begin with a component that shows only what is written in it.
+      else if (isSeeThrough(model, n)) walk(n)
     }
   }
   walk(box)
@@ -712,6 +723,30 @@ function goesSideways(dom: Element | undefined) {
   return box.display.includes('flex') ? box.flexDirection.startsWith('row') : lookOf(dom).display.startsWith('inline')
 }
 
+/** How far a point is from a rectangle. */
+const gapTo = (r: Rect, x: number, y: number) => Math.hypot(Math.max(r.left - x, 0, x - r.right), Math.max(r.top - y, 0, y - r.bottom))
+/** The frame and the page have their ends this near to each other: nothing is between them. */
+const MEETS = 24
+const covers = (a: Rect, b: Rect) => a.left <= b.left && a.top <= b.top && a.right >= b.right && a.bottom >= b.bottom
+const isLying = ({ left, top, right, bottom }: Rect) => right - left > bottom - top
+const meets = (a: Rect, b: Rect) => isLying(a) && isLying(b) && Math.abs(a.top - b.top) < MEETS && Math.min(a.right, b.right) > Math.max(a.left, b.left)
+/**
+ * The same for something that may go into the frame of the site, when that is the `home` of what is under the pointer. What is put where the frame ends and
+ * the page begins, or under the last block, is meant for that page, and not for all of them.
+ */
+export function findDropsFrom(model: Model, tree: Tree, entered: string | null, home: string | null, node: TreeNode | null, over: TreeNode | null, x: number, y: number, fresh: object | null = null): Drop[] {
+  const found = findDrops(model, tree, home, node, over, x, y, fresh)
+  if (home === entered) return found
+  const page = findDrops(model, tree, entered, node, over, x, y, fresh)
+  const [inFrame, onPage] = [found[0]?.line, page[0]?.line]
+  if (!inFrame || !onPage) return found.length ? found : page
+  // What holds the frame itself is no page.
+  if (page[0].into && covers(onPage, inFrame)) return found
+  // In a menu beside the page nobody means the page, however near it is.
+  const isAround = page[0].place && chainOf(tree.byId.get(addressOf(page[0].place))![0]).includes(over!)
+  return meets(inFrame, onPage) || (isAround && gapTo(onPage, x, y) < gapTo(inFrame, x, y)) ? [...page, ...found] : found
+}
+
 /** Where a carried block would land, the likeliest place first: the box under the pointer and the closest gap in it. A new block has no `node` yet, and `fresh` is what it is. */
 export function findDrops(model: Model, tree: Tree, entered: string | null, node: TreeNode | null, over: TreeNode | null, x: number, y: number, fresh: object | null = null): Drop[] {
   const el = node && model.elements[node.id]
@@ -730,7 +765,7 @@ export function findDrops(model: Model, tree: Tree, entered: string | null, node
   }
   // An icon still finds another place in its own button.
   const boxes = path.filter((n) => n !== own && (n.id === el?.parent || hasSpot(model, n, what) || (isBox(model, n) && !isTooTall(n))))
-  const gap = ({ rect: r }: { rect: Rect }) => Math.hypot(Math.max(r.left - x, 0, x - r.right), Math.max(r.top - y, 0, y - r.bottom))
+  const gap = ({ rect }: { rect: Rect }) => gapTo(rect, x, y)
   // An empty box between two blocks is no block to stand beside, only the room there.
   const seen = (row: Sibling[]) => (el?.gap ? row : row.filter(({ id }) => !model.elements[id].gap))
   const inside = (n: TreeNode) => {
@@ -759,13 +794,21 @@ export function findDrops(model: Model, tree: Tree, entered: string | null, node
     const rect = holder && rectOf([holder])
     return holder && rect ? [{ place: { into: holder.id, ...(hasSpot(model, holder, what) && { first: true }) }, line: rect, into: true }] : []
   }
-  const found = closest.map((target) => {
-    const blocks = rows.find((row) => row.includes(target))!
-    const r = target.rect
+  const found = closest.map((aimed) => {
+    let target = aimed
+    let blocks = rows.find((row) => row.includes(target))!
     const { list, apart } = model.elements[target.id]
     const own = Boolean(el?.list) && list === el!.list
-    const inRow = apart && !own ? false : blocks.length === 1 ? goesSideways(target.dom) : isBeside(r, blocks.map((s) => s.rect))
-    const after = inRow ? x > (r.left + r.right) / 2 : y > (r.top + r.bottom) / 2
+    const inRow = apart && !own ? false : blocks.length === 1 ? goesSideways(target.dom) : isBeside(target.rect, blocks.map((s) => s.rect))
+    const after = inRow ? x > (target.rect.left + target.rect.right) / 2 : y > (target.rect.top + target.rect.bottom) / 2
+    // A plain wrapper that is all there is has the place at its end in itself: there the blocks keep the same distance from each other.
+    while (!inRow && !own && blocks.length === 1 && isBox(model, target.node) && !model.elements[target.id].loop && !hasFrame(lookOf(target.dom))) {
+      const [stack = [], ...more] = inside(target.node).rows
+      const next = more.length || stack.length < 2 ? null : stack.reduce((a, b) => ((after ? b.rect.bottom > a.rect.bottom : b.rect.top < a.rect.top) ? b : a))
+      if (!next || isBeside(next.rect, stack.map((s) => s.rect)) || Math.abs(after ? next.rect.bottom - target.rect.bottom : next.rect.top - target.rect.top) > 0.5) break
+      ;[target, blocks] = [next, stack]
+    }
+    const r = target.rect
     const line = inRow
       ? { left: after ? r.right + 2 : r.left - 4, right: after ? r.right + 4 : r.left - 2, top: r.top, bottom: r.bottom }
       : { left: r.left, right: r.right, top: after ? r.bottom + 2 : r.top - 4, bottom: after ? r.bottom + 4 : r.top - 2 }

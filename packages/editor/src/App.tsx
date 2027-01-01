@@ -54,8 +54,11 @@ export function App() {
 
   const send: Send = useCallback(async (name, body, act) => {
     setBusy(true)
-    // A look that is still waited for is not wanted after a step back.
-    if (name === "undo" || name === "redo") drop()
+    // A look that is still waited for is not wanted after a step back, and what was said of the last step is not true any more.
+    if (name === "undo" || name === "redo") {
+      drop()
+      setToast((now) => (now?.reload ? now : null))
+    }
     try {
       const next = await post(name, body)
       setModel(next)
