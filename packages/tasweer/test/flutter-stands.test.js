@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
-import { forBrowser } from '../src/flutter/browser.js'
+import { forBrowser, withViews } from '../src/flutter/browser.js'
 import { ffiOf, isNative, withNative } from '../src/flutter/ffi.js'
 import { isForWeb, optionsIn } from '../src/flutter/firebase.js'
 import { packagesOf } from '../src/flutter/packages.js'
@@ -499,6 +499,16 @@ test('слишком длинные для браузера числа в пак
   assert.deepEqual([...all.put().keys()], ['bridge'])
   assert.equal(read('copy/.dart_tool/tasweer/bridge/lib/bridge.dart'), `${is}${code.split('\n')[1]}\n`)
   assert.equal(all.learn(`${at('bridge/lib/bridge.dart')}:2:1: Error: x`), false)
+})
+
+test('плагины прошлых лет находят то, чем они кладут на экран карту или страницу, в новой библиотеке Flutter', () => {
+  const asks = (at) => `void show() => ${at}platformViewRegistry.registerViewFactory('map', (int id) => make());\n`
+  const moved = (word, as = '') => ` ${word} 'dart:ui_web'${as} show platformViewRegistry;`
+  assert.equal(withViews(`import 'dart:ui' as ui;\n${asks('ui.')}`), `import 'dart:ui' as ui;${moved('import', ' as ui')}\n${asks('ui.')}`)
+  assert.equal(withViews(`import "dart:ui";\n${asks('')}`), `import "dart:ui";${moved('import')}\n${asks('')}`)
+  // Some of them had a file that gives the whole library on, or another one on a phone.
+  assert.equal(withViews("export 'dart:ui';\n"), `export 'dart:ui';${moved('export')}\n`)
+  for (const same of ["import 'dart:ui' as ui;\nfinal a = ui.Color(1);\n", "export 'dart:ui' show Color;\n", `import 'dart:ui' as ui;\nimport 'dart:ui_web' as web;\n${asks('web.')}`, `import 'dart:ui' as ui;\nclass platformViewRegistry {}\n`]) assert.equal(withViews(same), same)
 })
 
 test('на страницу попадает то, что плагин просит туда вставить', (t) => {
