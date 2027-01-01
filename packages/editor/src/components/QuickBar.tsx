@@ -371,7 +371,7 @@ export function QuickBar({ model, id, dom, copies, width, match, made, own: worn
           {worn && (
             <>
               <OwnReach own={worn} />
-              <QuickFields properties={worn.quick.filter((property) => !(thing?.outer && property === "align"))} slot={worn.slot} style={style} width={worn.width} model={{ theme: worn.theme, colors: model.colors }} resolveColor={onOwn.resolveColor} onPreview={onOwn.preview} onChange={onOwn.give} />
+              <QuickFields properties={worn.quick.filter((property) => !(thing?.outer && property === "align"))} slot={worn.slot} style={style} width={worn.width} model={worn} resolveColor={onOwn.resolveColor} onPreview={onOwn.preview} onChange={onOwn.give} />
             </>
           )}
           {slot && (

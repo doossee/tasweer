@@ -29,8 +29,8 @@ const flatten = (style) => Object.assign({}, ...flat(style))
 /** What says something of a line in such an object: the narrower name does, `paddingLeft` before `padding`. */
 const linesOf = (style) => new Map(Object.keys(style).filter((key) => style[key] !== undefined && style[key] !== null).sort((a, b) => aboutOf(a).level - aboutOf(b).level).flatMap((key) => aboutOf(key).lines.map((line) => [line, cssOf(key, style[key], line)])))
 
-/** Draws the code of an app: what it exports, as the elements of a page. */
-function drawer() {
+/** Draws the code of an app: what it exports, as the elements of a page. The computer that shows it is a light or a dark one. */
+function drawer(scheme) {
   const made = new WeakSet()
   const styles = new WeakMap()
   const Fragment = Symbol('Fragment')
@@ -46,6 +46,7 @@ function drawer() {
     View, Text, Pressable: box('css-view-1'), ScrollView: ({ style, contentContainerStyle, children }) => h(View, { style }, h(View, { style: contentContainerStyle }, children)), TextInput: box('css-textinput-1', 'input'),
     Image: ({ style }) => h('div', { cls: 'css-view-1', style: flat(style) }, h('img', { cls: 'css-image-1', style: [] })),
     Platform: { OS: 'web', select: (all) => all.web ?? all.default },
+    useColorScheme: () => scheme,
   }
   const modules = {
     react: { ...React, default: React },
@@ -61,7 +62,7 @@ function drawer() {
     if (Array.isArray(what)) return what.flatMap((one) => grow(one, up))
     if (what === null || what === undefined || typeof what === 'boolean') return []
     const fiber = { key: null, return: up, child: null, sibling: null, _debugOwner: null }
-    if (typeof what !== 'object') return [Object.assign(fiber, { tag: 6, memoizedProps: String(what), stateNode: { nodeType: 3, data: String(what) } })]
+    if (typeof what !== 'object') return [Object.assign(fiber, { tag: 6, memoizedProps: String(what), stateNode: { nodeType: 3, nodeValue: String(what) } })]
     const { type, props } = what
     Object.assign(fiber, { tag: typeof type === 'string' ? 5 : type === Fragment ? 7 : 0, type, elementType: type, memoizedProps: props, stateNode: null, _debugOwner: what.owner })
     const before = owner
@@ -74,7 +75,8 @@ function drawer() {
     if (fiber.tag === 5) {
       const hosts = (all) => all.flatMap((one) => (one.tag === 5 ? [one.stateNode] : one.tag === 6 ? [] : hosts(childrenOf(one))))
       const one = dom(`${type}.${props.cls}`, hosts(inside))
-      Object.assign(one, { __reactFiber$1: fiber, childElementCount: one.children.length, firstElementChild: one.children[0] ?? null, textContent: inside.map(wordsIn).join('') })
+      const nodes = (all) => all.flatMap((one) => (one.tag === 5 || one.tag === 6 ? [one.stateNode] : nodes(childrenOf(one))))
+      Object.assign(one, { __reactFiber$1: fiber, childNodes: nodes(inside), childElementCount: one.children.length, firstElementChild: one.children[0] ?? null, textContent: inside.map(wordsIn).join('') })
       styles.set(one, props.style)
       fiber.stateNode = one
     }
@@ -112,8 +114,8 @@ const AsyncFunction = (async () => {}).constructor
 export function phoneWith(files, { width = 390, page = 'App.tsx' } = {}) {
   const app = appWith(files)
   const { project } = app
-  async function draw() {
-    const { h, Fragment, modules, grow, saidOf } = drawer()
+  async function draw(scheme = 'light') {
+    const { h, Fragment, modules, grow, saidOf } = drawer(scheme)
     const [known, last] = [new WeakMap(), new Map()]
     const keep = (key, style) => { if (style && typeof style === 'object') known.set(style, key), last.set(key, style) }
     const sign = Object.assign((key, its, isTable) => { if (isTable) for (const entry of Object.keys(its)) keep(`${key}.${entry}`, its[entry]); else keep(key, its); return its }, { of: (style) => known.get(style), by: (key) => last.get(key) })
@@ -122,10 +124,10 @@ export function phoneWith(files, { width = 390, page = 'App.tsx' } = {}) {
     const ran = new Map()
     const run = async (file) => {
       if (ran.has(file)) return ran.get(file)
-      const shown = project.shown(mods.get(file))
+      const shown = project.isModule(file) ? project.shown(mods.get(file)) : null
       const exports = {}
       ran.set(file, exports)
-      const code = await build(file, preview(shown, null, (s) => signLooks(s, shown)).code)
+      const code = await build(file, shown ? preview(shown, null, (s) => signLooks(s, shown)).code : project.shownText(file))
       await new AsyncFunction('__vite_ssr_import__', '__vite_ssr_exportName__', 'h', 'Fragment', code)(async (source) => modules[source] ?? run(await project.resolveFile(source, file)), (name, get) => Object.defineProperty(exports, name, { get, enumerable: true }), h, Fragment)
       return exports
     }
@@ -147,14 +149,16 @@ export function phoneWith(files, { width = 390, page = 'App.tsx' } = {}) {
       if (isText(one) && name === 'display') return isText(one.parentElement) ? 'inline' : 'block'
       return isText(one) && isText(one.parentElement) && name in LETTERS ? valueOf(one.parentElement, name) : (LETTERS[name] ?? USUAL[name] ?? '')
     }
+    const { matchMedia } = doc.defaultView
     Object.assign(doc.defaultView, {
       __tasweerLook: sign,
+      matchMedia: (query) => (query.includes('prefers-color-scheme') ? { matches: query.includes(scheme) } : matchMedia(query)),
       getComputedStyle: (one) => new Proxy({ getPropertyValue: (name) => valueOf(one, name), direction: 'ltr' }, { get: (its, key) => its[key] ?? valueOf(one, String(key).replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)) }),
     })
     return { doc, all, saidOf, valueOf }
   }
-  async function show() {
-    const shown = await draw()
+  async function show(scheme) {
+    const shown = await draw(scheme)
     const model = await project.model()
     const written = writtenOn(shown.doc, { rules: [], library: null, native: await looksFor(project) })
     const tree = readTree(shown.doc, model)

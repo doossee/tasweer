@@ -90,7 +90,9 @@ const COLORS: Record<string, string> = {
   seed: "Основа темы", barBackgroundColor: "Фон шапки и меню", primaryContrastingColor: "Текст на главном",
   // FlutterFlow calls them so.
   primaryText: "Основной текст", secondaryText: "Второстепенный текст", primaryBackground: "Фон страниц", secondaryBackground: "Фон карточек",
-  ground: "Фон", ink: "Текст", line: "Линии", brand: "Фирменный", alternate: "Другой", divider: "Разделитель", overlay: "Затемнение", shadow: "Тень", surface: "Поверхность", sidebar: "Боковое меню", chart: "График",
+  // The template of Expo, and the ones that go with it, have these.
+  tint: "Акцентный", backgroundElement: "Фон блоков", backgroundSelected: "Фон выбранного", tabIconDefault: "Иконка вкладки", tabIconSelected: "Иконка открытой вкладки", notification: "Отметка о новом", backdrop: "Затемнение под окном",
+  ground: "Фон", ink: "Текст", line: "Линии", brand: "Фирменный", alternate: "Другой", divider: "Разделитель", separator: "Разделитель", overlay: "Затемнение", shadow: "Тень", surface: "Поверхность", sidebar: "Боковое меню", chart: "График",
   white: "Белый", black: "Чёрный", transparent: "Прозрачный", current: "Как текст", inherit: "Как вокруг", text: "Текст",
 }
 /** Those that Material has in stock for any app: `Colors.teal`. */
@@ -143,7 +145,7 @@ const OF_INK = /^(text|primaryText|icon|primaryIcon)Theme\.|\.(foregroundColor|t
 const SHADES: Record<string, string> = {
   foreground: "текст", fg: "текст", background: "фон", bg: "фон", border: "рамка", ring: "обводка", fill: "заливка", hover: "при наведении", active: "при нажатии", pressed: "при нажатии", focus: "в фокусе", selected: "выбранное", primary: "главный", accent: "акцент",
   success: "успех", warning: "внимание", danger: "опасность", error: "ошибка", info: "сведения", button: "кнопка", banner: "сообщение", alert: "сообщение", icon: "иконка", link: "ссылка", header: "шапка",
-  text: "текст", secondary: "второстепенный", muted: "приглушённый", disabled: "недоступный", hint: "подсказка", light: "светлый", dark: "тёмный", soft: "мягкий", container: "мягкий",
+  text: "текст", secondary: "второстепенный", muted: "приглушённый", disabled: "недоступный", inactive: "неактивный", dim: "приглушённый", hint: "подсказка", light: "светлый", dark: "тёмный", soft: "мягкий", container: "мягкий",
 }
 
 /** Where such corners are, or how large they are. */
@@ -199,27 +201,37 @@ function stockWords(token: string): string | null {
   return step && /^(black|white)$/.test(name) ? `${COLORS[name]} ${step}%` : null
 }
 
+/** What makes another colour of a hue: `darkBlue`, `light-gray`. */
+const TURNS: Record<string, string> = { light: "Светло", dark: "Тёмно", deep: "Тёмно", pale: "Бледно", bright: "Ярко" }
 /** `lightBlue` and `emerald-500`: a hue, and maybe a step of it. */
 function tintWords(token: string): string | null {
-  const [, name, step] = token.match(/^([a-z][a-zA-Z]*?)(?:[- ]?(\d+))?$/) ?? []
-  const tint = known(TINTS, name)
+  const [, name, step] = token.match(/^([a-z][a-zA-Z]*?(?:-[a-z]+)?)(?:[- ]?(\d+))?$/) ?? []
+  const [, turn, of] = name?.match(/^(light|dark|deep|pale|bright)-?([a-zA-Z]+)$/) ?? []
+  const hue = of && (known(TINTS, small(of)) ?? (/^(white|black)$/i.test(of) ? COLORS[small(of)] : null))
+  const tint = known(TINTS, name) ?? (hue ? `${TURNS[turn]}-${small(hue)}` : null)
   return tint && tint + (step ? ` ${step}` : "")
 }
 
-/** `AppColors.brand` is a colour by the name that a class has for it, and `AppTheme.colors.brand` has it in a part of that. A file may have `kBrandColor` without any class. */
-const inClass = (token: string) =>
-  /^[A-Z]\w*\./.test(token) ? token.replace(/^\w+\./, "").replace(/^(colors?|palette)\./, "").replace(/\.shade/, " ")
-  : token.replace(/^k([A-Z])(?=\w*Color$)/, (_, first: string) => first.toLowerCase())
+/**
+ * `AppColors.brand` is a colour by the name that a class has for it, and `AppTheme.colors.brand` or `theme.colors.brand` has it in a part of that. A file may have `kBrandColor` or `BRAND_COLOR` without any class.
+ * JavaScript has the steps of a hue one by one: `Colors.gray.100`.
+ */
+function inClass(token: string): string {
+  const own = /^[A-Za-z]\w*\./.test(token) ? token.replace(/^\w+\./, "").replace(/^((colors?|palette)\.)+/, "").replace(/\.shade/, " ").replace(/\.(?=\d+$)/, "")
+    : token.replace(/^k([A-Z])(?=\w*Color$)/, (_, first: string) => first.toLowerCase())
+  // There is nothing else that `strangeTheme.color` says.
+  return own === "color" ? token : /^([A-Z][A-Z\d_]+|[a-z]+(_[a-z\d]+)+)$/.test(own) ? own.toLowerCase().replaceAll("_", "-") : own
+}
 /** "primary/90", or a colour that is written out: "[#ff5500]". */
 export function colorWords(value: string) {
   if (/gradient\(/.test(value)) return "Градиент"
   const [written, opacity] = value.split("/")
   const own = inClass(written)
   // What Flutter calls `primaryColor` is there beside its `primary`. A project has only one of them.
-  const plain = own.replace(/Color$/, "")
-  const token = own !== written && known(COLORS, plain) ? plain : own
+  const plain = own.replace(/(Color|-color)$/, "")
+  const token = (own !== written || !known(COLORS, own)) && known(COLORS, plain) ? plain : own.replace(/(?<=[a-z])Color(?=[A-Z])/, "")
   // Dart and JavaScript write such a name as one word: `textPrimary`.
-  const [first, ...rest] = /^[a-z]+([A-Z][a-z]+)*\d*$/.test(token) ? token.split(/(?=[A-Z])|(?<=[a-z])(?=\d)/).map((part) => part.toLowerCase()) : token.split("-")
+  const [first, ...rest] = /^[a-z]+([A-Z][a-z]+)*\d*$/.test(token) ? token.split(/(?=[A-Z])|(?<=[a-z])(?=\d)/).map((part) => part.toLowerCase()) : token.split(/[-.]/)
   const after = rest.map((part) => (/^\d+$/.test(part) ? ` ${part}` : SHADES[part] && `, ${SHADES[part]}`))
   const under = first === "on" && known(COLORS, small(token.slice(2)))
   // What is no colour by itself may be a thing that has one: `button-border`.
@@ -229,7 +241,7 @@ export function colorWords(value: string) {
 }
 
 /** `onSurface`, `muted-foreground`, `primaryText` */
-export const isInk = (name: string) => (/^[a-z]\w*Theme\./.test(name) ? OF_INK.test(name) : /^on[A-Z]|(^|-)(foreground|fg|text)$|^text[A-Z-]|[a-z]Text$/.test(inClass(name)))
+export const isInk = (name: string) => (/^[a-z]\w*Theme\./.test(name) ? OF_INK.test(name) : /^on[A-Z]|(^|-)(foreground|fg|text)$|^text[A-Z.-]|[a-z]Text$/.test(inClass(name).replace(/(Color|-color)$/, "")))
 /** White may be the ground of a card, and what the words on a button have. Of colours that look the same this is the one meant for words, or for what they stand on. */
 export const namesake = (names: string[], ink: boolean): string | undefined => names.find((name) => isInk(name) === ink) ?? names[0]
 

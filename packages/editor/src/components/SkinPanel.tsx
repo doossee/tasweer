@@ -7,12 +7,13 @@ import { PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
 import { Segmented, SegmentedItem } from "@/components/ui/segmented"
 import { Swatch } from "@/components/ui/swatch"
-import type { Edit, EditInput, Model, Skin, SkinColor, SkinPlace, SkinValue } from "@/lib/api"
+import { getSheets, type Edit, type EditInput, type Model, type NativeLooks, type Skin, type SkinColor, type SkinPlace, type SkinValue } from "@/lib/api"
 import { CALLED } from "@/lib/called"
 import { contrastOf, hexOf, paint, rgbOf, writtenLike, type Rgb } from "@/lib/colors"
 import { isApp, turnDark } from "@/lib/flutter"
 import { pressOf } from "@/lib/keys"
-import { colorWords, cornerName, inCode, rawName } from "@/lib/names"
+import { colorWords, cornerName, inCode, isInk, rawName } from "@/lib/names"
+import { hasCome, nativeTheme, paintedOn, pairIn, spotsOn, tryNative, turnFrames, type Spot } from "@/lib/nativeskin"
 import { cssOf, groundUnder, isStyles, namedOn, onPage, shownOn, themeOn, toldOn, type Trial } from "@/lib/skin"
 import type { Tree } from "@/lib/tree"
 import { cn } from "@/lib/utils"
@@ -32,9 +33,9 @@ type Props = {
   onLeave(): void
 }
 
-type Spot = Pick<SkinPlace, "file" | "way">
-const isSame = (one: Spot, other: Spot) => one.file === other.file && String(one.way) === String(other.way)
-const isAt = (place: Spot, e: Edit) => e.type === "token" && isSame(place, e)
+type At = Pick<SkinPlace, "file" | "way">
+const isSame = (one: At, other: At) => one.file === other.file && String(one.way) === String(other.way)
+const isAt = (place: At, e: Edit) => e.type === "token" && isSame(place, e)
 
 /** Words on a colour have to be this far from it. */
 const READ = 4.5
@@ -45,7 +46,7 @@ function pairOf(colors: SkinColor[], { name }: SkinColor) {
   return colors.find((c) => c.name === other)
 }
 
-/** Whether both themes have a colour from the same place. */
+/** Whether all themes have a colour from the same place. */
 const isShared = ({ values }: SkinColor) => Object.values(values).length > 1 && Object.values(values).every(({ at }, _, [first]) => isSame(at[0], first.at[0]))
 /** What a person should know before a colour of an app is changed. */
 function noteOn(color: SkinColor, { isMade, of }: SkinValue): string {
@@ -55,47 +56,78 @@ function noteOn(color: SkinColor, { isMade, of }: SkinValue): string {
 }
 /** An app takes so long to turn from one theme to the other, unless it has chosen for itself. */
 const TURNS = 1200
+/** A page of React Native changes with every element of it, and is looked at again after this. */
+const CALM = 150
+
+/** What the code of an app on React Native says of its styles. Null for any other project. */
+function useLooks(model: Model): NativeLooks | null {
+  const [looks, setLooks] = useState<NativeLooks | null>(null)
+  useEffect(() => {
+    if (!model.theme.native) return
+    let isLate = false
+    getSheets().then(({ native }) => void (isLate || setLooks(native ?? null)), () => {})
+    return () => void (isLate = true)
+  }, [model])
+  return looks
+}
 
 const Title = ({ children }: { children: ReactNode }) => <h3 className="px-2 pb-1 text-xs font-medium text-muted-foreground">{children}</h3>
 
 /** The colours of the whole site or app, and how round the corners of a site are. Whatever is changed here changes on every page. */
-export function SkinPanel({ model, page, asked, onTry, onChange, onDrop, onLeave }: Props) {
+export function SkinPanel({ model, page, asked, onTry: onTrySite, onChange, onDrop, onLeave }: Props) {
   const { skin } = model
   const doc = page?.doc
+  const isNative = Boolean(model.theme.native)
+  /** What has more than one look goes by what the computer has, and can be told that from here. */
+  const canTurn = isApp || isNative
+  const looks = useLooks(model)
+  const [spots, setSpots] = useState<Spot[]>([])
+  const tried = useRef<Trial | null>(null)
+  const onTry = (trial: Trial | null) => {
+    tried.current = trial
+    if (!isNative) return onTrySite(trial)
+    const pages = [...document.querySelectorAll("iframe")].flatMap(({ contentDocument: doc }) => (doc?.body && looks ? [{ doc, spots: spotsOn(doc, looks) }] : []))
+    tryNative(pages, skin, trial)
+  }
   /** The theme that the site shows now, and the one that was asked for here since. */
   const [now, setNow] = useState<string | null>(null)
   const [chosen, setChosen] = useState<string | null>(null)
   /** All that an app has said of its colours. */
   const [told, setTold] = useState("")
   useLayoutEffect(() => {
-    if (!doc) return
+    if (!doc || (isNative && !looks)) return
+    let timer = 0
     const look = () => {
-      setNow(themeOn(doc, skin))
+      timer = 0
+      const spots = looks ? spotsOn(doc, looks) : []
+      if (isNative) setSpots(spots)
+      setNow(isNative ? nativeTheme(doc, skin, spots) : themeOn(doc, skin))
       if (isApp) setTold(doc.documentElement.style.cssText)
     }
     look()
-    const watch = new MutationObserver(look)
-    for (const dom of [doc.documentElement, doc.body]) watch.observe(dom, { attributes: true })
-    return () => watch.disconnect()
-  }, [doc, skin])
+    const watch = new MutationObserver(() => (isNative ? (timer ||= window.setTimeout(look, CALM)) : look()))
+    for (const dom of [doc.documentElement, doc.body]) watch.observe(dom, { attributes: true, subtree: isNative })
+    return () => (watch.disconnect(), clearTimeout(timer))
+  }, [doc, skin, looks])
   useEffect(() => setChosen(null), [now])
   // An app goes by what the computer has, and shows the other theme while that is worked on.
   const wanted = useRef<string | null>(null)
   const [isLate, setLate] = useState(false)
   useEffect(() => {
-    if (!isApp) return
+    if (!canTurn) return
     wanted.current = chosen ?? wanted.current
-    if (wanted.current) turnDark(wanted.current === "dark")
+    if (wanted.current !== null) (isApp ? turnDark : turnFrames)(wanted.current === "dark")
     setLate(false)
     const timer = setTimeout(() => setLate(true), TURNS)
     return () => clearTimeout(timer)
   }, [chosen, doc])
-  useEffect(() => () => void (isApp && turnDark(null)), [])
+  useEffect(() => () => (isApp ? turnDark : turnFrames)(null), [])
   const theme = skin.themes.find(({ id }) => id === (chosen ?? now)) ?? skin.themes[0]
   const [open, setOpen] = useState<string | null>(null)
   useEffect(
     () => () => {
-      onTry(null)
+      if (isNative) tryNative([], skin, null)
+      onTrySite(null)
       onLeave()
     },
     []
@@ -107,9 +139,11 @@ export function SkinPanel({ model, page, asked, onTry, onChange, onDrop, onLeave
   /** The colour that is open. What was asked for may go by another name here. */
   const opened = !isApp || !open || colors.some(({ name }) => name === open) ? open : (colors.find(({ values }) => values[theme.id].of === open)?.name ?? (colors[0]?.name === "seed" ? "seed" : null))
   const box = useRef<HTMLDivElement>(null)
-  useEffect(() => void (asked && setOpen(asked.name)), [asked])
+  /** A colour of the palette that blocks go by themselves is open there. */
+  const wish = asked && (isNative && !skin.colors.some(({ name }) => name === asked.name) ? `raw ${asked.name}` : asked.name)
+  useEffect(() => void (wish && setOpen(wish)), [asked])
   useEffect(() => {
-    if (!asked || !opened || open !== asked.name) return
+    if (!asked || !opened || open !== wish) return
     const row = box.current?.querySelector<HTMLElement>(`[data-token="${CSS.escape(opened)}"]`)
     row?.scrollIntoView({ block: "nearest" })
   }, [asked, open, opened])
@@ -131,28 +165,33 @@ export function SkinPanel({ model, page, asked, onTry, onChange, onDrop, onLeave
   const been = useRef({ on: "", names: new Set<string>() })
   const named = useMemo(() => {
     if (!page) return new Set<string>()
-    if (!isApp) return model.theme.mute ? toldOn(page.doc, skin.colors) : namedOn(page.doc, skin.colors.map(({ name }) => name))
+    if (!canTurn) return model.theme.mute ? toldOn(page.doc, skin.colors) : namedOn(page.doc, skin.colors.map(({ name }) => name))
     const on = `${theme?.id} ${page.doc.location.pathname}`
-    const names = new Map(colors.flatMap((color) => [color.name, color.values[theme.id].of ?? color.name].map((name) => [name, css(color)] as const)))
-    been.current = { on, names: new Set([...(been.current.on === on ? been.current.names : ["seed", "scaffoldBackgroundColor"]), ...shownOn(page, model, names)]) }
+    // A page that decides for itself may show another theme than the one that is worked on.
+    const names = new Map(colors.flatMap((color) => [color.name, (isApp && color.values[theme.id].of) || color.name].map((name) => [name, css(color, isNative && now !== null && color.values[now] ? now : theme.id)] as const)))
+    been.current = { on, names: new Set([...(been.current.on === on ? been.current.names : ["seed", "scaffoldBackgroundColor"]), ...(isNative ? paintedOn(page.doc, spots, names) : shownOn(page, model, names))]) }
     return been.current.names
-  }, [page, skin, told, theme?.id])
+  }, [page, skin, told, spots, now, theme?.id])
   const isHere = ({ name, values }: SkinColor) => !named.size || named.has(name) || (isApp && named.has(values[theme.id].of ?? ""))
   const [here, others] = [colors.filter(isHere), colors.filter((color) => !isHere(color))]
 
-  if (!theme || !skin.colors.length) return <PanelNote className="p-4">Цвета {isApp ? "этого приложения" : "этого сайта"} записаны не в одном месте, поэтому сразу все их не поменять. Попросите об этом Claude в чате.</PanelNote>
+  if (!theme || !skin.colors.length) return <PanelNote className="p-4">Цвета этого {CALLED.of} записаны не в одном месте, поэтому сразу все их не поменять. Попросите об этом Claude в чате.</PanelNote>
 
   const isOne = skin.themes.length < 2
   /** The theme of an app and the project itself may both have a colour for the same thing, and then the second one goes by its class too: "Поверхность (AppColors)". */
   const wordsOf = ({ name }: SkinColor) => {
-    const [words, home] = [colorWords(name), name.match(/^([A-Z]\w*)\./)?.[1]]
+    const [words, home] = [colorWords(name), name.match(isNative ? /^(\w+)\./ : /^([A-Z]\w*)\./)?.[1]]
     return home && colors.some((one) => one.name !== name && colorWords(one.name) === words) ? `${words} (${home})` : words
   }
+  const paletteName = (name: string) => (isNative ? colorWords(name) : rawName(name))
   const save = async (edit: Token) => {
+    const trial = tried.current
     await onChange(edit)
-    onTry(null)
+    if (isNative && trial?.color && doc && looks) await hasCome(doc, looks, trial)
+    // Another one may be tried on by now.
+    if (!isNative || tried.current === trial) onTry(null)
   }
-  const edited = (places: Spot[]) => model.edits.filter((e) => places.some((place) => isAt(place, e))).map((e) => e.uid)
+  const edited = (places: At[]) => model.edits.filter((e) => places.some((place) => isAt(place, e))).map((e) => e.uid)
 
   const token = (color: SkinColor) => {
     const value = color.values[theme.id]
@@ -161,27 +200,27 @@ export function SkinPanel({ model, page, asked, onTry, onChange, onDrop, onLeave
     const mine = edited(value.at)
     const inPalette = isStyles(place) ? [] : paletteOf(skin, value.of)
     const words = wordsOf(color)
-    const about = { name: color.name, ...(!isOne && !(isApp && isShared(color)) && { theme: theme.name }) }
+    const about = { name: color.name, ...(!isOne && !(canTurn && isShared(color)) && { theme: theme.name }) }
     const put = (text: string) => save({ type: "token", file: place.file, way: place.way, value: text, ...about, ...(also.length && { also: also.map(({ file, way }) => ({ file, way })) }) })
     const textOf = (rgb: Rgb) => (isStyles(place) ? writtenLike(rgb, value.color, color.within) : hexOf(rgb))
     const trial = (rgb: Rgb): Trial => ({ color: hexOf(rgb), text: textOf(rgb), on: [{ prop: color.prop, theme: theme.id }] })
-    const pair = pairOf(colors, color)
+    const pair = isNative ? pairIn(colors, color.name) : pairOf(colors, color)
     const contrast = pair?.values[theme.id] ? contrastOf(rgbOf(css(color)), rgbOf(css(pair))) : null
-    const isWords = isApp ? groundUnder(color.name) !== null : color.name.endsWith("foreground")
-    const note = isApp && noteOn(color, value)
+    const isWords = isNative ? isInk(color.name) : isApp ? groundUnder(color.name) !== null : color.name.endsWith("foreground")
+    const note = isApp ? noteOn(color, value) : isNative && isShared(color) && "Он один для всех тем."
     return (
       <div key={color.name} data-token={color.name} className={cn("rounded-lg", isOpen && "bg-accent")}>
         <RowButton aria-expanded={isOpen} title={inCode(words, color.name)} onClick={() => (onTry(null), setOpen(isOpen ? null : color.name))}>
           <Swatch color={css(color)} />
           <span className="min-w-0 flex-1 truncate text-foreground">{words}</span>
           {mine.length > 0 && <i className="size-1.5 shrink-0 rounded-full bg-component" title="Изменён" />}
-          <span className="max-w-24 truncate text-xs text-muted-foreground">{value.of && !isApp ? rawName(value.of) : hexOf(rgbOf(css(color)))}</span>
+          <span className="max-w-24 truncate text-xs text-muted-foreground">{value.of && !isApp ? paletteName(value.of) : hexOf(rgbOf(css(color)))}</span>
           <ChevronDown className={cn("text-muted-foreground transition-transform", isOpen && "rotate-180")} />
         </RowButton>
         {isOpen && (
           <div className="flex flex-col gap-2.5 p-2 pt-1">
             <ColorPicker color={rgbOf(css(color))} onTry={(rgb) => onTry(trial(rgb))} onChange={(rgb) => void put(textOf(rgb))} />
-            {inPalette.length > 0 && <Swatches list={inPalette} on={value.of} onTry={(raw) => onTry(raw && trial(rgbOf(raw.value)))} onPick={(raw) => void put(raw.name)} />}
+            {inPalette.length > 0 && <Swatches list={inPalette} on={value.of} nameOf={paletteName} onTry={(raw) => onTry(raw && trial(rgbOf(raw.value)))} onPick={(raw) => void put(raw.name)} />}
             {contrast !== null && contrast < READ && <PanelNote className="text-destructive">{isWords ? "Этот текст" : "Текст"} на {isWords ? "своём фоне" : "этом цвете"} читается плохо: контраст {contrast.toFixed(1)}, а нужно {READ}</PanelNote>}
             {note && <PanelNote>{note}</PanelNote>}
             {mine.length > 0 && <Back onPress={() => onDrop(mine)} />}
@@ -202,7 +241,7 @@ export function SkinPanel({ model, page, asked, onTry, onChange, onDrop, onLeave
   const trialOf = ({ raw, uses }: (typeof raws)[number], rgb: Rgb): Trial => ({
     color: hexOf(rgb),
     text: writtenLike(rgb, raw.value),
-    on: isStyles(raw) ? [{ prop: raw.name, theme: null }] : uses.map(({ name, id }) => ({ prop: skin.colors.find((c) => c.name === name)!.prop, theme: id })),
+    on: isStyles(raw) ? [{ prop: raw.name, theme: null }] : [...uses.map(({ name, id }) => ({ prop: skin.colors.find((c) => c.name === name)!.prop, theme: id })), ...(isNative ? [{ prop: raw.name, theme: null }] : [])],
   })
   const corners = skin.corners.filter((one) => one.theme === "" || one.theme === theme.id)
   return (
@@ -216,7 +255,7 @@ export function SkinPanel({ model, page, asked, onTry, onChange, onDrop, onLeave
               </SegmentedItem>
             ))}
           </Segmented>
-          {now !== null && now !== theme.id && (!isApp || isLate) && <PanelNote className="px-2">{isApp ? "Приложение само решает, какую тему показывать. Включите в нём эту, и правка будет видна сразу." : "На сайте сейчас другая тема. Включите эту на самом сайте, и правка будет видна сразу."}</PanelNote>}
+          {now !== null && now !== theme.id && (!canTurn || isLate) && <PanelNote className="px-2">{canTurn ? "Приложение само решает, какую тему показывать. Включите в нём эту, и правка будет видна сразу." : "На сайте сейчас другая тема. Включите эту на самом сайте, и правка будет видна сразу."}</PanelNote>}
         </div>
       )}
       <section>
@@ -234,15 +273,17 @@ export function SkinPanel({ model, page, asked, onTry, onChange, onDrop, onLeave
         <section>
           <Title>Палитра</Title>
           <div className="px-2">
-            <Swatches list={skin.raw} on={raw?.raw.name} usesOf={(name) => raws.find((one) => one.raw.name === name)!.uses.length} onPick={({ name }) => (onTry(null), setOpen(open === `raw ${name}` ? null : `raw ${name}`))} />
+            <Swatches list={skin.raw} on={raw?.raw.name} nameOf={paletteName} usesOf={isNative ? undefined : (name) => raws.find((one) => one.raw.name === name)!.uses.length} onPick={({ name }) => (onTry(null), setOpen(open === `raw ${name}` ? null : `raw ${name}`))} />
           </div>
           {raw && (
-            <div className="mt-2 flex flex-col gap-2.5 rounded-lg bg-accent p-2">
+            <div data-token={`raw ${raw.raw.name}`} className="mt-2 flex flex-col gap-2.5 rounded-lg bg-accent p-2">
               <div className="flex min-w-0 items-baseline gap-2">
-                <span className="truncate">{rawName(raw.raw.name)}</span>
-                <PanelNote className="truncate" title={raw.uses.map(({ name }) => colorWords(name)).join(", ")}>
-                  {raw.uses.length ? `Стоит в ${plural(raw.uses.length, "цвете", "цветах", "цветах")} ${CALLED.of}` : "Пока нигде не стоит"}
-                </PanelNote>
+                <span className="truncate" title={inCode(paletteName(raw.raw.name), rawName(raw.raw.name))}>{paletteName(raw.raw.name)}</span>
+                {(raw.uses.length > 0 || !isNative) && (
+                  <PanelNote className="truncate" title={raw.uses.map(({ name }) => colorWords(name)).join(", ")}>
+                    {raw.uses.length ? `Стоит в ${plural(raw.uses.length, "цвете", "цветах", "цветах")} ${CALLED.of}` : "Пока нигде не стоит"}
+                  </PanelNote>
+                )}
               </div>
               <ColorPicker key={raw.raw.name} color={rgbOf(cssOf(raw.raw.value, null))} onTry={(rgb) => onTry(trialOf(raw, rgb))} onChange={(rgb) => void save({ type: "token", file: raw.raw.file, way: raw.raw.way, value: writtenLike(rgb, raw.raw.value), name: raw.raw.name })} />
               {edited([raw.raw]).length > 0 && <Back onPress={() => onDrop(edited([raw.raw]))} />}
@@ -296,7 +337,7 @@ function paletteOf({ raw }: Skin, name: string | undefined): Raw[] {
 }
 
 /** Colours in rows, to press one of them. */
-function Swatches({ list, on, usesOf, onTry, onPick }: { list: Raw[]; on?: string; usesOf?(name: string): number; onTry?(raw: Raw | null): void; onPick(raw: Raw): void }) {
+function Swatches({ list, on, usesOf, nameOf, onTry, onPick }: { list: Raw[]; on?: string; usesOf?(name: string): number; nameOf(name: string): string; onTry?(raw: Raw | null): void; onPick(raw: Raw): void }) {
   return (
     <div className="flex flex-wrap gap-1" onPointerLeave={() => onTry?.(null)}>
       {list.map((raw) => {
@@ -305,9 +346,9 @@ function Swatches({ list, on, usesOf, onTry, onPick }: { list: Raw[]; on?: strin
           <button
             key={raw.name}
             type="button"
-            aria-label={rawName(raw.name)}
+            aria-label={nameOf(raw.name)}
             aria-pressed={raw.name === on}
-            title={[rawName(raw.name), paint(cssOf(raw.value, null)) && hexOf(rgbOf(cssOf(raw.value, null))), uses !== undefined && (uses ? `в ${plural(uses, "цвете", "цветах", "цветах")}` : "нигде не стоит")].filter(Boolean).join(" · ")}
+            title={[nameOf(raw.name), paint(cssOf(raw.value, null)) && hexOf(rgbOf(cssOf(raw.value, null))), uses !== undefined && (uses ? `в ${plural(uses, "цвете", "цветах", "цветах")}` : "нигде не стоит")].filter(Boolean).join(" · ")}
             className="size-5 rounded-md border outline-none aria-pressed:ring-2 aria-pressed:ring-ring focus-visible:ring-2 focus-visible:ring-ring"
             style={{ background: cssOf(raw.value, null) }}
             onPointerEnter={() => onTry?.(raw)}

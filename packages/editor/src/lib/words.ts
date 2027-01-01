@@ -347,7 +347,7 @@ function describe(model: Model, e: Edit): string {
       return `${{ title: "Название сайта", description: "Описание сайта", linkTitle: "Название в ссылке", linkDescription: "Описание в ссылке" }[e.name]}: ${e.value ? quote(e.value) : "убрано"}`
     case "token": {
       const isIt = (place: SkinPlace) => place.file === e.file && String(place.way) === String(e.way)
-      if (model.skin.corners.some(isIt)) return `Скругление углов${model.skin.corners.length > 1 ? ` «${cornerName(e.name)}»` : ""} на всём сайте`
+      if (model.skin.corners.some(isIt)) return `Скругление углов${model.skin.corners.length > 1 ? ` «${cornerName(e.name)}»` : ""} ${called(model.platform).all}`
       const [name, theme] = [`«${colorWords(rawName(e.name))}»`, e.theme ? `, тема «${e.theme}»` : ""]
       if (isFlutter(model) && !e.value) return `Цвет ${name} снова выбирает Flutter${theme}`
       return `${model.skin.raw.some(isIt) ? "Цвет палитры" : `Цвет ${called(model.platform).of}`} ${name}${theme}`

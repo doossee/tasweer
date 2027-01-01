@@ -92,6 +92,7 @@ import { isAmong, learnPages, learnRoutes, likeness, pageName, pageOf, placeName
 import { refuse } from "@/lib/refused"
 import { shootPage } from "@/lib/shot"
 import { withRoom } from "@/lib/sides"
+import { nativeTheme, spotsOn } from "@/lib/nativeskin"
 import { paintSkin, SkinContext, type Trial } from "@/lib/skin"
 import { isGliding, useGlide, useMovingSite } from "@/lib/glide"
 import { hasLooks, standsApart, useStage, type Look } from "@/lib/stage"
@@ -140,7 +141,9 @@ const WAIT = "Ещё секунда: этому месту готовится с
 const WANTED = 90_000
 /** So many times it is said that a picture let go over the page has become a part of it. */
 const TOLD = 3
-const READING = "Стили сайта ещё читаются. Попробуйте через секунду"
+/** For so long a page is taken to be in the same theme. */
+const SHOWN = 300
+const READING = `Стили ${CALLED.of} ещё читаются. Попробуйте через секунду`
 /** In so many files a page with a component is looked for. */
 const FILES = 12
 const GAP = 16
@@ -366,6 +369,15 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     skin.current.trial = trial
     paintPages()
   }, [])
+  /** An app on React Native may show another theme by now, and its names are other colours then. */
+  const themed = useRef<{ since: number; theme: string } | null>(null)
+  const inTheme = (token: string): string | undefined => {
+    const color = model.theme.native && model.skin.themes.length > 1 ? model.skin.colors.find(({ name }) => name === token) : undefined
+    const [doc, looks] = [Object.values(frames)[0]?.doc, design.written?.native]
+    if (!color || !doc || !looks) return undefined
+    if (!themed.current || performance.now() - themed.current.since > SHOWN) themed.current = { since: performance.now(), theme: nativeTheme(doc, model.skin, spotsOn(doc, looks)) }
+    return color.values[themed.current.theme]?.color
+  }
   /** The colour that the panel with all of them has to open. */
   const [tone, setTone] = useState<{ name: string } | null>(null)
   const openSkin = (name?: string) => {
@@ -758,7 +770,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       const doc = Object.values(frames)[0]?.doc
       const style = doc?.defaultView?.getComputedStyle(doc.documentElement)
       // One that is off the system is written out in the class, or the palette of Tailwind has it.
-      let value = model.colorValues[token] ?? token.match(/^\[(.+)\]$/)?.[1] ?? style?.getPropertyValue(`--color-${token}`).trim() ?? ""
+      let value = inTheme(token) ?? model.colorValues[token] ?? token.match(/^\[(.+)\]$/)?.[1] ?? style?.getPropertyValue(`--color-${token}`).trim() ?? ""
       for (let i = 0; i < 4 && value.includes("var("); i++) value = value.replace(/var\((--[\w-]+)[^()]*\)/g, (_, name) => style?.getPropertyValue(name).trim() ?? "")
       return value.replace(/^\d+ \d+ \d+$/, "rgb($&)")
     },
@@ -2137,7 +2149,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     props: { label: "Свойства", icon: SlidersHorizontal },
     layers: { label: "Слои", icon: LayersIcon },
     changes: { label: "Изменения", icon: FileDiff },
-    skin: { label: `Цвета ${CALLED.of}`, short: isApp ? "Цвета" : undefined, icon: SwatchBook },
+    skin: { label: `Цвета ${CALLED.of}`, short: isApp || model.theme.native ? "Цвета" : undefined, icon: SwatchBook },
     about: { label: "Название и значок", icon: AppWindow, hidden: !model.about },
     check: { label: "Проверка", icon: ScanSearch },
     system: { label: "Компоненты", icon: Component },

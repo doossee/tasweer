@@ -1,6 +1,6 @@
 // One place of a component that is to look different from all the others: what it takes to change only that one.
 import type { ComponentInfo, ElementInfo, Model } from "@/lib/api"
-import { capital } from "@/lib/called"
+import { CALLED, capital } from "@/lib/called"
 import { hasFrame } from "@/lib/colors"
 import { isFlutter } from "@/lib/flutter"
 import { slotOf } from "@/lib/kinds"
@@ -11,9 +11,9 @@ export const HERE = "только в этом месте"
 export const ALONE = "Меняется только это место, а остальные останутся как есть"
 export const SHARED = "Открыть общий вид: он меняется сразу везде, где нет своего"
 
-export const SITEWIDE = "вид меняется на всём сайте"
+export const SITEWIDE = `вид меняется ${CALLED.all}`
 /** Some of the look comes from a rule or a theme that is there for all of the site, and the rest is only about what is open. */
-export const PARTLY = "часть вида меняется на всём сайте"
+export const PARTLY = `часть вида меняется ${CALLED.all}`
 
 /** The places that show a component as it is for all. Those with a look of their own are not among them, unless there are no others. */
 export function sharing(model: Model, { usages }: Pick<ComponentInfo, "usages">): string[] {
@@ -28,7 +28,7 @@ export function reachIn(model: Model, key: string | null, uses = timesSeen(model
 /** The same as a sentence of its own. `wide` is what of the look changes on all of the site. */
 export function sayReach(reach: string, wide: string | null = null): string {
   const said = capital(reach === HERE ? `изменится ${HERE}` : reach)
-  return wide && reach !== SITEWIDE ? `${said}, но ${wide} сразу у всех таких частей на сайте` : said
+  return wide && reach !== SITEWIDE ? `${said}, но ${wide} сразу у всех таких частей ${CALLED.at}` : said
 }
 
 /**

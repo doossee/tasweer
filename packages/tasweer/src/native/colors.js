@@ -397,12 +397,12 @@ export class Colors {
     }
   }
   /** How a table is asked for most often, or how it can be. */
-  #formOf(table) {
-    const [most] = [...table.forms.values()].toSorted((a, b) => b.n - a.n)
+  #formOf(table, isMeant = (/** @type {Form} */ _form) => true) {
+    const [most] = [...table.forms.values()].filter(isMeant).toSorted((a, b) => b.n - a.n)
     if (most) return most
     const { exports } = this.names.sourceOf(table.file)
     const [name, ...keys] = table.way
-    const beside = [...this.tables.values()].filter(({ file, way, forms }) => file === table.file && way[0] === name && forms.size).flatMap(({ forms, way }) => [...forms.values()].flatMap((form) => (String(form.keys) === String(way.slice(1)) ? [{ ...form, keys, n: 0 }] : [])))
+    const beside = [...this.tables.values()].filter(({ file, way, forms }) => file === table.file && way[0] === name && forms.size).flatMap(({ forms, way }) => [...forms.values()].flatMap((form) => (String(form.keys) === String(way.slice(1)) && isMeant(form) ? [{ ...form, keys, n: 0 }] : [])))
     if (beside.length) return beside[0]
     const imported = name === 'default' ? name : [...exports].find(([, local]) => local === name)?.[0]
     const stem = plainly(table.file).replace(/(\/index)?\.[^/.]+$/, '').split('/').at(-1).replace(/[^\w$]+(\w)/g, (_, letter) => letter.toUpperCase())
@@ -457,7 +457,8 @@ export class Colors {
       for (const i of live.imports) if (i.imported === imported && !i.typeOnly && isFree(i.local) && (await this.project.resolveFile(i.source, live.file)) === file) return { text: textOf([i.local, ...keys]), needs: [{ component: i.local, imported, importPath: i.source }] }
     }
     if (table.file === live.file) return table.way[0] !== 'default' && isFree(table.way[0]) ? { text: textOf(table.way) } : null
-    const form = forms.find(({ imported }) => imported !== null) ?? this.#formOf(table)
+    // Its own file may be the only one that has asked for it by now.
+    const form = this.#formOf(table, ({ imported }) => imported !== null)
     if (form.imported === null || !isFree(form.local)) return null
     const source = await this.#sourceFor(live.file, form.file, [...form.sources].toSorted(([, a], [, b]) => b - a).map(([source]) => source))
     return { text: textOf([form.local, ...form.keys]), needs: [{ component: form.local, imported: form.imported, importPath: source }] }

@@ -7,7 +7,7 @@ import { isClear } from "@/lib/colors"
 import { gathered, linesOn, linesTo, type Given, type Lines } from "@/lib/lines"
 import type { Block, DomsOf, Own } from "@/lib/own"
 import { hexIn, linesOf, readPiece, type PieceLook } from "@/lib/pieces"
-import { chainTo, given } from "@/lib/properties"
+import { chainTo, given, PROPERTIES } from "@/lib/properties"
 import { restated, sidesOf } from "@/lib/sides"
 import { fiberOf, HOST_TAGS, lookOf, type Fiber } from "@/lib/tree"
 import { nameOf, timesSeen } from "@/lib/words"
@@ -51,7 +51,7 @@ function makerIn(makers: Fiber[], model: Model, { id, owner }: ElementInfo): num
   return makers.findLastIndex((maker) => { const by = maker._debugOwner ? idOf(maker._debugOwner as Fiber) : undefined; return by !== undefined && by === idOf(maker) && model.elements[by]?.component === owner })
 }
 /** All objects of a style, which may be a list with lists in it. */
-const objectsIn = (style: unknown): Record<string, unknown>[] => (Array.isArray(style) ? style.flatMap(objectsIn) : style && typeof style === "object" ? [style as Record<string, unknown>] : [])
+export const objectsIn = (style: unknown): Record<string, unknown>[] => (Array.isArray(style) ? style.flatMap(objectsIn) : style && typeof style === "object" ? [style as Record<string, unknown>] : [])
 /** Whether one of them says the same as another. What makes things move may keep to itself how they do that. */
 const isCopy = (one: Record<string, unknown>, of: Record<string, unknown>) => { const keys = Object.keys(one); return keys.length > 0 && keys.every((key) => one[key] === of[key]) && Object.keys(of).every((key) => key in one || /^(animation|transition)/.test(key)) }
 
@@ -122,7 +122,7 @@ function inPixels(edit: EditInput | null, { whose }: PieceLook): EditInput | nul
  */
 export function nativeOn(written: Written, model: Model, block: Block, domsOf: DomsOf, together: Block[] = [block]): Own {
   const { el, dom, doms } = block
-  const { places, tags, takes, homes } = written.native!
+  const { places, tags, takes, homes, themes: themesBy = {} } = written.native!
   /** A file without a table of styles gets a new one right in the tag. */
   const isBare = !homes.includes(el.file)
   const win = dom.ownerDocument.defaultView as Window & { __tasweerLook?: { of(style: object): string | undefined; by(key: string): Record<string, unknown> | undefined } }
@@ -243,7 +243,8 @@ export function nativeOn(written: Written, model: Model, block: Block, domsOf: D
   /** Words that stand among others have their look from those. Nothing else goes on from one block to another. */
   const said = (one: Element, name: string, state = "", but: But = []): Said | null =>
     saidOn(one, name, state, but) ?? (INHERITED.has(name) && one.parentElement && lookOf(one).display === "inline" ? said(one.parentElement, name, state) : null)
-  const entryBy = (line: Said | null) => (line ? topOf(entriesOn(line.dom, line.name).filter(({ layer }) => layer!.rule === line.rule), true) : null)
+  /** The style behind a line, which another one may go over by the same name. */
+  const entryBy = (line: Said | null) => (line ? topOf(entriesOn(line.dom, line.name, stateOf(line.dom).layers.flatMap(({ rule }) => (rule === line.rule ? [] : [rule]))), true) : null)
   const cascade = { ...written.cascade, said, saidOn }
 
   /** The styles of the code that an attribute names, each with where it stands now. One that the page does not have may come yet, or it is put on in a way that cannot be seen. */
@@ -365,10 +366,13 @@ export function nativeOn(written: Written, model: Model, block: Block, domsOf: D
   const butFor = (isAll: boolean): But => piece.flatMap((one) => { const { layers, given } = stateOf(one); return [...given, ...(isAll ? layers.flatMap(({ place, rule }) => (place && isMine(place) ? [rule] : [])) : [])] })
   /** Words have letters there, and nothing else has: what stands around them does not pass any on. */
   const isText = /\bcss-text/.test(dom.getAttribute("class") ?? "")
-  const site = { isText, isPicture: el.picture, theme: model.theme, colorValues: model.colorValues, reach: { tops: doms, isOwn: () => true }, isBlock: true, ...(content && { room: content }) }
+  // The code says whether a colour goes by a name. One that only looks the same does not.
+  const site = { isText, isPicture: el.picture, theme: model.theme, colorValues: {}, reach: { tops: doms, isOwn: () => true }, isBlock: true, ...(content && { room: content }) }
   const without: Written["without"] = (one, names, but) => names.map((name) => saidOn(one, name, "", but)?.value ?? USUAL.find(([test]) => test.test(name))?.[1] ?? "")
+  /** What the app calls the colour that is said there. */
+  const paintOf = (line: Said) => { const entry = entryBy(line); const color = entry?.layer!.place?.paints?.[entry.key]; return color ? { component: "", token: color, text: color, color } : null }
   const read = (isAll: boolean): PieceLook => {
-    const saidBy: Written["saidBy"] = (one, name, _tops, state = "", but) => { const line = saidOn(one, name, state, but); return isOnly(one, line, isAll) ? { line: line!, source: null, theme: null } : null }
+    const saidBy: Written["saidBy"] = (one, name, _tops, state = "", but) => { const line = saidOn(one, name, state, but); return isOnly(one, line, isAll) ? { line: line!, source: null, theme: paintOf(line!) } : null }
     // What is said there by one name can be taken back line by line.
     const sourceOf: Written["sourceOf"] = (rule) => { const layer = piece.flatMap((one) => layerBy(one, rule ?? null) ?? [])[0]; return layer ? ({ says: Object.keys(layer.style).flatMap((key) => aboutOf(key).lines.map((line: string): [string, string] => [line, ""])) } as ReturnType<Written["sourceOf"]>) : null }
     const its: Written = { ...written, cascade, saidBy, sourceOf, without, unitFor: () => "px", waysTo: (goal) => waysTo(isAll, goal), isCommon: () => isAll }
@@ -413,8 +417,10 @@ export function nativeOn(written: Written, model: Model, block: Block, domsOf: D
   }
   /** Everything that it looks like, whoever says that or nobody does, in the words of classes. */
   const words = () => {
-    const saidBy: Written["saidBy"] = (one, name, _tops, state = "") =>
-      state ? null : { line: said(one, name) ?? { dom: one, rule: null, by: { text: "", weight: 0 }, name, value: lookOf(one).getPropertyValue(name), important: false }, source: null, theme: null }
+    const saidBy: Written["saidBy"] = (one, name, _tops, state = "") => {
+      const line = said(one, name)
+      return state ? null : { line: line ?? { dom: one, rule: null, by: { text: "", weight: 0 }, name, value: lookOf(one).getPropertyValue(name), important: false }, source: null, theme: line && paintOf(line) }
+    }
     return readPiece(piece, { ...written, cascade, saidBy, unitFor: () => "px" }, site).slot.classes
   }
   /** What scrolls lays out its content in the inner box, and would not take it at all that the outer one does. */
@@ -423,8 +429,16 @@ export function nativeOn(written: Written, model: Model, block: Block, domsOf: D
   const wearer = (name: string) => (content && (INSIDE.test(name) || (!isRoomy && name.startsWith("padding-"))) ? content : dom)
   const linesAt = (): Lines => {
     const [lines, within] = [linesOn(cascade, dom), content && linesOn(cascade, content)]
-    const rest = within ? Object.fromEntries(Object.entries(lines.rest).map(([name, line]) => [name, wearer(name) === content ? within.rest[name] : line])) : lines.rest
+    const paintAt = (name: string) => { const line = /color$/.test(name) ? said(wearer(name), name) : null; return line && paintOf(line)?.color }
+    const rest = Object.fromEntries(Object.entries(lines.rest).map(([name, line]) => { const paint = paintAt(name); return [name, { ...(within && wearer(name) === content ? within.rest[name] : line), ...(paint && { paint }) }] }))
     return { ...lines, rest, ...(!isText && { letters: "none" as const }) }
+  }
+  /** Those of the theme change with it, and only a component knows which one there is now. */
+  const themed = new Set(model.skin.colors.flatMap(({ name, isConst }) => (isConst ? [] : [name])))
+  const colorsFor = (isAll: boolean): string[] => {
+    const ways = piece.flatMap((one) => waysTo(isAll, { dom: one, names: ["background-color"], state: "", want: null }))
+    const themes = ways.flatMap(({ file, of, id }) => (of === undefined ? themesBy[model.elements[id!]?.owner ?? el.file] : places[`${file}#${of}`]?.themes) ?? [])
+    return model.colors.filter((name) => !themed.has(name) || themes.some((theme) => name.startsWith(`${theme}.`)))
   }
   /** What is seen of a line once the one that the block has for itself goes. Null where it has none, or a phone would show something else then than the browser. */
   const beneath = (name: string) => {
@@ -432,7 +446,7 @@ export function nativeOn(written: Written, model: Model, block: Block, domsOf: D
     const line = saidOn(one, name)
     if (!isOnly(one, line, false)) return null
     const [web, phone] = [true, false].map((isWeb) => topOf(leftOf(one, name, entryBy(line)!.layer, []), isWeb))
-    return web?.layer === phone?.layer && web?.key === phone?.key ? { value: web && cssOf(web.key, web.layer!.style[web.key], name), by: web?.layer!.key } : null
+    return web?.layer === phone?.layer && web?.key === phone?.key ? { value: web && cssOf(web.key, web.layer!.style[web.key], name), by: web?.layer!.key, paint: web?.layer!.place?.paints?.[web.key] } : null
   }
   /** The places for lines that are to be said of the block, or to go. */
   const put = (all: Given[], words: string): ReturnType<Own["takeOn"]> => {
@@ -453,8 +467,12 @@ export function nativeOn(written: Written, model: Model, block: Block, domsOf: D
         missed.push({ state: "", property })
         continue
       }
-      const word = isGone ? undefined : given(words, chainTo(property), "")?.util
-      changes[`/${property}`] = { css, util: (word && (sidesOf(property) ? restated(property, word) : word)) ?? null, ...(isTurned(dom, names) && { isTurned: true }), ways }
+      // A colour comes with its name, where that can be said. What it is then is up to the code.
+      const [{ paint }] = lines
+      const isNamed = paint !== undefined && lines.every((line) => line.paint === paint) && Object.values(css).every((value) => value !== null)
+      if (isNamed) for (const name of names) css[name] = ""
+      const word = isGone ? undefined : isNamed ? `${PROPERTIES[property].color}-${paint}` : given(words, chainTo(property), "")?.util
+      changes[`/${property}`] = { css, util: (word && (sidesOf(property) ? restated(property, word) : word)) ?? null, ...(isNamed && { color: paint }), ...(isTurned(dom, names) && { isTurned: true }), ways }
     }
     return { changes, missed }
   }
@@ -462,7 +480,8 @@ export function nativeOn(written: Written, model: Model, block: Block, domsOf: D
   const takeOn: Own["takeOn"] = (lines: Lines, words: string) => {
     const isAlone = (name: string) => beneath(name)?.value === null
     const comesAs = (lines: Record<string, string>) => Object.entries(lines).every(([name, value]) => USUAL.some(([test, usual]) => test.test(name) && usual === value))
-    const all = linesTo(lines, linesAt(), { stands: () => false, isShared: together.length > 1, isAlone, comesAs }).filter(({ state }) => !state).map((one) => (beneath(one.name)?.value === one.value ? { ...one, isGone: true } : one))
+    const isBeneath = ({ name, value, paint }: Given) => { const next = beneath(name); return next?.value === value && (paint === undefined || next.paint === paint) }
+    const all = linesTo(lines, linesAt(), { stands: () => false, isShared: together.length > 1, isAlone, comesAs, paints: new Set(colorsFor(false)) }).filter(({ state }) => !state).map((one) => (isBeneath(one) ? { ...one, isGone: true } : one))
     const gone = all.filter(({ isGone }) => isGone)
     // Once it has no style at all, the component puts on its own again.
     const [kept] = isApart && all.length === gone.length && isBareWithout(gone.map(({ name }) => name)) ? gathered(gone) : []
@@ -482,16 +501,19 @@ export function nativeOn(written: Written, model: Model, block: Block, domsOf: D
     // Without any style it has all of the component's own look again, and with the first one it loses that, as the other has.
     const isSame = isApart ? !other.isApart && isBareWithout(Object.keys(now)) : other.isApart
     if (!isOther && !isSame) return takeOn(lines, words)
+    const [paints, its] = [new Set(colorsFor(false)), linesAt().rest]
     return put([...new Set([...Object.keys(told), ...Object.keys(now)])].flatMap((name): Given[] => {
-      if (told[name] === now[name]) return []
+      const named = lines.rest[name]?.paint
+      const paint = named !== undefined && paints.has(named) ? named : undefined
+      if (told[name] === now[name] && (paint === undefined || paint === its[name]?.paint)) return []
       // Another style of this tag may say it once this one does not.
       const next = name in told ? null : beneath(name)
-      return [{ state: "", name, value: told[name] ?? plain(lines.rest[name]?.seen ?? ""), isGone: next !== null && !isNamed(next.by, propOf(wearer(name))) }]
+      return [{ state: "", name, value: told[name] ?? plain(lines.rest[name]?.seen ?? ""), isGone: next !== null && !isNamed(next.by, propOf(wearer(name))), ...(paint !== undefined && { paint }) }]
     }), words)
   }
   const timesOf = (whom: string[]) => [...new Set([...whom, el.id])].reduce((sum, id) => sum + timesSeen(model, model.elements[id]?.owner ?? null), 0)
   return {
-    doms, read, words, takeOn, toldHere, likeCopy, isGiven, likeOthers, width: win.innerWidth, limit: null, isBare: false,
+    doms, read, words, takeOn, toldHere, likeCopy, isGiven, likeOthers, colorsFor, width: win.innerWidth, limit: null, isBare: false,
     theme: { ...model.theme, rem: 16 },
     lines: () => linesAt(),
     isBound: (name, state) => { const layer = state ? null : entryBy(saidOn(dom, name))?.layer; return Boolean(layer?.place && !isPlain(layer.place, [name])) },

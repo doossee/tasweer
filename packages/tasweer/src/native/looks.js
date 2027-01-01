@@ -18,11 +18,12 @@ const addressOf = ({ key, id, prop }, file) => (id === undefined ? { file, of: k
  *   code works the value out, and `by` the blocks that have this style. `isMade` where it is one of a sheet, `paints` are the colours that the app has names for, and `themes` those that change with its theme and can be said there
  * @typedef {{ over?: string[], under?: string[], isLast?: true, isSwapped?: true }} OutsideTold what becomes of a style that comes from outside: `over` are those that go over it, and `under` those that it goes over. `isLast` where nothing at all
  *   goes over it, and with `isSwapped` nothing else is left once there is one: `style={styles.card} {...rest}`
- * @typedef {{ own: string[], maybe?: string[], of?: string[], isGiven?: true, isCode?: true, isSafe?: true, isOver?: true, isLost?: true, themes?: string[] } & OutsideTold} DressTold what an attribute of a tag names: styles by their keys, `maybe` those that the code only puts on for a while, tables that it takes any one from, whether something
+ * @typedef {{ own: string[], maybe?: string[], of?: string[], isGiven?: true, isCode?: true, isSafe?: true, isOver?: true, isLost?: true } & OutsideTold} DressTold what an attribute of a tag names: styles by their keys, `maybe` those that the code only puts on for a while, tables that it takes any one from, whether something
  *   comes from outside, and whether there is more that only the code knows. A tag that could have a style but has none names nothing. `isOver` is one that stands in the place of the tag around it, `<Link asChild>`, and lays its look over
  *   that of the other, and with `isLost` nothing comes of what it says itself
- * `takes` are the components that put a style which they are given on their own outermost tag, and `homes` the files with a table that new styles go to.
- * @returns {Promise<{ places: Record<string, PlaceTold>, tags: Record<string, Record<string, DressTold>>, takes: Record<string, OutsideTold>, homes: string[] }>}
+ * `takes` are the components that put a style which they are given on their own outermost tag, `homes` the files with a table that new styles go to, and `themes` has for a component by its key what the colours that change with the theme
+ * begin with in its tags, for tags outside of any component by the file.
+ * @returns {Promise<{ places: Record<string, PlaceTold>, tags: Record<string, Record<string, DressTold>>, takes: Record<string, OutsideTold>, homes: string[], themes: Record<string, string[]> }>}
  */
 export async function looksFor(project) {
   const lives = livesOf(project)
@@ -81,13 +82,13 @@ export async function looksFor(project) {
     for (const component of mod.components?.values() ?? []) for (const id of [component.hands, ...component.passes]) if (tags[id]?.style && isSwapped(component, mod.elements.get(id))) tags[id].style.isSwapped = true
   }
   await project.meetPaints(lives)
-  if (project.paints) await tellColors(project.paints, lives, all, { places, tags })
-  return { places, tags, takes: await takersIn(project, lives, all, tags), homes: [...lives].flatMap(([file, mod]) => (homeOf(mod) ? [file] : [])) }
+  const themes = project.paints ? await tellColors(project.paints, lives, all, places) : {}
+  return { places, tags, takes: await takersIn(project, lives, all, tags), homes: [...lives].flatMap(([file, mod]) => (homeOf(mod) ? [file] : [])), themes }
 }
 
-/** Tells by which names the code says the colours of each style, and where those that change with the theme can be said. */
-async function tellColors(colors, lives, all, { places, tags }) {
-  const themed = (themes) => (themes.length ? { themes } : {})
+/** Tells by which names the code says the colours of each style, and where those that change with the theme can be said: the answer is about the tags of components. */
+async function tellColors(colors, lives, all, places) {
+  const themes = {}
   for (const [file, { places: own }] of all) {
     const live = lives.get(file)
     for (const { key, node, id } of own.values()) {
@@ -98,15 +99,12 @@ async function tellColors(colors, lives, all, { places, tags }) {
         if (name) paints[nameOf(line)] = name
       }
       if (Object.keys(paints).length) places[key].paints = paints
-      if (id === undefined) Object.assign(places[key], themed(await colors.themesAt(live, node)))
+      const there = id === undefined ? await colors.themesAt(live, node) : []
+      if (there.length) places[key].themes = there
     }
-    const byOwner = new Map()
-    for (const { id, owner, node } of colors.groups.length ? (live.elements?.values() ?? []) : []) {
-      if (!tags[id]) continue
-      if (!byOwner.has(owner)) byOwner.set(owner, themed(await colors.themesAt(live, node)))
-      for (const told of Object.values(tags[id])) Object.assign(told, byOwner.get(owner))
-    }
+    for (const { owner, node } of colors.groups.length ? (live.elements?.values() ?? []) : []) themes[owner ? `${file}#${owner}` : file] ??= await colors.themesAt(live, node)
   }
+  return Object.fromEntries(Object.entries(themes).filter(([, names]) => names.length))
 }
 
 /** Whether a style that a component is given takes the place of the one that its tag has: it comes with all else that is handed on, behind that. */

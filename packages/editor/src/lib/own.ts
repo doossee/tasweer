@@ -180,6 +180,8 @@ export type Own = ReturnType<typeof ownOn> & {
   /** What the tag of a copy says itself, line by line, and what it takes for another one to look the same. With `isApart` nothing of the component's own look is left on it. */
   toldHere?(): ToldHere
   likeCopy?(told: ToldHere, lines: Lines, words: string, isOther: boolean): { changes: Record<string, Wish>; missed: { state: string; property: string }[] }
+  /** The names of colours that can be written where another look of it goes: in an app the colours of a theme are there only for its components. */
+  colorsFor?(isAll: boolean): string[]
 }
 export type ToldHere = { lines: Record<string, string>; isApart: boolean }
 /**
@@ -661,6 +663,7 @@ export function useOwn({ model, tree, chosen, written, isOn, isFree = false }: A
   // One that has nothing of its own is changed together with all that look the same, unless the person says otherwise.
   const isAll = Boolean(own?.places) && (picked?.id === el?.id ? picked!.isAll : !own!.hasOwn)
   const look = useMemo(() => own && without(() => own.read(isAll)), [own, isAll])
+  const colors = useMemo(() => (own?.colorsFor ? without(() => own.colorsFor!(isAll)) : model.colors), [own, isAll, model])
   const alike = useMemo(() => (own && isAll ? own.alike() : []), [own, isAll])
   const { slot, hold } = useHeld(`${el?.id} ${isAll}`, look)
   if (!el || !own || !look || !slot) return null
@@ -676,7 +679,7 @@ export function useOwn({ model, tree, chosen, written, isOn, isFree = false }: A
   const its = new Set([...PLACING, ...PLACING.flatMap((property) => (property === "m" ? ["mx", "my", "mt", "mr", "mb", "ml"] : [])), ...keysOf(slot.classes).flatMap((key) => chainTo(splitKey(key).property))])
   const only = isCopy && !isFree ? look.only.filter((property) => its.has(property)) : look.only
   return {
-    el, dom, doms: own.doms, label, slot, hold, isAll, alike, only, theme: own.theme, width: own.width, isCopy,
+    el, dom, doms: own.doms, label, slot, hold, isAll, alike, only, theme: own.theme, colors, width: own.width, isCopy,
     /** Why the code has no place for a change, where that is no common reason. */
     whyNot: (changes: Changes): string | undefined =>
       without(() => Object.keys(changes).some((key) => { const { property, condition } = splitKey(key); return own.isBound(look.nameOf(property), condition === NARROW ? "" : condition) }))
@@ -719,12 +722,14 @@ export function useOwnAll({ model, tree, picks, written, isOn }: Omit<Asked, "ch
     return without(() => blocks.map((block) => ({ ...block, ...lookAt(written, model, block, domsIn(tree), blocks) })))
   }, [isOn, written, tree, model, picks])
   const looks = useMemo(() => without(() => owns.map((own) => own.read(false))), [owns])
+  /** The names of colours that can be written for each of them. */
+  const colors = useMemo(() => owns.reduce((all, own) => { const its = own.colorsFor?.(false); return its ? all.filter((name) => its.includes(name)) : all }, model.colors), [owns, model])
   const { slots, hold } = useHeldAll(owns.map(({ el }) => el.id).join(), looks)
   const [first] = owns
   if (!first) return null
   const only = looks[0].only.filter((property) => looks.every((look) => look.only.includes(property)))
   return {
-    slots, hold, only, theme: first.theme, width: first.width,
+    slots, hold, only, theme: first.theme, colors, width: first.width,
     ids: owns.map(({ el }) => el.id),
     doms: owns.map(({ dom }) => dom as Element),
     usual: usualOf(asDressed(first.el, first.dom, slots[0].classes), first.dom, false).filter((property) => only.includes(property)),

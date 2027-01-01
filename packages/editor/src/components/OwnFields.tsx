@@ -44,7 +44,7 @@ export function OwnFields({ own, model, doing }: Props) {
         title="Вид"
         slots={[own.slot]}
         theme={own.theme}
-        colors={model.colors}
+        colors={own.colors}
         resolveColor={doing.resolveColor}
         width={own.width}
         whens={WHENS}

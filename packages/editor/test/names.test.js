@@ -74,6 +74,15 @@ test('a colour that a file has without any class goes by the same words', () => 
   assert.deepEqual(['kPrimaryColor', 'kBackgroundColor', 'kTextColor', 'kDefaultPadding', 'kitchen'].map(colorWords), ['Главный', 'Фон страницы', 'Текст', 'kDefaultPadding', 'kitchen'])
 })
 
+test('the colours of an app on React Native go by the same words, however its code writes them', () => {
+  const said = {
+    'theme.textSecondary': 'Текст, второстепенный', 'theme.backgroundElement': 'Фон блоков', 'Colors.tabIconSelected': 'Иконка открытой вкладки', tintColorLight: 'Акцентный, светлый', 'theme.colors.onPrimary': 'Текст на главном',
+    'COLORS.lightGray': 'Светло-серый', 'colors.light-gray': 'Светло-серый', dark_blue: 'Тёмно-синий', 'COLORS.gray.900': 'Серый 900', 'colors.palette.neutral.100': 'Нейтральный 100', PRIMARY_COLOR: 'Главный', DANGER: 'Опасность', 'colors.textDim': 'Текст, приглушённый',
+  }
+  assert.deepEqual(Object.fromEntries(Object.keys(said).map((name) => [name, colorWords(name)])), said)
+  assert.deepEqual(Object.keys(said).filter(isInk), ['theme.textSecondary', 'theme.colors.onPrimary', 'colors.textDim'])
+})
+
 test('of colours that look the same the name is one that fits what it is for', () => {
   const white = ['onPrimary', 'surfaceContainerLowest', 'Colors.white']
   assert.deepEqual([namesake(white, false), namesake(white, true)], ['surfaceContainerLowest', 'onPrimary'])

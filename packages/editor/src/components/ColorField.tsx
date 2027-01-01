@@ -64,7 +64,7 @@ export function ColorField({ label, title, look = "field", ink = false, value, n
   const color = (known ? "" : now) || resolveColor(token) || "transparent"
   const [red, green, blue, alpha] = rgbOf(color)
   /** `Colors.teal` is a colour of Flutter, and no app can make another one of it. */
-  const whole = chosen && /^(Cupertino)?Colors\./.test(chosen) ? undefined : chosen
+  const whole = isApp && chosen && /^(Cupertino)?Colors\./.test(chosen) ? undefined : chosen
   const isDrawn = /gradient\(/.test(value || now || "")
   const taken = isDrawn || same ? colorWords(same ?? (value || now!)) : seen === NOTHING ? "нет" : colors.length && !isFree ? "не из дизайн-системы" : hexOf([red, green, blue, alpha])
   return (
@@ -132,7 +132,7 @@ export function ColorField({ label, title, look = "field", ink = false, value, n
             <PopoverClose asChild>
               <RowButton title={whole && `Изменить «${colorWords(whole)}» сразу везде`} onFocus={() => onPreview?.(null)} onClick={() => openSkin(whole)}>
                 <SwatchBook className="text-muted-foreground" />
-                {whole ? `Изменить ${isApp ? "во всём приложении" : "на всём сайте"}` : `Цвета всего ${CALLED.of}`}
+                {whole ? `Изменить ${CALLED.all}` : `Цвета всего ${CALLED.of}`}
               </RowButton>
             </PopoverClose>
           </div>

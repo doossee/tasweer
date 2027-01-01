@@ -42,7 +42,7 @@ const styleOf = (text, parentRule) => {
     // What is said of all is the answer to everything, whatever it is called.
     getPropertyValue: (name) => (lines.get(name) ?? lines.get('all'))?.value ?? '',
     getPropertyPriority: (name) => lines.get(name)?.priority ?? '',
-    setProperty: (name, value, priority = '') => void lines.set(name, { value, priority }),
+    setProperty: (name, value, priority = '') => void (value ? lines.set(name, { value, priority }) : lines.delete(name)),
     removeProperty: (name) => void lines.delete(name),
     [Symbol.iterator]: () => lines.keys(),
   }

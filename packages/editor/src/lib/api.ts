@@ -400,14 +400,16 @@ export type Wish = { css: Record<string, string | null>; util?: string | null; c
 
 /**
  * How the blocks of an app on React Native look, see `looksFor` in packages/tasweer/src/native/looks.js. `places` are the styles of its code: `says` has the names in each, with 0 where the code works the value out, `by` the blocks that have it,
- * and `isMade` stands for one of a sheet. `tags` tell what an attribute of a block names: `own` styles, `maybe` those of them that are there only for a while, and tables that it takes any one from. `takes` are the components that put a style on their outermost tag.
+ * and `isMade` stands for one of a sheet. `paints` has what the app calls the colours in it, and `themes` those names for colours, `theme`, that change with its theme and can be said there. `tags` tell what an attribute of a block names: `own` styles, `maybe` those of them that are there only for a while, and tables that it takes any one from. `takes` are the components that put a style on their outermost tag.
  */
 export type NativeLooks = {
-  places: Record<string, { file?: string; of?: string; id?: string; prop?: string; nth?: number; says: Record<string, 0 | 1>; by: string[]; isMade?: true }>
+  places: Record<string, { file?: string; of?: string; id?: string; prop?: string; nth?: number; says: Record<string, 0 | 1>; by: string[]; isMade?: true; paints?: Record<string, string>; themes?: string[] }>
   tags: Record<string, Partial<Record<string, { own: string[]; maybe?: string[]; of?: string[]; isGiven?: true; isCode?: true; /** It adds the edges of the screen to the room that its style says. */ isSafe?: true; /** It stands in the place of the tag around it, and lays its look over that of the other. */ isOver?: true; /** Nothing comes of what it says itself there. */ isLost?: true } & Outside>>>
   takes: Record<string, Outside>
   /** Files with a table that new styles go to. */
   homes: string[]
+  /** What the colours that change with the theme begin with in the tags of a component, and for those outside of any by their file. */
+  themes?: Record<string, string[]>
 }
 /** What becomes of a style that comes from outside: `over` are styles that go over it, and `under` those that it goes over. `isLast` where nothing at all goes over it, and with `isSwapped` nothing else is left once there is one. */
 type Outside = { over?: string[]; under?: string[]; isLast?: true; isSwapped?: true }

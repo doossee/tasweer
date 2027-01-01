@@ -156,14 +156,14 @@ test('светлая и тёмная тема: у цвета одно имя, а
   const app = appWith(THEMED)
   assert.deepEqual(await offered(app), { 'theme.text': '#000000', 'theme.background': '#ffffff', 'theme.card': '#F0F0F3' })
   assert.deepEqual(await panel(app), { themes: ['Светлая', 'Тёмная'], colors: { 'theme.text': '#000000 / #ffffff', 'theme.background': '#ffffff / #000000', 'theme.card': '#F0F0F3 / #212225' }, raw: [] })
-  const { places, tags } = await looksFor(app.project)
+  const { places, themes } = await looksFor(app.project)
   const [home, title, box] = ['src/app/index.tsx:8:5', 'src/app/index.tsx:9:7', 'src/components/card.tsx:5:5']
   assert.deepEqual(places[`${home}/style/0`].paints, { backgroundColor: 'theme.background' })
   assert.deepEqual(places[`${title}/style/0`].paints, { color: 'theme.text' }, 'и через имя в самом компоненте')
   assert.equal(places['src/components/card.tsx:6:7/style/0'].paints, undefined, 'у карточки свой цвет, хотя слово то же')
   // Стиль вне компонента о теме не знает, а тег узнать может.
   assert.equal(places['src/components/card.tsx#styles.box'].themes, undefined)
-  assert.deepEqual(tags[box].style.themes, ['theme'])
+  assert.deepEqual(themes['src/components/card.tsx#Card'], ['theme'])
   assert.equal(await after(app, 'src/app/index.tsx', paint(home, 'theme.card', { id: home, prop: 'style', nth: 0 })), `- <View style={[styles.box, { backgroundColor: theme.background }]}>\n+ <View style={[styles.box, { backgroundColor: theme.card }]}>`)
   const taken = `+ import { useTheme } from '../hooks/use-theme';\n+ const theme = useTheme();\n- <View style={styles.box}>\n+ <View style={[styles.box, { backgroundColor: theme.card }]}>`
   assert.equal(await after(app, 'src/components/card.tsx', paint(box, 'theme.card', styleOf('box', 'src/components/card.tsx'))), taken)
@@ -383,8 +383,6 @@ export default function App() {
 }
 `,
   })
-  const { tags } = await looksFor(app.project)
-  const [home, about, top] = ['App.tsx:7:10', 'App.tsx:10:10', 'App.tsx:16:5'].map((id) => tags[id].style.themes)
-  assert.deepEqual([home, about, top], [['colors'], ['colors'], undefined])
+  assert.deepEqual((await looksFor(app.project)).themes, { 'App.tsx#Home': ['colors'], 'App.tsx#About': ['colors'] })
   assert.equal(await after(app, 'App.tsx', paint('App.tsx:10:10', 'colors.primary')), `- return <Text>О нас</Text>\n+ const { colors } = useTheme()\n+ return <Text style={{ backgroundColor: colors.primary }}>О нас</Text>`)
 })
