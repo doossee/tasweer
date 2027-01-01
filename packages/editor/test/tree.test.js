@@ -4,7 +4,7 @@ import './alias.js'
 
 const { around, aroundAll, besides, chainOf, homesOf, isAsleep, isFrame, isProse, linesOf, meant, partAt, reachable, readTree, sameTree, sentFrom, toldAt } = await import('../src/lib/tree.ts')
 const { insidesOf, layerRows } = await import('../src/lib/layers.ts')
-const { partOf, timesSeen } = await import('../src/lib/words.ts')
+const { partOf, spreadSaid, timesSeen } = await import('../src/lib/words.ts')
 
 /**
  * A site of two pages in one frame. The router shows `Layout`, which puts `Shell` around each page. A page tells its title to
@@ -135,6 +135,71 @@ test('it is told where else a change of a part is seen', () => {
   assert.deepEqual([part(title).name, part(title).reach], ['Shell', 'на всех страницах'])
   assert.deepEqual([part(nodes('cell')[0]).name, part(nodes('cell')[0]).reach], ['Table', 'в 2 местах'])
   assert.equal(part(filter), null)
+})
+
+/** What is said of the blocks of a site. Each is `[id, the component it is written in, more of it, ...blocks in it]`, and a component with a place for pages is a `frame`. */
+function saidOn(components, ...blocks) {
+  const [elements, tree] = [{}, { roots: [], all: [], byId: new Map(), samples: false }]
+  const build = ([id, owner, more, ...inside], parent, above = null) => {
+    elements[id] = { id, owner, tag: more.component ?? 'div', parent: above && elements[above].owner === owner ? above : null, component: null, ...more }
+    const node = { id, parent, children: [], doms: [] }
+    tree.all.push(node)
+    tree.byId.set(id, [node])
+    node.children = inside.map((one) => build(one, node, id))
+    node.doms = more.component || /^[A-Z]/.test(more.tag ?? '') ? node.children.flatMap(({ doms }) => doms) : [{ id }]
+    return node
+  }
+  tree.roots = blocks.map((one) => build(one, null))
+  const usages = (key) => Object.values(elements).filter((el) => el.component === key).map(({ id }) => id)
+  const all = Object.entries(components).map(([key, more]) => [key, { key, name: key, kind: 'single', file: `src/${key}.tsx`, usages: usages(key), takesChildren: false, ...more }])
+  const model = { components: Object.fromEntries(all), elements }
+  return (...ids) => ids.map((id) => spreadSaid(model, tree, tree.byId.get(id)[0]))
+}
+const [ALL, SOME] = ['на всех страницах', 'и на других страницах']
+
+test('what stands beside the place for pages is told to be seen on all of them', () => {
+  const Home = ['home', 'App', { component: 'Home', page: true }, ['title', 'Home', {}]]
+  const routes = (...pages) => ['routes', 'App', { tag: 'Routes', pages: true }, ...pages]
+  const header = ['header', 'App', { component: 'Header' }, ['logo', 'Header', {}]]
+  const said = saidOn({ App: { frame: true }, Header: {}, Home: {} }, ['app', null, { component: 'App', pages: true }, ['root', 'App', { pages: true }, header, ['main', 'App', { pages: true }, routes(Home)], ['foot', 'App', {}]]])
+  assert.deepEqual(said('header', 'logo', 'foot', 'root', 'main'), [ALL, ALL, ALL, ALL, ALL])
+  // The tag of the router looks like the page in it, and a page is seen nowhere else.
+  assert.deepEqual(said('routes', 'home', 'title'), [null, null, null])
+  // So is one that is written right in the route.
+  const inline = saidOn({ App: { frame: true } }, ['root', 'App', { pages: true }, ['menu', 'App', {}], routes(['guard', 'App', { page: true }, ['words', 'App', {}]])])
+  assert.deepEqual(inline('menu', 'words'), [ALL, null])
+})
+
+test('a site with no other page open says nothing of them', () => {
+  const blocks = ['root', 'App', {}, ['title', 'App', {}]]
+  assert.deepEqual(saidOn({ App: { frame: true } }, blocks)('title'), [null])
+  assert.deepEqual(saidOn({ App: {} }, blocks)('title'), [null])
+})
+
+test('a layout in the frame of a site is seen on some of its pages', () => {
+  // Angular and Vue put a page beside the tag of the router, and no tag of the code tells of it.
+  const site = { App: { frame: true }, Admin: { frame: true, file: 'src/admin/Admin.vue' }, Stats: {} }
+  const blocks = [['header', 'App', {}], ['nav', 'Admin', {}, ['tab', 'Admin', {}]], ['chart', 'Stats', {}]]
+  assert.deepEqual(saidOn(site, ...blocks)('header', 'tab', 'chart'), [ALL, SOME, null])
+  // Which of two stands around the other is not seen from their places, and what is said has to be true of both.
+  assert.deepEqual(saidOn({ ...site, Admin: { frame: true } }, ...blocks)('header', 'tab', 'chart'), [SOME, SOME, null])
+  const routed = saidOn({ Layout: { frame: true }, Stats: {} }, ['layout', null, { component: 'Layout', page: true }, ['menu', 'Layout', {}], ['outlet', 'Layout', { tag: 'Outlet', pages: true }, ['stats', null, { component: 'Stats', page: true }, ['chart', 'Stats', {}]]]])
+  assert.deepEqual(routed('menu', 'chart'), [SOME, null])
+})
+
+test('what is there by the page that is open does not tell of the others', () => {
+  const Home = ['home', 'App', { component: 'Home', page: true }]
+  const ban = ['ban', 'App', { component: 'Ban', byPage: true }, ['words', 'Ban', {}]]
+  const foot = ['foot', 'App', { component: 'Foot' }, ['copy', 'Foot', {}, ['year', 'Foot', { byPage: true }]]]
+  const site = (root) => saidOn({ App: { frame: true }, Home: {}, Ban: {}, Foot: {} }, ['root', 'App', { pages: true, ...root }, ban, ['main', 'App', { pages: true }, ['note', 'App', {}], ['routes', 'App', { tag: 'Routes', pages: true }, Home]], foot])
+  assert.deepEqual(site()('ban', 'words', 'foot', 'copy', 'year', 'note'), [null, null, ALL, ALL, null, ALL])
+  // The root may have another look for some of the pages: `if (isBare) return <Outlet />`.
+  assert.deepEqual(site({ byPage: true })('foot', 'note', 'ban'), [SOME, SOME, null])
+})
+
+test('a page that puts a layout around itself does not tell of the others', () => {
+  const said = saidOn({ Page: {}, Layout: { frame: true, takesChildren: true } }, ['layout', 'Page', { component: 'Layout' }, ['body', 'Layout', { pages: true }, ['title', 'Page', {}], ['foot', 'Layout', {}]]])
+  assert.deepEqual(said('foot', 'title', 'body'), [null, null, null])
 })
 
 test('words in a long text are not those that the code names one by one', () => {

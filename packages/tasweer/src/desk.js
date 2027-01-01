@@ -1557,7 +1557,6 @@ export async function openDesk(host, settings = {}) {
       return sessions
     },
     dataSource,
-    allowed,
     handle,
     allowed,
     seen,

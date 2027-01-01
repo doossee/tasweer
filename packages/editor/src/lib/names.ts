@@ -69,6 +69,8 @@ const VALUES: Record<string, string> = {
 const COLORS: Record<string, string> = {
   ...TONES,
   background: "Фон страницы", foreground: "Основной текст", "muted-foreground": "Приглушённый текст", card: "Карточка", popover: "Всплывающее окно", border: "Линии и рамки", input: "Поле ввода", ring: "Обводка в фокусе",
+  // Sites that have no system behind them call theirs so: `--heading`, `--link-hover`.
+  bg: "Фон", fg: "Текст", heading: "Заголовки", link: "Ссылки", code: "Код",
   // The theme of Material has these.
   onPrimary: "Текст на главном", primaryContainer: "Главный, мягкий", onPrimaryContainer: "Текст на мягком главном", onSecondary: "Текст на второстепенном", secondaryContainer: "Второстепенный, мягкий", onSecondaryContainer: "Текст на мягком второстепенном",
   tertiary: "Дополнительный", onTertiary: "Текст на дополнительном", tertiaryContainer: "Дополнительный, мягкий", onTertiaryContainer: "Текст на мягком дополнительном", onError: "Текст на ошибке", errorContainer: "Ошибка, мягкий", onErrorContainer: "Текст на мягкой ошибке",
@@ -203,6 +205,7 @@ const inClass = (token: string) =>
   : token.replace(/^k([A-Z])(?=\w*Color$)/, (_, first: string) => first.toLowerCase())
 /** "primary/90", or a colour that is written out: "[#ff5500]". */
 export function colorWords(value: string) {
+  if (/gradient\(/.test(value)) return "Градиент"
   const [written, opacity] = value.split("/")
   const own = inClass(written)
   // What Flutter calls `primaryColor` is there beside its `primary`. A project has only one of them.

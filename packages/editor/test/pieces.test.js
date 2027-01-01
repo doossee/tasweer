@@ -14,7 +14,7 @@ test('the words of a selected tab get their look where it is told, and the other
   const [label, other] = [dom('div.tab-label'), dom('div.tab-label')]
   const [on, off] = [dom('label.tab.tab-selected', [label]), dom('label.tab', [other])]
   const list = dom('div.tabs', [on, off])
-  const rules = ['.tab', '.tab-selected', '.tab-label'].map((selector) => ({ file: 'src/tabs.css', selector, at: [], nth: 0 }))
+  const rules = ['.tab', '.tab-selected', '.tab-label'].map((selector) => ({ file: 'src/tabs.css', selector, at: [], nth: 0, says: [] }))
   const page = pageOf(dom('body', [list]), { '/app/src/tabs.css': '.tab { color: gray } .tab-selected { color: black } .tab-label { font-size: 14px }' })
   page.defaultView.getComputedStyle = () => PLAIN
   const read = (...piece) => readPiece(piece, writtenOn(page, { rules, library: null }), { theme, colorValues: {}, reach: { tops: [list], isOwn: () => true } })
@@ -32,6 +32,18 @@ test('a look for being pressed is not written where the one under the mouse is t
   const look = readPiece([tab], writtenOn(page, { rules, library: null }), { theme, colorValues: {}, reach: { tops: [tab], isOwn: () => true } })
   const goesTo = (state) => Object.values(look.editOf({ [`${state}/color`]: `${state}:text-primary` }, { name: 'Tabs', piece: 'Вкладка' }).changes)[0].ways[0]
   assert.deepEqual(['hover', 'active'].map(goesTo).map(({ to, selector }) => [to, selector]), [['rule', '.tab:hover'], ['new', '.tab:active']])
+})
+
+test('a colour goes by the name that the site has for it, also with some of it see-through', () => {
+  const colorOf = (value) => {
+    const tab = dom('span.tab')
+    const page = pageOf(dom('body', [tab]), { '/app/src/tabs.css': `.tab { color: ${value} }` })
+    page.defaultView.getComputedStyle = () => ({ ...PLAIN, getPropertyValue: (name) => (name === 'color' ? 'rgb(1, 2, 3)' : '') })
+    const rules = [{ file: 'src/tabs.css', selector: '.tab', at: [], nth: 0, says: [] }]
+    return readPiece([tab], writtenOn(page, { rules, library: null }), { theme, colorValues: { accent: 'var(--accent)', brand: 'oklch(0.5 0.1 20)' }, reach: { tops: [tab], isOwn: () => true } }).slot.classes
+  }
+  const said = ['var(--accent)', 'var(--accent, #a3f)', 'color-mix(in srgb, var(--accent) 40%, transparent)', 'color-mix(in srgb, var(--other) 40%, transparent)', 'oklch(0.5 0.1 20 / 0.4)', 'var(--other)', 'rgba(0, 0, 0, 0)']
+  assert.deepEqual(said.map(colorOf), ['text-accent', 'text-accent', 'text-accent/40', 'text-[#010203]', 'text-brand/40', 'text-[#010203]', 'text-transparent'])
 })
 
 test('a line on one side gets a kind for that side alone', () => {
@@ -70,7 +82,7 @@ test('what one copy says itself is no look of the component, and a change from t
   const page = pageOf(dom('body', [list]), { '/app/src/app.css': String.raw`.kit-btn { padding-left: 20px; padding-right: 20px } .\!px-0 { padding-left: 0px !important; padding-right: 0px !important }` })
   const isRoom = (name) => /^padding-(left|right)$/.test(name)
   page.defaultView.getComputedStyle = (one) => ({ ...PLAIN, getPropertyValue: (name) => (isRoom(name) ? one.style.getPropertyValue(name) || (one === mine ? '0px' : '20px') : '') })
-  const rules = [{ file: 'src/app.css', selector: '.kit-btn', at: [], nth: 0 }]
+  const rules = [{ file: 'src/app.css', selector: '.kit-btn', at: [], nth: 0, says: [] }]
   const read = (one, copy) => readPiece([one], writtenOn(page, { rules, library: null }), { theme: { ...theme, on: true, spacing: { 5: 20, 6: 24 } }, colorValues: {}, reach: { tops: [one], isOwn: () => false }, copy })
   const copy = { className: { target: 'copy', classes: '!px-0' } }
   const [look, usual] = [read(mine, copy), read(other, { className: null })]

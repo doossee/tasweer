@@ -342,6 +342,34 @@ test('страница узнаёт о записанном файле и тог
   }
 })
 
+test('первые стили компонента Vue уходят вместе с ним, и Vue о них больше не спрашивают', async () => {
+  const file = 'src/Card.vue'
+  const told = []
+  const vue = {
+    name: 'vue', load: (id) => (id.includes('type=style') ? '' : null), transform: (_, id) => (id.endsWith('.vue') ? { code: 'export default 1', map: null } : undefined),
+    configureServer({ environments: { client } }) {
+      const { send } = client.hot
+      client.hot.send = (...said) => { told.push(...(said[0]?.updates ?? []).map(({ path }) => path)); return send.apply(client.hot, said) }
+    },
+  }
+  const site = await open('', { files: { 'package.json': '{ "type": "module", "dependencies": { "vue": "3" } }', [file]: '<template>\n  <p class="card">Кофе</p>\n</template>\n' }, plugins: [vue] })
+  try {
+    const color = (color) => site.call('edit', { edit: { type: 'piece', name: 'Card', piece: 'Карточка', changes: { '/color': { css: { color }, ways: [{ to: 'new', file, selector: '.card' }] } } } })
+    const style = `/${file}?vue&type=style&index=0&scoped=1&lang.css`
+    await color('blue')
+    await fetch(`${site.url}/${file}`)
+    assert.match(await (await fetch(site.url + style)).text(), /color: blue/)
+    told.length = 0
+    await color('red')
+    assert.ok(told.includes(style), 'другой вид приходит сразу')
+    told.length = 0
+    for (let i = 0; i < 2; i++) await site.call('undo', {})
+    assert.equal(told.filter((one) => one === style).length, 1, 'после второй отмены стилей уже нет')
+  } finally {
+    await site.close()
+  }
+})
+
 test('стили компонента Vue приходят с правками и тогда, когда файл только что изменили в редакторе кода', async () => {
   const file = 'src/Card.vue'
   const card = '<template>\n  <p class="card">Кофе</p>\n</template>\n<style>\n</style>\n<style src="./card.css"></style>\n<style scoped>\n.card {\n  color: red;\n}\n</style>\n'

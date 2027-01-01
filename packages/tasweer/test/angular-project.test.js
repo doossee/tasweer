@@ -152,6 +152,28 @@ test('новое правило идёт в стили сайта или сво�
   assert.equal(at.project.current('src/app/pair.ts'), code.replace("red }'", "red } .box .mark { color: blue; }'"))
 })
 
+test('вид, который записан в самом шаблоне, меняется там же, а блок без класса получает его вместе с правилом', async (t) => {
+  const HERO = 'src/app/hero.html'
+  const html = '<style>\n  .pill {\n    gap: 4px;\n  }\n</style>\n\n<a class="pill">Чай</a>\n<a class="pill">Кофе</a>\n<p>С гор</p>\n'
+  const at = await shop(t, {
+    [HERO]: html, 'src/app/hero.ts': "import { Component } from '@angular/core';\n\n@Component({ selector: 'app-hero', templateUrl: './hero.html' })\nexport class Hero {}\n",
+    'src/styles.css': 'body { margin: 0 }\n',
+  })
+  at.project.known = { ...at.project.known, sheets: () => ['src/styles.css'] }
+  const { rules, held, takes } = sheetsOf(at.project)
+  const HOLDER = `${HERO}#Hero`
+  assert.deepEqual(rules.filter(({ file }) => file === HERO).map(({ selector, line, says }) => [selector, line, says]), [['.pill', 2, [['gap', '4px']]]])
+  assert.deepEqual([held[`${HERO}?0`], takes[HOLDER]], [[HOLDER], [`${HERO}?0`]])
+
+  const press = (key, css, way, id) => at.edit({ type: 'piece', name: 'Текст', piece: '', ...(id && { id }), changes: { [key]: { css, ways: [way] } } })
+  await press('/gap', { gap: '8px' }, { to: 'rule', file: HERO, selector: '.pill', at: [], nth: 0 }, at.id(HERO, 'a'))
+  await press('/color', { color: 'red' }, { to: 'own', selector: '&', file: HERO }, at.id(HERO, 'p'))
+  const now = at.project.current(HERO)
+  const [, name] = now.match(/<p class="([\w-]+)">С гор<\/p>/) ?? []
+  assert.ok(name, now)
+  assert.equal(now, html.replace('gap: 4px', 'gap: 8px').replace('<p>', `<p class="${name}">`).replace('</style>', `\n  .${name} {\n    color: red;\n  }\n</style>`))
+})
+
 test('известно, у каких компонентов какие стили, и какие есть на всём сайте', async (t) => {
   const part = (name, said) => `@Component({ selector: 'app-${name.toLowerCase()}', ${said} })\nexport class ${name} {}\n`
   const at = await shop(t, {

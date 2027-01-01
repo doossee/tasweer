@@ -8,6 +8,7 @@ const { canDetach, canMark, reachIn, sayReach, sharing, SITEWIDE, wayTo } = awai
 const el = (id, owner, component = null) => [id, { id, owner, component, tag: component ?? 'div' }]
 const comp = (key, usages, more) => [key, { key, name: key, file: `src/${key}.tsx`, usages, ...more }]
 const model = {
+  theme: {},
   elements: Object.fromEntries([
     el('a:1', 'PageA'), el('a:money', 'PageA', 'Money'), el('a:notice', 'PageA', 'Notice'), el('b:money', 'PageB', 'Money'), el('b:notice', 'PageB', 'Notice'), el('b:menu', 'PageB', 'Menu'),
     el('money:1', 'Money'), el('money:card', 'Money', 'Card'), el('money:more', 'Money', 'Card'), el('card:1', 'Card'),
@@ -26,6 +27,7 @@ const way = (ids, key, within) => wayTo(model, tree, inside(...ids), key, within
 test('one place is told apart only where there are others, and where a file can hold a copy', () => {
   assert.deepEqual(['Card', 'Menu', 'PageA', 'Styled', null].map((key) => canDetach(model, key)), [true, false, false, false, false])
   assert.equal(canDetach({ ...model, platform: 'flutter' }, 'Card'), false)
+  assert.equal(canDetach({ ...model, theme: { mute: true } }, 'Card'), false, 'without Tailwind a copy would go by the same rules')
   assert.deepEqual([['src/a.tsx', 'Form.Item'], ['src/a.tsx', 'div'], ['src/a.vue', 'Select']].map(([file, tag]) => canMark(model, { file, tag })), [true, false, false])
 })
 

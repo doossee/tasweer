@@ -9,7 +9,8 @@ import { aboutOf, stageAbout } from './about.js'
 import { asSeen, tagTold } from './asis.js'
 import { Assets, digest, isSame } from './assets.js'
 import { carry, rewritten } from './carry.js'
-import { changeClasses, classKey, isToken, knowSizes, propertyOf, splitClass, tokens } from './classes.js'
+import { changeClasses, classKey, isToken, knowSteps, propertyOf, splitClass, tokens } from './classes.js'
+import { classesAsked } from './cssmodules.js'
 import { isMute, isSheet, readCss, tailwindColors, tailwindIn } from './styles.js'
 import { applyPatch, createTwoFilesPatch } from 'diff'
 import { bornId, fold, foldText, output, play } from './draft.js'
@@ -19,6 +20,7 @@ import { HEAD } from './head.js'
 import { apartIn, changeIconIn, findIcon, fromSet, hasFiles, iconOf, isSet, knowPackages, needOf, setsOf, tagOf } from './icons.js'
 import { Images, isAdding, placesFor } from './images.js'
 import { isTyped } from './imports.js'
+import { saidInTag } from './inline.js'
 import { cut, startOf } from './layout.js'
 import { findLiterals, literalsBy, plainText, rarest, stringsIn, writeLiteral } from './literals.js'
 import { findSaid, isProse, mayTell, proseAt, writeProse } from './prose.js'
@@ -40,13 +42,13 @@ import { outcomesOf } from './outcomes.js'
 import { calledAs, namesTogether } from './ownnames.js'
 import { CHANGED, paintsOf } from './paints.js'
 import { outOfQuotes, penFor } from './pen.js'
-import { stagePiece } from './pieces.js'
+import { stagePiece, stagePieces } from './pieces.js'
 import { codeAt, editsAt, fileOf, isCalledSo, moves, otherwise, relativeImport, takenBy } from './renames.js'
 import { classesOf, EditError, missing, movable, present, sourceOf, unmarked } from './render.js'
 import { settingsOf, toldIn, typesFor } from './settings.js'
 import { shapesOf } from './shapes.js'
 import { fileKey, keyIn, settle } from './settle.js'
-import { besideOld, isColor, isSameWay, rawFor, readSkin, saysColors, STYLES, valueAt } from './skin.js'
+import { besideOld, colorsNamed, isColor, isSameWay, isStyled, rawFor, readSkin, saysColors, saysForAll, valueAt, STYLES } from './skin.js'
 import { isPicture, names } from './sources.js'
 import { hasClasses, plainName, Selectors, takenIn } from './selectors.js'
 import { askedBy, constantsOf, routesIn, writtenOut } from './sitemap.js'
@@ -164,10 +166,23 @@ const instead = (edits, next, isOver = false) => {
   const now = (e) => (next.has(e) ? (next.get(e) ?? []) : e)
   return [...edits.filter((e) => !last.includes(e)).flatMap(now), ...last.flatMap(now)]
 }
+/**
+ * What cannot stand without edits that go: all that was made together with them. Only a class that a block got for its look is there for each rule about it. One of these
+ * leaves alone, and the last one takes the class along.
+ * @param {object[]} edits
+ * @param {object[]} gone some of these, or edits that have been among them until now
+ */
+function goingWith(edits, gone) {
+  const uids = new Set(gone.map((e) => e.uid))
+  const pairs = new Map()
+  for (const { pair } of gone) if (pair) pairs.set(pair, edits.filter((e) => e.pair === pair))
+  const isWhole = (all) => !all.some((e) => e.type === 'dub') || all.every((e) => e.type === 'dub' || uids.has(e.uid)) || all.some((e) => e.type === 'dub' && uids.has(e.uid))
+  return edits.filter((e) => pairs.has(e.pair) && (uids.has(e.uid) || isWhole(pairs.get(e.pair))))
+}
 /** Of a block on its way to another file there is no half: when the person lets one go, the other goes too. What Claude has done in several files is no such pair. */
 const whole = (edits, refused) => {
-  const pairs = new Set([...refused].map((e) => e.pair).filter((pair) => pair && !pair.includes('/')))
-  return edits.filter((e) => !pairs.has(e.pair))
+  const gone = goingWith(edits, [...refused].filter(({ pair }) => pair && !pair.includes('/')))
+  return edits.filter((e) => !gone.includes(e))
 }
 /** Pictures are there for the code that shows them, and go when it does. Those with a name of their own stay, and so does one that takes the place of another: it is told of by itself then. */
 const tidied = (edits) => {
@@ -660,7 +675,7 @@ export class Project {
         const { failed } = mod ? fold(mod, mine) : foldText(file, this.disk(file), mine)
         for (const e of edits) if (failed.has(e) || !mine.includes(e)) stale.add(e)
       }
-      for (const e of this.pairedWith([...stale])) if (!stale.has(e)) for (const set of [stale, halves]) set.add(e)
+      for (const e of goingWith(this.edits, [...stale])) if (!stale.has(e)) for (const set of [stale, halves]) set.add(e)
     } while (stale.size > found)
     return stale
   }
@@ -1132,6 +1147,15 @@ export class Project {
           ...((c.hands || c.passes?.length > 0) && c.takes.length > 0 && { takes: c.takes }),
           ...(c.face && { face: c.face }),
           ...(c.page && { page: true }),
+          ...(c.frame && { frame: true }),
+        }
+      }
+      // What stands in no tag of a file may come to any of its components.
+      for (const [name, asks] of classesAsked(mod).loose) {
+        const all = await this.askedIn(mod, asks)
+        for (const c of mod.components.values()) {
+          const one = components[`${mod.file}#${c.name}`]
+          if (one && [c.name, null].includes(name)) one.byName = [...new Set([...(one.byName ?? []), ...all])]
         }
       }
     }
@@ -1225,8 +1249,22 @@ export class Project {
     info.drawing = ['code', 'file'].includes(kindOf(mod, el)) || undefined
     info.owner = el.owner ? `${mod.file}#${el.owner}` : null
     info.className = className && plainSlot(className)
+    const asks = classesAsked(mod).blocks.get(el.id)
+    if (asks) info.byName = await this.askedIn(mod, asks)
+    const inline = saidInTag(mod, el)
+    if (inline !== undefined) info.inline = inline
     info.line = lineOnDisk(el)
     return info
+  }
+
+  /** Classes that the code asks for by the names of their sheets, `src/card.module.css#title`. The star stands for any of them: only the running page knows which. */
+  async askedIn(mod, asks) {
+    const found = []
+    for (const { source, name, isMaybe } of asks) {
+      const file = source.startsWith('?') ? mod.file : await this.resolveFile(source, mod.file)
+      if (file) found.push(`${file}#${name ?? '*'}${isMaybe ? '?' : ''}`)
+    }
+    return found
   }
 
   /** Components that can be put on a page as they are. Pages and one-off sections are no building blocks. */
@@ -1327,8 +1365,8 @@ export class Project {
     if (this.steps?.css !== css || this.steps.value.on !== on || this.steps.value.mute !== mute) {
       const found = themeOf(this.root, css, this.homes)
       const value = { ...(on ? found : withUsual(found)), on, mute }
-      knowSizes(Object.keys(value.text))
-      // With other names of sizes a class may mean something else.
+      knowSteps(value)
+      // With other names of steps a class may mean something else.
       seen.clear()
       this.steps = { css, value }
     }
@@ -1340,7 +1378,22 @@ export class Project {
     if (this.options.colors) return Object.fromEntries(this.options.colors.map((c) => [c, this.palette[c] ?? `var(--${c})`]))
     const css = this.cssFile()
     const found = css ? [...readCss(css).matchAll(/--color-([a-z][\w-]*)\s*:\s*([^;}]+)/g)].map((m) => [m[1], m[2].trim()]) : []
-    return found.length ? Object.fromEntries(found) : this.palette
+    if (found.length) return Object.fromEntries(found)
+    return this.theme().mute ? colorsNamed(this.stylesForAll(), (file) => this.disk(file)) : this.palette
+  }
+
+  /** Those of these files that say something. One is looked through again only when it is another file. */
+  thatSay(files, says, key = '') {
+    return files.filter((file) => {
+      const { mtimeMs, size } = fs.statSync(path.join(this.root, file), { throwIfNoEntry: false }) ?? {}
+      const stamp = `${mtimeMs} ${size} ${key}`
+      if (this.looked.get(file)?.stamp !== stamp) this.looked.set(file, { stamp, says: says(file, this.disk(file)) })
+      return this.looked.get(file).says
+    })
+  }
+  /** The files that say in CSS how all of the site looks. The names in a CSS module are only there for its own blocks. */
+  stylesForAll() {
+    return [...this.filesLike(STYLES).filter((file) => !/\.module\.\w+$/.test(file)), ...this.thatSay(this.filesLike(/\.(vue|svelte|astro)$/), saysForAll)]
   }
 
   /** The colours of the whole site in each of its themes, and where the code says so. */
@@ -1348,20 +1401,13 @@ export class Project {
     const colors = this.colors()
     const main = this.cssFile()
     const says = saysColors(colors)
-    const key = Object.values(colors).join()
-    const homes = this.filesLike(CODE).filter((file) => {
-      // A file is looked through again only when it is another one.
-      const { mtimeMs, size } = fs.statSync(path.join(this.root, file), { throwIfNoEntry: false }) ?? {}
-      const stamp = `${mtimeMs} ${size} ${key}`
-      if (this.looked.get(file)?.stamp !== stamp) this.looked.set(file, { stamp, says: says(this.disk(file)) })
-      return this.looked.get(file).says
-    })
+    const homes = this.thatSay(this.filesLike(CODE), (_, code) => says(code), Object.values(colors).join())
     // The colours that a theme points at may stand in a file of their own.
     const near = homes.flatMap((file) => [...this.disk(file).matchAll(/\bfrom\s+["'](\.{1,2}\/[^"']+)["']/g)].flatMap(([, to]) => {
       const name = posix(path.join(path.dirname(file), to))
       return ['', '.ts', '.js', '.tsx', '.jsx', '/index.ts', '/index.js'].map((end) => name + end).find((one) => CODE.test(one) && this.exists(one)) ?? []
     }))
-    const files = [...new Set([...(main ? [this.rel(main)] : []), ...this.filesLike(STYLES), ...homes, ...near])]
+    const files = [...new Set([...(main ? [this.rel(main)] : []), ...this.stylesForAll(), ...homes, ...near])]
     const read = (text) => readSkin(colors, { files, text, stock: stockOf(this.root) })
     const old = read((file) => this.disk(file))
     if (this.showOriginal || !this.edits.some((e) => files.includes(e.file))) return old
@@ -1411,6 +1457,7 @@ export class Project {
     if (input.type === 'token') return this.stageToken(input)
     if (input.type === 'head') return stageAbout(this, input)
     if (input.type === 'piece') return stagePiece(this, input)
+    if (input.type === 'pieces') return stagePieces(this, input)
     if (input.type === 'picture' && !input.code) return this.images().replace(input)
     if (isAdding(input)) return this.images().add(input)
     const { mods } = this.scan()
@@ -1537,7 +1584,7 @@ export class Project {
 
   /** Takes an edit out together with its pair. */
   drop(edit) {
-    const gone = [edit, ...this.pairedWith([edit])]
+    const gone = [edit, ...goingWith(this.edits, [edit])]
     this.edits = this.edits.filter((e) => !gone.includes(e))
   }
 
@@ -2654,7 +2701,7 @@ export class Project {
       for (const spot of spots) {
         const was = this.toldAt(spot)
         // A theme that goes by the names of a palette cannot have a colour of its own.
-        const raw = !STYLES.test(spot.file) && isColor(value) && !isColor(was ?? '') ? rawFor(this.skin().raw, was, value) : null
+        const raw = !isStyled(spot.file) && isColor(value) && !isColor(was ?? '') ? rawFor(this.skin().raw, was, value) : null
         const next = raw?.name ?? value
         if (next === (was ?? '')) continue
         made.push(put(spot, { value: next, was, name, ...(theme && { theme }), ...(!made.length && last && { uid: last.uid, v: (last.v ?? 0) + 1 }) }))
@@ -3150,7 +3197,7 @@ export class Project {
       // The rules for a class that no place has any more are about nothing.
       const names = gone.filter((e) => e.type === 'wear' && !this.edits.some((one) => one.type === 'wear' && one.name === e.name)).map((e) => `.${e.name}`)
       const ruled = this.edits.filter((e) => e.type === 'rule' && names.some((name) => e.selector.split(/(?=[\s.:>+~[])/).includes(name)))
-      next.push(...[...this.pairedWith(gone), ...ruled].map((e) => e.uid))
+      next.push(...[...goingWith(this.edits, gone), ...ruled].map((e) => e.uid))
     }
     return files
   }

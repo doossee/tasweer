@@ -116,6 +116,7 @@ test('the editor is told who has which stylesheet', async () => {
   const [all, two] = [[''], ['src/pages/cart.tsx', 'src/pages/shop.tsx']]
   // What only a file of the code asks for may be anywhere, and what nobody asks for too. And `@/ui/shell` is the code of that name, whoever has the styles beside it.
   assert.deepEqual(sheetsOf(project).held, { 'src/styles.css': all, 'src/ui/shell.css': all, 'src/ui/_base.scss': all, 'src/pages/shop.scss': two, 'src/pages/_rows.scss': two })
+  assert.deepEqual(sheetsOf(project).parts, { 'src/ui/shell.css': ['src/ui/_base.scss'], 'src/pages/shop.scss': ['src/ui/_base.scss', 'src/pages/_rows.scss'] })
 })
 
 test('a colour is written the way the site knows it', () => {
@@ -174,6 +175,63 @@ test('of rules in the same words each change goes to the one that it is meant fo
   await apart.stage({ '/color': { css: { color: 'red' }, ways: [made('.note', '.wide')] } })
   await apart.stage({ '/gap': { css: { gap: '4px' }, ways: [made('.note', '.title')] } })
   assert.equal(apart.project.current('src/styles.css'), `${two}\n.note {\n  color: red;\n  gap: 4px;\n}\n`)
+})
+
+test('what has to stand above the rules in the same words gets one there, and they keep theirs', async () => {
+  const phone = '@media (max-width: 600px) {\n  .card {\n    padding: 4px;\n  }\n}\n'
+  const css = `${phone}\n.card {\n  margin: 0;\n}\n`
+  const wide = { '/p': { css: { padding: '8px' }, ways: [{ to: 'new', selector: '.card', before: '.card' }] } }
+  const plain = { '/gap': { css: { gap: '4px' }, ways: [{ to: 'new', selector: '.card' }] } }
+  const both = `.card {\n  padding: 8px;\n}\n\n${css.replace('margin: 0;', 'margin: 0;\n  gap: 4px;')}`
+  // In one go or one after the other, in whatever order.
+  for (const steps of [[{ ...wide, ...plain }], [{ ...plain, ...wide }], [wide, plain], [plain, wide]]) {
+    const { project, stage } = await projectWith({ 'src/styles.css': css })
+    for (const changes of steps) await stage(changes)
+    assert.equal(project.current('src/styles.css'), both)
+    // And each of them goes on by itself.
+    await stage({ '/p': { css: { padding: '9px' }, ways: wide['/p'].ways } })
+    await stage({ '/gap': { css: { gap: '5px' }, ways: plain['/gap'].ways } })
+    assert.equal(project.current('src/styles.css'), both.replace('padding: 8px', 'padding: 9px').replace('gap: 4px', 'gap: 5px'))
+  }
+  // Without one further down it takes the next changes as well.
+  const { project, stage } = await projectWith({ 'src/styles.css': phone })
+  for (const changes of [wide, plain]) await stage(changes)
+  assert.equal(project.current('src/styles.css'), `.card {\n  padding: 8px;\n  gap: 4px;\n}\n\n${phone}`)
+})
+
+test('a look for phones leaves the variants further down their own', async () => {
+  const phone = '@media (max-width: 600px)'
+  const sheet = (inBlock = '') => `.btn {\n  padding: 8px;\n}\n\n.btn-main {\n  color: navy;\n}\n\n.note {\n  opacity: 0.5;\n}\n\n${phone} {\n  .page {\n    margin: 0;\n  }${inBlock}\n}\n`
+  const near = (line) => `.btn {\n  padding: 8px;\n}\n\n${phone} {\n  .btn {\n    ${line}\n  }\n}\n`
+  const far = (line) => `\n\n  .btn {\n    ${line}\n  }`
+  const withLines = async (css, lines, classes = ['btn', 'btn btn-main', 'note']) => {
+    const { project, stage } = await projectWith({ 'src/styles.css': css, 'src/App.tsx': `export default function App() { return <div>${classes.map((one) => `<b className="${one}">Ok</b>`).join('')}</div> }\n` })
+    for (const [name, value] of lines) await stage({ [`/${name}`]: { css: { [name]: value }, ways: [{ to: 'new', selector: '.btn', at: [phone], after: '.btn', behind: { at: [], nth: 0 } }] } })
+    return project.current('src/styles.css')
+  }
+  const isNear = (line) => sheet().replace('.btn {\n  padding: 8px;\n}\n', near(line))
+  assert.equal(await withLines(sheet(), [['color', 'red']]), isNear('color: red;'))
+  // What no variant says anything of goes where the sheet has its rules for phones, and so does all that no block has together with the others.
+  assert.equal(await withLines(sheet(), [['opacity', '1']]), sheet(far('opacity: 1;')))
+  assert.equal(await withLines(sheet(), [['color', 'red']], ['btn', 'btn-main']), sheet(far('color: red;')))
+  // The code may give a class to any block if no tag has it in words.
+  assert.equal(await withLines(sheet(), [['color', 'red']], ['btn']), isNear('color: red;'))
+  // One that is there already may stand too far down as well.
+  assert.equal(await withLines(sheet(far('gap: 4px;')), [['opacity', '1']]), sheet(far('gap: 4px;\n    opacity: 1;')))
+  const both = sheet(far('gap: 4px;')).replace('.btn {\n  padding: 8px;\n}\n', near('color: red;'))
+  assert.equal(await withLines(sheet(far('gap: 4px;')), [['color', 'red']]), both)
+  assert.equal(await withLines(sheet(), [['gap', '4px'], ['color', 'blue'], ['color', 'red']]), both)
+  // The next one comes to the same place.
+  assert.equal(await withLines(sheet(), [['color', 'red'], ['opacity', '1']]), isNear('color: red;\n    opacity: 1;'))
+  // And one that wins over the variants by now goes on doing so.
+  assert.equal(await withLines(sheet(far('color: gold;')), [['color', 'red']]), sheet(far('color: red;')))
+})
+
+test('a colour stands in the lines that wait for it, and the others say what they say', async () => {
+  const css = '.card {\n  background: linear-gradient(90deg, #f06, #60f) center / cover;\n}\n'
+  const { project, stage } = await projectWith({ 'src/styles.css': css })
+  await stage({ '/bg': { css: { 'background-image': 'none', 'background-color': '' }, color: '[#112233]', ways: [{ ...rule, selector: '.card' }] } })
+  assert.equal(project.current('src/styles.css'), '.card {\n  background: #112233;\n}\n')
 })
 
 test('a change goes to the rule that is left once another one in the same words is gone', async () => {
@@ -339,4 +397,17 @@ test('a new look is written, taken back and kept by the editor like any other ed
   } finally {
     await site.close()
   }
+})
+
+test('what the code of a component works out stays there, and the next place gets the look', async () => {
+  const file = 'src/Dot.vue'
+  const css = '.dot {\n  background: v-bind(tone);\n  color: v-bind("site.ink");\n  opacity: 0.5;\n}\n'
+  const code = `<script setup>\ndefineProps({ tone: String })\n</script>\n\n<template>\n  <i class="dot">Ok</i>\n</template>\n\n<style scoped>\n${css}</style>\n`
+  const { project, stage } = await projectWith({ [file]: code, 'src/styles.css': '' })
+  const own = { to: 'rule', file, selector: '.dot' }
+  const red = (...ways) => ({ '/bg': { css: { 'background-color': 'red' }, ways } })
+  await assert.rejects(() => stage(red(own)), /нет места/)
+  await stage(red(own, { to: 'new', selector: '.dot-red', file: 'src/styles.css' }))
+  await stage({ '/opacity': { css: { opacity: '1' }, ways: [own] } })
+  assert.deepEqual([project.current('src/styles.css'), project.current(file)], ['.dot-red {\n  background-color: red;\n}\n', code.replace('0.5', '1')])
 })

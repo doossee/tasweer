@@ -9,12 +9,16 @@ import { Panel, PanelNote, PanelSection, PanelTitle } from "@/components/ui/pane
 import { RowButton } from "@/components/ui/row-button"
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select"
 import { Tooltip } from "@/components/ui/tooltip"
-import type { Around, Model, Place } from "@/lib/api"
+import type { Around, Changes, Model, Place } from "@/lib/api"
 import { canWrap, inOneBox, type Block } from "@/lib/blocks"
 import type { CommandId } from "@/lib/keys"
 import { hasOwnLook, onlyInAll, slotOf, usualOf } from "@/lib/kinds"
 import { inCode, propName, valueName } from "@/lib/names"
+import type { OwnLooks } from "@/lib/own"
+import { WHENS } from "@/lib/pieces"
+import type { Look } from "@/lib/preview"
 import { useStyle } from "@/lib/style"
+import { lookOf } from "@/lib/tree"
 import { variantEdit } from "@/lib/variants"
 import { domOf, isComponent, nameOf, wordsOf } from "@/lib/words"
 
@@ -53,18 +57,24 @@ type Props = Common & {
   /** The first of them on the page, and the width of that screen. */
   dom: Element | undefined
   width: number
+  /** Their looks, where no classes say them but stylesheets. `isReading`: that is not known yet. */
+  own: OwnLooks | null
+  isReading: boolean
+  onOwn: { preview(look: Look | null): void; give(given: Changes[]): void; ask(text: string): void }
   actions: Actions
   onSelect(id: string): void
 }
 
 /** What several elements have in common. A change goes to all of them, as one step. */
-export function SelectionInspector({ model, picks, blocks, count, dom, width, actions, doing, onSelect }: Props) {
+export function SelectionInspector({ model, picks, blocks, count, dom, width, own, isReading, onOwn, actions, doing, onSelect }: Props) {
   const all = picks.map((id) => model.elements[id])
   const [first] = all
   const style = useStyle(dom, model)
   const component = isComponent(model, first) && all.every((el) => el.component === first.component) ? model.components[first.component!] : null
   const instances = all.some((el) => isComponent(model, el))
-  const slots = all.flatMap((el) => slotOf(model, el, domOf(el.id)) ?? [])
+  const slots = own?.slots ?? all.flatMap((el) => slotOf(model, el, domOf(el.id)) ?? [])
+  const doms = own?.doms ?? all.flatMap((el) => { const its = domOf(el.id); return its && slotOf(model, el, its) ? its : [] })
+  const common = { slots, theme: model.theme, colors: model.colors, resolveColor: actions.resolveColor, style, styles: style ? doms.filter((one) => one.isConnected).map(lookOf) : [] }
   const { cva } = component ?? {}
 
   const pickVariant = (group: string, value: string) =>
@@ -108,22 +118,27 @@ export function SelectionInspector({ model, picks, blocks, count, dom, width, ac
 
       {slots.length > 0 && (
         <PanelSection>
-          <StyleFields
-            key={picks.join()}
-            title={all.some((el) => isComponent(model, el) && !hasOwnLook(model, el)) ? "Размещение" : "Вид"}
-            slots={slots}
-            theme={model.theme}
-            colors={model.colors}
-            resolveColor={actions.resolveColor}
-            width={width}
-            style={style}
-            usual={instances && !slots.every((slot) => slot.can) ? [] : usualOf(first, dom, model.theme.pair)}
-            only={onlyInAll(slots, instances, Boolean(component))}
-            onPreview={actions.preview}
-            onChange={(given) => actions.stage(given.map((one) => ({ type: "class", ...one })))}
-            onAsk={actions.ask}
-          />
+          {own ? (
+            <StyleFields {...common} key={own.ids.join()} title="Вид" theme={own.theme} width={own.width} whens={WHENS} usual={own.usual} only={own.only} isBlock onPreview={onOwn.preview} onChange={(given) => onOwn.give(given.map(({ changes }) => changes))} onAsk={onOwn.ask} />
+          ) : (
+            <StyleFields
+              {...common}
+              key={picks.join()}
+              title={all.some((el) => isComponent(model, el) && !hasOwnLook(model, el)) ? "Размещение" : "Вид"}
+              width={width}
+              usual={instances && !slots.every((slot) => slot.can) ? [] : usualOf(first, dom, model.theme.pair)}
+              only={onlyInAll(slots, instances, Boolean(component))}
+              onPreview={actions.preview}
+              onChange={(given) => actions.stage(given.map((one) => ({ type: "class", ...one })))}
+              onAsk={actions.ask}
+            />
+          )}
           {slots.length < all.length && <PanelNote>{all.length - slots.length} из выбранных вид снаружи не принимают, их это не изменит.</PanelNote>}
+        </PanelSection>
+      )}
+      {!slots.length && model.theme.mute && !isReading && (
+        <PanelSection>
+          <PanelNote>Вид этих блоков приходит из другого места кода.</PanelNote>
         </PanelSection>
       )}
 

@@ -30,7 +30,7 @@ const RULES = [
   ['align', /^text-(left|center|right|justify|start|end)$/],
   ['long', /^(truncate|line-clamp-(\d+|none)|whitespace-(normal|nowrap)|text-(wrap|nowrap|balance|pretty))$/],
   ['color', /^text-(?!(ellipsis|clip|shadow|opacity)\b)/],
-  ['weight', /^font-(thin|extralight|light|normal|medium|semibold|bold|extrabold|black)$/],
+  ['weight', /^font-(thin|extralight|light|normal|medium|semibold|bold|extrabold|black|\[\d+\])$/],
   ['font', /^font-[a-z][\w-]*$/],
   ['leading', /^leading-/],
   ['tracking', /^-?tracking-/],
@@ -38,11 +38,11 @@ const RULES = [
   ['line', /^(underline|line-through|no-underline)$/],
   ['letters', /^(uppercase|lowercase|capitalize|normal-case)$/],
   ['radius', /^rounded(-(none|xs|sm|md|lg|\d?xl|full|\d[\d.]*(\.[a-z]\w*)?|[A-Z]\w*\.\w+|\[.+\]))?$/],
-  ['shadow', /^shadow(-(2xs|xs|sm|md|lg|xl|2xl|none|\d+))?$/],
+  ['shadow', /^shadow(-(2xs|xs|sm|md|lg|xl|2xl|none|\d+|\[(inset_)?-?[\d.]+(px|rem|em)?_.+\]))?$/],
   ['opacity', /^opacity-/],
-  ['borderWidth', /^border(-\d[\d.]*(\.[a-z]\w*)?)?$/],
+  ['borderWidth', /^border(-(\d[\d.]*(\.[a-z]\w*)?|\[[\d.]+(px|rem|em)\]))?$/],
   ['borderStyle', /^border-(solid|dashed|dotted|none)$/],
-  ...SIDES.map((side) => [`border${side.toUpperCase()}`, new RegExp(`^border-${side}(-(\\d[\\d.]*(\\.[a-z]\\w*)?|[A-Z]\\w*\\.\\w+))?$`)]),
+  ...SIDES.map((side) => [`border${side.toUpperCase()}`, new RegExp(`^border-${side}(-(\\d[\\d.]*(\\.[a-z]\\w*)?|\\[[\\d.]+(px|rem|em)\\]|[A-Z]\\w*\\.\\w+))?$`)]),
   ['borderColor', /^border-(?!([trblxyse]|solid|dashed|dotted|double|none|collapse|separate|spacing|opacity)(-|$))(?!\[[\d.]+(px|rem|em)\])/],
   ...['p', 'm'].flatMap((box) => ['x', 'y', ...SIDES].map((side) => [box + side, new RegExp(`^${box === 'm' ? '-?' : ''}${box}${side}-`)])),
   ['p', /^p-/],
@@ -66,7 +66,7 @@ const RULES = [
   ['display', /^(block|inline-block|inline|flex|inline-flex|grid|inline-grid|hidden)$/],
   ['direction', /^flex-(row|col)(-reverse)?$/],
   ['wrap', /^flex-(wrap|nowrap|wrap-reverse)$/],
-  ['stretch', /^flex-(\d+|auto|none|initial)$/],
+  ['stretch', /^flex-(\d+|auto|none|initial|\[[\d.]+(_.+)?\])$/],
   ['grow', /^grow(-0)?$/],
   ['shrink', /^shrink(-0)?$/],
   ['cols', /^grid-cols-/],
@@ -79,10 +79,12 @@ const RULES = [
   ['z', /^-?z-/],
 ]
 
-/** Sizes of text that the project has named itself: "text-row" would pass for a colour. */
-let sizes = new Set()
-/** @param {Iterable<string>} names */
-export const knowSizes = (names) => void (sizes = new Set(names))
+/** What the steps of a project are said with. */
+const STEPS = { text: ['text', 'fontSize'], weight: ['font', 'weight'], radius: ['rounded', 'radius'], shadow: ['shadow', 'shadow'] }
+/** Steps that the project has named itself: "text-row" would pass for a colour, "font-heavy" for a font, and "rounded-card" for nothing at all. @type {Map<string, string>} */
+let named = new Map()
+/** @param {{ [kind in keyof typeof STEPS]?: object }} theme */
+export const knowSteps = (theme) => void (named = new Map(Object.entries(STEPS).flatMap(([kind, [word, property]]) => Object.keys(theme[kind] ?? {}).map((name) => [`${word}-${name}`, property]))))
 /** Sizes that are constants of the code, `AppSizes.title`. The colours of an app are written in the same way. */
 const constants = new Set()
 /** @param {string} name */
@@ -133,7 +135,8 @@ export function unitFor(property, now, units, classes = '') {
 
 /** Which visual property a class controls, or null when the editor does not handle it. */
 export function propertyOf(util) {
-  if (util.startsWith('text-') && sizes.has(util.slice(5).replace(/\/.+$/, ''))) return 'fontSize'
+  const step = named.get(util.replace(/\/.+$/, ''))
+  if (step) return step
   const [, kind, name] = util.match(/^(text|border)-([A-Z]\w*\.\w+)$/) ?? []
   if (constants.has(name)) return kind === 'text' ? 'fontSize' : 'borderWidth'
   for (const [prop, re] of RULES) if (re.test(util)) return prop

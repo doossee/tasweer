@@ -40,7 +40,7 @@ function setHost(s, mod, { node }, name, value) {
 export function setAttr(s, mod, element, name, value, kind = element.node.isComponent) {
   if (element.node.isHost) return setHost(s, mod, element, name, value)
   const existing = attrNode(element, name)
-  const text = () => (typeof value === 'string' ? s.typed(element.node.start, dialectOf(mod).attr(name, value, kind)) : dialectOf(mod).attr(name, value, kind))
+  const text = () => (value.code ? dialectOf(mod).bound(name, value.code, kind) : typeof value === 'string' ? s.typed(element.node.start, dialectOf(mod).attr(name, value, kind)) : dialectOf(mod).attr(name, value, kind))
   // Vue may have `class` and `:class` in one tag, and what is written here takes the place of both.
   if (mod.sfc && existing) for (const other of element.node.openingElement.attributes) if (other !== existing && other.type === 'JSXAttribute' && other.name.name === name) s.remove(other.start - mod.code.slice(0, other.start).match(/\s*$/)[0].length, other.end)
   if (existing && value === null) {

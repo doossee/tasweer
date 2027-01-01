@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { createTwoFilesPatch } from 'diff'
-import { changeClasses, classKey, isToken, knowSizes, layoutClasses, splitClass, strongly } from '../src/classes.js'
+import { changeClasses, classKey, isToken, knowSteps, layoutClasses, splitClass, strongly } from '../src/classes.js'
 import { parseModule } from '../src/parse.js'
 import { git } from '../src/git.js'
 import { fold, output, play, preview } from '../src/draft.js'
@@ -172,6 +172,19 @@ test('copies and new blocks can be edited like the rest', () => {
   assert.match(next, /<\/p>\n {6}<Card>\n {8}<CardTitle>Title<\/CardTitle>\n {6}<\/Card>\n {6}<Badge/)
 })
 
+test('a new block has its levels as deep as those of the file', () => {
+  const at = (margin, code, more = {}) => {
+    const mod = parseModule('t.tsx', `const A = () => (\n${margin}<main>\n${margin}${margin}<h1>Hi</h1>\n${margin}</main>\n)\n`)
+    const goal = [...mod.elements.values()].find((e) => e.tag === 'h1').id
+    return render(mod, [{ type: 'insert', place: { after: goal }, code, needs: [], ...more }]).code.split('<h1>Hi</h1>\n')[1].split(`\n${margin}</main>`)[0]
+  }
+  const row = '<ul>\n  <li>\n    <b>a</b>\n  </li>\n</ul>'
+  assert.equal(at('\t', row), '\t\t<ul>\n\t\t\t<li>\n\t\t\t\t<b>a</b>\n\t\t\t</li>\n\t\t</ul>')
+  assert.equal(at('    ', '<p>\n  a\n</p>'), '        <p>\n            a\n        </p>')
+  assert.equal(at('  ', '<p>\n\ta\n</p>'), '    <p>\n      a\n    </p>', 'one that was copied from a file with others')
+  assert.equal(at('\t', '<p title={`a\n  b`}>\n  {`c\n    d`}\n</p>'), '\t\t<p title={`a\n  b`}>\n\t\t\t{`c\n    d`}\n\t\t</p>', 'what is text stays as it is')
+})
+
 test('empty and self-closing containers open up', () => {
   const mod = parseModule('t.tsx', 'const A = () => (\n  <main>\n    <div className="a" />\n    <div></div>\n    <p>x</p>\n  </main>\n)\n')
   const [, a, b, p] = [...mod.elements.keys()]
@@ -243,9 +256,19 @@ test('a link is wrapped, also when it moves', () => {
 
 test('размер текста со своим именем не путается с цветом', () => {
   assert.equal(classKey('text-row'), '/color')
-  knowSizes(['row'])
+  knowSteps({ text: { row: 13 } })
   assert.deepEqual([classKey('text-row'), classKey('md:text-row/6'), classKey('text-rows')], ['/fontSize', 'md/fontSize', '/color'])
-  knowSizes([])
+  knowSteps({})
+})
+
+test('скругление, тень и жирность со своими именами сменяются такими же', () => {
+  const look = 'rounded-card hover:shadow-soft font-heavy font-serif p-4'
+  assert.deepEqual(['rounded-card', 'shadow-soft', 'font-heavy'].map(classKey), [null, null, '/font'])
+  knowSteps({ radius: { card: 14 }, shadow: { soft: '' }, weight: { heavy: 850 } })
+  assert.deepEqual(['rounded-card', 'hover:shadow-soft', 'font-heavy', 'font-serif', 'shadow-brand'].map(classKey), ['/radius', 'hover/shadow', '/weight', '/font', null])
+  assert.equal(changeClasses(look, { '/radius': 'rounded-lg', 'hover/shadow': 'hover:shadow-none', '/weight': 'font-bold' }), 'rounded-lg hover:shadow-none font-bold font-serif p-4')
+  assert.equal(changeClasses('rounded-lg p-4', { '/radius': 'rounded-card' }), 'rounded-card p-4')
+  knowSteps({})
 })
 
 test('стороны встают на место общего отступа', () => {
@@ -1616,6 +1639,35 @@ const App = () => <div><Top /><section><Routes><Route path="/" element={<Home />
   assert.equal(held('App.vue', '<template><div><Top /><main><RouterView /></main></div></template>'), 'div main RouterView')
   assert.equal(held('src/layouts/default.vue', '<template><div><slot /></div></template>'), 'div slot')
   assert.equal(held('src/Card.vue', '<template><div><slot /></div></template>'), '')
+  // What goes to a slot with a name is a part of the page, and not all of it.
+  assert.equal(held('src/layouts/default.vue', '<template><div><main><slot name="default" /></main><footer><slot name="foot" /></footer></div></template>'), 'div main slot')
+
+  // Next.js gives the pages to its layouts as `children`. Other components of the file take blocks like any other does.
+  const layout = `const Row = ({ children }) => <p>{children}</p>
+export default function Root({ children }: { children: React.ReactNode }) { return <html><body><Row>Меню</Row><main>{children}</main></body></html> }`
+  assert.equal(held('src/app/layout.tsx', layout), 'html body main')
+  assert.equal(held('src/app/(shop)/cart/template.tsx', layout), 'html body main')
+  assert.equal(held('src/shell/layout.tsx', layout), '')
+  assert.equal(held('pages/_app.tsx', 'export default function App({ Component, pageProps }) { return <Theme><Top /><Component {...pageProps} /></Theme> }'), 'Theme Component')
+  assert.equal(held('src/Poly.tsx', 'export const Poly = ({ as: Component }) => <b><Component /></b>'), '')
+
+  // Those that are there by the page that is open, whatever words that goes by. Other conditions are about the person, or about what has been loaded.
+  const byPage = (file, code) => [...parseModule(file, code).elements.values()].filter((e) => e.byPage).map((e) => e.tag).join(' ')
+  const app = (body) => `import { Outlet, useLocation } from 'react-router-dom'\nexport function App() { const { pathname } = useLocation(); const isBare = pathname.startsWith('/in'); ${body} }`
+  assert.equal(byPage('src/App.tsx', app(`return <div>{pathname === '/' && <Sale><b /></Sale>}{user && <Me />}{isBare ? <Mini /> : <><Top /><i /></>}<Outlet /></div>`)), 'Sale Mini Top i')
+  assert.equal(byPage('src/App.tsx', app('if (isBare) return <Outlet />; return <div><Top /><Outlet /></div>')), 'Outlet div')
+  assert.equal(byPage('src/App.tsx', app('if (isLoading) return <Spinner />; return <div><Top /><Outlet /></div>')), '')
+  assert.equal(byPage('src/App.tsx', app("switch (pathname) { case '/a': return <Top />; default: return <Mini /> }")), 'Top Mini')
+  const odd = "<script setup>\nconst isOdd = computed(() => useRoute().path === '/odd')\n</script>\n"
+  assert.equal(byPage('App.vue', `${odd}<template><Top v-if="isOdd" /><Mini v-else /><RouterView /><template v-if="$route.meta.sale"><i /><b><u /></b></template><Me v-if="user" /></template>`), 'Top Mini template i b')
+
+  // The component is known too: its place for the pages may stand in no block at all.
+  const frames = (file, code) => [...parseModule(file, code).components.values()].filter((c) => c.frame).map((c) => c.name).join(' ')
+  assert.equal(frames('src/app/layout.tsx', layout), 'Root')
+  assert.equal(frames('src/app/shop/layout.tsx', 'export default ({ children }) => children'), '')
+  assert.equal(frames('src/app/shop/layout.tsx', 'export default function Shop({ children }) { return <><Tabs />{children}</> }'), 'Shop')
+  assert.equal(frames('App.vue', '<template><Top /><RouterView /></template>'), 'App')
+  assert.equal(frames('main.tsx', 'createRoot(at).render(<App />)'), '')
 })
 
 test('в другом файле блок сохраняет всё, что значили его имена', async () => {
