@@ -28,7 +28,7 @@ type Mirror = {
   /** Why the page does not show the code as it is, or what has failed in it. */
   problem: string | null
   /** The app cannot be made with the code as it is now, so the page still shows the one before. No edit does that: one that would is refused. */
-  isUnbuilt: boolean
+  unbuilt: Condition['unbuilt']
   /** How the app gets to its first page. Null once it is there, or while the last one before a new start is still to be seen. */
   start: Start | null
   /** A window over the page was opened before the last edit of what is in it, and cannot show it. It can be opened again, or only be closed. */
@@ -37,13 +37,20 @@ type Mirror = {
 }
 export type Behind = 'opens' | 'closes'
 /**
- * An app `comes`, or it has `failed` before its first page over the `problem`, or it only `waits` for what does not come. `files` are the places of the project that have led to that, and `said` is what the app has
- * written down so far. One that `hasPast` has been open here before and has kept something, and may stumble over that.
+ * An app `comes`, or it has `failed` before its first page over the `problem`, or it only `waits` for what does not come. One that is `unbuilt` could not be made with the code that is there, and it `builds` when
+ * that is being tried once more. `files` are the places of the project that have led to the problem, and `said` is what the app has written down so far. One that `hasPast` has been open here before and has kept
+ * something, and may stumble over that. Of a problem that `isLack` only the person can be rid: a package is missing, or a file.
  */
-export type Start = { state: 'comes' | 'failed' | 'waits'; problem: string | null; files: string[]; said: string[]; hasPast?: boolean }
-/** How an app is, beside its page. One that is `unbuilt` shows an older code. */
-export type Condition = { unbuilt: boolean; behind: Behind | null; start: Start | null }
-export const WELL: Condition = { unbuilt: false, behind: null, start: null }
+export type Start = { state: 'comes' | 'builds' | 'failed' | 'waits' | 'unbuilt'; problem: string | null; isLack?: boolean; files: string[]; said: string[]; hasPast?: boolean }
+/** How an app gets to its page, as long as it is on its way there. */
+export type Coming = 'comes' | 'builds'
+export const comingOf = (mirror: Mirror | null): Coming | null => {
+  const state = mirror?.start?.state
+  return state === 'comes' || state === 'builds' ? state : null
+}
+/** How an app is, beside its page. One that is `unbuilt` shows an older code: what the code of now lacks somebody has to bring, or there is an `error` in it. */
+export type Condition = { unbuilt: 'lack' | 'error' | null; behind: Behind | null; start: Start | null }
+export const WELL: Condition = { unbuilt: null, behind: null, start: null }
 /** The condition that the page has told of, or the one before when nothing in it is new. A site tells of none. */
 export const conditionNow = (was: Condition, told: Condition | null = null): Condition => {
   const now = told ?? WELL

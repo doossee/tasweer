@@ -40,9 +40,12 @@ export function problemsIn(text) {
 }
 
 export class Runner {
-  /** @param {{ sdk: string, dir: string, start: string, port: number, args?: string[], log?(line: string): void, starting?(): void }} about `starting` is called when the app is about to begin from the beginning */
-  constructor({ sdk, dir, start, port, args = [], log = () => {}, starting = () => {} }) {
-    Object.assign(this, { sdk, dir, start, port, args, log, starting })
+  /**
+   * @param {{ sdk: string, dir: string, start: string, port: number, args?: string[], log?(line: string): void, starting?(): void, ended?(): void }} about
+   *   `starting` is called when the app is about to begin from the beginning, and `ended` when the tool has stopped by itself, though the app was there
+   */
+  constructor({ sdk, dir, start, port, args = [], log = () => {}, starting = () => {}, ended = () => {} }) {
+    Object.assign(this, { sdk, dir, start, port, args, log, starting, ended })
     this.child = null
     this.app = null
     this.asked = new Map()
@@ -75,6 +78,7 @@ export class Runner {
     const child = spawn(file, all, { cwd: this.dir, env, stdio: ['pipe', 'pipe', 'pipe', 'pipe'] })
     this.child = child
     let rest = ''
+    let isThere = false
     return new Promise((done, failed) => {
       const hear = (line) => {
         this.log(line)
@@ -91,7 +95,10 @@ export class Runner {
         // Some of what keeps an app from its start is told nowhere else.
         if (event === 'app.stop' && params.error) this.said.push(params.error)
         if (event === 'daemon.logMessage' && params.level !== 'status') this.said.push(params.message)
-        if (event === 'app.started') done()
+        if (event === 'app.started') {
+          isThere = true
+          done()
+        }
       }
       child.stdout.setEncoding('utf8').on('data', (text) => {
         rest += text
@@ -106,10 +113,14 @@ export class Runner {
       child.once('error', failed)
       child.once('exit', () => {
         child.stdio[3].destroy()
-        if (this.child === child) Object.assign(this, { child: null, app: null })
+        const isOwn = this.child === child
+        if (isOwn) Object.assign(this, { child: null, app: null })
         for (const answer of this.asked.values()) answer({ error: 'closed' })
         this.asked.clear()
-        setTimeout(() => failed(new Error(this.heard())), AFTER)
+        setTimeout(() => {
+          failed(new Error(this.heard()))
+          if (isOwn && isThere) this.ended()
+        }, AFTER)
       })
     })
   }
@@ -162,11 +173,13 @@ export class Runner {
     const { result, error } = await this.#ask('app.restart', { appId: this.app, fullRestart: isFull, pause: false, reason: 'save' })
     if (!error && result?.code === 0) return this.phraseProblem
     await sleep(AFTER)
+    // Nothing is wrong with the code when the tool itself has gone.
+    if (!this.isOpen) return null
     const problem = this.heard() || result?.message || String(error)
     // A page that was closed or is busy has not answered in time, or the engine of a page has stumbled over its own end. The code is there, and the page gets it when it is loaded again.
     if (/timed out - received \d+\/\d+ responses/.test(problem) || (isFull && /failed in some clients/.test(problem) && !problemsIn(problem).length)) return this.phraseProblem
     // It may be all right, only not for an app that is in the middle of something: classes have become something else.
-    if (!isFull && !problemsIn(problem).length && this.isOpen) return this.#reload({ isFull: true })
+    if (!isFull && !problemsIn(problem).length) return this.#reload({ isFull: true })
     return problem
   }
 

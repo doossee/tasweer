@@ -158,7 +158,7 @@ export function Conversation({ task, busy, send, onBack, onRemoved, tools }: Tal
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-4 py-2">
           {task.turns.map((turn, i) => (
             <div key={i} className="contents">
-              <Said pictures={turn.pictures}>{turn.text}</Said>
+              {turn.isOwn ? <p className="text-center text-xs text-muted-foreground">{turn.text}</p> : <Said pictures={turn.pictures}>{turn.text}</Said>}
               {turn.answer && <Answer>{turn.answer}</Answer>}
               <Outcome task={task} at={i} busy={busy} send={send} />
             </div>

@@ -220,6 +220,8 @@ export type FileGone = { file: string; gone: true }
 /** A message to Claude and what came of it. */
 export type Turn = {
   text: string
+  /** Nobody has written it: an app still cannot be made, and Tasweer has said so by itself. */
+  isOwn?: boolean
   pictures: string[]
   answer: string
   /** Files that were changed, with the number of lines. */

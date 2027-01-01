@@ -29,6 +29,45 @@ export function movedIn(was, now) {
   return new Set([...was.dirs.keys(), ...now.dirs.keys()].filter((name) => !isSame(name)))
 }
 
+/** Where Claude finds the code of packages in its copy of a project. What stands in a folder of tools is none of its changes. */
+export const SHELF = '.dart_tool/packages'
+/** So much of it at most: more would take long to copy. */
+const ROOM = 100 << 20
+
+/**
+ * The code of Flutter and of the packages that some code takes, as it is in the versions that the project has. What is called in which way by now, and what it has to be told, nobody knows better.
+ * @param {ReturnType<typeof packagesOf>} packages
+ * @param {Iterable<string>} codes
+ * @param {string} [said] what the tool of Flutter has said: it may speak of other packages too
+ * @returns {Map<string, string>} the files, by the places that they get in the copy
+ */
+export function shelfOf({ dirs }, codes, said = '') {
+  const names = new Set(['flutter', ...[...dirs].filter(([, { lib }]) => said.includes(lib + path.sep)).map(([name]) => name)])
+  const note = (code, words) => {
+    for (const [, name] of code.matchAll(words)) names.add(name)
+  }
+  for (const code of codes) note(code, /^\s*(?:import|export)\s+['"]package:(\w+)\//gm)
+  const shelf = new Map()
+  let room = ROOM
+  // A package may only hand on what is in another one, and that comes along.
+  for (const name of names) {
+    const lib = dirs.get(name)?.lib
+    if (!lib || !fs.existsSync(lib)) continue
+    const files = fs.readdirSync(lib, { recursive: true }).filter((one) => one.endsWith('.dart')).map((one) => path.join(lib, one))
+    const size = files.reduce((sum, file) => sum + fs.statSync(file).size, 0)
+    if (size > room) continue
+    room -= size
+    for (const file of files) {
+      shelf.set(path.posix.join(SHELF, name, 'lib', path.relative(lib, file).split(path.sep).join('/')), file)
+      if (path.dirname(file) === lib) note(fs.readFileSync(file, 'utf8'), /^\s*export\s+['"]package:(\w+)\//gm)
+    }
+  }
+  return shelf
+}
+
+/** The same words with the places that such files have in the copy. */
+export const onShelf = (said, { dirs }) => [...dirs].reduce((text, [name, { lib }]) => text.replaceAll(lib + path.sep, `${SHELF}/${name}/lib/`), said)
+
 /** The version of a Flutter that stands in a folder. */
 function versionOf(sdk) {
   if (!sdk) return null

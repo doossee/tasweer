@@ -370,6 +370,7 @@ const calls = {
     await projects.stop(root)
     return calls.install({ root })
   },
+  upgrade: ({ root }) => calls.install({ root, what: 'upgrade' }),
   generate: ({ root }) => calls.install({ root, what: 'generate' }),
   async install({ root, what }) {
     await projects.install(root, what)

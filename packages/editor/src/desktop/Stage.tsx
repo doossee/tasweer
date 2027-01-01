@@ -1,4 +1,4 @@
-import { Download, ExternalLink, Folder, FolderOpen, Hammer, LoaderCircle, Play, RotateCw } from "lucide-react"
+import { Download, ExternalLink, Folder, FolderOpen, Hammer, LoaderCircle, PackageOpen, Play, RotateCw } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { PanelNote } from "@/components/ui/panel"
@@ -48,6 +48,13 @@ export function Choice({ choice }: { choice: NonNullable<DesktopState["choice"]>
 
 const Log = ({ text }: { text: string }) => (text ? <pre className="max-h-64 w-full overflow-auto rounded-xl border bg-card p-3 text-left font-mono text-xs whitespace-pre-wrap text-muted-foreground select-text">{text}</pre> : null)
 
+/** What the app can do itself for a project that does not start. */
+const HELP = {
+  install: { icon: <Download />, label: "Установить зависимости" },
+  upgrade: { icon: <PackageOpen />, label: "Обновить пакеты" },
+  generate: { icon: <Hammer />, label: "Сделать недостающий код" },
+}
+
 /** What is seen until the site itself appears. */
 export function ProjectStatus({ project }: { project: DesktopProject }) {
   const { root, name, status, step, error, needs, log } = project
@@ -66,10 +73,10 @@ export function ProjectStatus({ project }: { project: DesktopProject }) {
     <div className="my-auto flex w-full max-w-lg flex-col items-center gap-4 text-center">
       <h1 className="text-xl font-medium">{status === "failed" ? `${name} не запустился` : name}</h1>
       {error ? <p className="max-h-64 max-w-full overflow-y-auto wrap-break-word whitespace-pre-wrap text-subtle select-text">{error}</p> : <p className="text-muted-foreground">Проект остановлен</p>}
-      {needs === "install" || needs === "generate" ? (
+      {needs === "install" || needs === "upgrade" || needs === "generate" ? (
         <Button onClick={() => desktop.call(needs, { root })}>
-          {needs === "install" ? <Download /> : <Hammer />}
-          {needs === "install" ? "Установить зависимости" : "Сделать недостающий код"}
+          {HELP[needs].icon}
+          {HELP[needs].label}
         </Button>
       ) : needs ? (
         <Button onClick={() => desktop.call(needs)}>

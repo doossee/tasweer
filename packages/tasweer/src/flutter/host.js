@@ -22,13 +22,14 @@ import { Letters, LIST } from './letters.js'
 import { holdLine, LINE } from './lines.js'
 import { goOut, OUT } from './outside.js'
 import { codeIn, Gone, isMadeOf, onceInData } from './once.js'
+import { shelfOf } from './packages.js'
 import { FlutterProject, SCREEN, SVG } from './project.js'
 import { problemsIn, Runner } from './runner.js'
 import { entryOf, filesIn, marksIn, placesOf, Shadow, usedOn, wearsOf } from './shadow.js'
 import { PageSocket } from './socket.js'
 import { Supplies } from './supplies.js'
 import { Taken } from './taken.js'
-import { lacks, stuck, unmade, wrongIn } from './troubles.js'
+import { lacks, stuck, unbuilt, unmade, wrongIn } from './troubles.js'
 import { isWords } from './words.js'
 
 const NEWS = '/__tasweer/flutter/news'
@@ -49,6 +50,18 @@ const ASSETS = '/assets/'
 /** Before Flutter 3.44 these have the address of the tool in them, and a page may not read from another server than its own. */
 const NAMES = /^\/(main_module\.bootstrap\.js|reloaded_sources\.json)(\?|$)/
 
+/** What a page has in the place of an app that could not be made. The editor hears from it why there is none. */
+const nothing = (name) => `<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<base href="/">
+<title>${name}</title>
+${[...SCRIPTS.keys()].map((script) => `<script src="${script}" data-app="${name}"></script>`).join('\n')}
+</head>
+<body data-tasweer="unbuilt" style="font: 16px/1.5 system-ui; padding: 24px"></body>
+</html>
+`
 /** Any port that nobody has. */
 const freePort = () =>
   new Promise((done, failed) => {
@@ -145,6 +158,14 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   let answers
   const listening = new Promise((done) => (answers = done))
   let shadow, runner, desk, taken
+  /** What the tool has said when it could not make an app of the code that is there. Until the code is another one there is nothing to show but that. */
+  let lost = null
+  /** The app is being made once more, and `isStale` tells whether the code has changed since that has begun. */
+  let trying = null
+  let isStale = false
+  let isClosed = false
+  /** The tool has stopped by itself, and since then it has not brought anything to the app. */
+  let isFrail = false
   /** The address of the app here, where it has all its letters. */
   let here = ''
 
@@ -202,14 +223,16 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   let isDue = false
   /** Puts the code as it is into the app. Where it is not enough that the app goes on with it, the app starts again. */
   const run = async (version, isFull = false) => {
+    if (lost !== null) return tryAgain()
     await allHere()
     const { starts } = runner
     const problem = await runner.reload({ isFull: isFull || isDue })
+    if (!runner.isOpen) return null
     if (runner.starts !== starts) [gone, startedWith] = [new Gone(), version]
     // With code that no app can be made of none has started again.
     if (problem) sent.forEach(isHere)
     if (!problem) {
-      isDue = false
+      isDue = isFrail = false
       tell('ran', { version })
     } else if (shadow.stands.learn(problem, { isOpen: true })) return run(version, make(version) || isFull)
     return problem
@@ -285,7 +308,7 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     const { project } = desk
     const files = changed.filter(isPart)
     // Code that was wrong before says nothing about this edit.
-    if (!runner.isOpen || project.showOriginal || project.problem) return
+    if (lost !== null || !runner.isOpen || project.showOriginal || project.problem) return
     const before = new Map(files.map((file) => [file, hadOf(project, file)]))
     const marks = new Map(shadow.marks)
     const [{ files: at, wears }, had] = [places, gone]
@@ -330,10 +353,15 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     if (runner.isOpen && startedWith < version) await run(places.version, true)
   })
 
-  const saidOf = (problem) => lacks(problem, (name) => desk.project.lib.packages.dirs.has(name), desk.project.pubspec()) ?? firstOf(problem)
+  const lackIn = (problem) => lacks(problem, (name) => desk.project.lib.packages.dirs.has(name), desk.project.pubspec())
+  const saidOf = (problem) => lackIn(problem) ?? firstOf(problem)
+  /** What the page hears of it. An error in the code can be put right there, and what is lacking somebody has to bring. */
+  const toldOf = (problem) => ({ text: problem && saidOf(problem), isError: Boolean(problem) && !lackIn(problem) && problemsIn(problem).length > 0 })
   const report = (problem) => {
     const { project } = desk
-    if (problem !== project.problem) tell('problem', { text: problem && saidOf(problem) })
+    // Of an app that could not be made at all the page hears in another way.
+    if (lost !== null) return
+    if (problem !== project.problem) tell('problem', toldOf(problem))
     project.problem = problem
   }
   /**
@@ -341,7 +369,7 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
    * @param {{ hasPackages?: boolean, isFull?: boolean, beside?: string[] }} what `beside` are files of packages that stand beside the project
    */
   const supply = ({ hasPackages = false, isFull = false, beside = [] }) => inTurn(async () => {
-    if (!runner.isOpen) return
+    if (lost === null && !runner.isOpen) return
     const { page: project } = desk
     const { stands: had } = shadow
     const { tags } = had
@@ -363,15 +391,59 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     desk.seen('add', path.join(root, entry))
   }).catch((error) => logger.error(error.stack))
 
+  /** Why there is no app, whether that is something that only the person can bring, and whether the app is being made once more. */
+  const lack = () => {
+    const known = unmade(lost, { root, packages: shadow.stands.packages })
+    const count = new Set(problemsIn(lost).map(({ file, line }) => `${file}:${line}`)).size
+    const text = known ? known.text[0].toUpperCase() + known.text.slice(1) : `${count > 1 ? `Ошибок: ${count}. Первая: ` : ''}${saidOf(lost)}`
+    return { problem: text, isLack: Boolean(known) || !count, isTried: Boolean(trying) }
+  }
+  const toMend = () => unbuilt(lost ?? desk.project.problem ?? '', shadow.stands.packages)
+  /** Makes the app with the code that is there now, when that could not be done before. It takes as long as the first time, and nobody waits for it. */
+  const tryAgain = () => {
+    isStale = true
+    if (trying || isClosed) return null
+    const make = async () => {
+      while (isStale && !isClosed) {
+        isStale = false
+        const { version } = places
+        try {
+          await begin()
+        } catch (error) {
+          lost = error.message
+          continue
+        }
+        await inTurn(async () => {
+          ;[lost, gone, startedWith] = [null, new Gone(), version]
+          // What has been changed in the meantime comes the usual way.
+          report(isStale ? await run(places.version, true) : runner.phraseProblem)
+          isStale = false
+        })
+      }
+    }
+    trying = make().catch((error) => logger.error(error.stack)).finally(() => {
+      trying = null
+      lost === null ? tell('reload') : tell('unbuilt', lack())
+    })
+    tell('unbuilt', lack())
+    return null
+  }
+
   const host = {
     platform: 'flutter', title: `Flutter ${version}`.trim(), root, base, logger, listening,
     tools: [path.join(sdk, 'bin')], rules: RULES,
     resolve: async () => null,
     makeProject: (about) => new FlutterProject(about),
     icons: new FlutterIcons(() => desk.project, () => here),
-    stuck: (start) => stuck(start, usedOn(root).isOnlyThere, shadow.stands.unbuilt),
+    stuck: (start) => (start.state === 'unbuilt' ? toMend() : stuck(start, usedOn(root).isOnlyThere, shadow.stands.unbuilt)),
+    async left() {
+      await trying
+      return (lost === null ? toldOf(desk.project.problem).isError : !lack().isLack) ? toMend() : null
+    },
+    /** What an app is made of comes from elsewhere for the most part, and only there it says how it is called by now. */
+    beside: (task) => (task.about === 'start' ? shelfOf(shadow.stands.packages, [...shadow.texts].flatMap(([file, text]) => (isDart(file) && text) || []), lost ?? desk.project.problem ?? '') : new Map()),
     async refresh(files) {
-      if (!runner?.isOpen) return
+      if (lost === null && !runner?.isOpen) return
       report(await inTurn(async () => {
         const said = await show(files)
         await renew(files)
@@ -445,24 +517,36 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   places = { version: 0, files: told, wears }
   known = { libraries: project.libraries, version: project.libraries.version }
 
-  project.compile = (files) => inTurn(() => compile(files))
+  project.compile = async (files) => (lost === null ? inTurn(() => compile(files)) : undefined)
 
   const log = process.env.TASWEER_LOG ? (line) => fs.appendFileSync(process.env.TASWEER_LOG, `${line}\n`) : () => {}
-  runner = new Runner({ sdk, dir: shadow.dir, start: shadow.start, port: await freePort(), args: desk.options.args ?? [], log, starting: () => {
-    sent = [...listeners.values()].filter((page) => !coming.has(page))
-    sent.forEach(comes)
-    tell('starts')
-  } })
+  runner = new Runner({
+    sdk, dir: shadow.dir, start: shadow.start, port: await freePort(), args: desk.options.args ?? [], log,
+    starting() {
+      sent = [...listeners.values()].filter((page) => !coming.has(page))
+      sent.forEach(comes)
+      tell('starts')
+    },
+    /** The app in the page goes on, but nothing new would come to it any more. */
+    ended() {
+      lost = runner.heard() || 'Flutter закончил работу сам. Откройте проект заново.'
+      // One that stops each time would go on like this.
+      if (isFrail) return tell('unbuilt', lack())
+      isFrail = true
+      tryAgain()
+    },
+  })
   process.once('exit', () => runner.close())
   doing('Flutter собирает приложение. В первый раз это может занять несколько минут.', 10 * 60_000)
   const begin = async () => {
     for (;;) {
       try {
         await runner.open((step) => log(step))
-        return shadow.hasBegun()
+        shadow.hasBegun()
+        return await keep(runner.address, () => runner.isOpen)
       } catch (error) {
-        if (!shadow.stands.learn(error.message)) throw error
-        doing('Часть пакетов в браузере не собирается, и Flutter собирает приложение ещё раз, уже без неё.', 10 * 60_000)
+        if (isClosed || !shadow.stands.learn(error.message)) throw error
+        if (!here) doing('Часть пакетов в браузере не собирается, и Flutter собирает приложение ещё раз, уже без неё.', 10 * 60_000)
         make()
       }
     }
@@ -470,13 +554,15 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   try {
     await begin()
     project.problem = runner.phraseProblem
-    await keep(runner.address, () => runner.isOpen)
   } catch (error) {
-    stopWatching()
     const known = unmade(error.message, { root, packages: shadow.stands.packages })
-    if (known) throw new StartError(known.text, known.code)
-    const [first] = problemsIn(error.message)
-    throw new StartError(first ? `приложение не собирается: ${firstOf(error.message)}.` : `приложение не запустилось. Flutter пишет: ${error.message.slice(0, 600)}`)
+    if (known || !problemsIn(error.message).length) {
+      stopWatching()
+      throw known ? new StartError(known.text, known.code) : new StartError(`приложение не запустилось. Flutter пишет: ${error.message.slice(0, 600)}`)
+    }
+    // What is wrong in the code of the project can be put right in the editor, by Claude as well.
+    ;[lost, project.problem] = [error.message, null]
+    logger.error(`  Приложение не собирается. ${lack().problem}`)
   }
 
   const letters = new Letters({ sdk, phone: usedOn(root).phone })
@@ -548,7 +634,9 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     void desk.handle(req, res, (error) => {
       if (error) return failed(error)
       // A page of the app is always the same file, whatever its address is.
-      pass(req, res, req.method === 'GET' && /text\/html/.test(req.headers.accept ?? '') && !/\.\w+$/.test(route) ? '/' : req.url)
+      const isPage = req.method === 'GET' && /text\/html/.test(req.headers.accept ?? '') && !/\.\w+$/.test(route)
+      if (isPage && lost !== null) return void res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }).end(nothing(shadow.name))
+      pass(req, res, isPage ? '/' : req.url)
     })
   })
   /** Lets a page of the app hear the news, and no other one: any page may open a web socket to any server. */
@@ -564,9 +652,10 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
       },
     })
     listeners.set(line, page)
-    comes(page)
+    if (lost === null) comes(page)
     tell('places', places, [line])
-    if (project.problem) tell('problem', { text: saidOf(project.problem) }, [line])
+    if (lost !== null) tell('unbuilt', lack(), [line])
+    else if (project.problem) tell('problem', toldOf(project.problem), [line])
   }
   // The app is told of new code through a socket of the tool.
   server.on('upgrade', (req, socket, head) => {
@@ -593,6 +682,7 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   // The tool that runs is one of the Flutter that the packages were for.
   supplies.watch(({ isOfAnother, ...what }) => (isOfAnother ? tell('problem', { text: 'Проект перешёл на другую версию Flutter. Откройте его заново.' }) : supply(what)))
   server.once('close', () => {
+    isClosed = true
     stopWatching()
     runner.close()
     desk.close()

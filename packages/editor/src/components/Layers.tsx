@@ -17,6 +17,8 @@ const PULL = 5
 type Props = {
   model: Model
   tree?: Tree
+  /** The app has nothing to show, and nothing is on its way either. */
+  isStuck: boolean
   entered: string | null
   selected: TreeNode | null
   /** What is selected together with it. */
@@ -36,7 +38,7 @@ const inSight = (node: TreeNode) => {
 }
 
 /** Long lists: nothing here is worked out again unless the page or its blocks have changed. */
-export const Layers = memo(function Layers({ model, tree, entered, selected, more, onSelect, onOpen, onMove, onTry, onLocked }: Props) {
+export const Layers = memo(function Layers({ model, tree, isStuck, entered, selected, more, onSelect, onOpen, onMove, onTry, onLocked }: Props) {
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set())
   const inner = insidesOf(model, selected, entered)
   const rows = useMemo(() => layerRows(model, tree, entered, inner, closed), [model, tree, entered, [...inner].join("\n"), closed])
@@ -173,7 +175,7 @@ export const Layers = memo(function Layers({ model, tree, entered, selected, mor
     )
   }
 
-  if (!rows.length) return <PanelNote className="p-3">Загружаю слои</PanelNote>
+  if (!rows.length) return <PanelNote className="p-3">{isStuck ? "Слои появятся, когда приложение запустится" : "Загружаю слои"}</PanelNote>
   return (
     <ul ref={list} className={cn("select-none", drag.current?.active && "cursor-grabbing")} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={letGo}>
       {rows.map(line)}
