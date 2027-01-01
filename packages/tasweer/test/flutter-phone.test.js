@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { beforeEach, test } from 'node:test'
 import { Script } from 'node:vm'
+import * as longs from '../src/flutter/app/longs.js'
 import { Shelf } from '../src/flutter/app/shelf.js'
 
 const code = (name) => fs.readFileSync(new URL(`../src/flutter/app/${name}.js`, import.meta.url), 'utf8')
@@ -41,7 +42,7 @@ function open(kept) {
     ...kept, fetch: async () => new Response(''), XMLHttpRequest: class {}, WebSocket: class {}, HTMLMediaElement: class { set src(_) {} },
     document: { currentScript: { src: 'http://localhost:5273/__tasweer/flutter/phone.js' }, baseURI: 'http://localhost:5273/' }, location: new URL('http://localhost:5273/'),
     addEventListener: (what, run) => heard.set(what, run),
-    bring: async (address) => (assert.equal(address, '/__tasweer/flutter/shelf.js'), { Shelf }),
+    bring: async (address) => ({ 'shelf.js': { Shelf }, 'longs.js': longs })[address.replace('/__tasweer/flutter/', '')],
   }
   new Function('window', ...Object.keys(page), code('phone').replaceAll('import(', 'bring('))(page, ...Object.values(page))
   return Object.assign(page.tasweerPhone, { press: (isTrusted) => heard.get('pointerdown')({ isTrusted }) })
@@ -52,6 +53,41 @@ beforeEach(async () => {
 
 test('скрипты страницы приложения читаются браузером', () => {
   for (const name of ['phone', 'mirror', 'starts']) assert.doesNotThrow(() => new Script(code(name)), name)
+})
+
+test('чего Dart в браузере только называет, то получает ответ при каждом запуске приложения', async (t) => {
+  class Bytes extends DataView {}
+  const mark = (name) => {
+    const key = Symbol(`dartx.${name}`)
+    Bytes.prototype[key] = () => assert.fail('The browser has none')
+    return key
+  }
+  const libraries = { 'dart:typed_data': { Endian: { little: 'little' } }, 'package:work/work.dart': { compute: () => assert.fail('There are no threads') } }
+  const ports = []
+  class Channel extends MessageChannel {
+    constructor() {
+      super()
+      ports.push(this.port1)
+    }
+  }
+  t.after(() => ports.forEach((port) => port.close()))
+  const phone = open({ ...browser(), DataView: Bytes, MessageChannel: Channel, dartDevEmbedder: { importLibrary: (name) => libraries[name] } })
+  await phone.ready
+  const view = new Bytes(new ArrayBuffer(8))
+  // Each start of the app has marks of its own for the same things.
+  for (const [value, set, get] of [[1767225600000, mark('setInt64'), mark('getInt64')], [-5, mark('setInt64'), mark('getInt64')]]) {
+    phone.openLongs()
+    view[set](0, value, 'little')
+    assert.equal(view[get](0, 'little'), value)
+  }
+  // What is in no class stands in the library itself.
+  phone.stand('package:work/work.dart', '', 'compute', [(one) => one * 2], '')
+  assert.equal(libraries['package:work/work.dart'].compute(21), 42)
+  const said = []
+  for (const one of ['first', 'second']) phone.soon(() => said.push(one))
+  said.push('now')
+  await new Promise((done) => phone.soon(done))
+  assert.deepEqual(said, ['now', 'first', 'second'])
 })
 
 test('приложение находит файлы, которые сохранило прошлый раз, и знает, что оно здесь не впервые', async () => {

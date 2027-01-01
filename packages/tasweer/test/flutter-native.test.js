@@ -5,7 +5,7 @@ import bring from '@sqlite.org/sqlite-wasm'
 import { machineOf, shapeOf } from '../src/flutter/app/native.js'
 import { Shelf } from '../src/flutter/app/shelf.js'
 import { begin } from '../src/flutter/app/sqlite.js'
-import { ffiOf, isNative, withNative } from '../src/flutter/ffi.js'
+import { ffiOf, isNative, shapesIn, structsOf, withNative } from '../src/flutter/ffi.js'
 
 const linesOf = (code) => code.split('\n').length
 
@@ -206,7 +206,7 @@ test('библиотека Dart для таких вызовов: что в не
     ['abi.dart', 'part of "dart:ffi";\n\nclass Abi {}\n'],
   ]), "part of 'ffi.dart';\n")
   const code = all.get('ffi.dart')
-  assert.match(code, /^int sizeOf<T extends NativeType>\(\) => _machine\.sizeOf\('\$T'\);$/m)
+  assert.match(code, /^int sizeOf<T extends NativeType>\(\) => _sizeOf\(T\);$/m)
   assert.match(code, /^ {2}const Pointer\._\(this\._at\);\n {2}final int _at;$/m)
   assert.match(code, /^ {2}factory Pointer\.fromAddress\(int ptr\) => Pointer<T>\._\(ptr\);\n {2}int get address => _at;\n {2}Pointer<U> cast<U extends NativeType>\(\) => Pointer<U>\._\(_at\);$/m)
   assert.match(code, /^ {2}int get value => _read\('Int8', address\)! as int;\n {2}void set value\(int value\) \{ _write\('Int8', address, value\); \}$/m)
@@ -220,6 +220,78 @@ test('библиотека Dart для таких вызовов: что в не
 test('пакет, написанный до Dart 3, расширяет классы этой библиотеки и здесь', () => {
   const code = ffiOf(new Map([['ffi.dart', 'library;\n'], ['struct.dart', 'part of "dart:ffi";\n\nabstract base class Struct extends _Compound implements SizedNativeType {}\nfinal class Packed {}\nabstract interface class Finalizable {}\nabstract class Allocator {}\n']])).get('struct.dart')
   assert.deepEqual(code.match(/^.*class \w+/gm), ['abstract class Struct', 'class Packed', 'abstract class Finalizable', 'abstract class Allocator'])
+})
+
+test('структура лежит в памяти: её поля читаются и пишутся на своих местах', () => {
+  const code = `import 'dart:ffi' as ffi;
+
+/// A row of a table.
+final class Row extends ffi.Struct {
+  @ffi.Int64()
+  external int id;
+
+  external ffi.Pointer<ffi.Uint8> bytes;
+  @Deprecated('Not for long')
+  @ffi.Uint32()
+  external int length, count;
+  @ffi.Array.multi([4, 2])
+  external ffi.Array<ffi.Array<ffi.Uint8>> key;
+  @ffi.Array(3)
+  external ffi.Array<Pair> pairs;
+  external Pair first;
+}
+
+@ffi.Packed(1)
+final class Pair extends ffi.Union {
+  @ffi.Double()
+  external double wide;
+  @ffi.Bool()
+  external bool isOpen;
+}
+final class Empty extends ffi.Opaque {}
+`
+  const next = withNative(code)
+  // Each line stays where it is.
+  assert.deepEqual(code.split('\n').flatMap((line, i) => (/^\s*(@|final class|\/\/\/)/.test(line) && next.split('\n')[i] !== line ? [line] : [])), [])
+  assert.match(next, /^ {2}int get id => ffi\.tasweerGet<int>\(this, 0\); set id\(int value\) \{ ffi\.tasweerSet\(this, 0, value\); \}$/m)
+  assert.match(next, /int get length => ffi\.tasweerGet<int>\(this, 2\);.* int get count => ffi\.tasweerGet<int>\(this, 3\);/)
+  assert.equal(shapesIn(next), 'tasweerShapesOfRow')
+  assert.ok(next.endsWith(`
+final Map<Type, ffi.TasweerShape> tasweerShapesOfRow = <Type, ffi.TasweerShape>{\
+Row: ffi.TasweerShape(() => Row.tasweer(), <Object>['Int64', 'Pointer', 'Uint32', 'Uint32', ffi.TasweerMany('Uint8', <int>[4, 2]), ffi.TasweerMany(Pair, <int>[3]), Pair]), \
+Pair: ffi.TasweerShape(() => Pair.tasweer(), <Object>['Double', 'Bool'], isUnion: true, most: 1)};
+`))
+  assert.equal(shapesIn(withNative("import 'dart:ffi';\nexternal void open();\n")), null)
+  assert.equal(structsOf([{ uri: 'package:store/src/rows.dart', name: 'tasweerShapesOfRow' }]), `import 'ffi.dart';
+import 'package:store/src/rows.dart' as part0;
+
+final Map<Type, TasweerShape> shapes = <Type, TasweerShape>{...part0.tasweerShapesOfRow};
+`)
+})
+
+test('структура, которой по словам пакета отдельно не бывает, здесь всё равно делается', () => {
+  const code = `import 'dart:ffi';
+
+/// As package:win32 has them.
+sealed class VARIANT_0 extends Union {
+  @Int32()
+  external int value;
+}
+@Packed(1)
+sealed class VARIANT extends Struct {
+  external VARIANT_0 Anonymous;
+}
+abstract base class Point extends Struct {
+  @Double()
+  external double x;
+}
+sealed class Shape {}
+abstract class Place extends Struct {}
+`
+  const next = withNative(code)
+  assert.equal(linesOf(next), linesOf(code) + 2)
+  assert.deepEqual(next.match(/^.*class \w+/gm), ['base class VARIANT_0', 'base class VARIANT', 'base class Point', 'sealed class Shape', 'abstract class Place'])
+  assert.match(next, /VARIANT_0: TasweerShape\(\(\) => VARIANT_0\.tasweer\(\), <Object>\['Int32'\], isUnion: true\)/)
 })
 
 test('у списка и у структуры в библиотеке одного значения нет, и пакет с ними всё равно собирается', () => {

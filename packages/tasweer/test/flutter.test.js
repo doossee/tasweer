@@ -353,7 +353,7 @@ test('копия для запуска не трогает сам проект',
   const read = (file) => fs.readFileSync(path.join(dir, file), 'utf8')
   const begins = () => read('lib/tasweer_bridge/main.dart')
   // What the app has kept the last time is there before its first line runs.
-  assert.match(begins(), /import 'package:shop\/main\.dart' as app;[^]*\nFuture<void> main\(\) async \{\n {2}await unpack\(\);\n {2}standIn\(phone: TargetPlatform\.iOS, isOnlyThere: false, town: \(name: "[^"]+", country: '\w\w', latitude: -?[\d.]+, longitude: -?[\d.]+\)\);\n {2}begin\([^]*TargetPlatform\.iOS, isOnlyThere: false, added: added, given: given\);\n {2}run\(app\.main\);/)
+  assert.match(begins(), /import 'package:shop\/main\.dart' as app;[^]*\nFuture<void> main\(\) async \{\n {2}await unpack\(\);\n {2}standIn\(phone: TargetPlatform\.iOS, isOnlyThere: false, town: \(name: "[^"]+", country: '\w\w', latitude: -?[\d.]+, longitude: -?[\d.]+\), forBrowsers: true\);\n {2}begin\([^]*TargetPlatform\.iOS, isOnlyThere: false, added: added, given: given\);\n {2}run\(app\.main\);/)
   assert.doesNotMatch(begins(), /plugins/)
   assert.match(read('lib/tasweer_bridge/phone.dart'), /void standIn\(/)
   assert.match(read('lib/tasweer_bridge/version.dart'), /int version\(\) => 0;[^]*added\(\) => \{\};/)
@@ -379,7 +379,7 @@ test('копия для запуска не трогает сам проект',
   put('.dart_tool/package_config.json', JSON.stringify({ ...config, packages: [...config.packages, { name: 'flutter_web_plugins', rootUri: 'file:///nowhere', packageUri: 'lib/' }] }))
   shadow.renew()
   shadow.make({ takesArgs: true })
-  assert.match(begins(), /import 'package:flutter_web_plugins\/flutter_web_plugins\.dart' as plugins;[^]*Future<void> main\(List<String> args\) async \{\n {2}await unpack\(\);\n {2}standIn\(phone: TargetPlatform\.iOS, isOnlyThere: false, town: \(.*\), pass: plugins\.webPluginRegistrar\.handleFrameworkMessage\);[^]*\n {2}run\(\(\) => \(app\.main as dynamic Function\(List<String>\)\)\(args\)\);/)
+  assert.match(begins(), /import 'package:flutter_web_plugins\/flutter_web_plugins\.dart' as plugins;[^]*Future<void> main\(List<String> args\) async \{\n {2}await unpack\(\);\n {2}standIn\(phone: TargetPlatform\.iOS, isOnlyThere: false, town: \(.*\), forBrowsers: true, pass: plugins\.webPluginRegistrar\.handleFrameworkMessage\);[^]*\n {2}run\(\(\) => \(app\.main as dynamic Function\(List<String>\)\)\(args\)\);/)
   put('ios/x', null)
   fs.rmSync(path.join(root, 'ios'), { recursive: true })
   fs.rmSync(path.join(root, 'web'), { recursive: true })

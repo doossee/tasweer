@@ -9,8 +9,11 @@ const NATIVE = /^([ \t]*(?:import|export)\s+)(['"])dart:ffi\2/gm
 export const FFI = 'tasweer_ffi'
 export const isNative = (code) => code.search(NATIVE) >= 0 || (/^part of\b/m.test(code) && /\bexternal\b/.test(code) && /\b(Pointer|Native)</.test(code))
 const GONE = "=> throw UnsupportedError('dart:ffi');"
+/** A file that only asks for some names of it gets those as well that are put into its code. */
+const SHOWN = /^[ \t]*import\s+(['"])package:tasweer_ffi\/ffi\.dart\1[^;]*?\bshow\s+/gm
+const ADDED = 'TasweerFunction, TasweerMany, TasweerShape, tasweerAt, tasweerFound, tasweerGet, tasweerSet, '
 
-const membersOf = (file) => file.list.flatMap((one) => (one.type === 'Class' ? one.list.map((made) => ({ made, home: one.name })) : [{ made: one, home: '' }]))
+const membersOf = (file) => file.list.flatMap((one) => (one.type === 'Class' ? one.list.map((made) => ({ made, home: one.name, of: one })) : [{ made: one, home: '' }]))
 /** The code of a node in one line. */
 const inOf = (code) => (node) => code.slice(node.start, node.end).replace(/\s*\n\s*/g, ' ')
 /** All that comes after a change is to stay in its line. */
@@ -59,19 +62,36 @@ const symbolOf = (note, textOf) => {
   return arg && textOf(arg.value)
 }
 
+/** A structure, whose fields lie in the memory of the library one after another, or all at one place. */
+const isShape = (one) => /^(Struct|Union)$/.test(one.parent?.name) && one.list.some(({ type, words }) => type === 'Field' && words.has('external'))
+const last = (name) => name.split('.').at(-1)
+/** What such a field has in it, as native.dart is told: the name of a kind of numbers, the class of another structure, or many of one of these. */
+function partOf({ of, notes }, at, textOf) {
+  const inOne = (type) => (NUMBER.test(type.name) || type.name === 'Pointer' ? `'${type.name}'` : textOf(type))
+  if (of.name !== 'Array') return /^(int|double|bool)$/.test(of.name) ? `'${last(notes.find(({ name }) => last(name) !== 'Deprecated')?.name ?? '')}'` : inOne(of)
+  let inner = of
+  while (inner.name === 'Array' && inner.args) [inner] = inner.args.list
+  const note = notes.find(({ name }) => /\bArray(\.\w+)?$/.test(name))
+  const sizes = (note?.args?.list ?? []).filter(({ name }) => !name).map(({ value }) => textOf(value)).join(', ')
+  return `${at}TasweerMany(${inOne(inner)}, <int>[${/\.variable/.test(note?.name) ? '0, ' : ''}${sizes.replace(/^(const )?(<int>)?\[|\]$/g, '')}])`
+}
+/** The list of its structures that a file has at its end. */
+export const shapesIn = (code) => /^final Map<Type, (?:\w+\.)?TasweerShape> (\w+) = /m.exec(code)?.[1] ?? null
+
 /**
  * Code that calls a library for processors, for a page.
  * @param {string} code
  * @param {Record<string, string>} [own] what some members do here, for the library that is for this itself: by their names and those of their classes
  */
 export function withNative(code, own = {}) {
-  const near = code.replace(NATIVE, `$1$2package:${FFI}/ffi.dart$2`)
+  const near = code.replace(NATIVE, `$1$2package:${FFI}/ffi.dart$2`).replace(SHOWN, `$&${ADDED}`)
   if (!/\bexternal\b|\basFunction\s*<|\blookupFunction\s*</.test(near) && !Object.keys(own).length) return near
   const { file } = read(near)
   const [textOf, at] = [inOf(near), prefixOf(file, near)]
   const pieces = []
   const symbols = new Map()
-  for (const { made, home } of membersOf(file)) {
+  const shapes = new Map(file.list.filter((one) => one.type === 'Class' && isShape(one)).map((one) => [one, []]))
+  for (const { made, home, of: owner } of membersOf(file)) {
     const { type, words, notes = [], start, end, body, params, of, list, name } = made
     const told = own[`${home}.${type === 'Constructor' ? (name ?? '') : name}${type === 'Setter' ? '=' : ''}`]
     if (!words?.has('external')) {
@@ -84,11 +104,14 @@ export function withNative(code, own = {}) {
     const head = { start: from + before.length, end: from + upTo.length, text: '' }
     const note = notes.find((one) => one.name === `${at}Native`)
     for (const one of note ? list ?? [made] : []) symbols.set(one.name, symbolOf(note, textOf) ?? `'${one.name}'`)
-    if (type === 'Field') {
+    if (type === 'Field' && of && shapes.has(owner) && !words.has('static')) {
+      const [kind, parts] = [textOf(of), shapes.get(owner)]
+      pieces.push({ ...head, end, text: list.map((one) => `${kind} get ${one.name} => ${at}tasweerGet<${kind}>(this, ${parts.push(partOf(made, at, textOf)) - 1}); set ${one.name}(${kind} value) { ${at}tasweerSet(this, ${parts.length - 1}, value); }`).join(' ') })
+    } else if (type === 'Field') {
       const kind = of ? `${textOf(of)} ` : ''
       const isStatic = words.has('static') ? 'static ' : ''
       const native = note?.types && textOf(note.types.list[0])
-      const kept = native && of && ONE.test(native) && `${at}tasweerAt<${native}>(${symbols.get(list[0].name)}).value`
+      const kept = native && of && isOne(native) && `${at}tasweerAt<${native}>(${symbols.get(list[0].name)}).value`
       pieces.push({
         ...head, end,
         text: list.map((one) => `${isStatic}${kind}get ${one.name} ${kept ? `=> ${kept};` : GONE} ${isStatic}set ${one.name}(${kind}${kept ? 'value' : '_'}) ${kept ? `{ ${kept} = value; }` : GONE}`).join(' '),
@@ -127,17 +150,32 @@ export function withNative(code, own = {}) {
     return null
   }
   if (FROM_A_LIBRARY.test(near)) look(file)
+  if (shapes.size) {
+    const all = [...shapes].map(([{ name, parent, notes, start, end }, parts]) => {
+      // By this one it is made, whatever others the class has. One that is only ever read where it lies, as those of `package:win32` are, may say that there is none of it.
+      pieces.push({ start: end - 1, end: end - 1, text: ` ${name}.tasweer();` })
+      const head = notes.at(-1)?.end ?? start
+      const [words, before, kept] = HIDDEN.exec(near.slice(head, end)) ?? []
+      if (words) pieces.push({ start: head + before.length, end: head + words.length, text: kept ?? 'base ' })
+      const most = notes.find((one) => last(one.name) === 'Packed')
+      return `${name}: ${at}TasweerShape(() => ${name}.tasweer(), <Object>[${parts.join(', ')}]${parent.name === 'Union' ? ', isUnion: true' : ''}${most ? `, most: ${textOf(most.args.list[0].value)}` : ''})`
+    })
+    pieces.push({ start: near.length, end: near.length, text: `\nfinal Map<Type, ${at}TasweerShape> tasweerShapesOf${[...shapes.keys()][0].name} = <Type, ${at}TasweerShape>{${all.join(', ')}};\n` })
+  }
   return patched(near, pieces)
 }
+/** What a class says of which there can be nothing. */
+const HIDDEN = /^(\s*)(?:sealed\s+|abstract\s+(base\s+)?)(?=class\b)/
 const FROM_A_LIBRARY = /\b(asFunction|lookupFunction|addressOf)\b/
-/** What can be read at its place as one value, which a list or a structure cannot. */
-const ONE = /^(\w+\.)?(Pointer\b.*|Bool|Float|Double|U?Int(8|16|32|64)|(Un)?[Ss]igned(Char|Short|Int|Long|LongLong)|Char|Short|Int|Long|LongLong|U?[Ii]ntPtr|Size|WChar)$/
+const NUMBER = /^(Bool|Float|Double|(Int|Uint)(8|16|32|64)|(Un)?[Ss]igned(Char|Short|Int|Long|LongLong)|Char|Short|Int|Long|LongLong|U?[Ii]ntPtr|Size|WChar)$/
+/** Whether it can be read at its place as one value, which a list or a structure cannot. */
+const isOne = (type) => /^(\w+\.)?Pointer\b/.test(type) || NUMBER.test(last(type))
 
 /** The kinds of numbers that a place may have, and the list of Dart for many of them. */
 const LISTS = { Int8: 'Int8List', Int16: 'Int16List', Int32: 'Int32List', Int64: 'Int64List', Uint8: 'Uint8List', Uint16: 'Uint16List', Uint32: 'Uint32List', Uint64: 'Uint64List', Float: 'Float32List', Double: 'Float64List' }
 /** What members of that library do here. The rest of them says that there is nothing. */
 const OWN = {
-  '.sizeOf': "=> _machine.sizeOf('$T');",
+  '.sizeOf': '=> _sizeOf(T);',
   'Pointer.fromAddress': '=> Pointer<T>._(ptr);',
   'Pointer.fromFunction': "=> Pointer<NativeFunction<T>>._(_given('$T', f, exceptionalReturn));",
   'Pointer.address': '=> _at;',
@@ -169,6 +207,28 @@ const OWN = {
   'PointerPointer.value=': "{ _write('Pointer', address, value); }",
   'PointerPointer.[]': "=> Pointer<T>._(_read('Pointer', address + index * sizeOf<Pointer<T>>())! as int);",
   'PointerPointer.[]=': "{ _write('Pointer', address + index * sizeOf<Pointer<T>>(), value); }",
+  ...Object.assign({}, ...['Struct', 'Union'].map((kind) => ({
+    [`${kind}.create`]: '=> _structAt(_room(sizeOf<T>(), typedData, offset ?? 0));',
+    [`${kind}Pointer.ref`]: '=> _structAt(address);',
+    [`${kind}Pointer.ref=`]: '{ _copy(value, address); }',
+    [`${kind}Pointer.refWithFinalizer`]: '=> _structAt(address);',
+    [`${kind}Pointer.[]`]: '=> _structAt(address + index * sizeOf<T>());',
+    [`${kind}Pointer.[]=`]: '{ _copy(value, address + index * sizeOf<T>()); }',
+    [`${kind}Address.address`]: '=> Pointer<T>._(_offsetInBytes);',
+    ...steps(`${kind}Pointer`, 'T', 'sizeOf<T>()'),
+  }))),
+  // Many of one kind, right in a structure.
+  ...Object.assign({}, ...Object.entries({ ...LISTS, Bool: null, AbiSpecificInteger: null, Pointer: null, Struct: null, Union: null, Array: null }).map(([kind, list]) => ({
+    [`${kind}Array.[]`]: '=> _item(this, index);',
+    [`${kind}Array.[]=`]: '{ _setItem(this, index, value); }',
+    ...(list && { [`${kind}Array.elements`]: `=> ${list}.view(_machine.buffer.toDart, _offsetInBytes, _many!.sizes.first);` }),
+  }))),
+  'ArrayAddress.address': '=> Pointer<T>._(_offsetInBytes);',
+  'NativePort.nativePort': '=> _portOf(this);',
+  'NativeApi.majorVersion': '=> 2;',
+  'NativeApi.minorVersion': '=> 5;',
+  // A library gets these to speak over such a line by itself. The one here knows how.
+  ...Object.fromEntries(['postCObject', 'newNativePort', 'closeNativePort', 'initializeApiDLData'].map((name) => [`NativeApi.${name}`, '=> Pointer._(0);'])),
 }
 function numbers(home, kind, type, first, one) {
   return {
@@ -186,19 +246,30 @@ function steps(home, type, size) {
 const KEPT = [
   [/^final class Pointer<[^{]*\{/m, '  const Pointer._(this._at);\n  final int _at;\n'],
   [/^final class DynamicLibrary \{/m, '  const DynamicLibrary._(this._name);\n  final String _name;\n'],
+  [/^final class _Compound implements NativeType \{/m, '  final TasweerShape? _shape = _nextShape;\n'],
+  [/^final class Array<[^{]*\{/m, '  Array._at(this._many) : super._();\n  final TasweerMany? _many;\n'],
 ]
 
 /** Code from before Dart 3 may go on as if classes of Dart itself had none of these words: `class Utf8 extends Opaque {}`. Of classes of a package it may not. */
 const CLOSED = /(?<=^(?:abstract )?)(?:base|final|interface) (?=class )/gm
+
+/**
+ * The file of that library that knows all structures of the packages. Nobody else can tell the class of one from a place in the memory.
+ * @param {{ uri: string, name: string }[]} lists where they are, and by which names
+ */
+export const structsOf = (lists) => `import 'ffi.dart';
+${lists.map(({ uri }, i) => `import '${uri}' as part${i};\n`).join('')}
+final Map<Type, TasweerShape> shapes = <Type, TasweerShape>{${lists.map(({ name }, i) => `...part${i}.${name}`).join(', ')}};
+`
 
 /** The files of that library, out of those that Dart has for a phone. The first one gets another part, with what stands behind them here. */
 export function ffiOf(files, part = '') {
   const all = new Map([...files].map(([name, code]) => [name, withNative(KEPT.reduce((text, [head, own]) => text.replace(head, (found) => `${found}\n${own}`), code)
     .replace(/^part of ["']dart:ffi["'];/m, "part of 'ffi.dart';")
     // These two are finished by the machine that runs Dart on a phone.
-    .replace('external _Compound._();', '_Compound._() : _typedDataBase = 0, _offsetInBytes = 0;')
+    .replace('external _Compound._();', '_Compound._() : _typedDataBase = 0, _offsetInBytes = _nextAt;')
     .replace(/^(final )?class _ArraySize<[^{]*\{/m, (head) => `${head}\n  @override\n  dynamic noSuchMethod(Invocation invocation) ${GONE}\n`)
-    .replace(/^import ["']dart:_internal["'] show Since;\n/m, "import 'dart:async';\nimport 'dart:js_interop';\n")
+    .replace(/^import ["']dart:_internal["'] show Since;\n/m, "import 'dart:async';\nimport 'dart:js_interop';\nimport 'dart:math';\nimport 'structs.dart' as own;\n")
     .replace(/^part ["']abi\.dart["'];$/m, (one) => `${one}\npart 'native.dart';`), OWN).replace(CLOSED, '')]))
   all.set('ffi.dart', `${all.get('ffi.dart')}\nclass Since {\n  const Since(String version);\n}\n`)
   return part ? all.set('native.dart', part) : all

@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { shortened, withViews } from './browser.js'
-import { FFI, ffiOf, isNative, withNative } from './ffi.js'
+import { FFI, ffiOf, isNative, shapesIn, structsOf, withNative } from './ffi.js'
 import { Plugins } from './plugins.js'
 import { quieted, tried } from './quiet.js'
 
@@ -125,15 +125,15 @@ function broughtBy(from, files) {
  */
 const AS_THERE = new Set(['http', 'dio', 'dio_cookie_manager', 'cookie_jar', 'web_socket', 'web_socket_channel', 'socket_io_client', 'universal_io', 'grpc', 'sqflite_common', 'sembast', 'logger'])
 /** Those that call a library for processors by themselves, and have an engine here for it: see ffi.js. They do their work on other threads too. */
-const ON_MACHINE = new Set(['sqlite3', 'drift', 'drift_flutter', 'sqlite_async', 'sqflite_common_ffi'])
+const ON_MACHINE = new Set(['sqlite3', 'drift', 'drift_flutter', 'sqlite_async', 'sqflite_common_ffi', 'isar', 'isar_community'])
 
 /** Each thing that the compiler has found wrong begins with its place. Those in the code of the app itself, and not in what is added to it here. */
 const ERRORS = /^(?=\S.*?\.dart:\d+:\d+: Error:)/m
 const OWN_CODE = /^(?:org-dartlang-app:\/*)?lib[\\/](?!tasweer_bridge[\\/])/
 
-/** What stands behind that library in the page, and code that has use for it. */
+/** What stands behind that library in the page, and by what code shows that it has use for it: the engines are those of app/native.js. */
 const PART = new URL('./app/native.dart', import.meta.url)
-const CALLS_AN_ENGINE = /\bsqlite3_open_v2\b/
+const ENGINES = { sqlite: /\bsqlite3_open_v2\b/, isar: /\bisar_instance_create\b/ }
 
 const written = (text) => JSON.stringify(text).replaceAll('$', '\\$')
 /** What a phone says of the place that it is in, for a plugin that asks in a language of its own. */
@@ -152,6 +152,22 @@ const placesOf = (home, { name, country, latitude, longitude }) => {
 }
 const silent = (names) => Object.fromEntries(names.split(' ').map((name) => [name, null]))
 const CHROME = 'Mozilla/5.0 (Linux; Android 15; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36'
+const ISAR = {
+  swaps: [
+    // On a phone each thread has databases of its own, and one may open there what another has open.
+    [/^import 'dart:developer';$/m, "$& import 'dart:isolate' show Isolate;"],
+    [/\bstatic final Map<String, Isar> _instances = <String, Isar>\{\};/, 'static final Expando<Map<String, Isar>> _instancesOf = Expando<Map<String, Isar>>(); static Map<String, Isar> get _instances => _instancesOf[Isolate.current] ??= <String, Isar>{};'],
+    // In a page a list of what lies in the memory has all of that for its buffer, and on a phone no more than itself.
+    [/\.asTypedList\(maxBufferSize\)\.buffer;/, '.asTypedList(maxBufferSize);'],
+    [/\bbuffer\.asUint8List\(writtenBytes\)/, 'Uint8List.sublistView(buffer, writtenBytes)'],
+    // Each number that has nothing behind its point is a whole one and a broken one there at once. So whether the database is asked for broken ones is told by the kind of the property.
+    [/\bif \(firstVal is double\)/g, 'if (firstVal is double && _hasBroken(schema.property(index.properties.first.name).type))'],
+    [/\bif \((val is int|lower is int && upper is int)\)(?= \{\s+if \(propertyId == null\))/g, 'if ($1 && !_isBroken)'],
+    [/\bfinal filterPtr = alloc<Pointer<CFilter>>\(\);(?=\s+switch \(condition\.type\))/, '$& _isBroken = _hasBroken(property?.type);'],
+    [/^Object _prepareValue\(/m, 'bool _isBroken = false; bool _hasBroken(IsarType? type) => const <IsarType>{IsarType.float, IsarType.double, IsarType.floatList, IsarType.doubleList}.contains(type); $&'],
+  ],
+}
+
 /**
  * What some packages need beside that, by their names. `swaps` are words for others, and `own` is what the functions of a class do here, null for nothing. `isOnlyThere` says that the Firebase of the app is
  * for phones alone, and `phone` that all of it is.
@@ -225,6 +241,8 @@ const MORE = {
   geocoding_darwin: ({ town }) => placesOf('GeocodingDarwin', town),
   nfc_manager: () => ({ own: { HostApiPigeon: Object.fromEntries(['nfcAdapterIsEnabled', 'tagSessionReadingAvailable'].map((name) => [name, 'async { return true; }'])) } }),
   firebase_app_check_web: ({ isOnlyThere }) => isOnlyThere && { own: { FirebaseAppCheckWeb: silent('activate getToken getLimitedUseToken setTokenAutoRefreshEnabled onTokenChange') } },
+  isar: ({ phone }) => phone && ISAR,
+  isar_community: ({ phone }) => phone && ISAR,
 }
 
 /** The part of a plugin for browsers that does nothing. */
@@ -401,6 +419,14 @@ export class Stands {
     return new Map([...files].filter(([file]) => used.has(file)))
   }
 
+  /** What others call a file of a package by. A part has no address of its own, and goes by that of its library. */
+  #addressOf(file, used) {
+    const { name } = used.get(file)
+    let home = file
+    while (/^part\s+of\b/m.test(used.get(home).code)) home = [...used].find(([, { next }]) => next.includes(home))[0]
+    return `package:${name}/${path.relative(this.packages.dirs.get(name).lib, home).split(path.sep).join('/')}`
+  }
+
   /**
    * Puts all of them in place.
    * @returns {Map<string, string>} the folders of the packages that are other now, by their names
@@ -412,16 +438,17 @@ export class Stands {
       if (!other.has(name)) other.set(name, new Map())
       other.get(name).set(path.relative(dirs.get(name).root, file).split(path.sep).join('/'), code)
     }
-    let [needsNative, needsMachine] = [false, false]
     const used = this.#used()
+    const natives = new Map(plain.has(FFI) ? [] : [...used].filter(([, { code }]) => isNative(code)))
+    this.engines = Object.keys(ENGINES).filter((one) => [...natives.values()].some(({ code }) => ENGINES[one].test(code)))
+    const shapes = []
     for (const [file, { name, text, code }] of used) {
-      const native = isNative(code) && !plain.has(FFI)
-      needsNative ||= native
-      needsMachine ||= native && CALLS_AN_ENGINE.test(code)
       if (name === own) continue
       if (code !== text) this.changed.add(name)
-      const next = shortened(plain.has(name) ? code : this.#other(name, code, native))
+      const next = shortened(plain.has(name) ? code : this.#other(name, code, natives.has(file)))
       if (next !== text) change(name, file, next)
+      const list = plain.has(name) || !natives.has(file) ? null : shapesIn(next)
+      if (list) shapes.push({ uri: this.#addressOf(file, used), name: list })
     }
     for (const name of mute) {
       const { made } = this.plugins.web.get(name)
@@ -431,15 +458,16 @@ export class Stands {
       if (!at) change(name, this.whole.parts[0].get(name), silentPart(made))
       else if (!/\bregisterWith\b/.test(code)) change(name, at, code.replace(itself, (head) => `${head}\n  ${BEGINS}`))
     }
-    this.needsMachine = needsMachine
     fs.mkdirSync(dir, { recursive: true })
-    if (needsNative) {
+    if (natives.size) {
       const from = path.join(dartIn(sdk), 'ffi')
       const files = new Map(fs.readdirSync(from).filter((name) => name.endsWith('.dart')).map((name) => [name, fs.readFileSync(path.join(from, name), 'utf8')]))
       for (const [name, code] of ffiOf(files, fs.readFileSync(PART, 'utf8'))) put(path.join(dir, FFI, 'lib', name), code)
+      // Without an engine there is no memory that they could lie in.
+      put(path.join(dir, FFI, 'lib', 'structs.dart'), structsOf(this.engines.length ? shapes : []))
     }
     for (const [name, { file, made }] of this.left) put(path.join(dir, name, 'lib', file), silentPart(made))
-    const known = new Set([...other.keys(), ...(needsNative ? [FFI] : []), ...this.left.map(([name]) => name)])
+    const known = new Set([...other.keys(), ...(natives.size ? [FFI] : []), ...this.left.map(([name]) => name)])
     for (const name of fs.readdirSync(dir)) if (!known.has(name)) fs.rmSync(path.join(dir, name), { recursive: true, force: true })
     for (const [name, files] of other) mirror(dirs.get(name).root, path.join(dir, name), files)
     return new Map([...known].map((name) => [name, path.join(dir, name)]))

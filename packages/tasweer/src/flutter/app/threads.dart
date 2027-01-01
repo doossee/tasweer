@@ -4,9 +4,14 @@
 // only one thread, so here that work is done in its turn, and what one thread says to another goes from hand to hand.
 import 'dart:async';
 import 'dart:isolate';
+import 'dart:js_interop';
 import 'dart:ui' as ui;
 
 typedef Put = void Function(String library, String owner, Map<String, Object> all, {String how});
+
+/// Does something when all that goes on now is done. See phone.js.
+@JS('tasweerPhone.soon')
+external void _soon(JSFunction run);
 
 void openThreads(Put put) {
   const String library = 'dart:isolate';
@@ -30,6 +35,7 @@ void openThreads(Put put) {
   put(library, 'ReceivePort', <String, Object>{'fromRawReceivePort': (RawReceivePort port) => port is _RawPort ? port.port : _Port()});
   put(library, 'RawReceivePort', <String, Object>{'new': ([Function? handler, String debugName = '']) => _RawPort()..handler = handler});
   put(library, 'Capability', <String, Object>{'new': _Token.new});
+  put('package:flutter/src/foundation/_isolates_web.dart', '', <String, Object>{'compute': _compute});
 
   final Map<String, dynamic> named = <String, dynamic>{};
   put('dart:ui', 'IsolateNameServer', <String, Object>{
@@ -67,11 +73,16 @@ final Expando<_Thread> _threads = Expando<_Thread>();
 
 /// One of them, with those who are told of its end and of its errors.
 class _Thread {
-  _Thread(this.name, this._does, {required this.endsAtErrors});
+  _Thread(this.name, this._does, {this.endsAtErrors = true}) {
+    _threads[its] = this;
+  }
   final String? name;
   final void Function() _does;
   bool endsAtErrors;
-  late final Isolate its;
+  final Isolate its = Isolate(_Port().sendPort, pauseCapability: _Token(), terminateCapability: _Token());
+
+  /// By this it is known to what is done in it.
+  late final Map<Object?, Object?> zone = <Object?, Object?>{_Thread: its};
   final Map<SendPort, Object?> ends = <SendPort, Object?>{};
   final Set<SendPort> errors = <SendPort>{};
   bool _hasBegun = false;
@@ -80,7 +91,7 @@ class _Thread {
   void begin() {
     if (_hasBegun) return;
     _hasBegun = true;
-    runZonedGuarded(() => Timer.run(_does), _fail, zoneValues: <Object?, Object?>{_Thread: its});
+    runZonedGuarded(() => Timer.run(_does), _fail, zoneValues: zone);
   }
 
   void end() {
@@ -100,7 +111,13 @@ class _Thread {
   }
 }
 
-Future<R> _run<R>(FutureOr<R> Function() computation, {String? debugName}) async => computation();
+Future<R> _run<R>(FutureOr<R> Function() computation, {String? debugName}) async => runZoned(computation, zoneValues: _Thread(debugName, () {}).zone);
+
+Future<R> _compute<M, R>(FutureOr<R> Function(M message) callback, M message, {String? debugLabel}) async {
+  // What is on the screen by now is drawn before.
+  await null;
+  return _run(() => callback(message), debugName: debugLabel);
+}
 
 Never _exit([SendPort? port, Object? message]) {
   port?.send(message);
@@ -108,12 +125,11 @@ Never _exit([SendPort? port, Object? message]) {
 }
 
 Future<Isolate> _spawn<T>(void Function(T message) entryPoint, T message, {bool paused = false, bool errorsAreFatal = true, SendPort? onExit, SendPort? onError, String? debugName}) async {
-  final Isolate made = Isolate(_Port().sendPort, pauseCapability: _Token(), terminateCapability: _Token());
-  final _Thread thread = _threads[made] = _Thread(debugName, () => entryPoint(message), endsAtErrors: errorsAreFatal)..its = made;
+  final _Thread thread = _Thread(debugName, () => entryPoint(message), endsAtErrors: errorsAreFatal);
   if (onExit != null) thread.ends[onExit] = null;
   if (onError != null) thread.errors.add(onError);
   if (!paused) thread.begin();
-  return made;
+  return thread.its;
 }
 
 /// One end of a line between threads, and the other one is its [sendPort].
@@ -155,5 +171,5 @@ class _Mouth implements SendPort {
 
   /// The other thread hears it when its turn has come.
   @override
-  void send(Object? message) => Timer.run(() => _say(message));
+  void send(Object? message) => _soon(Zone.current.bindCallbackGuarded(() => _say(message)).toJS);
 }
