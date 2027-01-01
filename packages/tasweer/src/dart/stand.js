@@ -74,18 +74,21 @@ export function named(mod, uid) {
   return inSteps(mod, (s) => fresh.forEach(({ node, id }) => s.appendLeft((node.types ?? node.args).start, markOf(uid ? next() : id))))
 }
 
+/** Writes at a widget, which may have no look of its own. */
+const penOf = (s, mod, { way, look }) => new Pen(s, mod, way, look ?? { needs: new Set(), at: { code: mod.code, scope: mod.unit, libraries: librariesNow().libraries, way } })
 /** Puts a widget around another one. `told` is what it is told beside that. */
-function around(s, mod, { cover, way, look }, name, told = '') {
+function around(s, mod, element, name, told = '') {
+  const { cover, way } = element
   const isConst = !isCounted(told)
   if (!isConst) unfix(s, mod, [...way.slice(0, way.indexOf(cover)), { type: 'New' }])
-  new Pen(s, mod, way, look ?? { needs: new Set(), at: null }).wrap(cover, name, told, isConst)
+  penOf(s, mod, element).wrap(cover, name, told, isConst)
 }
 /** The same for something that others can see, and that can be chosen later. */
 const holding = (mod, edit, name, n) => `${name}${markOf(bornId(mod.file, edit.uid, 1010 + n))}`
 
 /** Takes away what says how the widgets of a row share the room that is left. */
 function unshare(s, mod, row) {
-  const pen = new Pen(s, mod, row.way, row.look)
+  const pen = penOf(s, mod, row)
   const gone = new Set()
   for (const element of inRow(mod, row)) {
     const share = shareOf(element)
@@ -119,11 +122,11 @@ function sized(s, mod, element, axis, { edit, before, n }) {
   const has = (one) => element.told.some((told) => told.name === one)
   if (has('shrinkWrap') && has('physics') && mainOf(valueIn(mod, element)) === axis) {
     const physics = argOf(element.node, 'physics') ? {} : { physics: 'const NeverScrollableScrollPhysics()' }
-    return new Pen(s, mod, element.way, element.look).many(element.node, { shrinkWrap: 'true', ...physics })
+    return penOf(s, mod, element).many(element.node, { shrinkWrap: 'true', ...physics })
   }
   const text = sizeBefore(before, element.id, axis) ?? sizedAs(size, kind, habitOf(countsOf(mod), librariesNow().counts?.()))
   // A box says itself how large it is.
-  if (/^(Animated)?Container$/.test(element.tag) && element.className?.can.includes(property) && !argOf(element.node, name)) return new Pen(s, mod, element.way, element.look).many(element.node, { [name]: text })
+  if (/^(Animated)?Container$/.test(element.tag) && element.className?.can.includes(property) && !argOf(element.node, name)) return penOf(s, mod, element).many(element.node, { [name]: text })
   around(s, mod, element, holding(mod, edit, 'SizedBox', n), `${name}: ${text}, `)
 }
 
@@ -270,6 +273,6 @@ function mending(mod, troubles, { edit, before, n, isTurned, isTold, isNew }) {
   }
   if (isTold) throw unsized(axis)
   // At the end of a tile a row is as wide as what it holds.
-  if (isFlex(element) && mainOf(valueIn(mod, element)) === axis && endOf(mod, element, axis) === null) return (s) => new Pen(s, mod, element.way, element.look).many(element.node, { mainAxisSize: 'MainAxisSize.min' })
+  if (isFlex(element) && mainOf(valueIn(mod, element)) === axis && endOf(mod, element, axis) === null) return (s) => penOf(s, mod, element).many(element.node, { mainAxisSize: 'MainAxisSize.min' })
   return (s) => sized(s, mod, element, axis, { edit, before, n })
 }

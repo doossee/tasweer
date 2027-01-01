@@ -265,7 +265,12 @@ test('импорт с оператором остаётся, пока в фай�
     return lab.code(PAGE)
   }
   assert.equal(await gone("Column(children: [Text('а') + Text('б'), Icon(Icons.star)])"), page("Column(children: [Text('а') + Text('б')])"))
-  assert.equal(await gone("Column(children: [Icon(Icons.star), Text('а')])"), page("Column(children: [Text('а')])"))
+  const without = page("Column(children: [Text('а')])")
+  assert.equal(await gone("Column(children: [Icon(Icons.star), Text('а')])"), without)
+  // The brackets of a list are no sign, though an operator is written like them.
+  const marked = `import 'package:flutter/material.dart';\n\nextension Nth on String {\n  String operator [](int nth) => this;\n}\n\nconst kTag = 'а';\n`
+  assert.equal(await gone("Column(children: [Icon(Icons.star, semanticLabel: kTag), Text('а')])", marked), without.replace("import 'sum.dart';\n", ''))
+  assert.equal(await gone("Column(children: [Icon(Icons.star, semanticLabel: kTag), Text('а'[0])])", marked), page("Column(children: [Text('а'[0])])"))
 })
 
 test('импорт остаётся, пока он нужен какой-нибудь части файла', async () => {

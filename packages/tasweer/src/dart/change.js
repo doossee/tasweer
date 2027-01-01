@@ -140,7 +140,10 @@ function strip(s, elements) {
  * @param {Block} block
  */
 export const linesWith = (mod, along, { apart }) => broughtBy(mod, along, (s) => {
-  for (const { to, isConst } of strip(s, apart.map((id) => mod.elements.get(id)))) if (isConst) s.appendRight(to, 'const ')
+  const all = apart.map((id) => mod.elements.get(id))
+  // `Positioned _footer() => …` gives something else then.
+  for (const { way, look, around: [outer] } of all) new Pen(s, mod, way, look ?? { needs: new Set(), at: placeIn(mod, way) }).letIn(outer, '')
+  for (const { to, isConst } of strip(s, all)) if (isConst) s.appendRight(to, 'const ')
 })
 /**
  * A block of a file, ready for another place.
@@ -218,7 +221,7 @@ function newBlock(mod, code, names, { needs = [], isOurs = false, way = [] } = {
       if (isFixed) sayConst(s, made, node, false, true)
       else if (isOurs) for (const point of constPoints(node, at)) s.appendRight(point, 'const ')
       else if (!saysConst(node) && canBeConst(node, at) && fixPoints(node)[0] === node.start) s.appendRight(node.start, 'const ')
-      if (form) inForm(s, node, form, { ...at, isFixed })
+      if (form) inForm(s, node, form, { ...at, way, isFixed })
       return s.snip(node.start, node.end).toString()
     },
     name: madeIn(node)?.name ?? null,
@@ -391,11 +394,8 @@ function within(s, mod, edit, goal, side, block) {
   checkFit(s, isList && value ? narrowAt([...way, node.args, arg, value, null], at) : narrowIn(goal, name, isList, at), piece)
   if (isList && value) return among(s, mod, edit, { list: value, way: [...way, node.args, arg, value], holder: goal }, null, side === 'first' ? 'before' : 'after', piece)
   if (value && !isNothing(value)) {
-    // What takes blocks itself has a place for one more, and then nothing has to stand around both.
-    const held = [...mod.elements.values()].find((el) => {
-      const { slot, whole, top } = standing(el)
-      return slot?.attr === arg && whole && bare(whole) === top
-    })
+    // What takes blocks itself has a place for one more, and then nothing has to stand around both. What a function gives is written where other things may be known than here.
+    const held = [...mod.elements.values()].find(({ slot, whole, top }) => slot?.attr === arg && whole && bare(whole) === top)
     if (held?.takes) return within(s, mod, edit, held, side, block)
     return beside(s, mod, edit, { way: [...way, node.args, arg, arg.value], unitNode: arg.value, slot: { attr: arg, holder: goal } }, side === 'first' ? 'before' : 'after', block)
   }
@@ -858,10 +858,10 @@ const change = {
     const context = contextFor(placeIn(mod, way))
     const code = addressed(edit.code, mod, edit.uid)
     return inSteps(mod, (s) => {
-      const locals = addImports(s, mod, edit.needs)
-      const lines = (edit.lines ?? []).map((line) => ({ ...line, code: addressed(line.code, mod, edit.uid) }))
-      for (const [name, next] of bring(s, mod, way, lines, locals)) locals.set(name, next)
       const { node } = valueOf(code)
+      const lines = (edit.lines ?? []).map((line) => ({ ...line, code: addressed(line.code, mod, edit.uid) }))
+      const locals = addImports(s, mod, edit.needs, [node, ...readLines(lines)].flatMap((one) => (one ? freeNames(one) : [])))
+      for (const [name, next] of bring(s, mod, way, lines, locals)) locals.set(name, next)
       if (node && freeNames(node).includes('context')) {
         if (!context) throw new EditError('Здесь код не знает темы приложения, а блоку она нужна.')
         locals.set('context', context)

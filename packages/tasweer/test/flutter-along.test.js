@@ -107,6 +107,14 @@ Widget _end2() => Icon(Icons.home);`
   assert.equal(near, file(widget('Trial', `Column(children: [_header(), Text('б'), _header2()])`, twice)))
 })
 
+test('часть экрана, которой может и не быть, на новом месте тоже может не быть', async () => {
+  const maybe = `Widget? _note(String words) => words.isEmpty ? null : Row(children: [Text(words)]);`
+  const page = file(widget('Trial', `Column(children: [Card(child: _note('а')), Text('б')])`, maybe))
+  assert.deepEqual(await both(page, EMPTY, paste('Row')), [page, other(`_note('а') ?? const SizedBox.shrink()`, maybe)])
+  const [near] = await both(page, EMPTY, paste('Row', 0, (lab) => ({ after: lab.at(PAGE, 'Text', 0) })))
+  assert.match(near, /Column\(children: \[Card\(child: _note\('а'\)\), Text\('б'\), _note2\('а'\) \?\? const SizedBox\.shrink\(\)\]\)/)
+})
+
 test('в другом классе того же файла часть экрана стоит со своей функцией', async () => {
   const size = 'static const _size = 24.0;'
   const second = (code, lines) => widget('Second', `Column(children: [Text('г')${code}])`, lines)
@@ -114,6 +122,27 @@ test('в другом классе того же файла часть экра�
   const [code] = await both(page, EMPTY, carry('Row', 0, (lab) => ({ after: lab.at(PAGE, 'Text', 1) })))
   // The name is taken there, and what a class has once for all is asked from the class.
   assert.equal(code, file(widget('Trial', `Column(children: [Text('б')])`, size), second(', _header2()', 'Widget _header() => Card();\n\nWidget _header2() => Row(children: [Icon(Icons.home, size: Trial._size)]);')))
+})
+
+test('где своего виджета ещё нет, функции встают рядом с классом', async () => {
+  const lines = `Widget _header() => Row(children: [Text('а'), _end()]);\n\nWidget _end() => Icon(Icons.home);`
+  const page = file(widget('Trial', `Column(children: [_header(), Text('б')])`, lines))
+  const left = file(widget('Trial', `Column(children: [Text('б')])`))
+  const looks = (more = '', outside = '') => file(`class Looks {\n  static Widget card() => Column(children: [Text('там')${more}]);\n\n  static Widget _end() => Text('конец');\n\n  Widget own() => _end();\n}\n${outside}`)
+  const taken = '\nWidget _header() => Row(children: [Text(\'а\'), _end2()]);\n\nWidget _end2() => Icon(Icons.home);\n'
+  assert.deepEqual(await both(page, looks(), carry('Row')), [left, looks(', _header()', taken)])
+  // A list that a widget has from its beginning is made before the widget is there.
+  const listed = (more = '', outside = '') => file(widget('Other', 'Column(children: _all)', `final _all = <Widget>[Text('там')${more}];`).replace('const Other', 'Other') + outside)
+  assert.deepEqual(await both(page, listed(), carry('Row')), [left, listed(', _header()', `\n${lines}\n`)])
+})
+
+test('новое имя функции не совпадает с тем, что приезжает вместе с ней', async () => {
+  const body = (name, rest) => `Widget ${name}() => Row(children: [${rest}]);`
+  const tail = `Widget _body2() => Text('два');\n\nWidget _body3() => Text('три');`
+  const page = file(widget('Trial', `Column(children: [_body(), Text('б')])`, `${body('_body', '_body2(), _body3()')}\n\n${tail}`))
+  const own = `Widget _body() => Card();`
+  const there = file(widget('Other', `Column(children: [_body(), Text('там')])`, own))
+  assert.equal((await both(page, there, carry('Row')))[1], file(widget('Other', `Column(children: [_body(), Text('там'), _body4()])`, `${own}\n\n${body('_body4', '_body2(), _body3()')}\n\n${tail}`)))
 })
 
 test('функция, которой нужна тема, получает её и на новом месте', async () => {
@@ -128,6 +157,16 @@ test('доля места в ряду не едет туда, где ряда н
   const [left, right] = await both(page, file(widget('Other', `Stack(children: [Text('там')])`)), carry('Icon'))
   assert.equal(left, file(widget('Trial', `Row(children: [Text('б')])`)))
   assert.equal(right, file(widget('Other', `Stack(children: [Text('там'), _left()])`, 'Widget _left() => const Icon(Icons.home);')))
+  // The function may have said that it gives nothing but that.
+  const named = page.replace('Widget _left() => const Expanded', 'Expanded _left() => Expanded')
+  assert.equal((await both(named, file(widget('Other', `Stack(children: [Text('там')])`)), carry('Icon')))[1], right.replace('const Icon(', 'Icon('))
+})
+
+test('библиотеки, в которых одно имя значит разное, в новом файле не спорят', async () => {
+  const page = (children) => `import 'package:flutter/material.dart';\nimport 'sizes.dart';\n\n${widget('Trial', `Column(children: [${children}Text(kWords)])`)}\nconst kWords = 'а';\n`
+  const lab = await edited(page(`Card(child: Text(kWords, style: TextStyle(fontSize: Sizes.big))), `), [], { files: { [OTHER]: EMPTY, 'lib/sizes.dart': `const kWords = 'б';\n\nclass Sizes {\n  static const big = 30.0;\n}\n` } })
+  await carry('Card')(lab)
+  assert.ok(lab.code(OTHER).startsWith(`import 'package:flutter/material.dart';\n\nimport 'sizes.dart' show Sizes;\nimport 'trial.dart';\n\nclass Other`), lab.code(OTHER))
 })
 
 test('то, что живёт только в своём виджете, в другой не едет', async () => {

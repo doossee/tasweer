@@ -214,6 +214,8 @@ export function knowsItself(way) {
   if (member.type === 'Field') return member.words.has('late')
   return member.type !== 'Constructor' || way[at + 2] === member.body
 }
+/** The class that a line for the code at the end of a way can go into. It is null for the file itself: what knows nothing of the thing that it is in cannot ask for what such a thing has. */
+export const classFor = (way) => (knowsItself(way) ? way.findLast(({ type }) => type === 'Class') : null)
 /** What a class has once for all, and not in each of its things. */
 export const isStatic = ({ list }, name) => list.some((m) => m.words?.has('static') && (m.name === name || (m.type === 'Field' && m.list.some((one) => one.name === name))))
 /** The function, block, loop or class that a name belongs to at the end of the way. The whole file is one too, and null is somewhere else. */

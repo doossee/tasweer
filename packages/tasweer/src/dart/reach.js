@@ -4,7 +4,7 @@ import { unmarked } from '../ids.js'
 import { children } from '../nodes.js'
 import { contextAt, contextFor } from './context.js'
 import { librariesNow } from './module.js'
-import { askedOf, freeNames, homeOf, isStatic, madeBy, madeByLine, membersOf, references, topNames, wayTo } from './names.js'
+import { askedOf, classFor, freeNames, homeOf, isStatic, madeBy, madeByLine, membersOf, references, topNames, wayTo } from './names.js'
 import { isSureAt } from './narrow.js'
 import { standing } from './standing.js'
 import { heldBy, isDoubted } from './sure.js'
@@ -211,7 +211,7 @@ export function reach(from, node, to, place, own = []) {
   }
   const outer = here.slice(0, here.indexOf(node) < 0 ? undefined : here.indexOf(node))
   check(node, { outer, there, names, context })
-  const into = there.findLast((n) => n.type === 'Class')
+  const into = classFor(there)
   for (const { way, names } of along) {
     // A function that asks for the context is told it by all who call it.
     const place = way.length > 2 && into ? [to.ast, into] : [to.ast]

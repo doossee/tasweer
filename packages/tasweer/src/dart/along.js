@@ -9,7 +9,7 @@ import { givenBy } from './built.js'
 import { asksFor, isFromBefore, isKnownElsewhere, usesOf } from './context.js'
 import { MARKED, markOf } from './lex.js'
 import { librariesNow } from './module.js'
-import { madeByLine, renames } from './names.js'
+import { classFor, madeByLine, renames } from './names.js'
 import { indented, lineEnd, noteAfter, startOf } from './rows.js'
 import { copyOf, inSteps, pieceOf } from './steps.js'
 import { read } from './syntax.js'
@@ -26,7 +26,8 @@ const nameOf = ([, ...way]) => way.map((one) => madeByLine(one)[0] ?? `at ${one.
 /** Whether a function gives something that stands on a page. @param {{ unit: object }} mod the file that it is in */
 export function doesShow({ unit }, fn) {
   const { libraries } = librariesNow()
-  const isWidget = ({ name, prefix }) => name === 'PreferredSizeWidget' || libraries.sortOf(libraries.find(unit, name, prefix)) === 'widget'
+  // What gives several things at once, `(int, int)`, has no name.
+  const isWidget = ({ name, prefix }) => Boolean(name) && (name === 'PreferredSizeWidget' || libraries.sortOf(libraries.find(unit, name, prefix)) === 'widget')
   const isShown = (type) => (/^(List|Iterable)$/.test(type.name) ? Boolean(type.args?.list.some(isShown)) : isWidget(type))
   const isMade = (e) => (madeIn(e)?.name ? isWidget(madeIn(e)) : ways(e).some(isMade))
   return fn.returns ? isShown(fn.returns) : givenBy(fn).some(isMade)
@@ -255,7 +256,7 @@ function placesOf(line, names) {
  */
 export function bring(s, mod, way, lines, locals = new Map()) {
   const [file, top] = way
-  const into = way.findLast(({ type }) => type === 'Class') ?? null
+  const into = classFor(way)
   const at = { way, scope: mod.unit, libraries: librariesNow().libraries }
   const homeOf = ({ isMember }) => (isMember && into) || file
   const plain = (text) => unmarked(text).replace(/\s+/g, ' ').trim()
@@ -265,12 +266,13 @@ export function bring(s, mod, way, lines, locals = new Map()) {
   }
   const fresh = lines.filter((one) => !known(one))
   const names = new Map()
+  const own = fresh.map(({ name }) => name)
   for (const { name, ...one } of fresh) {
     const home = homeOf(one)
     const isTaken = (next) => [...names.values()].includes(next) || isWordOf(mod.code.slice(home.start, home.end), next) || (home === into && isFromBefore(home, next, at))
     if (!isTaken(name)) continue
     if (!/^(Method|Getter|NamedFunction)$/.test(readLine({ name, ...one }).line.type)) throw new EditError(`Здесь именем ${name} названо другое, и блок показал бы не то.`)
-    names.set(name, nextName(name, isTaken))
+    names.set(name, nextName(name, (next) => own.includes(next) || isTaken(next)))
   }
   const all = new Map([...locals, ...names])
   let last = null

@@ -57,6 +57,14 @@ test('функция может отдавать то, что ей даёт др
   assert.deepEqual(await after(`Row(children: [_left(), Text('б')]), Card()`, wide, [move('Icon', 0, (at) => ({ into: at('Card') }))]), [`Row(children: [Text('б')]), Card(child: _left())`, `Widget _left() => Icon(Icons.home);`])
 })
 
+test('что кладут туда, где стоит часть экрана, встаёт рядом с ней, а не в её функцию', async () => {
+  // The function knows nothing of the words that the block needs.
+  const lines = `Widget _body(String words) => Column(children: [Card(child: _inner()), Text(words)]);\n\nWidget _inner() => Row(children: [Text('а')]);`
+  const [, rest] = await after(`_body('б')`, lines, [move('Text', 0, (at) => ({ into: at('Card') }))])
+  assert.match(rest, /Card\(child: Column\(\s*mainAxisSize: MainAxisSize\.min,\s*children: \[\s*_inner\(\),\s*Text\(words\),\s*\],\s*\)\)/)
+  assert.match(rest, /Widget _inner\(\) => Row\(children: \[Text\('а'\)\]\);$/)
+})
+
 test('где функцию зовут дважды, у её блока нет своего места', async () => {
   const both = (make) => after(`_header(), Text('б'), _header()`, HEADER, [make])
   await assert.rejects(both(remove('Row')), { message: 'Это основа страницы или компонента, отдельно её не взять.' })
