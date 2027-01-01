@@ -624,12 +624,8 @@ function takesClass(param, body) {
   return pattern.properties.some((p) => p.type === 'RestElement' || p.key?.name === 'className')
 }
 
-/**
- * The blocks that a component hands all that it is told on to, `<Button size="lg" {...props}>`: the page then takes such a one for the copy itself.
- * `hands` is the one that it starts with, null when that is one of several. `passes` are those that stand in others of its blocks, and `takes` is
- * what it keeps to itself.
- */
-function handsOn(component, mod) {
+/** What a component calls all that it is told, `props` or `rest`, and what it has taken out of that for itself. */
+export function toldIn(component) {
   const [names, takes] = [new Set(), []]
   const take = (pattern) => {
     const isObject = pattern?.type === 'ObjectPattern'
@@ -641,6 +637,16 @@ function handsOn(component, mod) {
   take(patternOf(component))
   // `const { label, ...rest } = props`
   for (const { declarations = [] } of component.fn.body.body ?? []) for (const { id, init } of declarations) if (names.has(init?.name)) take(id)
+  return { names, takes }
+}
+
+/**
+ * The blocks that a component hands all that it is told on to, `<Button size="lg" {...props}>`: the page then takes such a one for the copy itself.
+ * `hands` is the one that it starts with, null when that is one of several. `passes` are those that stand in others of its blocks, and `takes` is
+ * what it keeps to itself.
+ */
+function handsOn(component, mod) {
+  const { names, takes } = toldIn(component)
   const isGiven = ({ node }) => node.openingElement.attributes.some(({ type, argument }) => type === 'JSXSpreadAttribute' && names.has(argument.name))
   const first = component.shown.filter(isGiven)
   const passes = [...mod.elements.values()].filter((el) => el.owner === component.name && !component.shown.includes(el) && isGiven(el))

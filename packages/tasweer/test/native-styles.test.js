@@ -67,7 +67,7 @@ test('заранее видно, что на телефоне сказать м�
 const family = (name) => FAMILIES.find(({ all }) => all.includes(name))
 const said = (style) => Object.entries(style).map(([key, text]) => ({ key, text }))
 /** @returns что станет с именами: `null` уходит */
-const told = (name, style, wanted, exact) => { const puts = sayAll(family(name), said(style), wanted, exact); return puts && Object.fromEntries(puts) }
+const told = (name, style, wanted, exact, hidden) => { const puts = sayAll(family(name), said(style), wanted, exact, hidden); return puts && Object.fromEntries(puts) }
 
 test('о сторонах говорится как можно короче, и с тем, что в стиле уже есть', () => {
   const [all, sides, top] = [['16', '16', '16', '16'], [undefined, '24', undefined, '24'], ['8', undefined, undefined, undefined]]
@@ -105,4 +105,15 @@ test('то, что считает код, остаётся на месте, а �
 test('строка, которую другой стиль называет по имени, говорится своим именем', () => {
   assert.deepEqual(told('padding', {}, ['16', undefined, '16', undefined], [true, false, true, false]), { paddingTop: '16', paddingBottom: '16' })
   assert.deepEqual(told('padding', { paddingVertical: '8' }, ['16', undefined, undefined, undefined], [true]), { paddingTop: '16' })
+})
+
+test('строка, которую закрывает другой стиль, не выходит вперёд под более узким именем', () => {
+  const [first, last] = [[true], [false, false, false, true]]
+  const three = ['0', '0', '0', undefined]
+  assert.deepEqual(told('borderWidth', { borderWidth: '1' }, three), { borderWidth: '0', borderLeftWidth: '1' })
+  assert.deepEqual(told('borderWidth', { borderWidth: '1' }, three, [], last), { borderTopWidth: '0', borderRightWidth: '0', borderBottomWidth: '0' })
+  // Под общим именем ей остаться нельзя, и никто её не видит: она уходит.
+  assert.deepEqual(told('padding', { paddingVertical: '6' }, [undefined, undefined, null, undefined]), { paddingVertical: null, paddingTop: '6' })
+  assert.deepEqual(told('padding', { paddingVertical: '6' }, [undefined, undefined, null, undefined], [], first), { paddingVertical: null })
+  assert.deepEqual(told('padding', { padding: '8' }, [undefined, undefined, undefined, '14'], [], first), { paddingLeft: '14' })
 })

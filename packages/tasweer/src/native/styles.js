@@ -130,9 +130,10 @@ export const isShare = (key, css) => key === 'aspectRatio' && /^[\d.]+ ?\/ ?[\d.
  * @param {Said[]} said the names of the family that the style has now
  * @param {(string | null | undefined)[]} wanted line by line: what it is to be, null for nothing, and undefined where it stays
  * @param {boolean[]} exact lines that only count when they are said by a name of their own, as another style has one for them
+ * @param {boolean[]} hidden lines that another style says by a narrower name: a narrow one here would bring them to the fore
  * @returns {Map<string, string | null> | null} what the names are to say, and null for those that go. Null when some of them cannot be changed
  */
-export function sayAll({ lines, all, pairs, each }, said, wanted, exact = []) {
+export function sayAll({ lines, all, pairs, each }, said, wanted, exact = [], hidden = []) {
   const every = lines.map((_, i) => i)
   const spots = [{ of: every, names: all }, ...pairs, ...every.map((i) => ({ of: [i], names: each[i] }))].filter(({ names }) => names.length)
   const there = spots.map(({ names }) => said.filter(({ key }) => names.includes(key)))
@@ -145,6 +146,7 @@ export function sayAll({ lines, all, pairs, each }, said, wanted, exact = []) {
   const signOf = (one, i) => one.text ?? `${i}?`
   const now = every.map((line) => { const at = over(present, line); return at === undefined ? null : signOf(own[at], at) })
   const next = every.map((line) => (wanted[line] === undefined ? now[line] : wanted[line]))
+  const isHidden = every.map((line) => Boolean(hidden[line]) && wanted[line] === undefined && now[line] !== null)
   const extras = there.flatMap((list, i) => list.filter((one) => one !== own[i]))
   let best = null
   for (let bits = 0; bits < 1 << spots.length; bits++) {
@@ -152,6 +154,7 @@ export function sayAll({ lines, all, pairs, each }, said, wanted, exact = []) {
     const values = new Map()
     const fits = every.every((line) => {
       const at = over(some, line)
+      if (isHidden[line] && (at === undefined || spots[at].of.length < spots[over(present, line)].of.length)) return at === undefined
       if (at === undefined || next[line] === null) return at === undefined && next[line] === null
       if (exact[line] && wanted[line] !== undefined && spots[at].of.length > 1 && each[line].length) return false
       if (values.has(at) && values.get(at) !== next[line]) return false
@@ -167,7 +170,8 @@ export function sayAll({ lines, all, pairs, each }, said, wanted, exact = []) {
     const overlap = some.reduce((sum, i) => sum + spots[i].of.length, 0) - next.filter((one) => one !== null).length
     // What is said of several of them is what most of them have, and the others are the exceptions.
     const strays = some.reduce((sum, i) => sum + (spots[i].of.length > 1 ? next.filter((one) => one !== values.get(i)).length : 0), 0)
-    const cost = [edits + some.length, edits, overlap, strays]
+    const lost = every.filter((line) => isHidden[line] && over(some, line) === undefined).length
+    const cost = [lost, edits + some.length, edits, overlap, strays]
     if (!best || cost.some((n, i) => n < best.cost[i] && cost.slice(0, i).every((m, j) => m === best.cost[j]))) best = { cost, gone, changed, values }
   }
   if (!best || extras.some(({ text }) => text === null)) return null

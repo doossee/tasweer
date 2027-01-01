@@ -5,7 +5,7 @@ import { addImports, quoteOf } from '../imports.js'
 import { changed, ofLines } from '../inline.js'
 import { step } from '../layout.js'
 import { bare, children } from '../nodes.js'
-import { placesIn } from './places.js'
+import { numbered, numberIn, numbersIn, placesIn } from './places.js'
 import { aboutOf, FAMILIES, isShare, sayAll, valueFor } from './styles.js'
 import { isLaidOver } from './tags.js'
 
@@ -32,7 +32,8 @@ function saidIn(mod, object) {
   const { code, imports, ast } = mod
   const fixed = new Set([...imports.map(({ local }) => local), ...ast.program.body.flatMap((line) => (line.declaration ?? line).declarations?.map(({ id }) => id.name) ?? [])])
   const isFixed = (node) => { let root = bare(node); while (root.type === 'MemberExpression') root = bare(root.object); return root.type === 'Identifier' && fixed.has(root.name) }
-  return ofLines(code, object, (key, said) => ({ name: key, key, text: isPlain(said, isFixed) ? code.slice(said.start, said.end) : null, isNumber: said.type === 'NumericLiteral' }))
+  const [number = ''] = numberIn(code, object)
+  return ofLines(code, { ...object, start: object.start + number.length }, (key, said) => ({ name: key, key, text: isPlain(said, isFixed) ? code.slice(said.start, said.end) : null, isNumber: said.type === 'NumericLiteral' }))
 }
 
 /** The names in a style, each with 0 where the code works its value out. */
@@ -62,12 +63,12 @@ function writerOf(mod) {
 export function putsFor(said, wanted, write) {
   const puts = new Map()
   const put = (all) => { for (const [key, text] of all) puts.set(key, text) }
-  const left = new Set(Object.keys(wanted))
+  const left = new Set(Object.keys(wanted).filter((line) => !wanted[line].isHidden))
   for (const family of FAMILIES) {
     if (!family.lines.some((line) => left.has(line))) continue
     const names = [...family.all, ...family.pairs.flatMap((pair) => pair.names), ...family.each.flat()]
-    const wishes = family.lines.map((line, i) => { const wish = wanted[line]; return wish && (wish.value === null ? null : write(family.each[i][0] ?? family.all[0], wish.value, wish.names)) })
-    const found = sayAll(family, said.filter(({ key }) => names.includes(key)), wishes, family.lines.map((line) => Boolean(wanted[line]?.isExact)))
+    const wishes = family.lines.map((line, i) => { const wish = wanted[line]; return wish && (wish.value ? write(family.each[i][0] ?? family.all[0], wish.value, wish.names) : wish.value) })
+    const found = sayAll(family, said.filter(({ key }) => names.includes(key)), wishes, family.lines.map((line) => Boolean(wanted[line]?.isExact)), family.lines.map((line) => Boolean(wanted[line]?.isHidden)))
     if (!found) throw worked()
     put(found)
     for (const line of family.lines) left.delete(line)
@@ -100,7 +101,7 @@ export function putsFor(said, wanted, write) {
 }
 
 /** What all changes of an edit come to, line by line. */
-const wantedIn = (changes) => Object.fromEntries(Object.values(changes).flatMap(({ css, names, exact }) => Object.entries(css).map(([line, value]) => [line, { value, ...(names && { names }), ...(exact?.includes(line) && { isExact: true }) }])))
+const wantedIn = (changes) => Object.fromEntries([...Object.values(changes).flatMap(({ hidden = [] }) => hidden.map((line) => [line, { isHidden: true }])), ...Object.values(changes).flatMap(({ css, names, exact }) => Object.entries(css).map(([line, value]) => [line, { value, ...(names && { names }), ...(exact?.includes(line) && { isExact: true }) }]))])
 
 /** A style of the code with other lines in it. Null when nothing is left of it. */
 function restyled(mod, object, wanted) {
@@ -139,6 +140,14 @@ function addTo(s, { code }, { node }, entry, lines) {
 /** Several styles made into one: `StyleSheet.flatten([styles.card, styles.wide])`. */
 const isFlat = ({ type, callee, arguments: given }) => type === 'CallExpression' && callee.property?.name === 'flatten' && given.length === 1
 
+/** Two styles put together: `StyleSheet.compose(styles.card, style)`. It takes no third one. */
+const isPair = ({ type, callee, arguments: given }) => type === 'CallExpression' && callee.property?.name === 'compose' && given.length === 2
+
+/** The styles in a tag keep their numbers when one of them goes, or another one comes. */
+function keepNumbers(s, mod, { id, prop, nth }) {
+  for (const [n, { node }] of numbersIn(mod, id, prop)) if (n !== nth && !numberIn(mod.code, node).length) s.appendRight(node.start + 1, numbered(n))
+}
+
 /** Gives a tag one more style, behind its own and before what the code puts on for a while and what comes from outside. With `isLast` only that stays behind it. */
 function wear(s, mod, element, prop, text, isLast) {
   const attr = attrNode(element, prop)
@@ -155,6 +164,7 @@ function wear(s, mod, element, prop, text, isLast) {
       return put(back[0].argument)
     }
     if (isFlat(e)) return put(e.arguments[0], ['[', ']'])
+    if (isPair(e)) return put(e.arguments[isLater(e.arguments[1]) ? 0 : 1], ['[', ']'])
     if (e.type !== 'ArrayExpression') {
       const [open, close] = list ?? around()
       return isLater(e) ? s.appendLeft(node.start, `${open}${text}, `).appendRight(node.end, close) : s.appendLeft(node.start, open).appendRight(node.end, `, ${text}${close}`)
@@ -221,7 +231,8 @@ function cut(s, { code }, { node: { start, end, properties } }, entry) {
 }
 
 /**
- * @typedef {{ css: Record<string, string | null>, names?: [string, number][], exact?: string[] }} Change lines of CSS: `names` are what the project calls its sizes, and `exact` the lines that have to be said by a name of their own
+ * @typedef {{ css: Record<string, string | null>, names?: [string, number][], exact?: string[], hidden?: string[] }} Change lines of CSS: `names` are what the project calls its sizes, `exact` the lines that have to be said by a name of their own, and
+ *   `hidden` those beside them that must not be, as another style goes before this one there
  * @typedef {{ of?: string, id?: string, prop?: string, nth?: number, born?: { table?: string, entry?: string }, changes: Record<string, Change> }} LookEdit
  *   `of` is a style of the file by its name, `styles.card`, and `nth` one of those in a tag. One that is `born` comes into the tag `id`, as an entry of a table or right there
  */
@@ -234,7 +245,10 @@ export function putLook(s, mod, { of, id, prop = 'style', nth, born, changes }) 
     if (!element) throw new EditError('Этого блока в коде больше нет.')
     const lines = freshOf(mod, wanted)
     if (!lines.length) return
-    if (!born.entry) return wear(s, mod, element, prop, `{ ${lines.join(', ')} }`, born.isLast)
+    if (!born.entry) {
+      keepNumbers(s, mod, { id, prop, nth })
+      return wear(s, mod, element, prop, `{${numbered(nth)} ${lines.join(', ')} }`, born.isLast)
+    }
     const table = tables.get(`${mod.file}#${born.table}`)
     if (!table || places.has(`${table.key}.${born.entry}`)) throw new EditError('Таблицы стилей, куда это записать, больше нет.')
     addTo(s, mod, table, born.entry, lines)
@@ -246,7 +260,8 @@ export function putLook(s, mod, { of, id, prop = 'style', nth, born, changes }) 
   if (text !== null) return start < end ? s.overwrite(start, end, text) : s.appendLeft(start, text)
   // Nothing is left of it, and nobody needs it any more.
   const seats = place.entry !== null ? seatsOf(mod, place) : [dresses.map((dress) => (dress.id === place.id ? seatOf(dress, place.node) : null)).find(Boolean)].filter(Boolean)
-  if (!seats?.length) return s.overwrite(place.node.start, place.node.end, '{}')
+  if (!seats?.length) return s.overwrite(place.node.start, place.node.end, place.entry === null && place.id ? `{${numbered(nth)}}` : '{}')
+  if (place.id) keepNumbers(s, mod, { ...place, nth })
   for (const seat of seats) shed(s, mod, seat)
   if (place.entry !== null) cut(s, mod, tables.get(place.table), place.entry)
 }

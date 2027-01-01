@@ -177,7 +177,11 @@ export type Own = ReturnType<typeof ownOn> & {
   /** What whoever uses a component says of this copy of it, next to what the component says: whether all of these properties are of that kind, and how they are taken off wherever they are said. */
   isGiven?(properties: string[]): boolean
   likeOthers?(properties: string[]): Extract<EditInput, { type: "piece" }>[]
+  /** What the tag of a copy says itself, line by line, and what it takes for another one to look the same. With `isApart` nothing of the component's own look is left on it. */
+  toldHere?(): ToldHere
+  likeCopy?(told: ToldHere, lines: Lines, words: string, isOther: boolean): { changes: Record<string, Wish>; missed: { state: string; property: string }[] }
 }
+export type ToldHere = { lines: Record<string, string>; isApart: boolean }
 /**
  * Which rules of the project are about a block alone and which about others as well, and where another look of it is written: for this one, or for all that go by the same.
  * Those that are changed `together` with it are as one block here, and what is only about them is their own.

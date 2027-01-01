@@ -42,7 +42,7 @@ function drawer() {
   const Text = ({ style, children }) => h('div', { cls: 'css-text-1', style: flat(style) }, children)
   const View = box('css-view-1')
   const native = {
-    StyleSheet: { create: (sheet) => { for (const style of Object.values(sheet)) made.add(style); return sheet }, flatten, hairlineWidth: 1, absoluteFill: {} },
+    StyleSheet: { create: (sheet) => { for (const style of Object.values(sheet)) made.add(style); return sheet }, flatten, compose: (one, other) => (one && other ? [one, other] : one || other), hairlineWidth: 1, absoluteFill: {} },
     View, Text, Pressable: box('css-view-1'), ScrollView: ({ style, contentContainerStyle, children }) => h(View, { style }, h(View, { style: contentContainerStyle }, children)), TextInput: box('css-textinput-1', 'input'),
     Image: ({ style }) => h('div', { cls: 'css-view-1', style: flat(style) }, h('img', { cls: 'css-image-1', style: [] })),
     Platform: { OS: 'web', select: (all) => all.web ?? all.default },

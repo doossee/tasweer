@@ -155,18 +155,18 @@ export async function stagePiece(project, { name, piece, id, changes }, together
     const lines = Object.fromEntries(Object.entries(css).map(([line, value]) => [line, value === '' && paint !== null ? paint : value]))
     const isGone = Object.values(lines).every((value) => value === null)
     const looks = new Map()
-    for (const way of ways) if (way.to === 'look') looks.set(way, await lookEdit(project, way, lines))
+    for (const way of ways) if (way.to === 'look') looks.set(way, await lookEdit(project, way, lines, wanted.map(({ edit }) => edit)))
     const done = ways.some((given) => {
       const way = given.to === 'own' ? ownPlace(given) : given
       if (!way) return false
       if (way.to === 'look') {
-        const { names, exact, ...put } = looks.get(way) ?? {}
-        const wish = { css: lines, util, isTurned, names, exact }
+        const { names, exact, hidden, ...put } = looks.get(way) ?? {}
+        const wish = { css: lines, util, isTurned, names, exact, hidden }
         const isSame = (e) => e.type === 'look' && targetOf(e) === targetOf(put)
         const mod = put.file && project.isModule(put.file) ? project.live(project.read(put.file)) : null
         if (!mod || !fits(mod, { type: 'look', ...put, changes: withChange({}, key, wish) })) return false
-        // One that was new stays new, and one whose last line has gone is still the same.
-        add(isSame, (last) => ({ type: 'look', ...told, ...(last ? { ...last, ...told } : put), changes: withChange(last?.changes, key, wish) }))
+        // One that was new stays new, and one whose last line has gone is still the same. The tag that it stands in may be another one than the block.
+        add(isSame, (last) => ({ type: 'look', ...told, ...(last ? { ...last, ...told, ...(last.prop && { id: last.id }), ...(last.born && put.born && { born: { ...last.born, ...put.born } }) } : put), changes: withChange(last?.changes, key, wish) }))
         return true
       }
       if (way.to === 'style') {

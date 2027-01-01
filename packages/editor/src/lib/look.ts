@@ -4,7 +4,8 @@ import { classKey, propertyOf, splitClass, tokens } from "tasweer/classes"
 import type { Changes, EditInput, ElementInfo, Model } from "@/lib/api"
 import { slotOf } from "@/lib/kinds"
 import type { Lines } from "@/lib/lines"
-import { blockAt, domsIn, lookAt, togetherOf, type Block, type Own } from "@/lib/own"
+import { nativeMade } from "@/lib/native"
+import { blockAt, domsIn, lookAt, togetherOf, type Block, type Own, type ToldHere } from "@/lib/own"
 import { without } from "@/lib/preview"
 import { conditionLabel, listOf, PROPERTIES } from "@/lib/properties"
 import type { Tree } from "@/lib/tree"
@@ -21,7 +22,7 @@ export type Taken = {
   /** What stylesheets say, on a site where no classes do. */
   lines?: Lines
   /** What the tag of a component says itself in an app on React Native, next to its settings. */
-  own?: string
+  own?: ToldHere
 }
 
 const inGroups = (...groups: string[]) => Object.keys(PROPERTIES).filter((p) => groups.includes(PROPERTIES[p].group))
@@ -47,8 +48,6 @@ const variantsOf = (model: Model, el: ElementInfo) => {
 /** In an app on React Native the looks of a component are settings that its type names, `type="title"`, and every tag may have a style besides. */
 const settingsIn = (model: Model, el: ElementInfo): Taken["props"] =>
   Object.fromEntries((model.components[el.component ?? ""]?.props ?? []).filter(({ name, kind }) => kind === "choice" && !el.dynamic.includes(name)).map(({ name, fallback }) => [name, (el.props[name] as string) ?? fallback ?? null]))
-/** What a tag says itself, be it in a style of its own or in one that others have too. */
-const ownWords = (own: Own) => (own.places ? [true, false] : [false]).map((isAll) => own.read(isAll).slot.classes).join(" ")
 
 /** Where the page has its look from, on a site that no classes stand for it on. */
 type Site = { tree: Tree | undefined; written: Written | null }
@@ -58,14 +57,20 @@ export function takeLook(model: Model, el: ElementInfo, dom: Element | undefined
   const taken = { name: nameOf(model, el), component, classes: slotOf(model, el, dom)?.classes ?? "", props: variantsOf(model, el) }
   const isNative = Boolean(model.theme.native)
   if (!model.theme.mute || (component && !isNative)) return taken
-  const block = written && blockAt(model, tree, written, el.id, dom)
-  return block ? without(() => { const own = lookAt(written, model, block, domsIn(tree)); return { ...taken, classes: own.words(), lines: own.lines(), ...(isNative && component && block.el === el && { props: settingsIn(model, el), own: ownWords(own) }) } }) : null
+  const its = written && blockAt(model, tree, written, el.id, dom)
+  const inside = !its && written?.native && component ? nativeMade(model, written.native, el, dom) : null
+  const block = inside ? blockAt(model, tree, written, inside.id, dom) : its
+  return block && without(() => {
+    const own = lookAt(written!, model, block, domsIn(tree))
+    return { ...taken, classes: own.words(), lines: own.lines(), ...(isNative && component && (!its || its.el === el) && { props: settingsIn(model, el), own: its ? own.toldHere!() : { lines: {}, isApart: false } }) }
+  })
 }
 
 /** The edits that make an element look like the one the look was taken from, or the reason why it cannot be done. */
 function giveLook(model: Model, taken: Taken, el: ElementInfo, dom: Element | undefined): EditInput[] | string {
   const component = isComponent(model, el) ? el.component : null
   if (component !== taken.component) return component ? `Вид ${nameOf(model, el)} задан внутри него, чужой вид ему не дать` : `Вид ${taken.name} можно дать только другому ${taken.name}`
+  if (component && taken.own) return settingEdits(model, taken, el)
   const slot = slotOf(model, el, dom)
   if (!slot && !component) return `Вид «${nameOf(model, el)}» собирается в коде, здесь его не изменить`
   const cva = component ? model.components[component].cva : null
@@ -78,18 +83,20 @@ function giveLook(model: Model, taken: Taken, el: ElementInfo, dom: Element | un
   ]
 }
 
-/** The same for another copy of a component on React Native: its settings, and what its tag says. */
-function giveSame(model: Model, taken: Taken, { el }: Block, own: Own): { edits: EditInput[]; missed: string[] } {
+/** The settings that a copy of a component on React Native gets from another one. */
+function settingEdits(model: Model, taken: Taken, el: ElementInfo): EditInput[] {
   const now = settingsIn(model, el)
   const usual = new Map(model.components[el.component!].props.map(({ name, fallback }) => [name, fallback]))
-  const props = Object.entries(taken.props).filter(([name, value]) => name in now && now[name] !== value)
-  const changes = changesTo(ownWords(own), taken.own!)
-  const look = own.read(false)
-  const edit = look.editOf(changes, { name: nameOf(model, el), piece: "", id: el.id })
-  const done = edit?.type === "piece" ? Object.keys(edit.changes) : []
+  return Object.entries(taken.props).flatMap(([name, value]) => (name in now && now[name] !== value ? [{ type: "prop", id: el.id, name, value: value === usual.get(name) ? null : value }] : []))
+}
+
+/** All that it gets: its settings, and what its tag says. */
+function giveSame(model: Model, taken: Taken, { el }: Block, own: Own): { edits: EditInput[]; missed: string[] } {
+  const settings = settingEdits(model, taken, el)
+  const { changes, missed } = own.likeCopy!(taken.own!, taken.lines!, taken.classes, settings.length > 0)
   return {
-    edits: [...props.map(([name, value]): EditInput => ({ type: "prop", id: el.id, name, value: value === usual.get(name) ? null : value })), ...(edit ? [edit] : [])],
-    missed: Object.keys(changes).filter((key) => !done.includes(key)).map((key) => key.slice(1)),
+    edits: [...settings, ...(Object.keys(changes).length ? [{ type: "piece" as const, name: nameOf(model, el), piece: "", id: el.id, changes }] : [])],
+    missed: missed.map(({ property }) => property),
   }
 }
 
@@ -99,7 +106,7 @@ export function giveLooks(model: Model, taken: Taken, picks: { id: string; dom: 
   const isSame = (el: ElementInfo) => taken.own !== undefined && el.component === taken.component
   const given = picks.map(({ id, dom }) => {
     const el = model.elements[id]
-    const block = lines && (model.theme.native || !isComponent(model, el)) ? blockAt(model, tree, written, id, dom) : null
+    const block = lines && (model.theme.native || !isComponent(model, el)) ? (blockAt(model, tree, written, id, dom) ?? (isSame(el) && taken.own!.isApart && dom ? { el, dom: dom as HTMLElement, doms: tree?.byId.get(id)?.flatMap(({ doms }) => doms) ?? [dom] } : null)) : null
     return block ?? giveLook(model, taken, el, dom)
   })
   const edits = given.flatMap((one) => (Array.isArray(one) ? one : []))

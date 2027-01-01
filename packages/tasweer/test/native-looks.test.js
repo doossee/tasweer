@@ -55,7 +55,7 @@ async function worn(app) {
 
 test('редактору сказано, какие стили есть в коде и какие блоки их носят', async () => {
   const app = appWith({ 'App.tsx': CARD })
-  const { places, takes } = await looksFor(app.project)
+  const { places, takes, homes } = await looksFor(app.project)
   assert.deepEqual(await worn(app), {
     'App.tsx:6:5': 'style: card loud? from outside',
     'App.tsx:7:7': 'style: title style/0',
@@ -69,7 +69,9 @@ test('редактору сказано, какие стили есть в ко�
   assert.deepEqual(places['App.tsx#styles.title'], { file: 'App.tsx', of: 'styles.title', says: { fontSize: 1 }, by: ['App.tsx:7:7', 'App.tsx:19:9'], isMade: true })
   // Цвет выбирает код: его не переписать.
   assert.deepEqual(places['App.tsx:7:7/style/0'], { id: 'App.tsx:7:7', prop: 'style', nth: 0, says: { color: 0 }, by: ['App.tsx:7:7'] })
-  assert.deepEqual(takes, ['App.tsx#Card'])
+  // Стиль, который дают компоненту, ложится поверх его собственных.
+  assert.deepEqual(takes, { 'App.tsx#Card': { under: ['App.tsx#styles.card', 'App.tsx#styles.loud'], isLast: true } })
+  assert.deepEqual(homes, ['App.tsx'])
 })
 
 test('про блок внутри ссылки, которая отдаёт ему своё место, сказано, чей вид сверху', async () => {
@@ -93,10 +95,10 @@ export default function Page() {
 const styles = StyleSheet.create({ go: { padding: 8 } })
 ` })
   const { tags, takes } = await looksFor(app.project)
-  assert.deepEqual(tags['App.tsx:7:7'].style, { own: ['App.tsx#styles.go'], isGiven: true, isOver: true })
+  assert.deepEqual(tags['App.tsx:7:7'].style, { own: ['App.tsx#styles.go'], isGiven: true, under: ['App.tsx#styles.go'], isLast: true, isOver: true })
   // Стиль, который считает функция, до такого места не доходит: вид там только у ссылки.
   assert.deepEqual([tags['App.tsx:13:5'].style, tags['App.tsx:14:7'].style], [{ own: [] }, { own: [], isLost: true, isOver: true }])
-  assert.deepEqual(takes, ['App.tsx#Go'], 'вид снаружи получает тот, кто стоит на месте ссылки')
+  assert.deepEqual(Object.keys(takes), ['App.tsx#Go'], 'вид снаружи получает тот, кто стоит на месте ссылки')
 })
 
 test('другой вид пишется в стиль, который в коде уже есть', async () => {
@@ -241,16 +243,109 @@ const styles = StyleSheet.create({ title: { fontSize: 18 }, on: { opacity: 1 } }
 
 test('компонент, который отдаёт свой стиль дальше, берёт его и через другой компонент', async () => {
   const app = appWith({
-    'parts.tsx': `import { Text, View } from 'react-native'
+    'parts.tsx': `import { StyleSheet, Text, View } from 'react-native'
 
 export function Box({ style, ...rest }) { return <View style={[{ padding: 4 }, style]} {...rest} /> }
 export function Plain(props) { return <View {...props} /> }
 export function Outer(props) { return <Plain {...props} /> }
 export function Own(props) { return <View {...props} style={{ padding: 4 }} /> }
 export function Deaf({ title }) { return <Text>{title}</Text> }
+export function Title({ children, ...rest }) { return <Text style={styles.title} {...rest}>{children}</Text> }
+export function Under({ style }) { return <View style={[style, styles.row]} /> }
+export function Both({ style, isOn }) { return <Box style={[styles.title, style, isOn && styles.row]} /> }
+
+const styles = StyleSheet.create({ title: { fontSize: 18 }, row: { gap: 8 } })
 `,
+    'bare.tsx': "import { View } from 'react-native'\n\nexport const Bare = () => <View style={{ padding: 4 }} />\n",
   })
-  assert.deepEqual((await looksFor(app.project)).takes.toSorted(), ['parts.tsx#Box', 'parts.tsx#Outer', 'parts.tsx#Plain'])
+  const { takes, homes } = await looksFor(app.project)
+  const [row, title, its] = ['parts.tsx#styles.row', 'parts.tsx#styles.title', 'parts.tsx:3:50/style/0']
+  assert.deepEqual(takes, {
+    'parts.tsx#Box': { under: [its], isLast: true },
+    'parts.tsx#Plain': { isLast: true },
+    'parts.tsx#Outer': { isLast: true },
+    // То, что дано снаружи, стоит за собственным стилем и занимает его место: от вида компонента там ничего не остаётся.
+    'parts.tsx#Title': { isLast: true, isSwapped: true },
+    'parts.tsx#Under': { over: [row] },
+    'parts.tsx#Both': { over: [row], under: [its, title] },
+  })
+  // Файлу без таблицы новый стиль достаётся прямо в тег.
+  assert.deepEqual(homes, ['parts.tsx'])
+})
+
+test('стили в теге остаются собой, когда рядом встаёт новый или один из них уходит', async () => {
+  const app = appWith({ 'App.tsx': `import { View } from 'react-native'
+
+export default function Page({ on }) {
+  return <View style={[{ padding: 4 }, on && { margin: 2 }, { opacity: 0.5 }]} />
+}
+` })
+  const id = 'App.tsx:4:10'
+  const say = (key, css, more) => app.edit({ type: 'piece', name: 'Проба', piece: '', id, changes: { [`/${key}`]: { css, util: null, ways: [{ to: 'look', id, prop: 'style', ...more }] } } })
+  const tag = () => app.diff('App.tsx').match(/\+ return <View style=\{(.*)\} \/>/)[1]
+  const keys = async () => (await looksFor(app.project)).tags[id].style.own.map((key) => key.split('/').at(-1)).join()
+  await say('opacity', { opacity: null }, { nth: 2 })
+  assert.equal(tag(), '[{ padding: 4 }, on && { margin: 2 }]')
+  // Новый встаёт перед тем, что код надевает на время. Номер того, что ушло, ему не достаётся: правка знает под ним прежний стиль.
+  await say('bg', { 'background-color': '#ffffff' })
+  assert.equal(tag(), "[{ padding: 4 }, { backgroundColor: '#ffffff' }, on && { margin: 2 }]")
+  assert.equal(await keys(), '0,3,1')
+  await say('mt', { 'margin-top': '6px' }, { nth: 1 })
+  await say('color', { color: '#333333' }, { nth: 3 })
+  await say('mt', { 'margin-top': '8px' }, { nth: 1 })
+  await say('pt', { 'padding-top': '5px' }, { nth: 0 })
+  assert.equal(tag(), "[{ padding: 4, paddingTop: 5 }, { backgroundColor: '#ffffff', color: '#333333' }, on && { margin: 2, marginTop: 8 }]")
+  assert.equal(app.project.edits.length, 4, 'по одной правке на стиль')
+  // Из того, что стоит в условии, уходит всё, кроме него самого, и туда можно писать снова.
+  await say('m', { 'margin-top': null, 'margin-right': null, 'margin-bottom': null, 'margin-left': null }, { nth: 1 })
+  await say('mt', { 'margin-top': null }, { nth: 1 })
+  assert.equal(tag(), "[{ padding: 4, paddingTop: 5 }, { backgroundColor: '#ffffff', color: '#333333' }, on && {}]")
+  await say('ml', { 'margin-left': '3px' }, { nth: 1 })
+  assert.equal(tag(), "[{ padding: 4, paddingTop: 5 }, { backgroundColor: '#ffffff', color: '#333333' }, on && { marginLeft: 3 }]")
+  assert.equal(await keys(), '0,3,1')
+  assert.doesNotMatch(app.project.current('App.tsx'), /data-tsv/)
+})
+
+test('новые стили одной правки: для блока и для его содержимого они разные, а для одного места он один', async () => {
+  const code = `import { ScrollView, StyleSheet } from 'react-native'
+
+export default function Page({ on, style }) {
+  return <ScrollView style={[on && styles.page, style]} />
+}
+
+const styles = StyleSheet.create({
+  page: { padding: 16 },
+})
+`
+  const id = 'App.tsx:4:10'
+  const edit = (...changes) => ({ type: 'piece', name: 'Проба', piece: '', id, changes: Object.fromEntries(changes.map(([css, way], i) => [`/${i}`, { css, util: null, ways: [{ to: 'look', id, ...way }] }])) })
+  const app = appWith({ 'App.tsx': code })
+  await app.edit(edit([{ 'row-gap': '8px', 'column-gap': '8px' }, { prop: 'contentContainerStyle' }], [{ opacity: '0.5' }, { prop: 'style' }]))
+  assert.equal(app.diff('App.tsx'), `- return <ScrollView style={[on && styles.page, style]} />
++ return <ScrollView contentContainerStyle={styles.box} style={[styles.pageBox, on && styles.page, style]} />
++ box: { gap: 8 },
++ pageBox: { opacity: 0.5 },`)
+  // Одной строке нужно встать за всем, что код надевает на время: тогда там стоит весь стиль.
+  app.clear()
+  await app.edit(edit([{ opacity: '0.5' }, { prop: 'style' }], [{ 'padding-top': '4px' }, { prop: 'style', isLast: true }]))
+  assert.match(app.diff('App.tsx'), /style=\{\[on && styles\.page, styles\.box, style\]\}/)
+  assert.match(app.diff('App.tsx'), /box: \{ paddingTop: 4, opacity: 0\.5 \}/)
+})
+
+test('у пары стилей новый встаёт перед тем, что дано снаружи', async () => {
+  const app = appWith({ 'App.tsx': `import { StyleSheet, View } from 'react-native'
+
+export default function Box({ style }) {
+  return <View style={StyleSheet.compose(styles.box, style)} />
+}
+export const Own = () => <View style={StyleSheet.compose(styles.box, styles.wide)} />
+
+const styles = StyleSheet.create({ box: { padding: 4 }, wide: { width: 50 } })
+` })
+  await app.edit(look('App.tsx:4:10', { opacity: '0.5' }, fresh('App.tsx:4:10', { isInTag: true })))
+  await app.edit(look('App.tsx:6:26', { opacity: '0.7' }, fresh('App.tsx:6:26', { isInTag: true })))
+  assert.match(app.diff('App.tsx'), /StyleSheet\.compose\(\[styles\.box, \{ opacity: 0\.5 \}\], style\)/)
+  assert.match(app.diff('App.tsx'), /StyleSheet\.compose\(styles\.box, \[styles\.wide, \{ opacity: 0\.7 \}\]\)/)
 })
 
 test('страница узнаёт свои стили по знакам, и ни одна строка кода с ними не сдвигается', () => {

@@ -544,7 +544,12 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
   const common = new Set(only.filter((property) => ["", ...WHENS].some((state) => written.isCommon({ ...reach, dom: whose(property), names: lines(property).map(([, name]) => name), state, but }))))
   /** The elements of the page that a line is about, wherever the same part stands. `copies` are those of what is open. */
   const alikeBy = (property: string, copies: Element[] | null): HTMLElement[] => {
-    if (site.alikeBy) return site.alikeBy(lines(property).map(([, name]) => name), whose(property))
+    if (site.alikeBy) {
+      // One way or one side that is said by itself stays as it is.
+      const names = lines(property).map(([, name]) => name)
+      const its = /^(gap|borderWidth)$/.test(property) ? lines(property).flatMap(([code, name]) => (given(slot.classes, chainTo(code), "")?.property === code ? [] : [name])) : names
+      return site.alikeBy(its.length ? its : names, whose(property))
+    }
     const dom = whose(property)
     const within = common.has(property) ? null : copies
     const [[, name]] = lines(property)

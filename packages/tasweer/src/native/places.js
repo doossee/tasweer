@@ -1,6 +1,7 @@
 // Where an app on React Native says how its blocks look: tables that `StyleSheet.create` makes, objects that have a name, and those that stand in the tags.
 import { called, nameOf, returnsOf, workedOut } from '../looks.js'
 import { bare, children } from '../nodes.js'
+import { MARK } from '../parse.js'
 import { isKey } from './styles.js'
 
 /** Attributes that dress a tag or a part of it: `style`, `contentContainerStyle`. */
@@ -61,6 +62,12 @@ function isNamed(node, way) {
   return /^(VariableDeclarator|AssignmentExpression|ClassProperty|ExportDefaultDeclaration)$/.test(holder?.type) || (holder?.type === 'CallExpression' && MAKER.test(calleeOf(holder)))
 }
 
+/** A style in a tag goes by its number there. Among the drafts another one may come before it, or one may go: from then on each has its number with it, as blocks have their addresses, and no file gets that. */
+export const numbered = (n) => ` /* ${MARK}="${n}" */`
+const NUMBER = new RegExp(`^ /\\* ${MARK}="(\\d+)" \\*/`)
+/** What stands behind the brace of a style with its number, and the number. */
+export const numberIn = (code, { start }) => code.slice(start + 1, start + 40).match(NUMBER) ?? []
+
 const known = new WeakMap()
 /**
  * All styles of a file, and what its tags are told of them.
@@ -70,6 +77,12 @@ const known = new WeakMap()
 export function placesIn(mod) {
   if (!known.has(mod)) known.set(mod, read(mod))
   return known.get(mod)
+}
+
+/** The styles that stand in a tag, by their numbers there. */
+export function numbersIn(mod, id, prop) {
+  const at = `${id}/${prop}/`
+  return new Map([...placesIn(mod).places.values()].flatMap((place) => (place.key.startsWith(at) ? [[Number(place.key.slice(at.length)), place]] : [])))
 }
 
 function read(mod) {
@@ -166,7 +179,9 @@ function read(mod) {
       const through = (all) => { const parts = all.flatMap((found) => (found ? partsOf(found.node, found, deep + 1) : isCode)); return all.length > 1 ? maybe(parts) : parts }
       if (e.type === 'ObjectExpression') {
         if (!byNode.has(e)) {
-          const key = `${dress.id}/${dress.prop}/${n++}`
+          const keyOf = (number) => `${dress.id}/${dress.prop}/${number}`
+          let key = keyOf(numberIn(code, e)[1] ?? n++)
+          while (places.has(key)) key = keyOf(n++)
           byNode.set(e, key)
           places.set(key, { key, node: e, table: null, entry: null, id: dress.id, prop: dress.prop })
         }
@@ -213,12 +228,12 @@ function read(mod) {
   return { places, tables, dresses }
 }
 
-const MARK = '__tsvLook'
+const SIGN = '__tsvLook'
 /** Signs for the page, by which it is known there which of its styles comes from where in the code. Nothing moves to another line with them. */
 export function signLooks(s, mod) {
   const { places, tables } = placesIn(mod)
-  const sign = ({ start, end }, key, isTable) => s.appendLeft(start, `${MARK}(${JSON.stringify(key)}, `).prependRight(end, isTable ? ', true)' : ')')
+  const sign = ({ start, end }, key, isTable) => s.appendLeft(start, `${SIGN}(${JSON.stringify(key)}, `).prependRight(end, isTable ? ', true)' : ')')
   for (const { key, whole } of tables.values()) sign(whole, key, true)
   for (const { key, node, table } of places.values()) if (!table && node) sign(node, key, false)
-  if (tables.size || places.size) s.append(`\nfunction ${MARK}(key, made, isTable) { return globalThis.__tasweerLook ? globalThis.__tasweerLook(key, made, isTable) : made }`)
+  if (tables.size || places.size) s.append(`\nfunction ${SIGN}(key, made, isTable) { return globalThis.__tasweerLook ? globalThis.__tasweerLook(key, made, isTable) : made }`)
 }

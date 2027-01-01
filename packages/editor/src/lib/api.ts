@@ -394,7 +394,7 @@ export type Way =
   /** The tag of the block itself: `style="gap: 8px"`. */
   | { to: 'style' }
   /** A style of an app on React Native: one with a name in a file, `styles.card`, or the n-th one in an attribute of a tag. Without a number it is a new one for that tag. */
-  | { to: 'look'; file?: string; of?: string; id?: string; prop?: string; nth?: number; /** Behind all that the code puts on for a while. */ isLast?: true; /** Right in the tag, where it wins over more on the web. */ isInTag?: true; /** Lines that count only when a name of their own says them. */ exact?: string[] }
+  | { to: 'look'; file?: string; of?: string; id?: string; prop?: string; nth?: number; /** Behind all that the code puts on for a while. */ isLast?: true; /** Right in the tag, where it wins over more on the web. */ isInTag?: true; /** Lines that count only when a name of their own says them. */ exact?: string[]; /** Those beside them that another style goes before, and that would win by such a name. */ hidden?: string[] }
 /** What a property is to be: `css` has the lines for it, `util` is the class that means the same, and `color` a colour of the site that goes into the lines. The first of the places that has words for it gets it. */
 export type Wish = { css: Record<string, string | null>; util?: string | null; color?: string; /** It is about the left or the right of a text that goes from the right to the left. */ isTurned?: true; ways: Way[] }
 
@@ -404,9 +404,13 @@ export type Wish = { css: Record<string, string | null>; util?: string | null; c
  */
 export type NativeLooks = {
   places: Record<string, { file?: string; of?: string; id?: string; prop?: string; nth?: number; says: Record<string, 0 | 1>; by: string[]; isMade?: true }>
-  tags: Record<string, Partial<Record<string, { own: string[]; maybe?: string[]; of?: string[]; isGiven?: true; isCode?: true; /** It adds the edges of the screen to the room that its style says. */ isSafe?: true; /** It stands in the place of the tag around it, and lays its look over that of the other. */ isOver?: true; /** Nothing comes of what it says itself there. */ isLost?: true }>>>
-  takes: string[]
+  tags: Record<string, Partial<Record<string, { own: string[]; maybe?: string[]; of?: string[]; isGiven?: true; isCode?: true; /** It adds the edges of the screen to the room that its style says. */ isSafe?: true; /** It stands in the place of the tag around it, and lays its look over that of the other. */ isOver?: true; /** Nothing comes of what it says itself there. */ isLost?: true } & Outside>>>
+  takes: Record<string, Outside>
+  /** Files with a table that new styles go to. */
+  homes: string[]
 }
+/** What becomes of a style that comes from outside: `over` are styles that go over it, and `under` those that it goes over. `isLast` where nothing at all goes over it, and with `isSwapped` nothing else is left once there is one. */
+type Outside = { over?: string[]; under?: string[]; isLast?: true; isSwapped?: true }
 /** A rule in a stylesheet of the project. `nth` tells rules with the same selector apart, and `applies` are the classes that it takes from Tailwind. */
 export type SheetRule = { file: string; /** Which one of them in this file, where that has several. */ sheet?: number; /** Its classes are names for the code alone, in styles that a component of Vue has in its own file. */ isByName?: true; line: number; selector: string; at: string[]; /** Those conditions and the layers, from the outside in, where it is in any layer. */ around?: string[]; nth: number; says: [name: string, value: string, important?: true][]; applies: string }
 /** The theme of a library of components. `global` are its names for all of them, and `said` is what the project says there, with the name of a colour of the site where it goes by those. */

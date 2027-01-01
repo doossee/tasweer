@@ -1,6 +1,8 @@
 // How the blocks of an app on React Native look: what the editor is told of that, and where another look of one goes.
+import { attrNode } from '../attrs.js'
 import { entryFor } from '../dubs.js'
-import { placesIn } from './places.js'
+import { toldIn } from '../parse.js'
+import { numbersIn, placesIn } from './places.js'
 import { sizesAt } from './sizes.js'
 import { dressesOf, isLaidOver, isLost, isSafe } from './tags.js'
 import { saysOf } from './write.js'
@@ -12,11 +14,13 @@ const addressOf = ({ key, id, prop }, file) => (id === undefined ? { file, of: k
 /**
  * @typedef {{ file?: string, of?: string, id?: string, prop?: string, nth?: number, says: Record<string, 0 | 1>, by: string[], isMade?: true }} PlaceTold `says` has the names in a style, each with 0 where the code works the value out, and `by` the blocks that
  *   have this style. `isMade` where it is one of a sheet
- * @typedef {{ own: string[], maybe?: string[], of?: string[], isGiven?: true, isCode?: true, isSafe?: true, isOver?: true, isLost?: true }} DressTold what an attribute of a tag names: styles by their keys, `maybe` those that the code only puts on for a while, tables that it takes any one from, whether something comes from
- *   outside, and whether there is more that only the code knows. A tag that could have a style but has none names nothing. `isOver` is one that stands in the place of the tag around it, `<Link asChild>`, and lays its look over
+ * @typedef {{ over?: string[], under?: string[], isLast?: true, isSwapped?: true }} OutsideTold what becomes of a style that comes from outside: `over` are those that go over it, and `under` those that it goes over. `isLast` where nothing at all
+ *   goes over it, and with `isSwapped` nothing else is left once there is one: `style={styles.card} {...rest}`
+ * @typedef {{ own: string[], maybe?: string[], of?: string[], isGiven?: true, isCode?: true, isSafe?: true, isOver?: true, isLost?: true } & OutsideTold} DressTold what an attribute of a tag names: styles by their keys, `maybe` those that the code only puts on for a while, tables that it takes any one from, whether something
+ *   comes from outside, and whether there is more that only the code knows. A tag that could have a style but has none names nothing. `isOver` is one that stands in the place of the tag around it, `<Link asChild>`, and lays its look over
  *   that of the other, and with `isLost` nothing comes of what it says itself
- * `takes` are the components that put a style which they are given on their own outermost tag.
- * @returns {Promise<{ places: Record<string, PlaceTold>, tags: Record<string, Record<string, DressTold>>, takes: string[] }>}
+ * `takes` are the components that put a style which they are given on their own outermost tag, and `homes` the files with a table that new styles go to.
+ * @returns {Promise<{ places: Record<string, PlaceTold>, tags: Record<string, Record<string, DressTold>>, takes: Record<string, OutsideTold>, homes: string[] }>}
  */
 export async function looksFor(project) {
   const lives = livesOf(project)
@@ -35,10 +39,17 @@ export async function looksFor(project) {
   for (const [file, { dresses }] of all)
     for (const { id, prop, parts } of dresses) {
       if (isLost(lives.get(file), lives.get(file).elements.get(id), prop)) continue
-      const [own, of, always] = [new Set(), new Set(), new Set()]
+      const [own, of, always, over, under] = [new Set(), new Set(), new Set(), new Set(), new Set()]
       const told = { own: [] }
-      for (const part of parts) {
-        const take = (key) => { if (!places[key]) told.isCode = true; else if (own.add(key) && !part.isMaybe) always.add(key) }
+      const outside = parts.findLastIndex(({ given }) => given)
+      for (const [at, part] of parts.entries()) {
+        const take = (key) => {
+          if (!places[key]) return void (told.isCode = true)
+          own.add(key)
+          if (!part.isMaybe) always.add(key)
+          if (at > outside && outside >= 0) over.add(key)
+          else if (at < outside) under.add(key)
+        }
         if (part.key) take(part.key)
         else if (part.any) of.add(part.any)
         else if (part.given) told.isGiven = true
@@ -53,44 +64,64 @@ export async function looksFor(project) {
       told.own = [...own]
       if (always.size < own.size) told.maybe = told.own.filter((key) => !always.has(key))
       if (of.size) told.of = [...of].filter(tableIn)
+      if (over.size) told.over = [...over]
+      if (under.size) told.under = [...under]
+      if (outside >= 0 && outside === parts.length - 1) told.isLast = true
       ;(tags[id] ??= {})[prop] = told
     }
-  for (const mod of lives.values())
+  for (const mod of lives.values()) {
     for (const element of mod.elements?.values() ?? []) {
       const { id, tag } = element
       for (const prop of dressesOf(mod, tag)) (tags[id] ??= {})[prop] ??= { own: [], ...(isLost(mod, element, prop) && { isLost: true }) }
       if (isSafe(mod, tag)) tags[id].style.isSafe = true
       if (tags[id]?.style && isLaidOver(mod, element)) tags[id].style.isOver = true
     }
-  return { places, tags, takes: await takersIn(project, lives, all) }
+    for (const component of mod.components?.values() ?? []) for (const id of [component.hands, ...component.passes]) if (tags[id]?.style && isSwapped(component, mod.elements.get(id))) tags[id].style.isSwapped = true
+  }
+  return { places, tags, takes: await takersIn(project, lives, all, tags), homes: [...lives].flatMap(([file, mod]) => (homeOf(mod) ? [file] : [])) }
+}
+
+/** Whether a style that a component is given takes the place of the one that its tag has: it comes with all else that is handed on, behind that. */
+function isSwapped(component, { node }) {
+  const { names, takes } = toldIn(component)
+  const last = (test) => node.openingElement.attributes.findLastIndex(test)
+  return !takes.includes('style') && last(({ type, argument }) => type === 'JSXSpreadAttribute' && names.has(argument.name)) > last(({ name }) => name?.name === 'style')
 }
 
 /** Components whose outermost tag gets the style that they are given: by its name, or together with all else that they are told. */
-async function takersIn(project, lives, all) {
-  const takes = new Set()
+async function takersIn(project, lives, all, tags) {
+  const takes = new Map()
   const handing = []
   for (const [file, { dresses }] of all) {
     const mod = lives.get(file)
     for (const component of mod.components.values()) {
-      const key = `${file}#${component.name}`
       const isOuter = (id) => { const element = mod.elements.get(id); return (component.shown?.some((el) => el.id === id) ?? component.root === id) || Boolean(element && isLaidOver(mod, element) && isOuter(element.parent)) }
-      if (dresses.some(({ id, prop, parts }) => prop === 'style' && isOuter(id) && parts.some(({ given }) => given === 'style'))) takes.add(key)
-      const outer = component.hands && !component.takes.includes('style') ? mod.elements.get(component.hands) : null
       // `{...props}` and then a style of its own: that one is all that is left.
-      if (outer && !outer.node.openingElement.attributes.slice(outer.node.openingElement.attributes.findIndex(({ type }) => type === 'JSXSpreadAttribute')).some(({ name }) => name?.name === 'style')) handing.push({ key, mod, tag: outer.tag })
+      const handed = [mod.elements.get(component.hands)].find((one) => one && isSwapped(component, one))
+      const id = handed?.id ?? dresses.find(({ id, prop, parts }) => prop === 'style' && isOuter(id) && parts.some(({ given }) => given === 'style'))?.id
+      if (!id) continue
+      const { tag } = mod.elements.get(id)
+      const { over, under, isLast } = tags[id]?.style ?? {}
+      const its = handed ? { isLast: true, ...(attrNode(handed, 'style') && { isSwapped: true }) } : { ...(over && { over }), ...(under && { under }), ...(isLast && { isLast }) }
+      const isKnown = dressesOf(mod, tag).length > 0
+      const next = isKnown ? null : await project.componentKey(tag, mod, lives)
+      // A component of a library gets it by its name, and what it does with all else nobody knows.
+      if (isKnown || (!handed && !next)) takes.set(`${file}#${component.name}`, its)
+      else if (next) handing.push({ key: `${file}#${component.name}`, next, its, isSame: Boolean(handed) && !its.isSwapped })
     }
-  }
-  const to = new Map()
-  for (const { key, mod, tag } of handing) {
-    if (dressesOf(mod, tag).length) takes.add(key)
-    else to.set(key, await project.componentKey(tag, mod, lives))
   }
   // One may hand it on to another one that does the same.
   for (let size = -1; size !== takes.size; ) {
     size = takes.size
-    for (const [key, next] of to) if (takes.has(next)) takes.add(key)
+    for (const { key, next, its, isSame } of handing) {
+      const far = takes.get(next)
+      if (!far || takes.has(key)) continue
+      const over = [...new Set([...(its.over ?? []), ...(far.over ?? [])])]
+      const under = [...new Set([...(far.under ?? []), ...(its.under ?? [])])]
+      takes.set(key, { ...(over.length && { over }), ...(under.length && { under }), ...(its.isLast && far.isLast && { isLast: true }), ...((its.isSwapped || (isSame && far.isSwapped)) && { isSwapped: true }) })
+    }
   }
-  return [...takes]
+  return Object.fromEntries(takes)
 }
 
 /** The table of a file that new styles go to: the one that its tags have the most of theirs from. */
@@ -105,11 +136,12 @@ export const targetOf = ({ file, of, id, prop, nth, born }) => `${file} ${of ?? 
 
 /**
  * An edit for a place that the editor has found: a style of the code, or a new one for a block.
- * @param {{ file?: string, of?: string, id?: string, prop?: string, nth?: number, isLast?: boolean, isInTag?: boolean, exact?: string[] }} way without a number it is a new one for the block `id`. With `isLast` it has to stand behind all that the code puts on for a while,
+ * @param {{ file?: string, of?: string, id?: string, prop?: string, nth?: number, isLast?: boolean, isInTag?: boolean, exact?: string[], hidden?: string[] }} way without a number it is a new one for the block `id`. With `isLast` it has to stand behind all that the code puts on for a while,
  *   and with `isInTag` in the tag itself, where it wins over more on the web
  * @param {Record<string, string | null>} css
+ * @param {object[]} [planned] edits that are made together with this one
  */
-export async function lookEdit(project, { file, of, id, prop = 'style', nth, isLast, isInTag, exact }, css) {
+export async function lookEdit(project, { file, of, id, prop = 'style', nth, isLast, isInTag, exact, hidden }, css, planned = []) {
   const { live, element } = of === undefined ? project.find(id) : { live: project.isModule(file) ? project.live(project.read(file)) : null }
   if (!live || (of === undefined && !element)) return null
   const { places, dresses } = placesIn(live)
@@ -118,16 +150,21 @@ export async function lookEdit(project, { file, of, id, prop = 'style', nth, isL
   const isRefused = Object.entries(css).some(([line, value]) => value !== null && /^(align-items|justify-content)$/.test(line))
   const wearsIt = (key) => dresses.some((one) => one.prop === 'style' && one.parts.some((part) => part.key === key) && isOfScroll(one.id))
   if (isRefused && (of === undefined ? prop === 'style' && isOfScroll(id) : wearsIt(`${live.file}#${of}`))) return null
-  const sizes = async (node) => { const names = await sizesAt(project, live, node, Object.entries(css).flatMap(([line, value]) => (value === null ? [] : [line]))); return { ...(names.length && { names }), ...(exact?.length && { exact }) } }
+  const sizes = async (node) => { const names = await sizesAt(project, live, node, Object.entries(css).flatMap(([line, value]) => (value === null ? [] : [line]))); return { ...(names.length && { names }), ...(exact?.length && { exact }), ...(hidden?.length && { hidden }) } }
   if (of !== undefined || nth !== undefined) {
     const place = places.get(of === undefined ? `${id}/${prop}/${nth}` : `${live.file}#${of}`)
     return place?.node ? { file: live.file, ...(of === undefined ? { id, prop, nth } : { of }), ...(await sizes(place.node)) } : null
   }
   const home = homeOf(live)
   const last = isLast && { isLast }
-  if (!home || isInTag) return { file: live.file, id, prop, nth: dresses.find((one) => one.id === id && one.prop === prop)?.parts.filter((part) => part.key?.startsWith(`${id}/${prop}/`)).length ?? 0, born: { ...last }, ...(await sizes(null)) }
+  if (!home || isInTag) {
+    // One that has gone from the tag leaves its number free, and the drafts still know it by that.
+    const taken = [...numbersIn(live, id, prop).keys(), ...project.edits.flatMap((e) => (e.type === 'look' && e.id === id && e.prop === prop && e.nth !== undefined ? [e.nth] : []))]
+    return { file: live.file, id, prop, nth: 1 + Math.max(-1, ...taken), born: { ...last }, ...(await sizes(null)) }
+  }
   const names = new Map()
   for (const one of dresses) for (const { key } of one.parts) { const place = places.get(key); if (place?.entry) names.set(one.id, [...(names.get(one.id) ?? []), place.entry]) }
-  const taken = new Set(home.node.properties.flatMap((p) => p.key?.name ?? p.key?.value ?? []))
+  const isOther = (e) => e.born?.entry && e.file === live.file && e.born.table === home.name && !(e.id === id && e.prop === prop)
+  const taken = new Set([...home.node.properties.flatMap((p) => p.key?.name ?? p.key?.value ?? []), ...planned.filter(isOther).map(({ born }) => born.entry)])
   return { file: live.file, id, prop, born: { table: home.name, entry: entryFor(live, element, taken, ({ id }) => names.get(id) ?? []), ...last }, ...(await sizes(null)) }
 }

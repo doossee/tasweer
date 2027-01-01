@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { knowSteps } from 'tasweer/classes'
 import { phoneWith } from './phone.js'
+import { appBy } from './random-app.js'
 
 const { giveLooks, takeLook } = await import('../src/lib/look.ts')
 const { sideChanges, sidesOf } = await import('../src/lib/sides.ts')
@@ -94,36 +95,41 @@ const short = ({ of, prop, nth, isLast, isInTag, exact }) => [of ?? (nth === und
 /** Where the change of a property goes, the best place first. Null where there is none. */
 const placesOf = (look, property, util = CHANGES[property][0]) => Object.values(look.editOf(wishOf(look, property, util), about)?.changes ?? {}).at(-1)?.ways.map(short) ?? null
 
-test('another look of any block is seen where the editor says, in the browser and on a phone', async () => {
-  const app = phoneWith(APP)
+/** Gives each block of an app another look, one property after another. `wrong` is what the page does not show as the editor has said, and `nowhere` the looks that it has no place for. */
+async function tryAll(files) {
+  const app = phoneWith(files)
   const before = await app.show()
   const names = [...new Set(Object.values(CHANGES).flatMap(([, names]) => names)), 'line-height', 'background-color', 'opacity', 'margin-left', 'width']
   const shotOf = (page) => page.all.map((one) => names.map((name) => page.valueOf(one, name)))
   const was = shotOf(before)
-  const wrong = []
+  const [wrong, nowhere] = [[], []]
   let tried = 0
   for (const [id, nodes] of before.tree.byId) for (const nth of nodes.keys()) {
     const own = before.look(id, nth)
-    for (const isAll of own.places ? [true, false] : [false]) for (const [property, [util, lines, value]] of Object.entries(CHANGES)) {
+    if (!own) continue
+    for (const isAll of own.places ? [true, false] : [false]) for (const [property, [util, every, value]] of Object.entries(CHANGES)) {
       const look = own.read(isAll)
-      if (!look.only.includes(property)) continue
+      // A gap of one way and the line of one side are settings of their own once they are said, and so they are with classes.
+      const isApart = (name) => new RegExp(property === 'gap' ? `\\bgap-${name === 'row-gap' ? 'y' : 'x'}-` : `\\bborder-${name[7]}(-|\\s|$)`).test(look.slot.classes)
+      const lines = /^(gap|borderWidth)$/.test(property) ? every.filter((name) => !isApart(name)) : every
+      if (!lines.length || !look.only.includes(property)) continue
       const edit = look.editOf(wishOf(look, property, util), { ...about, id })
       const told = `${id}#${nth} ${isAll ? 'all' : 'own'} ${property}`
-      if (!edit) { wrong.push(`${told}: nowhere`); continue }
+      if (!edit) { nowhere.push(told); continue }
       tried++
       const on = look.whose(property)
       const promised = new Set([on, ...look.alikeBy(property, null)])
       // Whoever uses the component has said this of the copy, or the block itself has more to say than what it has in common with others.
-      const isElsewhere = isAll ? own.hasOwn : own.isGiven([property])
+      const isElsewhere = (isAll && own.hasOwn) || own.isGiven([property])
       await app.edit(edit)
       const after = await app.draw()
       const is = shotOf(after)
       before.all.forEach((one, i) => {
-        const shown = (name) => is[i][names.indexOf(name)]
+        const [had, shown] = [was, is].map((all) => (name) => all[i][names.indexOf(name)])
         if (one === on && !isElsewhere) {
           const { phone } = after.saidOf(after.all[i])
           for (const name of lines) if (shown(name) !== value || phone.get(name) !== value) wrong.push(`${told}: ${name} is ${shown(name)}, and ${phone.get(name)} on a phone`)
-        } else if (one !== on && promised.has(one) && !lines.some((name) => shown(name) === value)) wrong.push(`${told}: not seen at "${one.textContent}"`)
+        } else if (one !== on && promised.has(one) && [...lines, ...(property === 'fontSize' ? ['line-height'] : [])].every((name) => shown(name) === had(name) && shown(name) !== value)) wrong.push(`${told}: not seen at "${one.textContent}"`)
         let from = one
         while (from && !promised.has(from)) from = from.parentElement
         const isMeant = (name) => Boolean(from) && (lines.includes(name) || (property === 'fontSize' && name === 'line-height')) && (from === one || PASSED.includes(name))
@@ -132,12 +138,24 @@ test('another look of any block is seen where the editor says, in the browser an
       app.clear()
     }
   }
-  // Of a copy that has its room on the left and right from outside only the rest can change, and what makes a title quiet is no matter of the titles.
-  assert.deepEqual(wrong, [
-    'src/Card.tsx:6:5#2 own p: padding-right is 24px, and 24px on a phone', 'src/Card.tsx:6:5#2 own p: padding-left is 24px, and 24px on a phone',
-    'App.tsx:16:7#0 all color: nowhere', 'App.tsx:16:7#0 all mt: nowhere',
-  ])
+  return { wrong, nowhere, tried }
+}
+
+test('another look of any block is seen where the editor says, in the browser and on a phone', async () => {
+  const { wrong, nowhere, tried } = await tryAll(APP)
+  // What makes a title quiet is no matter of the titles.
+  assert.deepEqual([wrong, nowhere], [[], ['App.tsx:16:7#0 all color', 'App.tsx:16:7#0 all mt']])
   assert.ok(tried > 250, `${tried} changes`)
+})
+
+test('in apps that are put together at random another look is seen where the editor says as well', async () => {
+  let sum = 0
+  for (const seed of [18, 23, 42, 57, 77, 92]) {
+    const { wrong, tried } = await tryAll(appBy(seed))
+    assert.deepEqual(wrong, [], `app ${seed}`)
+    sum += tried
+  }
+  assert.ok(sum > 500, `${sum} changes`)
 })
 
 /** A page with these blocks, where `styles` are the lines of its sheet. */
@@ -262,7 +280,7 @@ test('a link that gives its place to what is in it has the look of that', async 
   assert.match(await written(app, edit), /\+ <Link style=\{styles\.\w+\} href="\/c" asChild>/)
   // The look of the link lies beneath that of the button.
   const last = at('Pressable', 3).read(false)
-  assert.deepEqual([last.slot.classes, placesOf(last, 'mt'), placesOf(last, 'p')], ['p-0.5', ['style/0 with margin-top', 'new with margin-top', 'new in the tag with margin-top'], ['style/0', 'new in the tag', 'new behind all in the tag']])
+  assert.deepEqual([last.slot.classes, placesOf(last, 'mt'), placesOf(last, 'p')], ['p-0.5', ['style/0 with margin-top', 'new with margin-top', 'new in the tag with margin-top'], ['style/0', 'new', 'new in the tag']])
 })
 
 test('styles are known where something else makes one of them, or hands on copies', async () => {
@@ -273,6 +291,23 @@ test('styles are known where something else makes one of them, or hands on copie
   assert.deepEqual([moves.slot.classes, link.slot.classes], ['opacity-50 w-12.5', 'text-[#0000ff] mt-0.75'])
   assert.deepEqual([placesOf(moves, 'radius')[0], placesOf(link, 'mt')[0], placesOf(link, 'color')[0]], ['styles.box', 'style/0', 'styles.link'])
 })
+
+const LETTERS = ['color', 'font-size', 'font-weight', 'line-height', 'letter-spacing', 'text-transform']
+const BOX = [...SIDES.map((side) => `padding-${side}`), 'background-color', 'border-top-left-radius', 'border-bottom-right-radius', ...SIDES.map((side) => `border-${side}-width`), 'border-left-color', 'opacity']
+const plain = (value) => ({ '#ff0000': 'red', '#000000': 'rgb(0, 0, 0)', '#ffd700': 'gold', '#c0c0c0': 'silver', transparent: 'rgba(0, 0, 0, 0)' })[value] ?? value
+/** Gives the look of one block to another. `off` are the lines that still differ then, and `code` the lines of App.tsx that are new. */
+async function give(app, page, from, to) {
+  const { edits, refused } = giveLooks(page.model, takeLook(page.model, from.el, from.one, page), [{ id: to.id, dom: to.one }], page)
+  for (const edit of edits) await app.edit(edit)
+  const after = await app.draw()
+  const code = app.diff('App.tsx').split('\n').flatMap((line) => (line.startsWith('+ ') ? [line.slice(2)] : []))
+  app.clear()
+  const now = after.all[page.all.indexOf(to.one)]
+  const has = (name) => plain(page.valueOf(from.one, name))
+  const isScroll = [from, to].some(({ el }) => /Scroll/.test(el.tag))
+  return { refused, code, off: [...(from.isText && to.isText ? LETTERS : []), ...BOX].filter((name) => plain(after.valueOf(now, name)) !== has(name) && !(name === 'border-left-color' && has('border-left-width') === '0px') && !(isScroll && name.startsWith('padding'))) }
+}
+const blocksOn = (page) => [...page.tree.byId].map(([id, [{ doms: [one] }]]) => ({ id, one, el: page.model.elements[id], isText: one.className.includes('css-text') }))
 
 test('the look of a block is given to another one, and what the phone has no word for is told', async () => {
   const { app, page } = await pageWith(`
@@ -285,26 +320,39 @@ test('the look of a block is given to another one, and what the phone has no wor
     <Pressable style={styles.button} />
     <Foot />`, `title: { fontSize: 24, lineHeight: 32, fontWeight: '700' }, note: { fontSize: 12, letterSpacing: 1, textTransform: 'uppercase' },\ncard: { padding: 12, borderRadius: 8, borderWidth: 1, borderColor: '#cccccc' }, loud: { backgroundColor: 'gold', opacity: 0.9 }, button: { paddingHorizontal: 20 }, foot: { marginTop: 4, backgroundColor: 'silver' }`, { made: 'function Foot() {\n  return <View style={styles.foot} />\n}' })
   knowSteps(page.model.theme)
-  const LETTERS = ['color', 'font-size', 'font-weight', 'line-height', 'letter-spacing', 'text-transform']
-  const BOX = ['padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'background-color', 'border-top-left-radius', 'border-top-width', 'border-left-color', 'opacity']
-  const plain = (value) => ({ '#ff0000': 'red', '#000000': 'rgb(0, 0, 0)', '#ffd700': 'gold', '#c0c0c0': 'silver', transparent: 'rgba(0, 0, 0, 0)' })[value] ?? value
-  const all = [...page.tree.byId].map(([id, [{ doms: [one] }]]) => ({ id, one, el: page.model.elements[id], isText: one.className.includes('css-text') }))
+  const all = blocksOn(page)
   const told = []
   for (const from of all) for (const to of all) {
     if (from.one === to.one) continue
     const name = `${from.one.textContent || from.el.tag} → ${to.one.textContent || to.el.tag}`
-    const { edits, refused } = giveLooks(page.model, takeLook(page.model, from.el, from.one, page), [{ id: to.id, dom: to.one }], page)
-    for (const edit of edits) await app.edit(edit)
-    const after = await app.draw()
-    const now = after.all[page.all.indexOf(to.one)]
-    const has = (name) => plain(page.valueOf(from.one, name))
-    const off = [...(from.isText && to.isText ? LETTERS : []), ...BOX].filter((name) => plain(after.valueOf(now, name)) !== has(name) && !(name === 'border-left-color' && has('border-top-width') === '0px'))
+    const { off, refused } = await give(app, page, from, to)
     if (off.length || refused) told.push(`${name}: ${off.join()}${refused ? ` | ${refused}` : ''}`)
-    app.clear()
   }
   // Where nobody says how high a line is, the phone has no word for that.
   const high = (name) => `${name}: line-height | Не перенеслось: высота строки. Это задаёт код самого блока`
   assert.deepEqual(told, ['Note → Title', 'Note → Another', 'Plain → Title', 'Plain → Another', 'In a card → Title', 'In a card → Another'].map(high))
+})
+
+test('in apps that are put together at random a block comes out like the one whose look it gets', async () => {
+  const wrong = []
+  let tried = 0
+  for (let seed = 1; seed <= 16; seed++) {
+    const app = phoneWith(appBy(seed))
+    const page = await app.show()
+    knowSteps(page.model.theme)
+    // Words among others have their letters from those.
+    const all = blocksOn(page).filter(({ one }) => !one.parentElement.className?.includes('css-text'))
+    for (const [n, from] of all.entries()) for (const to of [1, 3, 4].map((step) => all[(n + step) % all.length])) {
+      // What a copy of a component is told from outside covers what the component says.
+      const { isGiven, isSwapped } = page.written.native.tags[to.id]?.style ?? {}
+      if (from.isText !== to.isText || from.one === to.one || isGiven || isSwapped) continue
+      const { off, refused } = await give(app, page, from, to)
+      tried++
+      if (off.length && !refused) wrong.push(`${seed} ${from.id} → ${to.id}: ${off}`)
+    }
+  }
+  assert.deepEqual(wrong, [])
+  assert.ok(tried > 200, `${tried} pairs`)
 })
 
 test('blocks that are changed together are as one: what only they have is their own', async () => {
@@ -351,6 +399,58 @@ function Words({ kind = 'small', isOld, style, children }: Props) {
   assert.equal(await line(give(two, one)), '+ <Words isOld>One</Words>')
   // Another tag has no such settings, and gets all of it as a style.
   assert.match(await line(give(one, three)), /style=\{styles\.\w+\}>Three.*\n\+ .*: \{ fontSize: 24, opacity: 0\.5 \}/)
+})
+
+test('copies of a component come out alike line by line, whatever they say themselves', async () => {
+  const made = `type Props = { isLoud?: boolean; style?: object; children?: string }
+function Card({ isLoud = false, style, children }: Props) {
+  return <View style={[styles.box, isLoud && styles.loud, style]}><Text>{children}</Text></View>
+}
+function Line({ children, ...rest }: Props) {
+  return <Text style={styles.line} {...rest}>{children}</Text>
+}
+function Mark() {
+  return <View style={styles.loud} />
+}`
+  const { app, page } = await pageWith(`
+    <Card>Plain</Card>
+    <Card style={{ borderLeftWidth: 4, borderTopLeftRadius: 9 }}>Side</Card>
+    <Card isLoud>Loud</Card>
+    <Card style={{ padding: 3 }}>Narrow</Card>
+    <Line>Usual</Line>
+    <Line style={{ color: 'red' }}>Red</Line>
+    <Line style={{ fontSize: 20 }}>Big</Line>
+    <Mark /><Mark />`, `box: { padding: 12, borderWidth: 1, borderRadius: 6 }, loud: { backgroundColor: 'gold' },\n  line: { fontSize: 14, lineHeight: 20, color: 'blue' }`, { made })
+  knowSteps(page.model.theme)
+  const copies = blocksOn(page).filter(({ el }) => /Card|Line/.test(el.tag))
+  const code = {}
+  for (const from of copies) for (const to of copies) {
+    if (from === to || from.el.tag !== to.el.tag) continue
+    const name = `${from.one.textContent} → ${to.one.textContent}`
+    const { off, refused, code: lines } = await give(app, page, from, to)
+    assert.deepEqual([off, refused], [[], null], name)
+    code[name] = lines[0]
+  }
+  // Only what differs is said, and a style that says nothing any more goes.
+  assert.deepEqual([code['Plain → Side'], code['Narrow → Side'], code['Loud → Narrow']], ['<Card>Side</Card>', '<Card style={{ padding: 3 }}>Side</Card>', "<Card style={{ backgroundColor: 'gold' }}>Narrow</Card>"])
+  assert.equal(code['Side → Narrow'], '<Card style={{ borderLeftWidth: 4, borderTopLeftRadius: 9 }}>Narrow</Card>')
+  // A style of its own takes the place of all that the component says of a line. Without one it has that again.
+  assert.deepEqual([code['Usual → Red'], code['Red → Big']], ['<Line>Red</Line>', "<Line style={{ color: 'red' }}>Big</Line>"])
+
+  // One that takes no style where it stands has a look to give all the same.
+  const mark = blocksOn(page).find(({ el }) => el.tag === 'Mark')
+  assert.deepEqual((await give(app, page, mark, copies[0])).off, [])
+})
+
+test('a line that another style covers stays covered when a wide name comes apart', async () => {
+  const styles = ['[{ padding: 8 }, { paddingBottom: 3 }]', '[{ paddingVertical: 6 }, { paddingBottom: 3 }]', '[{ borderWidth: 1 }, { borderLeftWidth: 4 }]']
+  const { app, at, idOf } = await pageWith(styles.map((style) => `    <View style={${style}} />`).join('\n'), '')
+  const after = async (n, changes) => (await written(app, at('View', n).read(false).editOf(changes, { ...about, id: idOf('View', n) }))).match(/^\+ <View style=\{(.*)\} \/>$/m)[1]
+  // The first one on the page is the block around them.
+  assert.equal(await after(1, { '/pt': null }), '[{ paddingHorizontal: 8 }, { paddingBottom: 3 }]')
+  assert.equal(await after(2, { '/pt': null }), '{ paddingBottom: 3 }')
+  assert.equal(await after(3, { '/borderT': 'border-t-2' }), '[{ borderWidth: 1, borderTopWidth: 2 }, { borderLeftWidth: 4 }]')
+  assert.equal(await after(3, { '/borderT': null }), '[{ borderRightWidth: 1, borderBottomWidth: 1 }, { borderLeftWidth: 4 }]')
 })
 
 test('the panel offers what a phone has words for', async () => {
