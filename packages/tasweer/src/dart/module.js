@@ -1,7 +1,7 @@
 // Reads one Dart file and describes what the editor can address in it: its widgets, the way it does with JSX.
 import { children } from '../nodes.js'
 import { settle } from './built.js'
-import { Libraries, unitOf } from './libraries.js'
+import { Libraries, OF_FLUTTER, unitOf } from './libraries.js'
 import { later } from './later.js'
 import { fillIn, listIn } from './lists.js'
 import { AROUND, isDressed, lookOf } from './look.js'
@@ -135,6 +135,8 @@ export function parseDart(file, code, draft = false) {
     },
     /** What the code puts between all the widgets of a row: it is no element, but the gap of that row. */
     fills: [],
+    /** What widgets are told in one and is no widget itself. */
+    objects: [],
     /** The files that the looks of own widgets were read from, with the code that they had then. */
     get readFrom() {
       return dressed(mod) && rests.readFrom
@@ -371,6 +373,25 @@ export function parseDart(file, code, draft = false) {
   /** What of a page a person sees first: a widget of the project, or what a whole page stands on. */
   const isGround = ({ thing, tag }) => thing.unit.path.startsWith(`${root}/`) || GROUND.test(tag)
 
+  const objects = new Map()
+  /**
+   * What a widget of Flutter is told in one, `InputDecoration(prefixIcon: Icon(…))`: it is no widget, and has places for some by name all the same.
+   * @param {{ node: object, up: object }} way down to the call that makes it
+   */
+  const objectOf = (way) => {
+    const { node } = way
+    if (node.type !== 'Call') return null
+    if (!objects.has(node)) {
+      const { name, prefix, way: how = '' } = madeIn(node) ?? {}
+      const thing = name ? thingOf(name, prefix) : null
+      const isOne = thing?.sort === 'class' && OF_FLUTTER.test(thing.unit.path) && thing.ways.has(how) && !libraries.sortOf(thing)
+      const chain = []
+      if (isOne) for (let up = way; up; up = up.up) chain.unshift(up.node)
+      objects.set(node, isOne ? { tag: name, node, thing, how, told: libraries.toldBy(thing, how), way: chain } : null)
+    }
+    return objects.get(node)
+  }
+
   const visitRow = (list, ctx) => list.list.forEach((unit, i) => visit(unit, { ...ctx, list, slot: null, unit: i, unitNode: unit, around: [], page: null }))
 
   const visit = (node, ctx) => {
@@ -391,6 +412,11 @@ export function parseDart(file, code, draft = false) {
       if (LOOPS.test(node.callee.name) || /Builder(Delegate)?$/.test(name)) next.loop = true
       if (/^run(App|Widget)$/.test(node.callee.name)) next.isSite = true
       if (ROUTE.test(name)) return node.args.list.forEach((arg) => visit(arg, { ...next, way: { node: node.args, up: next.way }, page: OPENED.test(arg.name) ? { base: null } : null }))
+    }
+    if (node.type === 'Arg') {
+      const holder = objectOf(ctx.way.up)
+      const about = holder && (node.name ? holder.told.find((t) => t.name === node.name) : holder.told.filter((t) => !t.named)[holder.node.args.list.filter((a) => !a.name).indexOf(node)])
+      if (about?.kind?.name === 'Widget') return visit(node.value, { ...next, ...ALONE, slot: { attr: node, holder }, unit: 0, unitNode: node.value })
     }
     // One that is only asked how large it is, `AppBar().preferredSize`, is never seen.
     if (node.type === 'Member' && node.name === 'preferredSize' && node.value.type === 'Call' && widgetOf(node.value)) return
@@ -420,6 +446,7 @@ export function parseDart(file, code, draft = false) {
   }
   visit(tree, { owner: null, ...ALONE, loop: false, way: null })
   settle(mod, calls, { at: { scope: unit, libraries }, placeOf, dress, isGround })
+  mod.objects = [...objects.values()].filter(Boolean)
   for (const component of mod.components.values()) Object.assign(component, about(component, mod))
   return mod
 }

@@ -128,6 +128,44 @@ class NavigationBar extends StatelessWidget {
   final ValueChanged<int>? onDestinationSelected;
 }
 
+class BottomNavigationBarItem {
+  const BottomNavigationBarItem({required this.icon, this.label, Widget? activeIcon}) : activeIcon = activeIcon ?? icon;
+  final Widget icon;
+  final Widget activeIcon;
+  final String? label;
+}
+
+class BottomNavigationBar extends StatefulWidget {
+  BottomNavigationBar({super.key, required this.items, this.onTap, this.currentIndex = 0}) : assert(items.length >= 2);
+  final List<BottomNavigationBarItem> items;
+  final ValueChanged<int>? onTap;
+  final int currentIndex;
+}
+
+class DataColumn {
+  const DataColumn({required this.label, this.numeric = false});
+  final Widget label;
+  final bool numeric;
+}
+
+class DataCell {
+  const DataCell(this.child, {this.placeholder = false});
+  final Widget child;
+  final bool placeholder;
+}
+
+class DataRow {
+  const DataRow({this.selected = false, required this.cells});
+  final bool selected;
+  final List<DataCell> cells;
+}
+
+class DataTable extends StatelessWidget {
+  DataTable({super.key, required this.columns, required this.rows});
+  final List<DataColumn> columns;
+  final List<DataRow> rows;
+}
+
 class DropdownMenuItem<T> extends StatelessWidget {
   const DropdownMenuItem({super.key, this.value, required this.child});
   final T? value;
