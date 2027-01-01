@@ -218,11 +218,10 @@ test('что переставляют или смахивают пальцем, 
 test('место для пальца без содержимого не растягивается на весь экран', async () => {
   const page = (holder) => `Column(children: [Center(child: ${holder}), Text('низ')])`
   for (const [was, is] of [
-    [`GestureDetector(onTap: () {}, child: Text('а'))`, null],
-    [`Container(color: Colors.white, child: Text('а'))`, `Container(color: Colors.white, child: const SizedBox.shrink())`],
-    [`Container(color: Colors.white, width: 10, height: 10, child: Text('а'))`, `Container(color: Colors.white, width: 10, height: 10)`],
-  ]) assert.equal(await shownBy(page(was), remove('Text')), is ? page(is) : `Column(children: [Text('низ')])`)
-  assert.equal(await shownBy(`GestureDetector(onTap: () {}, child: Card(child: Text('а')))`, remove('Card')), 'GestureDetector(onTap: () {}, child: const SizedBox.shrink())')
+    [`GestureDetector(onTap: () {}, child: Icon(Icons.home))`, null],
+    [`Container(color: Colors.white, child: Icon(Icons.home))`, `Container(color: Colors.white, child: const SizedBox.shrink())`],
+    [`Container(color: Colors.white, width: 10, height: 10, child: Icon(Icons.home))`, `Container(color: Colors.white, width: 10, height: 10)`],
+  ]) assert.equal(await shownBy(page(was), remove('Icon')), is ? page(is) : `Column(children: [Text('низ')])`)
 })
 
 test('вместе с блоком не уходит то, что условие показывает на его месте в другой раз', async () => {

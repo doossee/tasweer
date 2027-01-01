@@ -20,6 +20,7 @@ import { argOf, constAt, fixedBy, fixPoints, saysConst, textOf, unfix } from './
 /**
  * What is known of a change beside that what changes.
  * @typedef {object} Change
+ * @property {boolean} isWhole whether it is about a block, and not about one widget of it alone
  * @property {Record<'p' | 'm', Record<string, number>>} room the room that a widget has without being told, as it is on the page
  * @property {{ x?: boolean, y?: boolean }} [fixed] whether what stands around the block says how large it is there
  * @property {() => string} born gives the next id for a widget that is new
@@ -44,6 +45,7 @@ const MADE = {
   paint: ['bg', 'borderWidth', 'borderColor', 'shadow'], radius: ['radius'], p: SIDES.map((side) => `p${side}`), m: SIDES.map((side) => `m${side}`),
   size: ['w', 'h', 'minW', 'maxW', 'minH', 'maxH'], opacity: ['opacity'], at: ['innerAt'],
 }
+const makes = new WeakMap()
 /**
  * What else a block can be told than what its widgets can say now.
  * @param {object} mod
@@ -51,7 +53,10 @@ const MADE = {
  * @returns {string[]}
  */
 export function makesOf(mod, block) {
-  if (!canHold(mod, block)) return []
+  if (!makes.has(block)) makes.set(block, canHold(mod, block) ? findMakes(block) : [])
+  return makes.get(block)
+}
+function findMakes(block) {
   const { owners } = joinedLook(block)
   return Object.values(MADE).flatMap((all) => {
     const left = all.filter((property) => !owners.has(property))
@@ -146,7 +151,9 @@ function isIdle(mod, block, element, changes) {
   if (!held || (element === block.core && (block.sort !== 'box' || block.members.length < 2))) return false
   const gone = (property) => `/${property}` in changes && (!changes[`/${property}`] || isNone(changes[`/${property}`]))
   const said = saidBy(element)
-  if (!said.size || ![...said.keys()].every(gone) || Object.values(changes).some((cls) => cls && !isNone(cls))) return false
+  // What others may set stays there for them, and only the usual value of it goes.
+  const { asks = {} } = element.className
+  if (!said.size || ![...said.keys()].every((property) => gone(property) && !(property in asks)) || Object.values(changes).some((cls) => cls && !isNone(cls))) return false
   return element.node.args.list.every(({ name, value }) => (EMPTY[name] ? EMPTY[name](mod.code.slice(value.start, value.end)) : SAID.test(name)))
 }
 /** What the look of a shell is told by. */
@@ -161,7 +168,7 @@ function cornersIn(block, own) {
  * The next step of a change of a block's look: one of its widgets is written at a time.
  * @param {import('magic-string').default} s
  * @param {object} mod
- * @param {object} element the block, or a widget of one that is meant alone
+ * @param {object} element the block, or the widget that is meant alone
  * @param {Change} d
  * @param {Record<string, string | null>} changes
  * @returns {Record<string, string | null>} what is left for the steps after it
@@ -169,7 +176,7 @@ function cornersIn(block, own) {
 export function reshell(s, mod, element, d, changes) {
   if (Object.keys(changes).some((key) => !key.startsWith('/'))) throw new EditError('Во Flutter вид не меняется по ширине экрана или по нажатию. Попросите Claude.')
   const block = joined(mod, element)
-  const isAlone = block.core !== element
+  const isAlone = !d.isWhole || block.core !== element
   const { classes, owners } = isAlone ? { classes: element.className?.classes ?? '', owners: new Map() } : joinedLook(block)
   const [was, look] = [classes, changeClasses(classes, changes)].map(byProperty)
   const changed = Object.keys(changes).map((key) => key.slice(1)).filter((property) => look.get(property) !== was.get(property))

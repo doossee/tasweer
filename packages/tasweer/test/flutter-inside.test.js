@@ -208,7 +208,7 @@ test('в состоянии виджета то же говорит widget, и �
   void _press() => setState(() => _shown = Colors.red);
   Color get _ground => widget.color;
 `)
-  assert.deepEqual([(await look(own)).classes, (await look(own, 'Icon')).classes, (await look(own, 'Card')).classes], ['px-8 bg-Colors.red', 'size-14', 'bg-Colors.red'])
+  assert.deepEqual([(await look(own)).classes, (await look(own, 'Icon')).classes, (await look(own, 'Card')).classes], ['px-8 bg-Colors.red flex flex-row', 'size-14', 'bg-Colors.red'])
   assert.equal(await change(own, { '/bg': 'bg-Colors.white' }), line(own, 'this.color = Colors.red', 'this.color = Colors.white'))
   assert.equal(await change(own, { '/bg': 'bg-Colors.white' }, 'Card'), line(own, 'this.color = Colors.red', 'this.color = Colors.white'))
   assert.equal(await change(own, { '/size': 'size-20' }, 'Icon'), line(own, 'widget.size ?? 14', 'widget.size ?? 20'))

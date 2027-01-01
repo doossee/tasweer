@@ -41,6 +41,7 @@ const SETTINGS = new Map(
     'TabBar': 'isScrollable',
     'NavigationBar': 'labelBehavior',
     'Badge': 'isLabelVisible',
+    'Tooltip': 'message',
     'AspectRatio': 'aspectRatio',
     'FractionallySizedBox': 'widthFactor heightFactor',
   }).flatMap(([tags, names]) => tags.split(' ').map((tag) => [tag, names.split(' ')]))

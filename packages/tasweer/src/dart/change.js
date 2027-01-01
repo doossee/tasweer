@@ -35,7 +35,7 @@ import { reshell } from './reshell.js'
 import { restyle } from './restyle.js'
 import { mainOf, sideBy, siteOf } from './room.js'
 import { bared, insert, isTall, indented, noteOf, remove, rowOf, startOf } from './rows.js'
-import { joined, joinedLook } from './shells.js'
+import { inCode, joined, joinedLook, movesAs } from './shells.js'
 import { isLoose } from './spacing.js'
 import { isPiece, isSpan } from './spans.js'
 import { spotFor } from './spots.js'
@@ -81,6 +81,13 @@ function movable(mod, id) {
   if (!element.list || element.page) throw new EditError('Это основа страницы или компонента, отдельно её не взять.')
   if (!element.whole) throw new EditError(element.loop ? 'Этот блок повторяется из списка в коде.' : 'Этот блок собирается в коде, отдельно его не взять.')
   return element
+}
+/** Which widget of a block is told something: the block itself, or what is around it where only that knows such a thing. */
+function toldIn(mod, { id, name, joined: isWhole }) {
+  const element = need(mod, id)
+  const { core, members } = joined(mod, element)
+  const knows = (one) => one.told.some((t) => t.name === name) || (name === KIND && kindsOf(one)) || withinOf(one, name)
+  return (isWhole && core === element && members.findLast(knows)) || element
 }
 /** What is around a block, without the block. */
 const above = (way, node) => way.slice(0, way.indexOf(node))
@@ -648,7 +655,7 @@ const change = {
     })
   },
   prop(mod, edit) {
-    const element = need(mod, edit.id)
+    const element = toldIn(mod, edit)
     const { node, told, thing } = element
     const about = told.find((t) => t.name === edit.name)
     if (!about && edit.name === KIND && kindsOf(element)) return inSteps(mod, (s) => turn(s, mod, element, edit.value))
@@ -708,10 +715,10 @@ const change = {
     let now = mod
     const element = need(mod, edit.target)
     const block = joined(mod, element)
-    const isWhole = block.core === element
+    const isWhole = Boolean(edit.joined) && block.core === element
     let left = counted(isWhole ? joinedLook(block).classes : element.className?.classes ?? '', edit.changes, unitsIn(mod))
     let boxes = 0
-    const d = { room: roomOf(edit), fixed: edit.fixed, made: new Map(), born: () => bornId(mod.file, edit.uid, 2000 + boxes++) }
+    const d = { isWhole, room: roomOf(edit), fixed: edit.fixed, made: new Map(), born: () => bornId(mod.file, edit.uid, 2000 + boxes++) }
     for (let n = 0; Object.keys(left).length; n++) {
       if (n > 40) throw new EditError('С этой правкой код уже не прочитать, поэтому она не сделана.')
       const s = new MagicString(now.code)
@@ -935,11 +942,21 @@ const ROOM = /^\/(w|h|size|minW|minH|maxW|maxH|stretch|direction|items)$/
 /** Whether an edit may leave a widget where the room has no end. */
 const isMoving = ({ type, changes = {} }) => ['insert', 'move', 'duplicate', 'wrap', 'prop'].includes(type) || Object.keys(changes).some((key) => ROOM.test(key))
 
+/** What the editor says of a block, in the words for the widgets that it is made of. */
+function ofBlocks(mod, edit) {
+  if (!edit.joined) return edit
+  const isWrap = edit.type === 'wrap' && (!edit.last || edit.last === edit.id)
+  const headOf = (id) => (mod.elements.has(id) ? movesAs(mod, mod.elements.get(id), isWrap).id : id)
+  const ends = /^(move|remove|duplicate|wrap)$/.test(edit.type) ? { id: headOf(edit.id), ...(edit.last && { last: headOf(edit.last) }) } : {}
+  return { ...edit, ...ends, ...(edit.place && { place: inCode(mod, edit.place) }) }
+}
+
 /** The file after one edit, read already. */
-export function applyDart(mod, edit) {
-  if (!Object.hasOwn(change, edit.type)) throw new EditError('Во Flutter такую правку сделать нельзя. Попросите Claude.')
-  const told = (now) => inSteps(now, (s, one) => handContext(s, one, mod))
-  const changed = withoutUnasked(mod, told(withOwn(mod, withPairs(mod, told(change[edit.type](mod, edit)), edit))))
+export function applyDart(mod, told) {
+  if (!Object.hasOwn(change, told.type)) throw new EditError('Во Flutter такую правку сделать нельзя. Попросите Claude.')
+  const edit = ofBlocks(mod, told)
+  const handed = (now) => inSteps(now, (s, one) => handContext(s, one, mod))
+  const changed = withoutUnasked(mod, handed(withOwn(mod, withPairs(mod, handed(change[edit.type](mod, edit)), edit))))
   const moved = () => {
     const now = named(changed, edit.uid)
     if (/^(move|insert)$/.test(edit.type)) checkEnds(mod, now, edit)

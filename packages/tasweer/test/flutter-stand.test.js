@@ -126,15 +126,18 @@ test('чего без размера не бывает, того правка в
   assert.equal(await shownBy(inList(`Row(children: [Expanded(child: Container(child: Text('а')))])`), dress('Container', { '/stretch': null })), inList(`Row(children: [Container(child: Text('а'))])`))
   await assert.rejects(edited(inList(`Container(height: 100, child: PageView(children: [Text('а')]))`), dress('Container', { '/h': null })), unsized('высоты'))
   // Beside others in a page it may still have what is left.
-  assert.equal(await shownBy(inBody(`Column(children: [Container(height: 100, child: ListView())])`), dress('Container', { '/h': null })), inBody(`Column(children: [Expanded(child: Container(child: ListView()))])`))
+  assert.equal(await shownBy(inBody(`Column(children: [Container(height: 100, child: ListView())])`), dress('Container', { '/h': null })), inBody(`Column(children: [Expanded(child: ListView())])`))
 })
 
 test('то, что лежит поверх других, оборачивается на своём месте, а унесённое оттуда получает размер', async () => {
   const [fill, sale] = [`Positioned.fill(child: Container(color: Colors.red))`, `Positioned(top: 8, right: 8, child: Text('скидка'))`]
   const page = (...cover) => inList(`SizedBox(width: 240, height: 120, child: Stack(children: [${cover.join(', ')}])), Text('а')`)
+  const styled = (child) => inList(`SizedBox(width: 240, height: 120, child: DefaultTextStyle(style: TextStyle(fontSize: 14), child: ${child})), Text('а')`)
   assert.equal(await shownBy(page(fill, sale), wrap('Container')), page(`Positioned.fill(child: ${ROW}[Expanded(child: Container(color: Colors.red))]))`, sale))
   assert.equal(await shownBy(page(fill, sale), move('Container', 0, after('Text', 1))), page(sale).replace(/\]\)\)$/, ', Container(color: Colors.red, height: 120)]))'))
-  assert.equal(await shownBy(page(fill, sale), move('Stack', 0, after('Text', 1))), inList(`SizedBox(width: 240, height: 120), Text('а'), SizedBox(height: 120, child: Stack(children: [${fill}, ${sale}]))`))
+  // One that says its size itself takes that along.
+  assert.equal(await shownBy(page(fill, sale), move('Stack', 0, after('Text', 1))), inList(`Text('а'), SizedBox(width: 240, height: 120, child: Stack(children: [${fill}, ${sale}]))`))
+  assert.equal(await shownBy(styled(`Stack(children: [${fill}, ${sale}])`), move('Stack', 0, after('Text', 1))), styled('const SizedBox.shrink()').replace(/\]\)\)$/, `, SizedBox(height: 120, child: Stack(children: [${fill}, ${sale}]))]))`))
 })
 
 test('приложение целиком и свободное место никуда не переносятся', async () => {
@@ -166,7 +169,7 @@ test('вокруг пункта меню ничего не ставится: с�
 test('размер пишется так, как пишет их проект, и новый блок можно выбрать и изменить', async () => {
   const lab = await edited(over(`Expanded(child: PageView(children: [Text('б')]))`, `Text('а')`), move('PageView', 0, into('ListView')))
   const box = lab.at(PAGE, 'SizedBox')
-  assert.match(box, /\+[\w-]+:10\d\d$/)
+  assert.match(lab.widget(PAGE, 'SizedBox'), /\+[\w-]+:10\d\d$/)
   await lab.project.stage({ type: 'class', target: box, changes: { '/h': 'h-120' } }, 'высота')
   assert.match(lab.code(PAGE), /SizedBox\(height: 120, child: PageView/)
 })

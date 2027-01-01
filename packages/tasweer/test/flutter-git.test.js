@@ -148,7 +148,7 @@ class ListPage extends StatelessWidget {
 }
 ` })
   // A draft in the file that goes elsewhere, one that brings an import of it, and a file of the person's own that git does not know of.
-  await call('edit', { edit: { type: 'class', target: (await find((e) => e.file === CARD && e.tag === 'Container')).id, changes: { '/p': 'p-20' } } })
+  await call('edit', { edit: { type: 'class', target: (await find((e) => e.file === CARD && e.shells?.includes('Container'))).id, changes: { '/p': 'p-20' } } })
   await call('edit', { edit: { type: 'insert', place: { into: (await find((e) => e.file === CART && e.tag === 'Column')).id, index: 0 }, componentKey: `${CARD}#ProductCard` } })
   fs.writeFileSync(path.join(root, 'lib/own.dart'), "import 'widgets/product_card.dart';\nimport 'package:shop/widgets/app_button.dart';\nimport '/widgets/app_badge.dart';\nimport '/widgets/product_card.dart' as cards;\n\nconst own = [ProductCard(title: 'Мёд', price: '1'), AppButton(label: 'Да')];\n")
   const card = read(CARD)

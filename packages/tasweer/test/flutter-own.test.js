@@ -225,7 +225,7 @@ test('страница узнаёт, какой виджет внутри нос
   const [pages, places] = [page, inner].map(placesOf)
   assert.deepEqual(pages.map(({ tag, of }) => [tag, of]), [['Danger', 'lib/own.dart Danger']])
   // The colour of the button in it is told to a button, and that wears it in a box.
-  const at = (tag, nth = 0) => lab.at(OWN, tag, nth)
+  const at = (tag) => lab.widget(OWN, tag)
   assert.deepEqual(wearsOf(inner, places), {
     'lib/own.dart AppButton': { [at('Container')]: ['bg', 'w', 'h', 'radius', 'p', 'px', 'py', 'pl', 'pt', 'pr', 'pb'], [at('Text')]: ['color'] },
     'lib/own.dart Danger': { [at('AppButton')]: ['bg'] },

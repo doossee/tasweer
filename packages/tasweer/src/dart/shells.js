@@ -3,6 +3,8 @@
 // say more of it. Nothing of this changes the code. A shell stays a widget that can be found by its own id, but what is known of a block, and what is done with it, is that of all of them together.
 import { classKey, tokens } from '../classes.js'
 import { OF_FLUTTER } from './libraries.js'
+import { isLone } from './lone.js'
+import { standing } from './standing.js'
 import { argOf, bare } from './values.js'
 
 /** Widgets that say something of the one in them, and nothing else. */
@@ -193,8 +195,39 @@ export function standsFor(mod, element) {
   const { core, members } = joined(mod, element)
   return core === element ? members[0] : element
 }
+/** Whether there is a place for one alone. In a list a block has its place among others. */
+const isOnly = (mod, element) => !element.list || isLone(mod, element)
+/**
+ * What goes along with a block, and what others come to stand beside. In a list that is all of it. In a place for one alone, a page or a card, the widget that says where something stands there belongs to the
+ * place, and so does one that keeps it clear of the edges of the screen: whatever comes there next stands in the same way.
+ * @param {boolean} [isInside] whether it is about what comes between a block and its place: that takes over from the block where it stands
+ */
+export function movesAs(mod, element, isInside = false) {
+  const { core, members, roles } = joined(mod, element)
+  if (core !== element) return element
+  const isAlone = isOnly(mod, standing(members[0]))
+  return isAlone || isInside ? members[members.findLastIndex((one, i) => roles[i] === 'self' || (isAlone && classOf(one) === 'SafeArea')) + 1] : members[0]
+}
 /** Whether a widget only says more of a block. */
 export const isPartOf = (mod, element) => joined(mod, element).core !== element
+/** What holds the words of a badge, or nothing where there is none: an icon may come to them, and then that holds both. So it is with words that are a whole page or component, as nothing comes beside one. @param {Block} block */
+export function holderIn(mod, block) {
+  const isBadge = () => shellsIn(block).some(({ role, shell }) => role === 'box' && [...shell.said.keys()].some((property) => kindOf(property) === 'paint'))
+  return block.sort === 'says' && block.roles.includes('box') && (isBadge() || !standing(movesAs(mod, block.core)).list) ? block.members[block.roles.lastIndexOf('box')] : null
+}
+/**
+ * A place beside a block or in it, by the widgets that stand for that in the code.
+ * @template {{ into?: string, before?: string, after?: string }} Place
+ * @param {Place} place
+ * @returns {Place}
+ */
+export function inCode(mod, place) {
+  const [side] = ['into', 'before', 'after'].filter((one) => place[one])
+  const element = mod.elements.get(place[side])
+  if (!element) return place
+  const block = joined(mod, element)
+  return { ...place, [side]: (side === 'into' ? (block.core === element && holderIn(mod, block)) || element : movesAs(mod, element)).id }
+}
 
 // --- What is known of a block -----------------------------------------------------------------------------------------------------
 
@@ -231,9 +264,16 @@ export const toBlock = (role, changes) => each(changes, (property) => asSaid(rol
  * The look of one of them, in the words for the whole block.
  * @typedef {{ element: object, role: Role | 'core', isClear: boolean, all: { cls: string, property: string }[], can: Set<string>, busy: Set<string>, says: Set<string>, mentions: Set<string>, asks: Map<string, string[]> }} Voice
  */
+/** These have a look that is not the block's: that of a hint which comes up, or of a sign that something is loading. Only what is seen of a tap lies on the block itself. */
+const isAside = (name) => CLEAR.test(name) && !/^Ink/.test(name)
+/** How a widget stands among others, whatever it is. */
+const STANDS = /^(stretch|position|top|right|bottom|left)$/
 /** @returns {Voice} */
 function voiceOf(element, role) {
-  const { classes = '', can = [], busy = [], asks = {} } = element.className ?? {}
+  const look = element.className ?? {}
+  const isMeant = (property) => !isAside(classOf(element)) || STANDS.test(property)
+  const [can, busy] = [look.can ?? [], look.busy ?? []].map((list) => list.filter(isMeant))
+  const [classes, asks] = [tokens(look.classes ?? '').filter((cls) => !classKey(cls) || isMeant(classKey(cls).slice(1))).join(' '), look.asks ?? {}]
   const named = (property) => asSaid(role, property)
   const all = tokens(classes).flatMap((cls) => (classKey(cls) ? [{ cls: said(role, cls), property: named(classKey(cls).slice(1)) }] : []))
   const [may, decided] = [can, busy].map((list) => new Set(list.map(named)))

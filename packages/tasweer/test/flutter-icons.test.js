@@ -119,7 +119,7 @@ test('новая иконка встаёт в один ряд со словам�
       ],
     ))`)
   // Whatever the app counts its sizes in, the new ones are counted in as well.
-  const scaled = await put(`Padding(padding: EdgeInsets.symmetric(horizontal: 16.w), child: Text('Дом'))`, 'after', {}, { others: `Row(children: [Icon(Icons.home, size: 20.r), Icon(Icons.home, size: 20.r)])`, imports: SIZES, code: true })
+  const scaled = await put(`Padding(padding: EdgeInsets.symmetric(horizontal: 16.w), child: Text('Дом'))`, 'into', {}, { others: `Row(children: [Icon(Icons.home, size: 20.r), Icon(Icons.home, size: 20.r)])`, imports: SIZES, code: true })
   assert.match(scaled, /child: Row\(\n +mainAxisSize: MainAxisSize\.min,\n +spacing: 8\.w,\n/)
   assert.match(scaled, /Icon\(Icons\.star, size: 20\.r\),/)
 })

@@ -117,7 +117,7 @@ test('у вещи, которую код берёт из списка по но�
 
 test('виджет, у которого только спрашивают размер, не блок страницы', async () => {
   const lab = await shop({ [PAGE]: pageWith(`Container(height: AppBar(title: Text('а')).preferredSize.height, child: Text('б'))`) })
-  assert.deepEqual(Object.values((await lab.project.model()).elements).filter((e) => e.file === PAGE).map((e) => e.tag), ['Container', 'Text'])
+  assert.deepEqual(Object.values((await lab.project.model()).elements).filter((e) => e.file === PAGE).map((e) => [e.tag, e.shells]), [['Text', ['Container']]])
 })
 
 test('список, из которого ушёл последний блок, сам говорит, для чего он, если этого не говорит код вокруг', async () => {
@@ -185,25 +185,27 @@ test('то, что собирается на экране, постоянным 
   const route = (start, call) => `import 'package:flutter/material.dart';\n\nclass Slide extends PageRouteBuilder {\n  ${start}Slide({this.page}) : super(${call});\n  final Widget? page;\n}\n`
   const wrapped = async (code, tag) => (await edited(code, wrap(tag))).code(PAGE).match(/super\((.*?)\);\n  final/s)[1].replace(/\s+/g, ' ').replace(/, (?=[\])])/g, '').replace(/(?<=[[(]) /g, '')
   const row = (inside) => `Row(mainAxisSize: MainAxisSize.min, spacing: AppSpacing.md, children: [${inside}])`
-  const moving = `Align(child: Icon(Icons.home, size: animation.value))`
-  assert.equal(await wrapped(route('', `transitionsBuilder: (context, animation, second, child) {\n    return ${moving};\n  }`), 'Align'), `transitionsBuilder: (context, animation, second, child) { return ${row(moving)}; }`)
+  const moving = `Card(child: Icon(Icons.home, size: animation.value))`
+  assert.equal(await wrapped(route('', `transitionsBuilder: (context, animation, second, child) {\n    return ${moving};\n  }`), 'Card'), `transitionsBuilder: (context, animation, second, child) { return ${row(moving)}; }`)
   assert.equal(await wrapped(route('', `page: Text('а')`), 'Text'), `page: ${row(`Text('а')`)}`)
   // What stands there with nothing said about it has to be known before the app runs only where the whole is.
   assert.equal(await wrapped(route('const ', `page: const Text('а')`), 'Text'), `page: const ${row(`Text('а')`)}`)
 })
 
-const SOME = `Column(children: [if (count > 0) Text('1'), Text('2'), Center(child: Text('3')), Container(child: count > 1 ? Text('4') : null), SizedBox(), ...[Text('5'), Text('6')]])`
+const SOME = `Column(children: [if (count > 0) Text('1'), Text('2'), Card(child: Divider()), Container(child: count > 1 ? Text('4') : null), SizedBox(), ...[Text('5'), Text('6')]])`
 const some = { before: '    final int count = 3;\n    final Widget? child = null;\n' }
 
 test('условие идёт за блоком и пишется так, как это может стоять на новом месте', async () => {
   for (const [title, make, after] of [
-    ['один из многих становится единственным', move('Text', 0, (at) => ({ into: at('SizedBox') })), `Column(children: [Text('2'), Center(child: Text('3')), Container(child: count > 1 ? Text('4') : null), SizedBox(child: count > 0 ? Text('1') : null), ...[Text('5'), Text('6')]])`],
-    ['рядом с единственным появляется колонка, а в ней он опять один из многих', move('Text', 0, (at) => ({ after: at('Text', 2) })), `Column(children: [Text('2'), Center(child: Column(mainAxisSize: MainAxisSize.min, children: [Text('3'), if (count > 0) Text('1')])), Container(child: count > 1 ? Text('4') : null), SizedBox(), ...[Text('5'), Text('6')]])`],
-    ['единственный становится одним из многих', move('Text', 3, (at) => ({ after: at('Text', 1) })), `Column(children: [if (count > 0) Text('1'), Text('2'), if (count > 1) Text('4'), Center(child: Text('3')), Container(), SizedBox(), ...[Text('5'), Text('6')]])`],
-    ['и остаётся единственным', move('Text', 3, (at) => ({ into: at('SizedBox') })), `Column(children: [if (count > 0) Text('1'), Text('2'), Center(child: Text('3')), Container(), SizedBox(child: count > 1 ? Text('4') : null), ...[Text('5'), Text('6')]])`],
-    ['копия показывается тогда же', copy('Text', 3), `Column(children: [if (count > 0) Text('1'), Text('2'), Center(child: Text('3')), Container(child: count > 1 ? Column(mainAxisSize: MainAxisSize.min, children: [Text('4'), Text('4')]) : null), SizedBox(), ...[Text('5'), Text('6')]])`],
-    ['а сосед показывается всегда', move('Text', 1, (at) => ({ after: at('Text', 3) })), `Column(children: [if (count > 0) Text('1'), Center(child: Text('3')), Container(child: Column(mainAxisSize: MainAxisSize.min, children: [if (count > 1) Text('4'), Text('2')])), SizedBox(), ...[Text('5'), Text('6')]])`],
+    ['один из многих становится единственным', move('Text', 0, (at) => ({ into: at('SizedBox') })), `Column(children: [Text('2'), Card(child: Divider()), Container(child: count > 1 ? Text('4') : null), SizedBox(child: count > 0 ? Text('1') : null), ...[Text('5'), Text('6')]])`],
+    ['рядом с единственным появляется колонка, а в ней он опять один из многих', move('Text', 0, (at) => ({ after: at('Divider') })), `Column(children: [Text('2'), Card(child: Column(mainAxisSize: MainAxisSize.min, children: [Divider(), if (count > 0) Text('1')])), Container(child: count > 1 ? Text('4') : null), SizedBox(), ...[Text('5'), Text('6')]])`],
+    ['единственный становится одним из многих', move('Text', 2, (at) => ({ after: at('Text', 1) })), `Column(children: [if (count > 0) Text('1'), Text('2'), if (count > 1) Text('4'), Card(child: Divider()), Container(), SizedBox(), ...[Text('5'), Text('6')]])`],
+    ['и остаётся единственным', move('Text', 2, (at) => ({ into: at('SizedBox') })), `Column(children: [if (count > 0) Text('1'), Text('2'), Card(child: Divider()), Container(), SizedBox(child: count > 1 ? Text('4') : null), ...[Text('5'), Text('6')]])`],
+    ['копия показывается тогда же', copy('Text', 2), `Column(children: [if (count > 0) Text('1'), Text('2'), Card(child: Divider()), Container(child: count > 1 ? Column(mainAxisSize: MainAxisSize.min, children: [Text('4'), Text('4')]) : null), SizedBox(), ...[Text('5'), Text('6')]])`],
+    ['а сосед показывается всегда', move('Text', 1, (at) => ({ after: at('Text', 2) })), `Column(children: [if (count > 0) Text('1'), Card(child: Divider()), Container(child: Column(mainAxisSize: MainAxisSize.min, children: [if (count > 1) Text('4'), Text('2')])), SizedBox(), ...[Text('5'), Text('6')]])`],
   ]) assert.equal(await shownBy(SOME, make, some), after, title)
+  // Words that stand in the middle of a page are one block with that, and what comes beside them comes beside the whole.
+  assert.equal(await shownBy(`Column(children: [Center(child: Text('а')), if (count > 0) Text('1')])`, move('Text', 1, (at) => ({ before: at('Text') })), some), `Column(children: [if (count > 0) Text('1'), Center(child: Text('а'))])`)
 })
 
 test('чего может не быть, то в списке стоит под условием', async () => {
@@ -343,21 +345,24 @@ test('что считают до запуска, то не может быть �
 
 test('в коде до Dart 3 ряд собирается только на экране, и вокруг него ничего постоянного нет', async () => {
   const page = `const Center(child: Padding(padding: EdgeInsets.all(8), child: Text('а')))`
+  const padded = (words) => `Padding(padding: EdgeInsets.all(8), child: ${words})`
   const row = (inside) => `Row(mainAxisSize: MainAxisSize.min, spacing: AppSpacing.md, children: ${inside})`
   const now = (lab) => lab.code(PAGE).match(/return (.*);\n/s)[1].replace(/\s*\n\s*/g, ' ').replace(/([([]) /g, '$1').replace(/,? ([)\]])/g, '$1')
   const config = (await shop()).onDisk('.dart_tool/package_config.json')
   const files = { '.dart_tool/package_config.json': config.replace(/("name":"shop".*"languageVersion":")3\.8/, '$12.19') }
-  assert.equal(now(await edited(page, wrap('Text'))), page.replace(`Text('а')`, row(`[Text('а')]`)))
-  const free = `Center(child: Padding(padding: const EdgeInsets.all(8), child: ${row(`const [Text('а')]`)}))`
+  // The row takes the place in the middle over, and the words keep the room around them.
+  const wrapped = `const Center(child: ${row(`[${padded(`Text('а')`)}]`)})`
+  assert.equal(now(await edited(page, wrap('Text'))), wrapped)
+  const free = `Center(child: ${row(`const [${padded(`Text('а')`)}]`)})`
   assert.equal(now(await edited(page, wrap('Text'), { files })), free)
   // A file may say that of itself, and the other way round as well.
   assert.equal(now(await edited(`// @dart=2.19\n${pageWith(page)}`, wrap('Text'))), free)
-  assert.equal(now(await edited(`// @dart=3.0\n${pageWith(page)}`, wrap('Text'), { files })), page.replace(`Text('а')`, row(`[Text('а')]`)))
+  assert.equal(now(await edited(`// @dart=3.0\n${pageWith(page)}`, wrap('Text'), { files })), wrapped)
   // A row may have another name, and more than one of them may come.
   const line = `class Line extends Flex {\n  const Line({super.key, super.children}) : super(crossAxisAlignment: CrossAxisAlignment.start);\n}\n`
   const inside = (at) => ({ type: 'insert', place: { after: at('Text') }, componentKey: 'lib/line.dart#Line' })
   const lined = { files: { ...files, 'lib/line.dart': `import 'package:flutter/material.dart';\n\n${line}` } }
-  assert.match(now(await edited(page, [wrap('Text'), inside], lined)), /^Center\(child: Padding\(padding: const EdgeInsets\.all\(8\), child: Row\([^()]*children: \[const Text\('а'\), Line\(children: const \[Text\('Текст'\)\]\)\]\)\)\)$/)
+  assert.match(now(await edited(page, [wrap('Text'), inside], lined)), /^Center\(child: Row\([^()]*children: \[const Padding\(padding: EdgeInsets\.all\(8\), child: Text\('а'\)\), Line\(children: const \[Text\('Текст'\)\]\)\]\)\)$/)
   // What has to be known before the app runs cannot have one.
   const loader = (empty) => `import 'package:flutter/material.dart';\n\nclass Loader extends StatelessWidget {\n  const Loader({super.key, this.empty = ${empty}});\n  final Widget empty;\n  static const none = Center(child: Icon(Icons.home));\n\n  @override\n  Widget build(BuildContext context) => Center(child: empty);\n}\n`
   await assert.rejects(edited(loader(`const Text('а')`), wrap('Text'), { files }), { message: /^В этом месте кода может стоять только то, что известно ещё до запуска приложения/ })
@@ -487,8 +492,8 @@ void ask(BuildContext context) => showDialog(context: context, builder: (_) => C
   const { elements } = await lab.project.model()
   const own = Object.values(elements).filter((el) => el.file === APP)
   const told = (name) => own.filter((el) => el[name]).map((el) => el.tag).join(' ')
-  assert.equal(told('pages'), 'Padding MyApp Container MaterialApp MaterialApp')
-  assert.equal(told('page'), 'SizedBox SafeArea HomePage Center Stack SafeArea HomePage')
+  assert.equal(told('pages'), 'MyApp MaterialApp MaterialApp')
+  assert.equal(told('page'), 'HomePage Stack HomePage')
   assert.ok(own.every((el) => !(el.page && el.moves)))
   const ids = own.map(({ tag, id }) => [tag, id])
   const at = (tag, nth = 0) => ids.filter(([one]) => one === tag)[nth][1]
@@ -498,13 +503,13 @@ void ask(BuildContext context) => showDialog(context: context, builder: (_) => C
     return lab.code(APP)
   }
   const stays = { message: 'Это основа страницы или компонента, отдельно её не взять.' }
-  for (const id of [at('SizedBox'), at('SafeArea'), at('HomePage'), at('Center')]) {
+  for (const id of [at('MyApp'), at('HomePage'), at('Stack')]) {
     await assert.rejects(out({ type: 'remove', id }), stays)
     await assert.rejects(out({ type: 'move', id, place: { before: at('Text') } }), stays)
   }
   // The page stays when all that was in it goes, and it can get something around it.
   assert.match(await out({ type: 'remove', id: at('Text') }), /MaterialApp\(home: Center\(\)\)/)
-  assert.match(await out({ type: 'wrap', id: at('SizedBox'), direction: 'column' }), /home: Column\(\s+mainAxisSize: MainAxisSize\.min,[^]*children: \[\s+Expanded\(child: SizedBox\(/)
+  assert.match(await out({ type: 'wrap', id: at('HomePage'), direction: 'column' }), /home: SizedBox\(width: 400, child: SafeArea\(child: Column\(mainAxisSize: MainAxisSize\.min, [^()]*children: \[Expanded\(child: HomePage\(\)\)\]\)\)\)/)
   assert.match(await out({ type: 'remove', id: at('HomePage', 1) }), /Stack\(children: \[Align\(child: HomePage\(\)\)\]\)/)
   assert.match(await out({ type: 'remove', id: at('HomePage', 4) }), /builder: \(_\) => Card\(\)\)/)
 })

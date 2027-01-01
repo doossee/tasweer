@@ -1127,6 +1127,7 @@ export class Project {
         const home = by ? lives.get(by.file) : null
         const [at, own] = home?.components.has(by.name) ? [home, home.components.get(by.name)] : [mod, c]
         const face = at.elements.get(own.root)
+        const worn = face && this.lookAt(at, face)
         const all = own.cva ? [{ local: own.cva, cva: at.cvas.get(own.cva) }] : at.sfc ? await this.looksBeside(at, lives) : []
         const told = (this.isTyped && (await this.toldFrom(mod, c, treeOf))) || c
         const looks = all.length ? looksOf(at, own, all) : null
@@ -1138,7 +1139,7 @@ export class Project {
           exported: names.has(c.name),
           exportedAs: names.get(c.name),
           usages: [], cva,
-          slot: !cva && face?.className ? plainSlot(face.className) : null,
+          slot: !cva && worn ? plainSlot(worn) : null,
           // The tag that it stands in has a look of its own, which nothing inside of it has.
           ...(face?.node.isHost && { host: face.id }),
           empty: !c.takesChildren || isVoid.has(root?.tag),
@@ -1173,7 +1174,7 @@ export class Project {
     this.importedAs = new Map()
     const dressed = []
     for (const mod of lives.values()) {
-      for (const el of mod.elements.values()) {
+      for (const el of this.blocksIn(mod)) {
         const info = await this.infoOf(el, mod, lives)
         elements[el.id] = info
         if (info.className && /^[A-Z]/.test(el.tag) && !info.icon && !mod.sfc && !mod.dart) dressed.push({ el, name: info.component?.split('#')[1] ?? el.tag.replaceAll('.', '') })
@@ -1241,6 +1242,19 @@ export class Project {
     })), ({ owner }) => owner)
     const isStill = stillness(components, (key) => made(key).hooks, (key) => blocks.get(key) ?? [])
     for (const c of Object.values(components)) if (c.kind === 'reused' && c.exported && isStill(c.key)) c.still = true
+  }
+
+  /** The elements that the editor is told of. Each tag of a site is a block of the page. */
+  blocksIn(mod) {
+    return mod.elements.values()
+  }
+  /** What stands in the code for a block that the editor names: all that goes along with it. */
+  blockAt(mod, id) {
+    return mod.elements.get(id)
+  }
+  /** The look of a block, and where that is changed. */
+  lookAt(mod, element) {
+    return element.className
   }
 
   /** What the editor is told about an element. */
@@ -1452,6 +1466,18 @@ export class Project {
   isRoom() {
     return false
   }
+  /** The classes that a change of a look begins with. */
+  classesAt(mod, edit) {
+    return classesOf(mod, edit)
+  }
+  /** How many blocks have other classes now. Those that take them from the same line of the code change together. */
+  restyled(before, after) {
+    return [...this.blocksIn(after)].filter((element) => {
+      const old = before.elements.get(element.id)
+      const [was, now] = [old && this.lookAt(before, old), this.lookAt(after, element)]
+      return was && now && String(everyClass(was)) !== String(everyClass(now)) && !this.isRoom(after, element)
+    }).length
+  }
 
   /**
    * Add an edit to the drafts, or update the one it continues. Edits that change nothing vanish.
@@ -1479,7 +1505,7 @@ export class Project {
     this.follow(new Map([[mod.file, mod]]))
     if (input.type === 'move' && fileOf(place) !== mod.file) return this.carry(input, mod, mods, along)
     const live = this.live(mod)
-    const edit = { ...input, uid: newId(), file: mod.file, rev: mod.rev, ...(input.type === 'class' && { was: classesOf(live, input) }), ...(along?.size && { along: [...along] }) }
+    const edit = { ...input, uid: newId(), file: mod.file, rev: mod.rev, ...(input.type === 'class' && { was: this.classesAt(live, input) }), ...(along?.size && { along: [...along] }) }
     await this.prepare(edit, live, mods)
     const played = play(live, edit)
     if (langOf(live) === 'svelte' && /^(insert|move|wrap|replace)$/.test(edit.type)) {
@@ -1519,7 +1545,7 @@ export class Project {
     const born = bornId(mod.file, edit.uid)
     // What a block has left behind in its old place is not what the person has in hand.
     const isNew = !/^(move|remove)$/.test(edit.type) && after.draft.elements.has(born)
-    const uses = edit.type === 'class' ? restyled(live, after.draft, (element) => !this.isRoom(after.draft, element)) : 0
+    const uses = edit.type === 'class' ? this.restyled(live, after.draft) : 0
     return { files: [mod.file], select: isNew ? born : null, ...(uses > 1 && { shared: { uses, was: null } }) }
   }
 
@@ -1685,7 +1711,7 @@ export class Project {
     const live = this.live(mod)
     const { shares = [], goes, ...ready } = await this.packed(live, input.id, input.place, mods, { along })
     checkGuards(live, live.elements.get(input.id), this.live(mods.get(fileOf(addressOf(input.place)))), input.place)
-    const { whole } = live.dart ? standing(live.elements.get(input.id)) : movable(live, input.id)
+    const { whole } = live.dart ? standing(this.blockAt(live, input.id)) : movable(live, input.id)
     const pair = newId()
     const shared = await this.share(mod.file, shares, pair)
     // What is changed in it here later has not gone there, so it has to stay then.
@@ -1827,7 +1853,7 @@ export class Project {
     let goal = place
     for (const { id, live, helps, seen } of blocks) {
       const { mods } = this.scan()
-      const { whole, node: { star } = {} } = standing(live.elements.get(id)) ?? {}
+      const { whole, node: { star } = {} } = standing(this.blockAt(live, id)) ?? {}
       // `*matCellDef="let row"` and the like are no conditions: without them the block is something else.
       const asks = star && star.name !== 'ngIf' ? undefined : (whole?.expression ?? (whole?.test ? whole : undefined))
       const ready = await this.packed(live, id, place, mods, { helps, along }).catch(async (error) => {
@@ -2372,7 +2398,7 @@ export class Project {
     const copies = this.edits.filter((e) => ['duplicate', 'twin'].includes(e.type) || (e.type === 'insert' && e.from && (e.of || !e.pair)))
     const covers = (e, el) => {
       if (el.id === e.id || el.id === e.of || el.id.startsWith(bornId(e.file, e.uid, ''))) return true
-      const [first, last] = [e.id, e.last].map((id) => standing(live.elements.get(id)))
+      const [first, last] = [e.id, e.last].map((id) => standing(this.blockAt(live, id)))
       return Boolean(first && last && el.list === first.list && el.unit >= first.unit && el.unit <= last.unit)
     }
     for (let el = standing(element); el; el = standing(live.elements.get(el.parent) ?? el.slot?.holder)) if (copies.some((e) => covers(e, el))) return true
@@ -3313,13 +3339,6 @@ export class Project {
   }
 }
 
-/** How many blocks have other classes now. Those that take them from the same line of the code change together. */
-const restyled = (before, after, isMeant) =>
-  [...after.elements].filter(([id, element]) => {
-    const [was, now] = [before.elements.get(id)?.className, element.className]
-    return was && now && String(everyClass(was)) !== String(everyClass(now)) && isMeant(element)
-  }).length
-
 /** `parts` are there when the code picks from several looks: words that stand always, and lists of those that it picks from. Null is one that comes from elsewhere. */
 const plainSlot = ({ target, classes, parts }) => ({
   target, classes,
@@ -3336,7 +3355,7 @@ function plainCva(looks) {
 const withOptions = (cva, options) => (cva && options ? { ...cva, groups: { ...options.groups, ...cva.groups }, defaults: { ...options.defaults, ...cva.defaults }, required: [...new Set([...options.required.filter((name) => !(name in cva.groups)), ...cva.required])] } : (cva ?? options))
 
 /** Drafts shift lines, but the developer's editor opens the file as it is on disk. */
-const lineOnDisk = (el) => Number(el.id.match(/:(\d+):\d+$/)?.[1] ?? el.line)
+export const lineOnDisk = (el) => Number(el.id.match(/:(\d+):\d+$/)?.[1] ?? el.line)
 
 const importsOf = (ast) =>
   ast.program.body.filter((n) => n.type === 'ImportDeclaration').flatMap((n) => n.specifiers.map((s) => ({ local: s.local.name, imported: s.imported?.name ?? (s.type === 'ImportDefaultSpecifier' ? 'default' : '*'), source: n.source.value })))

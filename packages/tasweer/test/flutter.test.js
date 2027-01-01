@@ -136,7 +136,7 @@ test('раскладка меняется порядком, выравниван
 ]))
 
 test('у промежутка между блоками один размер', async () => {
-  for (const [widget, can] of [[`SizedBox(height: 8)`, ['h']], [`SizedBox(width: 8)`, ['w']], [`SizedBox(width: 8, height: 8)`, ['w', 'h']], [`SizedBox(height: 8, child: Text('а'))`, ['w', 'h']]]) {
+  for (const [widget, can] of [[`SizedBox(height: 8)`, ['h']], [`SizedBox(width: 8)`, ['w']], [`SizedBox(width: 8, height: 8)`, ['w', 'h']], [`SizedBox(height: 8, child: Icon(Icons.home))`, ['w', 'h']]]) {
     lab.put('lib/page.dart', pageWith(widget))
     lab.project.load({ edits: [], sources: {} })
     const { elements } = await lab.project.model()
@@ -226,7 +226,7 @@ test('вместе с последним, что в нём было, уходи�
   assert.equal(await without('Text', `Row(children: [FilledButton(onPressed: () {}, child: const Text('Да')), const Divider()])`), 'Row(children: [const Divider()])')
   assert.equal(await without('Text', `Column(children: [Center(child: Padding(padding: EdgeInsets.all(8), child: Text('Да'))), const Divider()])`), 'Column(children: [const Divider()])')
   // A card is seen when it is empty, and so may a component of the project be.
-  assert.equal(await without('Text', `Column(children: [Card(child: Text('Да')), const Divider()])`), 'Column(children: [Card(), const Divider()])')
+  assert.equal(await without('Icon', `Column(children: [Card(child: Icon(Icons.home)), const Divider()])`), 'Column(children: [Card(), const Divider()])')
   // Something else is still there.
   assert.equal(await without('Text', `Column(children: [Center(child: Row(children: [Text('Да'), const Divider()]))])`), 'Column(children: [Center(child: Row(children: [const Divider()]))])')
   // The page itself stays, whatever stood on it.
