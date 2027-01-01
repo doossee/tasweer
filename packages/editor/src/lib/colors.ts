@@ -3,6 +3,10 @@ import { seenAs } from "tasweer/hues"
 
 /** Whether nothing is seen of a colour, the way the browser writes it: `rgba(0, 0, 0, 0)`, `oklch(0.5 0 0 / 0)`. Black and yellow end in a nought as well. */
 export const isClear = (color: string) => /^transparent$|^rgba\(.*, 0\)$|\/ 0\)$/.test(color)
+export const SIDES = ["Top", "Right", "Bottom", "Left"] as const
+export const hasLine = (style: CSSStyleDeclaration) => SIDES.some((side) => Number.parseFloat(style[`border${side}Width`]) > 0 && !isClear(style[`border${side}Color`]))
+/** Whether a box is seen by itself, and not only what stands in it. */
+export const hasFrame = (style: CSSStyleDeclaration) => !isClear(style.backgroundColor) || style.backgroundImage !== "none" || style.boxShadow !== "none" || hasLine(style)
 
 /** Red, green and blue from 0 to 255, and how much of it is seen, from 0 to 1. */
 export type Rgb = [red: number, green: number, blue: number, seen: number]

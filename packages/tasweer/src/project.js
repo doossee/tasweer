@@ -6,6 +6,7 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { aboutOf, stageAbout } from './about.js'
+import { asSeen, tagTold } from './asis.js'
 import { Assets, digest, isSame } from './assets.js'
 import { carry, rewritten } from './carry.js'
 import { changeClasses, classKey, isToken, knowSizes, propertyOf, splitClass, tokens } from './classes.js'
@@ -108,6 +109,11 @@ const MANY = 1 << 20
 const addressOf = (place) => place.into ?? place.before ?? place.after
 /** Tells which elements stand in a piece of the code. */
 const within = ({ start, end }) => ({ node }) => node.start >= start && node.end <= end
+/** An edit that cannot be made, with the reason in the place of what it would have given. */
+const noted = (error) => {
+  if (error instanceof EditError) return { error }
+  throw error
+}
 const isVoid = new Set(['input', 'textarea', 'img', 'hr'])
 /** What a stylesheet for all of a site is mostly called, in the project of any framework. */
 const COMMON = /(^|\/)(index|main|app|globals?|styles?|base|site|common)\.\w+$/i
@@ -194,6 +200,15 @@ const jointOf = (file, rev, { rest }) => (rest ? [{ type: 'patch', uid: newId(),
 const kindOfTag = (file) => (isMarkup(file) ? 'jsx' : true)
 /** Something of React that answers to what a person does, or that its parts know each other by. */
 const [ANSWERS, TOGETHER] = [/\buse(State|Reducer|Effect|Ref)\s*\(|\bon[A-Z]\w*\s*[=:]|["'](@radix-ui\/|radix-ui|@base-ui)/, /\b(create|use)Context\b|["'](@radix-ui\/|radix-ui|@base-ui|@headlessui|@ark-ui)/]
+/** A library that leaves all looks to others comes in parts that know each other: its `Select.Item` is nothing outside of a `Select.Root`. */
+const IN_PARTS = /^(@radix-ui\/|radix-ui$|@base-ui|@headlessui\/|@ark-ui\/)/
+const isPart = (mod, name, above = []) =>
+  [...mod.elements.values()].some(({ owner, parent, tag }) => {
+    if (owner !== name || parent) return false
+    const [of, part] = tag.split('.')
+    if (part) return !/^(Root|Provider)$/.test(part) && IN_PARTS.test(mod.imports.find(({ local }) => local === of)?.source ?? '')
+    return mod.components.has(of) && ![name, ...above].includes(of) && isPart(mod, of, [name, ...above])
+  })
 /** A component of React for a page of Astro. The page has no more of it than what it looks like, unless it is told to start it. */
 function alive(name, { code, parts }, { code: its }) {
   if (parts.length > 1 && TOGETHER.test(its)) throw new EditError(`${name} состоит из нескольких частей React, а на странице Astro они друг о друге не знают. Соберите его в отдельном файле .tsx и вставьте сюда целиком.`)
@@ -822,7 +837,7 @@ export class Project {
   async checkHooks(hooks, file, mods) {
     const own = []
     for (const { name, line } of hooks) if (await this.isOwn(line.match(/ = ([\w$]+)/)[1], file, mods)) own.push(name)
-    if (own.length) throw new EditError(`Блок связан с тем, что рядом (${own.join(', ')}). В другом месте он потерял бы эту связь.`)
+    if (own.length) throw new EditError('Блок связан с тем, что стоит рядом, и в другом месте он потерял бы эту связь.')
   }
 
   /** @param {boolean} [any] also names that are not functions, such as `const Dialog = Primitive.Root` */
@@ -1406,7 +1421,7 @@ export class Project {
       const tags = misplacedIn(played.code)
       if (tags && !misplacedIn(live.code)) throw new EditError(`Блок <${tags[0]}> внутрь <${tags[1]}> не положить: браузер его оттуда вынесет, и Svelte с такой страницей не соберётся.`)
     }
-    if (edit.type === 'move') await this.checkHooks(reach(live, live.elements.get(edit.id).whole, live, edit.place, along).hooks, mod.file, mods)
+    if (edit.type === 'move') await this.checkHooks(reach(live, live.elements.get(edit.id).whole, live, edit.place, { along }).hooks, mod.file, mods)
 
     const mine = this.editsFor(mod)
     const before = fold(mod, mine)
@@ -1416,7 +1431,8 @@ export class Project {
       // A moment ago it was made for all states of the block, and now it is for one.
       const rest = Object.entries(mine[at].changes).filter(([key]) => !(key in edit.changes))
       next = mine.toSpliced(at, 1, ...(rest.length ? [{ ...mine[at], changes: Object.fromEntries(rest) }] : []), { ...edit, was: edit.alone })
-    } else if (played.code === live.code) next = mine
+      // A name that is known to all already may be so only for the time that another copy is there.
+    } else if (played.code === live.code && edit.type !== 'share') next = mine
     else if (at >= 0) {
       const old = mine[at]
       const joined = { ...old, ...edit, uid: old.uid, v: (old.v ?? 0) + 1 }
@@ -1602,15 +1618,21 @@ export class Project {
   /** Move a block to another file: gone from one, born in the other, together with what it imports. */
   async carry(input, mod, mods, along) {
     const live = this.live(mod)
-    const ready = await this.packed(live, input.id, input.place, mods, { along })
+    const { shares = [], ...ready } = await this.packed(live, input.id, input.place, mods, { along })
     checkGuards(live, live.elements.get(input.id), this.live(mods.get(fileOf(addressOf(input.place)))), input.place)
     const { whole } = movable(live, input.id)
     const pair = newId()
+    const shared = await this.share(mod.file, shares, pair)
     // What is changed in it here later has not gone there, so it has to stay then.
     const was = sourceOf(live, whole)
     const gone = await this.stage({ type: 'remove', id: input.id, name: input.name, pair, was, to: fileOf(addressOf(input.place)) })
     const born = await this.stage({ type: 'insert', place: input.place, ...ready, name: input.name, pair, from: mod.file }, along)
-    return { files: [...gone.files, ...born.files], select: born.select }
+    return { files: [...new Set([...shared, ...gone.files, ...born.files])], select: born.select }
+  }
+
+  /** Makes names of a file known to all others, for a block that goes to one of them. */
+  async share(file, names, pair) {
+    return names.length ? (await this.stage({ type: 'share', file, names, name: names.join(', '), pair, quiet: true })).files : []
   }
 
   /**
@@ -1627,10 +1649,12 @@ export class Project {
     const goal = there.elements.get(addressOf(place))
     if (!goal) throw missing(addressOf(place))
     if (langOf(live) !== langOf(there)) throw new EditError('Эти файлы написаны по-разному, и блок из одного в другом не заработает.')
-    const { uses, hooks } = reach(live, node, there, place, along)
+    const { uses, hooks } = reach(live, node, there, place, { along })
     await this.checkHooks(hooks, live.file, mods)
     if (doesAnswer(node) && this.known.still?.(target)) throw new EditError('Этот блок отвечает на действия человека, а на новом месте страницу собирает только сервер, и там он работать не будет. Перенести его сможет Claude: он сделает для него отдельный файл.')
     const needs = []
+    /** What only its own file knows so far. */
+    const shares = []
     const isAngular = langOf(live) === 'angular'
     await this.checkEnd(await this.keysIn(live, mods, within(node)), `${target}#${goal.owner}`, mods)
     // A template names no files, and what its class has to take is told to that.
@@ -1645,9 +1669,11 @@ export class Project {
         for (const x of there.imports) if (key && x.imported === i.imported && (await this.keyOf(x, target, mods)) === key) resolved.push(x.source)
         needs.push({ component: name, imported: i.imported, importPath, resolved, typeOnly })
       } else {
-        const exported = [...live.exports].find(([, local]) => local === name)
-        if (!exported) throw new EditError('Часть этого блока есть только на прежнем месте, поэтому сам он не переносится.')
-        needs.push({ component: name, imported: exported[0], importPath: relativeImport(target, live.file), typeOnly })
+        const [exported] = [...live.exports].find(([, local]) => local === name) ?? []
+        if (!exported && (live.sfc || live.dart)) throw new EditError('Часть этого блока есть только на прежнем месте, поэтому сам он не переносится.')
+        // What is known only thanks to another copy goes with that one, unless this one asks for it as well.
+        if (!exported || !(mods.get(live.file)?.exports.has(exported) ?? true)) shares.push(name)
+        needs.push({ component: name, imported: exported ?? name, importPath: relativeImport(target, live.file), typeOnly })
       }
     }
     const brings = isAngular ? bringing(helps ?? helpsIn(live, element), node, there, goal.owner) : null
@@ -1662,7 +1688,7 @@ export class Project {
     const whole = unmarked(cut(live, node, startOf(live, element.listNode, node)))
     const text = said ? whole.replace(new RegExp(`\\s+${said}`), '') : whole
     if (isAngular) return { code: penFor(live).around(node.start) ? outOfQuotes(text) : text, lang: 'angular', needs, ...brings }
-    return { code: text, ...(live.sfc && { lang: live.sfc.lang }), needs, ...(hooks.length && { hooks }) }
+    return { code: text, ...(live.sfc && { lang: live.sfc.lang }), needs, shares, ...(hooks.length && { hooks }) }
   }
 
   /** The components that stand in the markup of a file, by their keys: in what `isIn` says of its elements. */
@@ -1691,59 +1717,81 @@ export class Project {
     }
   }
 
-  /** Blocks as they are now. */
-  asNow(ids) {
+  /** The same block with what the page shows of it in the place of all that is not known at the other place. */
+  async still(live, id, seen, place, mods) {
+    const { node } = live.elements.get(id)
+    const lost = new Set()
+    const { hooks } = reach(live, node, this.live(mods.get(fileOf(addressOf(place)))), place, { lost })
+    for (const { name, line } of hooks) if (await this.isOwn(line.match(/ = ([\w$]+)/)[1], live.file, mods)) lost.add(name)
+    return asSeen(live, id, seen, lost, new Set(freeNames(node).filter((name) => !lost.has(name))))
+  }
+
+  /** Blocks as they are now, each with what the page `seen` shows of it. */
+  asNow(ids, seen = []) {
     const { mods } = this.scan()
-    return ids.map((id) => {
+    return ids.map((id, i) => {
       const mod = mods.get(fileOf(id))
       const live = mod && this.live(mod)
       if (!live?.elements.has(id)) throw missing(id)
-      return { id, live, ...(langOf(live) === 'angular' && { helps: helpsIn(live, live.elements.get(id)) }) }
+      return { id, live, seen: live.sfc || live.dart ? null : seen[i], ...(langOf(live) === 'angular' && { helps: helpsIn(live, live.elements.get(id)) }) }
     })
   }
 
   /** Remember blocks. They can be put elsewhere even when they are gone from here by then. */
-  copy(ids, clip) {
-    this.clip = { id: clip, blocks: this.asNow(ids) }
+  copy(ids, clip, seen) {
+    this.clip = { id: clip, blocks: this.asNow(ids, seen) }
   }
 
   /**
    * Put copied blocks into a place, in the order they had. `left` is a condition that could not be taken along: nobody knows there what it asks about.
+   * With `isStill` they show there for good what the page showed of them, since their data are not known there.
    * @param {string | string[]} clip those that were copied before under this name, or the ids of some that are there now
+   * @param {import('./asis.js').Seen[]} [seen] what the page shows of those
    */
-  async paste(place, clip, name) {
-    const blocks = Array.isArray(clip) ? this.asNow(clip) : this.clip?.id === clip ? this.clip.blocks : null
+  async paste(place, clip, name, seen) {
+    const blocks = Array.isArray(clip) ? this.asNow(clip, seen) : this.clip?.id === clip ? this.clip.blocks : null
     if (!blocks) throw new EditError('Скопированного блока уже нет. Скопируйте его ещё раз.')
     const files = []
     let select = null
     let left
+    let isStill
     const [first, ...others] = blocks
     const isOne = others.length > 0 && others.every(({ live }) => live === first.live) && langOf(first.live) === 'angular'
     const along = isOne ? alongWith(first.live, blocks.map(({ id }) => id)) : new Set()
     let names = null
     /** Each next one stands after the one before it, which nobody knew when they were copied: what is known in this place is asked of the first. */
     let goal = place
-    for (const { id, live, helps } of blocks) {
+    for (const { id, live, helps, seen } of blocks) {
       const { mods } = this.scan()
       const { whole, node: { star } = {} } = live.elements.get(id) ?? {}
       // `*matCellDef="let row"` and the like are no conditions: without them the block is something else.
       const asks = star && star.name !== 'ngIf' ? undefined : (whole?.expression ?? (whole?.test ? whole : undefined))
-      const ready = await this.packed(live, id, place, mods, { helps, along }).catch((error) => {
+      const ready = await this.packed(live, id, place, mods, { helps, along }).catch(async (error) => {
+        if (!(error instanceof EditError)) throw error
         const { start, end } = asks?.test ?? asks?.left ?? asks ?? {}
-        if (!asks || !(error instanceof EditError)) throw error
-        left = live.code.slice(start, end)
-        return this.packed(live, id, place, mods, { helps, along, bare: true })
+        const bare = asks && (await this.packed(live, id, place, mods, { helps, along, bare: true }).catch(noted))
+        if (bare?.code) {
+          left = live.code.slice(start, end)
+          return bare
+        }
+        const still = seen && (await this.still(live, id, seen, place, mods).then((one) => this.packed(one.live, one.id, place, mods, { bare: true })).catch(noted))
+        if (!still?.code) throw bare?.error ?? error
+        isStill = true
+        return still
       })
+      const { shares = [], ...block } = ready
       if (along.size) {
         names ??= namesTogether(this.live(mods.get(fileOf(addressOf(place)))), place, along)
-        ready.code = calledAs(ready.code, names)
+        block.code = calledAs(block.code, names)
       }
-      const born = await this.stage({ type: 'insert', place: goal, ...ready, name, from: live.file, of: id }, new Set([...along].map((one) => names.get(one) ?? one)))
+      const pair = shares.length ? newId() : undefined
+      files.push(...(await this.share(live.file, shares, pair)))
+      const born = await this.stage({ type: 'insert', place: goal, ...block, name, from: live.file, of: id, ...(pair && { pair }) }, new Set([...along].map((one) => names.get(one) ?? one)))
       files.push(...born.files)
       select = born.select ?? select
       if (born.select && !place.into) goal = { after: born.select }
     }
-    return { files: [...new Set(files)], select, left }
+    return { files: [...new Set(files)], select, left, isStill }
   }
 
   /** Whether a component can stand in the markup of a file. Astro puts those of any framework on its pages, and each framework knows only its own. */
@@ -1921,17 +1969,29 @@ export class Project {
     return { lists: await Promise.all(lists.map(told)) }
   }
 
-  /** What a component has to be told, by its types. */
-  async findShapes({ key }) {
-    const [file, name] = key.split('#')
-    const treeOf = (file) => (file ? this.readable(file)?.ast : null)
-    const ast = treeOf(file)
+  /** What components have to be told, by their types, or null for one whose types say nothing of that. `parts` are those that are nothing without the whole. */
+  async findShapes({ keys }) {
+    const mods = new Map()
+    const modOf = (file) => {
+      if (!mods.has(file)) mods.set(file, (file && this.readable(file)) || null)
+      return mods.get(file)
+    }
+    const treeOf = (file) => modOf(file)?.ast ?? null
     const read = async (source, from) => {
       const file = await this.resolveFile(source, from)
       const ast = treeOf(file)
       return ast ? { file, ast } : { library: source }
     }
-    return { shapes: ast ? await shapesOf({ file, ast, name }, read) : {} }
+    const found = keys.map(async (key) => {
+      const [file, name] = key.split('#')
+      const ast = /\.[jt]sx?$/.test(file) ? treeOf(file) : null
+      return [key, ast && (await shapesOf({ file, ast, name }, read))]
+    })
+    const parts = keys.filter((key) => {
+      const [file, name] = key.split('#')
+      return modOf(file)?.elements && isPart(modOf(file), name)
+    })
+    return { shapes: Object.fromEntries(await Promise.all(found)), parts }
   }
 
   /** What a file takes something from, as it is with the edits. */
@@ -2228,7 +2288,7 @@ export class Project {
   }
 
   isCopied({ live, element }) {
-    const copies = this.edits.filter((e) => e.type === 'duplicate' || (e.type === 'insert' && e.from && !e.pair))
+    const copies = this.edits.filter((e) => e.type === 'duplicate' || (e.type === 'insert' && e.from && (e.of || !e.pair)))
     const covers = (e, el) => {
       if (el.id === e.id || el.id === e.of || el.id.startsWith(bornId(e.file, e.uid, ''))) return true
       const [first, last] = [e.id, e.last].map((id) => live.elements.get(id))
@@ -2737,7 +2797,11 @@ export class Project {
         const home = mods.has(file) ? this.familyOf(mods.get(file), mods) : null
         if (!this.importedAs) await this.model()
         const button = this.buttonFor(file, mods)
-        const made = home ? template(name, home, button, langOf(live)) : null
+        const { told, inside } = edit
+        const made = !home ? null : told ? { code: tagTold(live, name, told, inside), parts: [name] } : template(name, home, button, langOf(live))
+        // From here on the code has it.
+        delete edit.told
+        delete edit.inside
         edit.code = made?.code
         if (made && langOf(live) === 'astro' && langOf(home) === 'jsx') {
           edit.code = alive(name, made, home)

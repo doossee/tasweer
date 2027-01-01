@@ -156,6 +156,19 @@ const isAlike = (a: Copy, b: Copy) => a.type === b.type && same(a.props, b.props
 export const GUARD = "TasweerGuard"
 /** The element that one of the samples stands in, without its caption. */
 export const ONE = "tasweer-one"
+type Make = (type: unknown, props: object | null, ...children: unknown[]) => ReactOf.ReactElement
+type Guarded = { instead: ReactOf.ReactNode; turn: number; children?: ReactOf.ReactNode }
+/** Shows something `instead` of what fails. Another sample, or other data, is another `turn`. */
+const guardIn = (React: typeof ReactOf) => ({ [GUARD]: class extends React.Component<Guarded, { failed: boolean }> {
+  state = { failed: false }
+  static getDerivedStateFromError = () => ({ failed: true })
+  componentDidUpdate(was: Guarded) {
+    if (this.state.failed && was.turn !== this.props.turn) this.setState({ failed: false })
+  }
+  render() {
+    return this.state.failed ? this.props.instead : this.props.children
+  }
+} })[GUARD]
 const LACK = "Не показать без данных"
 const CAPTION = { display: "block", font: "12px/16px system-ui", letterSpacing: 0, textTransform: "none", textAlign: "start", opacity: 0.65 }
 /** So much of the room around it a component takes that is as wide as its place. */
@@ -169,19 +182,8 @@ const WAYS: Way[] = [{}, { isFull: true }, { isOpen: true }, { isFull: true, isO
 export type Lack = "data" | "place" | null
 export type Samples = ReturnType<typeof samplesOver>
 export function samplesOver(doc: Document, { React, createRoot }: Kit, say: Say = String) {
-  type Guarded = { instead: ReactOf.ReactNode; turn: number; children?: ReactOf.ReactNode }
-  const h = React.createElement as unknown as (type: unknown, props: object | null, ...children: unknown[]) => ReactOf.ReactElement
-  // Another sample, or other data, is another try.
-  const Guard = { [GUARD]: class extends React.Component<Guarded, { failed: boolean }> {
-    state = { failed: false }
-    static getDerivedStateFromError = () => ({ failed: true })
-    componentDidUpdate(was: Guarded) {
-      if (this.state.failed && was.turn !== this.props.turn) this.setState({ failed: false })
-    }
-    render() {
-      return this.state.failed ? this.props.instead : this.props.children
-    }
-  } }[GUARD]
+  const h = React.createElement as unknown as Make
+  const Guard = guardIn(React)
   const icon = ({ size, ...props }: { size?: unknown }) => h("svg", { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, ...props, ...(size !== undefined && { width: size, height: size }) }, h("path", { d: "M12 5v14M5 12h14" }))
   const plus = icon({})
   const Icon = (props: object) => icon({ size: 16, ...props })
@@ -305,5 +307,52 @@ export function samplesOver(doc: Document, { React, createRoot }: Kit, say: Say 
       // React may be drawing right now.
       setTimeout(() => root.unmount())
     },
+  }
+}
+
+/** What is seen by itself, without words. */
+const PICTURED = "svg, img, picture, canvas, video, iframe, input, textarea, select, button, hr"
+/** It has its look, its effects and its first data by then. */
+const DRAWN = 60
+/** Nothing has come of it by then. */
+const PATIENCE = 300
+/** What a component may be told, and what stands between its tags. */
+export type Trial = { told: Record<string, unknown>; inside?: string }
+/**
+ * Tries a component of the site where its pages have their content, but apart from them, so nobody sees it.
+ * @returns the first trial that has something to look at, or else the first that has drawn anything. Null when none has, and undefined when the page cannot try it.
+ */
+export async function firstSeen<T extends Trial>(doc: Document, key: string, trials: T[]): Promise<T | null | undefined> {
+  const kit = await kitOf(doc)
+  const type = await kit?.components[key]?.().catch(() => null)
+  if (!kit || !type) return undefined
+  const { React, createRoot } = kit
+  const h = React.createElement as unknown as Make
+  const Guard = guardIn(React)
+  const at = doc.createElement("div")
+  const root = createRoot(at, { onCaughtError: nothing })
+  const { around } = amid(doc)
+  let turn = 0
+  const draw = ({ told, inside }: Trial) => new Promise<boolean>((done) => {
+    const isDrawn = () => at.childNodes.length > 0
+    const Ends = ({ after, children }: { after: number; children?: ReactOf.ReactNode }) => {
+      React.useEffect(() => void setTimeout(() => (isDrawn() || !children) && done(isDrawn()), after), [])
+      return children
+    }
+    setTimeout(() => done(isDrawn()), PATIENCE)
+    const sample = h(Guard, { instead: h(Ends, { after: 0 }), turn }, h(React.Suspense, { fallback: null }, h(type, told, ...(inside === undefined ? [] : [inside]))))
+    root.render(around.reduceRight((inside, { type, value }) => h(type, { value }, inside), h(Ends, { key: turn++, after: DRAWN }, sample)))
+  })
+  let first: T | null = null
+  for (const trial of trials) {
+    if (!(await draw(trial))) continue
+    if (at.textContent!.trim() || at.querySelector(PICTURED)) return end(trial)
+    first ??= trial
+  }
+  return end(first)
+
+  function end(found: T | null) {
+    root.unmount()
+    return found
   }
 }

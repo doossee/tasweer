@@ -1,5 +1,5 @@
 import type { ReactNode } from "react"
-import { AppWindow, ArrowLeft, LayoutGrid } from "lucide-react"
+import { AppWindow, ArrowLeft, LayoutGrid, Plus } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Segmented, SegmentedItem } from "@/components/ui/segmented"
@@ -15,11 +15,13 @@ type Props = {
   /** The component that this one was opened in. */
   back: string | null
   onBack(): void
+  /** Puts one more of it on the page. Nothing for one that is no block by itself. */
+  onInsert?(): void
   children?: ReactNode
 }
 
 /** Stands in the middle of the top line while a component is open: what it is, where to see it, and the way back. */
-export function ComponentHead({ name, reach, stage, back, onStage, onBack, children }: Props) {
+export function ComponentHead({ name, reach, stage, back, onStage, onBack, onInsert, children }: Props) {
   return (
     <div data-head="" className="app-no-drag flex min-w-0 items-center gap-2">
       <Button variant="component" size="sm" onClick={onBack}>
@@ -41,6 +43,12 @@ export function ComponentHead({ name, reach, stage, back, onStage, onBack, child
             <span className="@max-[1180px]:hidden">Все варианты</span>
           </SegmentedItem>
         </Segmented>
+      )}
+      {onInsert && (
+        <Button variant="component" size="sm" aria-label="Вставить на страницу" title={`Вставить ещё один ${name}: место покажете сами`} onClick={onInsert}>
+          <Plus />
+          <span className="@max-[860px]:hidden">Вставить</span>
+        </Button>
       )}
       {children}
     </div>

@@ -29,7 +29,7 @@ export function PageSamples(props: Props) {
     const start = async () => {
       let before: string | undefined
       const find = () => copyOn(doc, (id) => latest.current.model.elements[id]?.component === key, near, before)
-      const [kit, { shapes }] = await Promise.all([kitOf(doc), findShapes(key).catch(() => ({ shapes: {} }))])
+      const [kit, shapes] = await Promise.all([kitOf(doc), findShapes([key]).then(({ shapes }) => shapes[key] ?? undefined, () => undefined)])
       const type = kit && (find()?.type ?? (await kit.components[key]?.().catch(() => null)))
       const say = kit && (await sayerOf(kit))
       const id = latest.current.component.usages[0]

@@ -1,5 +1,6 @@
 // What a component cannot do without, made up for its samples: its types tell what a thing is, and the name of a thing what it is about.
 import type { Shape, Shapes } from "@/lib/api"
+import { reads } from "@/lib/asis"
 import { thingWords } from "@/lib/names"
 
 /**
@@ -52,11 +53,15 @@ function wordsFor({ name, nth }: At): string {
   const parts = name.replace(/_+([a-zA-Z0-9])/g, (_, c) => c.toUpperCase()).split(/(?=[A-Z][a-z])/).map((part) => part.charAt(0).toLowerCase() + part.slice(1))
   // `labelFor` gives a label.
   const about = parts.length > 1 && /^(for|of|by)$/.test(parts.at(-1)!) ? parts.at(-2)! : parts.at(-1)!
-  return (thingWords(about) ?? "Текст") + (nth === null ? "" : ` ${nth + 1}`)
+  // One header is that of a page, and many are those of columns.
+  const words = about === "header" && nth !== null ? "Колонка" : (thingWords(about) ?? "Текст")
+  return nth === null ? words : `${words} ${nth + 1}`
 }
 /** What a component may do is what there is to see of it. */
 const IS_ALLOWED = /^(can|may|has|allow|enable|show|with)([A-Z_]|$)|^(is[A-Z]?)?(on|enabled|allowed|visible|editable)$/i
 const OWN = /^(children|className|style|ref|key)$/
+/** Names for what only those who use a component have names for: a tab among tabs, or what is in the columns of a table. */
+const NAMES = ["first", "second", "third"]
 const isAction = (name: string) => /^(on|set|handle)[A-Z]/.test(name)
 
 /** One thing of this shape. A list has several, and those in the things of a list fewer. */
@@ -81,6 +86,12 @@ export function madeUp(shape: Shape | null, at: At, means: Means): unknown {
       return /icon$/i.test(name) ? means.icon : wordsFor(at)
     case "drawing":
       return means.Icon
+    case "other":
+      return undefined
+    case "pick":
+      return NAMES[at.nth ?? 0]
+    case "record":
+      return { id: String((at.nth ?? 0) + 1), ...fieldsOf(shape.of, means, at.nth ?? 0), ...Object.fromEntries(NAMES.map((name, i) => [name, `${wordsFor({ name: "value", nth: at.nth ?? 0 })}.${i + 1}`])) }
     case "map":
       return new means.win.Map()
     case "set":
@@ -90,9 +101,11 @@ export function madeUp(shape: Shape | null, at: At, means: Means): unknown {
     case "row":
       return shape.of.map((one) => deeper(one))
     case "thing":
-      return madeUpAll(shape.of, means, at.nth)
+      return fieldsOf(shape.of, means, at.nth)
     case "call": {
       if (isAction(name)) return () => {}
+      // Of the columns each shows its own, and what is about the whole row knows it from the others.
+      if (shape.reads) return reads(at.nth === null ? "id" : NAMES[at.nth])
       if (/^(t|tr|translate)$/.test(name)) return means.say
       const given = deeper(shape.of)
       // What puts something into words says that itself.
@@ -100,6 +113,43 @@ export function madeUp(shape: Shape | null, at: At, means: Means): unknown {
     }
   }
 }
-/** What a thing has, by name, or what a component is told. What stands between its tags, and what is only about one copy of it, is told in another way. */
-export const madeUpAll = (shapes: Shapes, means: Means, nth: number | null = null): Record<string, unknown> =>
-  Object.fromEntries(Object.entries(shapes).flatMap(([name, shape]) => (OWN.test(name) || (shape.optional && !means.isFull) ? [] : [[name, madeUp(shape, { name, nth }, means)]])))
+/** What a thing has, by name. */
+const fieldsOf = (shapes: Shapes, means: Means, nth: number | null): Record<string, unknown> =>
+  Object.fromEntries(Object.entries(shapes).flatMap(([name, shape]) => (shape.optional && !means.isFull ? [] : [[name, madeUp(shape, { name, nth }, means)]])))
+const ownOnly = (shapes: Shapes) => Object.fromEntries(Object.entries(shapes).filter(([name]) => !OWN.test(name)))
+/** What a component is told. What stands between its tags, and what is only about one copy of it, is told in another way. */
+export const madeUpAll = (shapes: Shapes, means: Means) => fieldsOf(ownOnly(shapes), means, null)
+
+/** So many things are made up at most for a block that goes into the code. */
+const MOST = 16
+/** Whether all that a component cannot do without can be made up and written into the code. */
+export function canWrite(shapes: Shapes): boolean {
+  let left = MOST
+  const all = (shapes: Shapes) => Object.entries(shapes).every(([name, one]) => one.optional || can(one, name))
+  const can = (shape: Shape | null, name: string): boolean => {
+    switch (shape?.is) {
+      case "text":
+      case "number":
+      case "flag":
+      case "one":
+      case "date":
+      case "pick":
+        return left-- > 0
+      case "record":
+        return left-- > 0 && all(shape.of)
+      case "block":
+        return !/icon$/i.test(name) && left-- > 0
+      case "call":
+        return isAction(name) || Boolean(shape.reads)
+      case "list":
+        return can(shape.of, name)
+      case "row":
+        return shape.of.every((one) => can(one, name))
+      case "thing":
+        return all(shape.of)
+      default:
+        return false
+    }
+  }
+  return all(ownOnly(shapes))
+}

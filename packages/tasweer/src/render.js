@@ -15,7 +15,7 @@ import { EditError } from './errors.js'
 import { libraryPuts } from './library.js'
 import { changeList } from './lists.js'
 import { classesNow, inQuotes, redress } from './looks.js'
-import { renamed } from './names.js'
+import { namesOf, renamed } from './names.js'
 import { readMarkup } from './nodes.js'
 import { withOwnNames } from './ownnames.js'
 import { changePaint } from './paints.js'
@@ -359,7 +359,7 @@ const change = {
       throw new EditError('Блок нельзя положить внутрь него самого.')
     }
     checkGuards(mod, element, mod, edit.place)
-    addHooks(s, mod, edit.place, reach(mod, whole, mod, edit.place, new Set(edit.along)).hooks)
+    addHooks(s, mod, edit.place, reach(mod, whole, mod, edit.place, { along: new Set(edit.along) }).hooks)
     const text = cut(mod, whole, startOf(mod, listNode, whole))
     takeOut(s, mod, element)
     put(s, mod, edit.place, named(mod, edit.place, text, whole, edit.along))
@@ -403,6 +403,15 @@ const change = {
   /** What a template has come to use, or does no longer, for the class of it in another file. */
   uses(s, mod, edit) {
     giveUses(s, mod, edit.asks)
+  },
+  /** What a block of another file needs from here is made known to all files. Another one may have asked for the same before. */
+  share(s, mod, edit) {
+    const given = new Set(mod.exports.values())
+    const asked = edit.names.filter((name) => !given.has(name))
+    const isAsked = (line) => [line.id, ...(line.declarations ?? []).map((one) => one.id)].some((id) => id && [...namesOf(id)].some((name) => asked.includes(name)))
+    const lines = mod.ast.program.body.filter(isAsked)
+    if (asked.length && !lines.length) throw missing(mod.file)
+    for (const line of lines) s.appendRight(line.start, 'export ')
   },
   replace(s, mod, edit) {
     const element = present(mod, edit.id)

@@ -141,12 +141,12 @@ test('блок не встаёт раньше, чем появляются ег�
 })
 
 test('ранний выход из компонента для блока такое же условие', () => {
-  assert.throws(() => carry('name', { after: idIn('out') }), /когда есть user/)
-  assert.throws(() => carry('state', { after: idIn('end') }), /когда есть state/)
+  assert.throws(() => carry('name', { after: idIn('out') }), /виден не всегда/)
+  assert.throws(() => carry('state', { after: idIn('end') }), /виден не всегда/)
   assert.match(carry('name', { after: idIn('end') }), /<p id="end">2<\/p>\n {6}<b id="name">/)
   assert.match(carry('state', { after: idIn('kept') }), /<p id="kept">1<\/p><b id="state">/)
   // While the rows are on their way, there are no data yet.
-  assert.throws(() => carry('rows', { after: idIn('card') }), /когда есть data/)
+  assert.throws(() => carry('rows', { after: idIn('card') }), /виден не всегда/)
   assert.match(carry('maybe', { after: idIn('card') }), /<b id="maybe">/)
   assert.match(carry('rows', { after: idIn('again') }), /<p id="again">1<\/p><b id="rows">/)
 })
