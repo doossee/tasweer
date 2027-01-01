@@ -197,3 +197,16 @@ test('состояние страницы узнаётся по её же пор
   assert.deepEqual([{ host: 'localhost:5174' }, { host: 'localhost:5173', 'sec-fetch-dest': 'document' }].map(asked), [null, null])
   assert.equal(asked({ host: 'localhost:5174', 'sec-fetch-dest': 'empty', [STATE_TOLD]: 'error' }), 'error')
 })
+
+test('об образцах компонентов не спрашивают сайт, который делает страницы не через Vite', async (t) => {
+  const told = { desk: { handle: (req, res, next) => next(), dataSource: () => null, project: { edits: [] }, close() {} }, head: () => '' }
+  const asked = async (how) => {
+    const front = frontOf({ base: () => '/shop/', ...how })
+    const site = await serve(t, (req, res) => res.writeHead(200, { 'content-type': 'text/html' }).end('a whole page'), front.handle)
+    front.opened(told)
+    const answer = await site.get('/shop/@id/__x00__virtual:tasweer-samples', { accept: '*/*' })
+    return [answer.status, answer.headers.get('content-type'), await answer.text()]
+  }
+  assert.deepEqual(await asked({ hasSamples: false }), [200, 'text/javascript', ''])
+  assert.deepEqual(await asked(), [200, 'text/html', 'a whole page'])
+})

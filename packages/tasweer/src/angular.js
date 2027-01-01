@@ -125,7 +125,7 @@ export async function openAngular(root, { port: given, isOnly = false, env }) {
   const isBusy = () => running !== null && made < turn
 
   const bare = (req) => (req.headers[BARE] = '1')
-  const front = frontOf({ base: () => site.base, bare })
+  const front = frontOf({ base: () => site.base, bare, hasSamples: false })
   const lines = linesTo(() => {})
   const reload = () => lines.send('reload')
 

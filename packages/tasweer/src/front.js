@@ -149,6 +149,9 @@ export function stateOf(req) {
 /** What the server has met on its way counts for the page. Goes into its head. */
 export const metOf = ({ caught = 0, waited } = {}) => (caught || waited ? scriptsOf([{ children: `if (window.tasweerState) tasweerState.caught += ${caught}, tasweerState.waited = ${Boolean(waited)}` }]) : '')
 
+/** The editor asks a page for samples of its components by this address. Our plugin for Vite makes them. */
+const SAMPLES = '/@id/__x00__virtual:tasweer-samples'
+
 const later = () => {
   let done
   const promise = new Promise((resolve) => (done = resolve))
@@ -158,17 +161,20 @@ const later = () => {
 /**
  * The desk before a site that a framework makes. A framework may start itself anew when its settings change: then another desk
  * takes over, and until it is there whoever asks for the editor waits.
- * @param {{ base: () => string, bare?: (req: import('node:http').IncomingMessage) => void, last?: (html: string) => string }} how `base` is the address of the site.
+ * @param {{ base: () => string, bare?: (req: import('node:http').IncomingMessage) => void, last?: (html: string) => string, hasSamples?: boolean }} how `base` is the address of the site.
  *   `bare` asks the framework to leave the making of this page to the browser: only there other data can take the place of those that the site has.
- *   `last` gets each page as the site has made it, and tells what to add at the end of it
+ *   `last` gets each page as the site has made it, and tells what to add at the end of it.
+ *   `hasSamples` is false where something other than Vite makes the code of the pages
  */
-export function frontOf({ base, bare = () => {}, last }) {
+export function frontOf({ base, bare = () => {}, last, hasSamples = true }) {
   let next = later()
   /** @type {Parameters<import('./plugin.js').Site['opened']>[0] | null} */
   let now = null
   const handle = async (req, res, rest) => {
     const { pathname, searchParams } = new URL(req.url.replace(/^\/+/, '/'), 'http://localhost')
     const route = pathname.slice(base().replace(/\/$/, '').length)
+    // Nobody here knows of it, and the framework would make a whole page to say so.
+    if (!hasSamples && route === SAMPLES) return void res.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store' }).end()
     const isOurs = route === '/__tasweer' || route.startsWith('/__tasweer/')
     const told = now ?? (isOurs ? await next.promise : null)
     if (!told) return rest()

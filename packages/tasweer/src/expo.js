@@ -5,6 +5,7 @@ import http from 'node:http'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { LINE, notePage } from './apart.js'
+import { aside } from './aside.js'
 import { latest, launch } from './child.js'
 import { readConfig } from './config.js'
 import { addedAt, Copies } from './copies.js'
@@ -29,7 +30,7 @@ import { decoded, isPicture } from './sources.js'
 import { states } from './states.js'
 import { watch } from './watch.js'
 
-const RUN = fileURLToPath(new URL('./expo/run.js', import.meta.url))
+const [RUN, HOOK] = ['./expo/run.js', './expo/hook.cjs'].map((file) => fileURLToPath(new URL(file, import.meta.url)))
 const BASE = '/'
 const FIRST = 8081
 /** Here Metro gives out the pictures of an app. */
@@ -42,8 +43,8 @@ const REST = 10_000
 const MOMENT = 2000
 /** Expo and Metro read these only when they start. */
 const SETTINGS = /^(app\.json|app\.config\.\w+|(metro|babel|tailwind|postcss)\.config\.\w+|\.babelrc(\.\w+)?|package\.json)$/
-/** What Expo says of itself: where it stands is no place for anybody else. */
-const OWN_WORDS = /^(Starting project at |Starting Metro Bundler|Skipping TypeScript setup|Waiting on |Logs for your project will appear below|› )/
+/** What Expo says of itself: where it stands is no place for anybody else. How far it has come would fill the whole window, where each word of that gets a line. */
+const OWN_WORDS = /^(Starting project at |Starting Metro Bundler|Skipping TypeScript setup|Waiting on |Logs for your project will appear below|› |.*[░▓]{9,} +[\d.]+% )/
 /** Folders that are made of the app, and none of its code. */
 const MADE = ['ios', 'android', 'dist', 'web-build', '.expo']
 
@@ -55,6 +56,8 @@ const MADE = ['ios', 'android', 'dist', 'web-build', '.expo']
  */
 export async function openExpo(root, { port: given = FIRST, isOnly = false, env }) {
   const copies = new Copies(root, { isExact: true })
+  const classFile = path.join(aside(root, 'styles'), 'tasweer-classes.txt')
+  fs.writeFileSync(classFile, '')
   /** The Expo that runs, or is about to, with what it says of its settings. */
   let running = null
   let config = null
@@ -67,7 +70,7 @@ export async function openExpo(root, { port: given = FIRST, isOnly = false, env 
   let desk = null
   let watcher = null
 
-  const front = frontOf({ base: () => BASE })
+  const front = frontOf({ base: () => BASE, hasSamples: false })
   /** How many times something has been edited. Each page is told, see expo/page.js. */
   let changes = 0
   const lines = linesTo((event, _, answer) => event === 'changes' && answer(event, changes))
@@ -109,7 +112,7 @@ export async function openExpo(root, { port: given = FIRST, isOnly = false, env 
   /** What the page gets in the place of a file: our marks are in it, and the drafts. Null for the file as it is. */
   const codeOf = (file) => {
     const { page: project } = desk
-    if (!project.isModule(file)) return project.shownText(file)
+    if (!project.isModule(file)) return looks && file === sheetNow() ? `${project.shownText(file) ?? fs.readFileSync(path.join(root, file), 'utf8')}\n/* ${looks} */` : project.shownText(file)
     const mod = project.exists(file) ? project.readOrNull(file) : project.read(file)
     // Metro says better what is wrong with it.
     if (!mod) return null
@@ -133,6 +136,20 @@ export async function openExpo(root, { port: given = FIRST, isOnly = false, env 
     const drawn = edited.filter((file) => isPicture(file) && project.drawing(file))
     copies.keep(new Map(drawn.map((file) => [addedAt(file), project.assets.read(project.drawing(file))])))
     return { born: edited.filter((file) => !isPicture(file) && !project.exists(file)), drawn: drawn.map((file) => [file, addedAt(file)]) }
+  }
+
+  /** The sheet that asks for Tailwind. */
+  const sheetNow = () => { const full = desk.page.cssFile(); return full ? desk.page.rel(full) : null }
+  /** How many times there were other classes. With the same text a sheet is the same one for Metro, and it would go on with the old styles. */
+  let looks = 0
+  /** Puts down the classes that only the drafts have. When there are others now, the sheet is returned whose styles have to be made anew. */
+  const layClasses = () => {
+    const sheet = sheetNow()
+    const classes = sheet ? desk.page.draftClasses().join('\n') : ''
+    if (fs.readFileSync(classFile, 'utf8') === classes) return []
+    fs.writeFileSync(classFile, classes)
+    looks++
+    return [sheet].filter(Boolean)
   }
 
   /** Metro has the place of a picture behind a question mark, `/assets/?unstable_path=./assets/images/logo.png`, and we have it in the path. */
@@ -164,12 +181,12 @@ export async function openExpo(root, { port: given = FIRST, isOnly = false, env 
       listening,
       resolve: async (source, importer) => resolve(source, importer),
       async refresh(files) {
-        running?.say({ added: addedNow(), changed: files })
+        running?.say({ added: addedNow(), changed: [...files, ...layClasses()] })
         lines.send('changes', ++changes)
         // What the app gives out as it is goes by no news, and a picture under the name of another one has the same address.
         if (files.some((file) => file.startsWith('public/') || (isPicture(file) && desk.page.exists(file)))) reload()
       },
-      wrote: () => running?.say({ added: addedNow() }),
+      wrote: () => running?.say({ added: addedNow(), changed: layClasses() }),
       reload,
       send: lines.send,
       modules: () => [],
@@ -205,7 +222,8 @@ export async function openExpo(root, { port: given = FIRST, isOnly = false, env 
     const url = `http://localhost:${port}${BASE}`
     const mine = (running = launch(RUN, {
       title: 'Expo',
-      settings: { root, port },
+      before: ['--require', HOOK],
+      settings: { root, port, classFile },
       env,
       line: (text) => (OWN_WORDS.test(text) ? null : text),
       heard(what, about) {
@@ -225,6 +243,7 @@ export async function openExpo(root, { port: given = FIRST, isOnly = false, env 
       throw new StartError('это приложение собирает для браузера webpack, а Tasweer работает с Metro. Поставьте в app.json "web": { "bundler": "metro" } и запустите снова.')
     }
     if (!desk) await openHere(new Promise((done) => (arrived = done)))
+    layClasses()
     mine.say({ added: addedNow() })
     const at = await mine.ready
     since = Date.now()

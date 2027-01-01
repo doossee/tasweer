@@ -231,6 +231,12 @@ const kebab = (name: string) => name.replace(/[A-Z]/g, (letter) => `-${letter.to
 /** Whether a style of React Native has words for a step. What goes by the size of the letters is told there in pixels. */
 const isNative = (property: string, { css }: Step) => css === undefined || /^(leading|tracking)$/.test(property) || (PROPERTIES[property].css ?? []).every((name) => isOnPhones(kebab(name), css))
 
+/** Nothing is added up or divided there: a third of the room is so many percent. */
+const divided = (step: Step): Step => {
+  const [, part, of] = step.css?.match(/^calc\(100% \* (\d+)\/(\d+)\)$/) ?? []
+  return of ? { ...step, css: `${Math.round((Number(part) / Number(of)) * 1e4) / 100}%` } : step
+}
+
 const known = new WeakMap<Theme, Map<string, { all: Step[]; list: Step[] }>>()
 function read(property: string, theme: Theme) {
   let kept = known.get(theme)
@@ -238,7 +244,7 @@ function read(property: string, theme: Theme) {
   let steps = kept.get(property)
   if (!steps) {
     const every = PROPERTIES[property].steps?.(theme) ?? []
-    const given = theme.native ? every.filter((step) => isNative(property, step)) : every
+    const given = theme.native ? every.map(divided).filter((step) => isNative(property, step)) : every
     const all = theme.plain ? given.filter((s) => s.util === LOOSE || !WEBBY.test(s.util)).map((s) => ({ ...(theme.unit ? counted(s, theme.unit) : s), name: PLAIN[s.util] ?? s.name })) : given
     kept.set(property, (steps = { all, list: all.filter((s, i) => all.findIndex((o) => isSame(o, s)) === i) }))
   }

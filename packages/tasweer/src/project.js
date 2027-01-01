@@ -1376,7 +1376,8 @@ export class Project {
     const mute = !on && this.isMute()
     if (this.steps?.css !== css || this.steps.value.on !== on || this.steps.value.mute !== mute) {
       const found = themeOf(this.root, css, this.homes)
-      const value = { ...(on ? found : withUsual(found)), on, mute, ...(this.known.native && { native: true }) }
+      // An app is made for phones: what is changed on a narrow screen is its look, and not that of narrow screens alone.
+      const value = { ...(on ? found : withUsual(found)), on, mute, ...(this.known.native && { native: true, max: false }) }
       knowSteps(value)
       // With other names of steps a class may mean something else.
       seen.clear()
