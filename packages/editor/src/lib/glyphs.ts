@@ -5,14 +5,21 @@ import { drawnAs, fontOf, letterIn } from "tasweer/glyphs"
 import { SITE } from "@/lib/api"
 
 type Font = { family: string; fonts: { asset: string; weight?: number; style?: string }[] }
+/** What the editor has of them already. */
+const learned = new Set<string>()
 let learning: Promise<void> | null = null
-/** Gives the editor the fonts of the app. The browser takes each of them only when something is written with it. */
-export function learnFonts(): Promise<void> {
+/** Gives the editor the fonts of the app, and those that have come to it since. The browser takes each of them only when something is written with it. */
+export function learnFonts(isLate = false): Promise<void> {
+  if (isLate) learning = null
   return (learning ??= fetch(`${SITE}assets/FontManifest.json`)
     .then((res) => res.json())
     .then((all: Font[]) => {
       for (const { family, fonts } of all)
-        for (const { asset, weight = 400, style = "normal" } of fonts) document.fonts.add(new FontFace(fontOf(family), `url("${SITE}assets/${encodeURI(asset)}")`, { weight: String(weight), style }))
+        for (const { asset, weight = 400, style = "normal" } of fonts) {
+          if (learned.has(`${family} ${asset}`)) continue
+          learned.add(`${family} ${asset}`)
+          document.fonts.add(new FontFace(fontOf(family), `url("${SITE}assets/${encodeURI(asset)}")`, { weight: String(weight), style }))
+        }
     })
     .catch(() => void (learning = null)))
 }

@@ -6,6 +6,7 @@ import { Field } from "@/components/Field"
 import { PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
 import type { Edit, EditInput, Model, SkinStyle, StyleValue } from "@/lib/api"
+import { SAMPLE, writtenAs } from "@/lib/fonts"
 import { inCode, rawName, typesAmong } from "@/lib/names"
 import { PROPERTIES, stepBy, themeFor } from "@/lib/properties"
 import { isShared, OF_STYLE, placesOf, shownBy, stylesOn, toldOn, utilOf, type Told } from "@/lib/styles"
@@ -76,7 +77,7 @@ export function TypeSection({ model, page, theme, fonts, open, onOpen, onChange,
     return (
       <div key={style.name} data-type={style.name} className={cn("rounded-lg", isOpen && "bg-accent")}>
         <RowButton aria-expanded={isOpen} title={inCode(words, style.name)} onClick={() => onOpen(isOpen ? null : style.name)}>
-          <Sample value={value} told={told} theme={model.theme} />
+          <Sample value={value} told={told} model={model} />
           <span className="min-w-0 flex-1 truncate text-foreground">{words}</span>
           {mine.length > 0 && <i className="size-1.5 shrink-0 rounded-full bg-component" title="Изменён" />}
           <span className="text-xs text-muted-foreground tabular-nums">{size}</span>
@@ -120,12 +121,12 @@ export function TypeSection({ model, page, theme, fonts, open, onOpen, onChange,
 
 /** Two letters that are as large and as bold as the style, as far as a row has room for them. */
 const [LEAST, MOST] = [10, 18]
-function Sample({ value, told, theme }: { value: StyleValue; told: Told | null; theme: Model["theme"] }) {
-  const of = (property: string) => stepBy(property, utilOf(value, property), theme)
+function Sample({ value, told, model }: { value: StyleValue; told: Told | null; model: Model }) {
+  const of = (property: string) => stepBy(property, utilOf(value, property), model.theme)
   const size = of("fontSize")?.px ?? Number.parseFloat(told?.fontSize ?? "14")
   return (
-    <span aria-hidden className="w-7 shrink-0 text-center leading-none text-foreground" style={{ fontSize: Math.min(MOST, Math.max(LEAST, size * 0.8)), fontWeight: of("weight")?.css ?? told?.fontWeight, fontStyle: of("italic")?.css ?? told?.fontStyle }}>
-      Аа
+    <span aria-hidden className="w-7 shrink-0 text-center leading-none text-foreground" style={{ fontSize: Math.min(MOST, Math.max(LEAST, size * 0.8)), fontWeight: of("weight")?.css ?? told?.fontWeight, fontStyle: of("italic")?.css ?? told?.fontStyle, fontFamily: writtenAs(told?.fontFamily ?? "", model.skin.fonts?.[0].name) }}>
+      {SAMPLE}
     </span>
   )
 }

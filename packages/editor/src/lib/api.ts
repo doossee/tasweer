@@ -228,6 +228,8 @@ export type FilePatch = { file: string; patch: string }
 export type FilePicture = { file: string; picture: { kept: string; bytes: number } }
 /** A picture that nothing asks for any more, now that a lighter one stands in its place. */
 export type FileGone = { file: string; gone: true }
+/** A file that has neither text nor a picture to show, such as the letters of a font, and how heavy it is. */
+export type FileWeight = { file: string; weight: number }
 
 /** A message to Claude and what came of it. */
 export type Turn = {
@@ -382,6 +384,8 @@ export type EditInput =
   | { type: 'token'; file: string; way: string[]; value: string; name: string; /** The name of the theme, when the site has several. */ theme?: string; also?: { file: string; way: string[] }[] }
   /** Another look for a style of text of a whole app. `name` is what its code calls it, and `also` are other places of the same style, for a theme that has one of its own. */
   | { type: 'style'; file: string; way: string[]; changes: Changes; name: string; /** The name of the theme, when only that one gets it. */ theme?: string; also?: { file: string; way: string[] }[] }
+  /** Another font for all words of an app that have this one, which is null for the letters of the phone. Where both are the same, only the files come that the project lacks. */
+  | { type: 'font'; was: string | null; value: string }
   /** Another name, description, icon or picture of a link for the whole site. A `photo` that is null leaves it without one, `touch` is the same icon for a phone, and `site` the address of the site. */
   | { type: 'head'; name: 'title' | 'description' | 'linkTitle' | 'linkDescription' | 'lang'; value: string }
   | { type: 'head'; name: 'icon'; photo: Photo; touch?: string }
@@ -465,10 +469,20 @@ export type SkinStyle = { name: string; values: Record<string, StyleValue>; isCo
 export type ShapeValue = Pick<Slot, 'classes'> & { can: string[]; busy: string[]; of?: string; usual?: string; isMade?: boolean; isMixed?: boolean; at: Pick<SkinPlace, 'file' | 'way'>[] }
 /** Corners of a whole app: those that a part of its theme is for, `cardTheme`, all of its `buttons`, or a size that the code has a name for. `tags` are the widgets that have them, unless they say something else themselves. Buttons are of several kinds, and those are the `parts` of them all: `filledButtonTheme`. */
 export type SkinShape = { name: string; tags?: string[]; values: Record<string, ShapeValue>; isConst?: boolean; parts?: SkinShape[] }
-/** The colours of the whole site, and how round its corners are. Those in `raw` are the ones that the others point at. Only an app has `styles` and `shapes`. */
+/**
+ * A font that words of an app have. The one without a name is what a phone has itself, and those that are the `isMain` ones have all words that nobody has chosen another font for. `library` is where the code takes it from, and one that
+ * `isLacking` is only named in the code, without any file of it: `isKnown` when Google has those. `bytes` is how heavy its files are, where that is much.
+ */
+export type SkinFont = { name: string | null; isMain: boolean; library?: string; isLacking?: boolean; isKnown?: boolean; bytes?: number }
+/** With serifs or without them, by hand, for code, or only for titles. */
+export type FontKind = 's' | 'e' | 'h' | 'm' | 'd'
+/** `lacks` are the scripts that the app writes with and the font has no letters for: `Cyrl`. */
+export type FontFound = { name: string; kind: FontKind | null; lacks: string[] }
+/** The colours of the whole site, and how round its corners are. Those in `raw` are the ones that the others point at. Only an app has `fonts`, `styles` and `shapes`. */
 export type Skin = {
   themes: { id: string; name: string }[]
   colors: SkinColor[]
+  fonts?: SkinFont[]
   styles?: SkinStyle[]
   shapes?: SkinShape[]
   raw: (SkinPlace & { name: string; was?: string })[]
@@ -639,7 +653,7 @@ export type Model = {
 
 export type CommitTarget = 'session' | 'current'
 
-export type Diff = { files: (FilePatch | FilePicture | FileGone)[]; dirty: string[] }
+export type Diff = { files: (FilePatch | FilePicture | FileGone | FileWeight)[]; dirty: string[] }
 
 type Delta = { number: number; base: number; gone: string[]; files: Record<string, Model['elements']>; components: Model['components'] }
 
@@ -729,6 +743,10 @@ type ListThing = { name: string; was: string; line: number; named?: true; props?
 /** Lists behind what stands side by side around a place, the closest first: `items` holds the words of each thing, and `at` tells which one the place is in, or null when any will do. */
 /** `beside`: only those are looked for that the things of this list may go to as well. */
 export const findLists = (query: { groups: { items: string[][]; at: number | null }[]; files: string[]; page: string[]; beside?: { file: string; path: string } }) => call<{ lists: ThingList[] }>('lists', query)
+/** Fonts that may take the place of one of an app: those that it has files of, and those of Google. The first ones have all the letters that it needs, and are used most. */
+export const findFonts = (query: { of: string | null }) => call<{ own: FontFound[]; google: FontFound[] }>('fonts', query)
+/** Gets the files of a font, so that the edit that needs them does not keep all others waiting. */
+export const keepFont = (name: string) => call<object>('font-keep', { name })
 /** Colours that the code gives to a tag by themselves and not in classes, and the names that may stand in their place. */
 export const findPaints = (query: { id: string }) => call<{ paints: Paint[]; sets: NamedColors[] }>('paints', query)
 /** What settings of a block may come to that the code chooses for it by what the data says. */

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react"
-import { AppWindow, Check, CircleAlert, CircleDashed, Columns2, Component, CornerDownRight, Eraser, Eye, FileDiff, GitBranch, GitPullRequestArrow, ImagePlus, Keyboard, Layers as LayersIcon, LoaderCircle, MessageSquare, Monitor, MousePointer2, PanelLeft, PanelRight, Plus, Redo2, RotateCw, ScanSearch, SlidersHorizontal, Smartphone, Sparkles, SwatchBook, Tablet, Undo2, X, type LucideIcon } from "lucide-react"
+import { AppWindow, Check, CircleAlert, CircleDashed, Columns2, Component, CornerDownRight, Eraser, Eye, FileDiff, GitBranch, GitPullRequestArrow, ImagePlus, Keyboard, Layers as LayersIcon, LoaderCircle, MessageSquare, Monitor, MousePointer2, PanelLeft, PanelRight, Plus, Redo2, RotateCw, ScanSearch, SlidersHorizontal, Smartphone, Sparkles, SwatchBook, Tablet, Type, Undo2, X, type LucideIcon } from "lucide-react"
 import { strongly, tokens } from "tasweer/classes"
 
 import type { Say, Send, ToastAct } from "@/App"
@@ -92,7 +92,7 @@ import { isAmong, learnPages, learnRoutes, likeness, pageName, pageOf, placeName
 import { refuse } from "@/lib/refused"
 import { shootPage } from "@/lib/shot"
 import { withRoom } from "@/lib/sides"
-import { askedBy, IN_SKIN, paintSkin, SkinContext, type Trial } from "@/lib/skin"
+import { askedBy, FONT, IN_SKIN, paintSkin, SkinContext, type Trial } from "@/lib/skin"
 import { isGliding, useGlide, useMovingSite } from "@/lib/glide"
 import { hasLooks, standsApart, useStage, type Look } from "@/lib/stage"
 import { calledOf, itemOf, listEdit, nameOfThing, stepsOf, thingAt, useThings } from "@/lib/things"
@@ -2256,6 +2256,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
         ]
       : []),
     ...(!takesPictures ? [] : [{ id: "picture", label: "Вставить картинку", words: "поставить добавить сайт приложение фото изображение логотип файл с компьютера из проекта", icon: ImagePlus, run: () => (pickTool("select"), void photos.pick(placeOfBlock)) }]),
+    ...(model.skin.fonts?.length ? [{ id: "font", label: "Шрифт приложения", words: "гарнитура буквы текст font family google fonts", icon: Type, run: () => openSkin(FONT + (model.skin.fonts![0].name ?? "")) }] : []),
     { id: "new", label: "Начать новый набор правок", words: "ветка сначала", icon: Plus, run: () => (leave(), void send("session-new")) },
   ]
   const tabs: Record<Tab, TabInfo> = {
@@ -2358,7 +2359,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
           />
         )
       case "skin":
-        return <SkinPanel model={model} page={frame} asked={tone} onTry={trySkin} onChange={(edit) => send("edit", { edit, title: edit.type === "token" ? `Цвета ${CALLED.of}` : edit.changes["/radius"] ? "Скругление" : "Стиль текста" })} onDrop={(uid) => send("unstage", { uid })} onLeave={() => setTone(null)} />
+        return <SkinPanel model={model} page={frame} asked={tone} onTry={trySkin} onChange={(edit) => send("edit", { edit, title: edit.type === "token" ? `Цвета ${CALLED.of}` : edit.type === "font" ? "Шрифт" : edit.changes["/radius"] ? "Скругление" : "Стиль текста" })} onDrop={(uid) => send("unstage", { uid })} onLeave={() => setTone(null)} />
       case "about":
         return (
           <AboutPanel

@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { ChevronDown, Undo2, WandSparkles } from "lucide-react"
 
 import { ColorPicker, Slider } from "@/components/ColorPicker"
+import { FontSection, type FontEdit } from "@/components/FontSection"
 import { ShapeSection } from "@/components/ShapeSection"
 import { TypeSection, type StyleEdit } from "@/components/TypeSection"
 import { Button } from "@/components/ui/button"
@@ -15,7 +16,7 @@ import { contrastOf, hexOf, paint, rgbOf, writtenLike, type Rgb } from "@/lib/co
 import { isApp, mirrorOf, turnDark } from "@/lib/flutter"
 import { pressOf } from "@/lib/keys"
 import { colorWords, cornerName, inCode, rawName, wordsAmong } from "@/lib/names"
-import { cssOf, groundUnder, isStyles, namedOn, onPage, SHAPE, shownOn, themeOn, toldOn, TYPE, type Trial } from "@/lib/skin"
+import { cssOf, FONT, groundUnder, isStyles, namedOn, onPage, SHAPE, shownOn, themeOn, toldOn, TYPE, type Trial } from "@/lib/skin"
 import type { Tree } from "@/lib/tree"
 import { cn } from "@/lib/utils"
 import { plural } from "@/lib/words"
@@ -25,11 +26,11 @@ type Props = {
   model: Model
   /** The page and what stands on it now. */
   page?: { doc: Document; tree: Tree }
-  /** A colour that was asked for in another place, a style of text or some corners: `type titleLarge`, `shape cardTheme`. */
+  /** A colour that was asked for in another place, a font, a style of text or some corners: `font Inter`, `type titleLarge`, `shape cardTheme`. */
   asked: { name: string } | null
   onTry(trial: Trial | null): void
   /** Resolves when the page has it. */
-  onChange(edit: Token | StyleEdit): Promise<unknown>
+  onChange(edit: Token | FontEdit | StyleEdit): Promise<unknown>
   onDrop(edits: string[]): void
   onLeave(): void
 }
@@ -63,9 +64,9 @@ const Title = ({ children }: { children: ReactNode }) => <h3 className="px-2 pb-
 const NONE: string[] = []
 
 /** What of the panel is no colour. */
-const isOther = (name: string) => name.startsWith(TYPE) || name.startsWith(SHAPE)
+const isOther = (name: string) => [FONT, TYPE, SHAPE].some((kind) => name.startsWith(kind))
 
-/** The colours of the whole site or app, the styles of text of an app, and how round the corners are. Whatever is changed here changes on every page. */
+/** The colours of the whole site or app, the fonts and the styles of text of an app, and how round the corners are. Whatever is changed here changes on every page. */
 export function SkinPanel({ model, page, asked, onTry, onChange, onDrop, onLeave }: Props) {
   const { skin } = model
   const doc = page?.doc
@@ -118,7 +119,9 @@ export function SkinPanel({ model, page, asked, onTry, onChange, onDrop, onLeave
   useEffect(() => {
     if (!asked || !opened || open !== asked.name) return
     const find = (...places: string[]) => places.map((place) => box.current?.querySelector<HTMLElement>(place)).find(Boolean)
-    if (opened.startsWith(TYPE)) return find("[data-type]:has([aria-expanded=true])", "[data-types]")?.scrollIntoView({ block: "start" })
+    // A browser may have more to say of a scroll, and that is nothing to end this effect with.
+    if (opened.startsWith(FONT)) return void find("[data-fonts]")?.scrollIntoView({ block: "nearest" })
+    if (opened.startsWith(TYPE)) return void find("[data-type]:has([aria-expanded=true])", "[data-types]")?.scrollIntoView({ block: "start" })
     const row = opened.startsWith(SHAPE) ? find("[data-shape].bg-accent", "[data-shapes]") : find(`[data-token="${CSS.escape(opened)}"]`)
     row?.scrollIntoView({ block: "nearest" })
     if (opened.startsWith(SHAPE)) row?.querySelector("input")?.focus({ preventScroll: true })
@@ -151,7 +154,7 @@ export function SkinPanel({ model, page, asked, onTry, onChange, onDrop, onLeave
   const isHere = ({ name, values }: SkinColor) => !named.size || named.has(name) || (isApp && named.has(values[theme.id].of ?? ""))
   const [here, others] = [colors.filter(isHere), colors.filter((color) => !isHere(color))]
 
-  if (!theme || !(skin.colors.length || skin.styles?.length || skin.shapes?.length)) return <PanelNote className="p-4">Цвета {isApp ? "этого приложения" : "этого сайта"} записаны не в одном месте, поэтому сразу все их не поменять. Попросите об этом Claude в чате.</PanelNote>
+  if (!theme || !(skin.colors.length || skin.fonts?.length || skin.styles?.length || skin.shapes?.length)) return <PanelNote className="p-4">Цвета {isApp ? "этого приложения" : "этого сайта"} записаны не в одном месте, поэтому сразу все их не поменять. Попросите об этом Claude в чате.</PanelNote>
 
   const isOne = skin.themes.length < 2
   const wordsOf = wordsAmong(colors.map(({ name }) => name))
@@ -238,6 +241,18 @@ export function SkinPanel({ model, page, asked, onTry, onChange, onDrop, onLeave
           )}
           {(all || others.some(({ name }) => name === opened)) && others.map(token)}
         </section>
+      )}
+      {isApp && (
+        <FontSection
+          model={model}
+          page={page}
+          seen={seen?.fonts ?? NONE}
+          open={open?.startsWith(FONT) ? open.slice(FONT.length) : null}
+          onOpen={(name) => setOpen(name === null ? null : FONT + name)}
+          onChange={onChange}
+          back={(edits) => <Back isSmall onPress={() => onDrop(edits.map((e) => e.uid))} />}
+          title={(words) => <Title>{words}</Title>}
+        />
       )}
       {isApp && (
         <TypeSection
