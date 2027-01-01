@@ -90,6 +90,7 @@ console.log('Starting Metro Bundler')
 console.log('Logs of the app')
 http.createServer(async (req, res) => {
   if (req.url === '/end') return process.exit(1)
+  if (req.url === '/slow') await new Promise((done) => setTimeout(done, 1500))
   if (req.url === '/how') return res.end(JSON.stringify({ pid: process.pid, told, platforms: getConfig(root).exp.platforms, ci: process.env.CI ?? null, said: process.argv.slice(2) }))
   res.setHeader('content-type', 'text/html')
   try {
@@ -257,16 +258,54 @@ test('Expo запускается заново, когда меняются ег
   await until(async () => (await how()).pid !== pid, 'новый Expo')
   assert.match(await page(), /Какао/)
 
+  // О странице спросили, пока прежний Expo ещё делал её.
   const next = (await how()).pid
+  const slow = page('slow')
+  await new Promise((done) => setTimeout(done, 200))
+  put('.babelrc', '{}')
+  assert.match(await slow, /Какао/)
+  const last = (await how()).pid
+  assert.notEqual(last, next)
+
   await fetch(`${url}end`).catch(() => {})
   assert.match(await page(), /Какао/)
-  assert.notEqual((await how()).pid, next)
+  assert.notEqual((await how()).pid, last)
 
   put('metro.config.js', "throw new Error('В настройках Metro ошибка')\n")
   await until(async () => /Приложение не запустилось/.test(await page()), 'страница о том, что не так')
   assert.match(await page(), /Expo не запустился\. В настройках Metro ошибка/)
   put('metro.config.js', 'module.exports = {}\n')
   await until(async () => /Какао/.test(await page()), 'приложение после исправления')
+})
+
+test('Expo, который не запустился, пробует снова, когда появился пакет или исправлен код его настроек', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.now() })
+  const { root, page, put } = await open(t)
+  const starts = () => fs.readFileSync(path.join(root, '.expo/starts'), 'utf8').length
+  const config = (code) => `const fs = require('node:fs')\nfs.mkdirSync('.expo', { recursive: true })\nfs.appendFileSync('.expo/starts', '.')\nmodule.exports = ${code}\n`
+  put('metro.config.js', config("require('with-plugin')"))
+  await until(async () => /Приложение не запустилось/.test(await page()), 'страница о том, что не так')
+  assert.match(await page(), /Cannot find module 'with-plugin'/)
+  assert.equal(starts(), 1)
+  // Больше о странице никто не спрашивает.
+  put('node_modules/with-plugin/index.js', "module.exports = require('../../plugin.js')\n")
+  put('plugin.js', "throw new Error('Не дописано')\n")
+  t.mock.timers.tick(12_000)
+  await until(() => starts() === 2, 'новый запуск с пакетом')
+  await until(async () => /Не дописано/.test(await page()), 'следующая ошибка')
+  t.mock.timers.tick(12_000)
+  put('plugin.js', 'module.exports = {}\n')
+  await until(() => starts() === 3, 'новый запуск с исправленным кодом')
+  await until(async () => /Кофе/.test(await page()), 'приложение')
+  assert.equal(starts(), 3)
+})
+
+test('страница с ошибкой вместо приложения знает, что это не оно', async (t) => {
+  const isMade = async ({ page }) => JSON.parse((await page()).match(/\)\((true|false), \d+, "\\nmain\{/)[1])
+  assert.equal(await isMade(await open(t)), true)
+  const broken = await open(t, { 'App.tsx': PAGE.replace('./note', './nothing') })
+  assert.match(await broken.page(), /Unable to resolve/)
+  assert.equal(await isMade(broken), false)
 })
 
 test('приложение, которое только для телефонов, тоже открывается', async (t) => {

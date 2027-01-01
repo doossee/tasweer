@@ -157,3 +157,28 @@ test('прокрутке не задают, как лежит то, что в н
   await app.edit({ type: 'class', target: box.className.target, changes: { '/items': 'items-center' } })
   assert.match(inside(app), /<ScrollView className="p-8">.*\n<Screen className="p-8">.*\n<View className="p-1 items-center"/)
 })
+
+test('код с ошибкой не останавливает редактор, даже если в этом файле есть черновики', async () => {
+  const code = `import { Text, View } from 'react-native'
+import { colors } from './theme'
+
+export default function App() {
+  return (
+    <View style={{ backgroundColor: colors.paper, borderColor: '#cccccc' }}>
+      <Text>Кофе</Text>
+    </View>
+  )
+}
+`
+  const { project, edit, put } = appWith({ 'App.tsx': code, 'theme.ts': "export const colors = { paper: '#ffffff' }\n" })
+  const named = async () => { const { broken, colors } = await project.model(); return [broken.map(({ file }) => file), colors] }
+  const names = ['colors.paper']
+  assert.deepEqual(await named(), [[], names])
+  await edit({ type: 'text', id: 'App.tsx:7:7', index: 0, value: 'Какао' })
+  // Кто-то пишет в файле прямо сейчас.
+  put('App.tsx', code.replace('return (', 'return (('))
+  assert.deepEqual(await named(), [['App.tsx'], names])
+  put('App.tsx', code)
+  assert.deepEqual(await named(), [[], names])
+  assert.match(project.current('App.tsx'), /Какао/)
+})

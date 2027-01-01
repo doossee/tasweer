@@ -42,6 +42,8 @@ export class Names {
   sourceOf(file) {
     const live = this.lives.get(file)
     if (live) return live
+    // All that can be read are among those, and the page shows what is wrong with this one. Its drafts are for what it was.
+    if (this.project.isModule(file)) return null
     const files = read.get(this.project)
     const code = this.project.text(file)
     if (files.get(file)?.code !== code) {

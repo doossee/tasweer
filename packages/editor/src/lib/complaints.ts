@@ -35,7 +35,7 @@ export function complaintIn(d: Document): Complaint | null {
   return { el, message: `${said("#nextjs__container_errors_desc")} ${place}`.trim(), built }
 }
 
-type Told = Window & { tasweerState?: object; tasweerFault?: string }
+type Told = Window & { tasweerState?: object; tasweerFault?: string; tasweerStale?: boolean }
 
 /** The page shows no data, an error or a wait because it was asked to, see states.ts. */
 export const isPosed = (d: Document) => Boolean((d.defaultView as Told | null)?.tasweerState)
@@ -43,3 +43,6 @@ export const isPosed = (d: Document) => Boolean((d.defaultView as Told | null)?.
 /** An error that React has caught before the editor could listen, see packages/tasweer/src/next/page.js. */
 export const FAULT = "tasweer-fault"
 export const faultIn = (d: Document) => (d.defaultView as Told | null)?.tasweerFault
+
+/** An app goes on with the code that it had, since what has come after that cannot be made, see packages/tasweer/src/expo/page.js. Where it has the package for that, Expo says so over the app itself. */
+export const isStale = (d: Document) => Boolean((d.defaultView as Told | null)?.tasweerStale) && !d.getElementById("error-overlay")

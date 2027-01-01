@@ -187,9 +187,9 @@ test('страница узнаёт имя того, что загрузила, 
   assert.equal(named(plain), plain)
 })
 
-/** A page of the app with what runs there before the app itself. */
-function page({ at = 0, script = pageScript('/', at), resources = [], top = null } = {}) {
-  const [done, lines] = [[], []]
+/** A page of the app with what runs there before the app itself. `answers` are those that it gets one after another when it asks, and `told` is what Expo has put into the page about a mistake. */
+function page({ at = 0, isMade = true, script = pageScript('/', at, isMade), resources = [], top = null, answers = [], told = null, isOlder = false, place = null } = {}) {
+  const [done, lines, asked, faults, heard, notes] = [[], [], [], [], new Map(), []]
   class Line extends EventTarget {
     sent = []
     constructor(url) { super(); this.url = String(url); lines.push(this) }
@@ -197,17 +197,31 @@ function page({ at = 0, script = pageScript('/', at), resources = [], top = null
     say(data) { const event = new MessageEvent('message', { data: JSON.stringify(data) }); this.onmessage?.(event); this.dispatchEvent(event) }
   }
   const root = { ...(top && { '__reactContainer$x': { stateNode: { current: top } } }) }
+  /** Before Expo 55 the text of it stands in a text. */
+  const withWords = (words) => {
+    const said = JSON.stringify({ logs: [{ message: { content: words } }] })
+    const parts = { root: place, '_expo-static-error': words && { textContent: isOlder ? JSON.stringify(said) : said } }
+    return { getElementById: (id) => parts[id] ?? null, body: { textContent: '' } }
+  }
+  /** As much of an element as a note needs: its parts are there as soon as somebody asks for them. */
+  const element = () => {
+    const parts = {}
+    return { style: {}, parts, attachShadow: () => ({ querySelector: (name) => (parts[name] ??= { textContent: '' }) }) }
+  }
   const around = {
-    WebSocket: Line, URL, MessageEvent, Event, EventTarget, Promise, Proxy, Reflect, WeakMap, Map, Object, JSON, setTimeout, clearTimeout, addEventListener() {},
+    WebSocket: Line, URL, MessageEvent, Event, EventTarget, Promise, Proxy, Reflect, WeakMap, Map, Object, JSON, setTimeout, clearTimeout,
+    addEventListener: (name, run) => heard.set(name, run), dispatchEvent: ({ type }) => type === 'tasweer-fault' && faults.push([around.tasweerFault, around.tasweerStale]),
+    fetch: async (address, how) => { asked.push([address, how?.headers?.accept].filter(Boolean).join(' ')); const [status, text, type = 'application/json'] = answers.shift(); return { ok: status === 200, text: async () => text, headers: new Headers({ 'content-type': type }) } },
+    DOMParser: class { parseFromString(text) { return withWords(text) } },
     location: { href: 'http://localhost:8081/teas', protocol: 'http:', reload: () => done.push('заново') },
     performance: { getEntriesByType: () => resources }, sessionStorage: { getItem: () => null, removeItem() {} },
-    document: { adoptedStyleSheets: [], querySelectorAll: () => [root] }, CSSStyleSheet: class { replaceSync(text) { this.text = text } },
+    document: { ...withWords(told), adoptedStyleSheets: [], querySelectorAll: () => [root], createElement: element, body: { textContent: '', append: (note) => notes.push(note) } }, CSSStyleSheet: class { replaceSync(text) { this.text = text } },
     __EXPO_ROUTER_HYDRATE__: true,
   }
   around.window = around
   vm.runInNewContext(script, vm.createContext(around))
   const hot = () => { const line = new around.WebSocket('ws://localhost:8081/hot'); const heard = []; line.addEventListener('message', ({ data }) => heard.push(JSON.parse(data))); return { line, heard } }
-  return { around, done, hot, own: () => lines.find(({ url }) => url.endsWith('/__tasweer/line')), root }
+  return { around, done, hot, own: () => lines.find(({ url }) => url.endsWith('/__tasweer/line')), root, asked, faults, notes, emit: (name, event = {}) => heard.get(name)(event) }
 }
 
 test('стили на странице известны по своему месту в коде', () => {
@@ -262,18 +276,26 @@ test('страница, которую написал сервер, загруж
 })
 
 test('приложение, которое ошибка убрала со страницы, возвращается после исправления', async () => {
-  const gone = page({ top: { memoizedState: null, child: null } })
-  const { line } = gone.hot()
-  line.say({ type: 'update-start', body: {} })
-  line.say({ type: 'update-done' })
+  /** What Metro says of a change: that it begins, what there is of it, and that it is over. */
+  const change = ({ line }, body = {}, between = () => {}) => {
+    line.say({ type: 'update-start', body: {} })
+    line.say({ type: 'update', body: { added: [], modified: [], deleted: [], ...body } })
+    between()
+    line.say({ type: 'update-done' })
+  }
+  const empty = { memoizedState: null, child: null }
+  const gone = page({ top: empty })
+  const hot = gone.hot()
+  // Так Metro отвечает каждой странице, которая вышла на связь. Приложение, которое падает сразу, загружалось бы по кругу.
+  change(hot, { isInitialUpdate: true })
+  await wait(250)
+  assert.deepEqual(gone.done, [])
+  change(hot, { modified: [{ module: [7, '/* "added":[] */'] }] })
   await wait(250)
   assert.deepEqual(gone.done, ['заново'])
   // React вернул его сам.
-  const back = page({ top: { memoizedState: null, child: null } })
-  const hot = back.hot()
-  hot.line.say({ type: 'update-start', body: {} })
-  back.root['__reactContainer$x'].stateNode.current = { child: {} }
-  hot.line.say({ type: 'update-done' })
+  const back = page({ top: empty })
+  change(back.hot(), { modified: [{ module: [7, ''] }] }, () => (back.root['__reactContainer$x'].stateNode.current = { child: {} }))
   await wait(250)
   assert.deepEqual(back.done, [])
 })
@@ -285,4 +307,88 @@ test('страница об ошибке ждёт приложение и уст
   assert.deepEqual(done, [])
   own().onopen()
   assert.deepEqual(done, ['заново'])
+})
+
+const BUNDLE = 'http://localhost:8081/index.ts.bundle?platform=web&dev=true'
+const wrong = (message) => [500, JSON.stringify({ type: 'TransformError', message })]
+const FRAME = '  8 |   </View>\n>  9 |   );\n    |    ^'
+
+test('приложение, которое не собралось, говорит об этом на странице и возвращается само', async () => {
+  const words = 'SyntaxError: /app/App.tsx: Unexpected token, expected "," (9:3)'
+  const other = 'Unable to resolve module tea from /app/App.tsx: tea could not be found within the project'
+  const { around, emit, own, asked, faults, notes, done } = page({ at: 2, answers: [wrong(`${words}\n\n\x1b[0m \x1b[90m 8 |\x1b[39m   </View>\n\x1b[31m\x1b[1m>\x1b[22m\x1b[39m\x1b[90m  9 |\x1b[39m   );\n \x1b[90m   |\x1b[39m    ^\x1b[0m`), wrong(other), wrong(other), [200, '']] })
+  // Картинка или чужой скрипт тут ни при чём.
+  emit('error', { target: { localName: 'img', src: 'http://localhost:8081/tea.png' } })
+  emit('error', { target: { localName: 'script', src: 'https://maps.test/api.js' } })
+  await wait()
+  assert.deepEqual([asked, notes], [[], []])
+  emit('error', { target: { localName: 'script', src: BUNDLE } })
+  await wait()
+  assert.deepEqual([asked, faults], [[BUNDLE], [[words, false]]])
+  const [{ parts }] = notes
+  assert.deepEqual([parts.p.textContent, parts.pre.textContent], [words, FRAME])
+  around.__EXPO_ROUTER_HYDRATE__ = false
+
+  // Исправлено одно, и видно другое.
+  own().say({ event: 'moved' })
+  await wait(350)
+  assert.deepEqual([notes.length, parts.p.textContent, parts.pre.textContent, faults.at(-1), done], [1, other, '', [other, false], []])
+  // Metro узнаёт о файле позже страницы.
+  await wait(750)
+  assert.deepEqual([asked.length, done], [3, []])
+  // Так сервер отвечает, когда страница выходит на связь. Эта правка в ней уже есть.
+  own().say({ event: 'changes', data: 2 })
+  await wait(350)
+  assert.equal(asked.length, 3)
+  own().say({ event: 'changes', data: 3 })
+  await wait(350)
+  assert.deepEqual([asked.length, done], [4, ['заново']])
+})
+
+test('страница, на месте которой Expo показал ошибку, тоже возвращается сама', async () => {
+  const words = 'SyntaxError: /app/index.tsx: Unexpected token (9:3)'
+  const message = `${words}\n\n${FRAME}`
+  const { emit, own, asked, faults, notes, done } = page({ isMade: false, told: message, answers: [[500, message, 'text/html'], [200, '']] })
+  emit('DOMContentLoaded')
+  assert.deepEqual(faults, [[words, false]])
+  own().say({ event: 'moved' })
+  await wait(350)
+  assert.deepEqual([asked, done], [['http://localhost:8081/teas text/html'], []])
+  await wait(750)
+  // Своими словами Expo говорит сам.
+  assert.deepEqual([notes, done], [[], ['заново']])
+  // Ошибка стала другой, и страница должна о ней сказать.
+  const next = page({ isMade: false, isOlder: true, told: message, answers: [[500, 'Другая ошибка', 'text/html']] })
+  next.emit('DOMContentLoaded')
+  assert.deepEqual(next.faults, [[words, false]])
+  next.own().say({ event: 'moved' })
+  await wait(350)
+  assert.deepEqual(next.done, ['заново'])
+  // Последние 54-е не могут прочесть то, что сами туда положили, и страница осталась бы белой.
+  const places = [{ childElementCount: 0 }, { childElementCount: 1 }, { childElementCount: 0, shadowRoot: {} }].map((place) => page({ isMade: false, isOlder: true, told: message, place }))
+  for (const { emit } of places) for (const name of ['DOMContentLoaded', 'load']) emit(name)
+  await wait(350)
+  assert.deepEqual(places.map(({ notes }) => notes.map(({ parts }) => [parts.p.textContent, parts.pre.textContent])), [[[words, FRAME]], [], []])
+})
+
+test('редактор узнаёт, что новый код не собрался, а на странице прежний', () => {
+  const { hot, faults } = page()
+  const { line } = hot()
+  line.say({ type: 'error', body: { type: 'GraphNotFoundError', message: 'The graph was not found' } })
+  line.say({ type: 'update', body: { added: [], modified: [], deleted: [] } })
+  assert.deepEqual(faults, [], 'Metro запустился заново, и код тут ни при чём')
+  line.say({ type: 'error', body: { type: 'TransformError', message: `SyntaxError: App.tsx (9:3)\n\n${FRAME}` } })
+  line.say({ type: 'update-done', body: {} })
+  assert.deepEqual(faults, [['SyntaxError: App.tsx (9:3)', true]])
+  line.say({ type: 'update', body: { added: [], modified: [], deleted: [] } })
+  assert.deepEqual(faults.at(-1), [undefined, false])
+})
+
+test('React помнит и те части страницы, которые сломались ещё до первой правки', () => {
+  const { around } = page()
+  const handlers = []
+  const react = { setRefreshHandler: (handler) => handlers.push(handler) }
+  const hook = around.__REACT_DEVTOOLS_GLOBAL_HOOK__
+  assert.deepEqual([hook.inject(react), hook.inject({})], [0, 1])
+  assert.deepEqual(handlers.map((handler) => handler('Card')), [undefined])
 })

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import './alias.js'
 
-const { complaintIn, faultIn, isPosed } = await import('../src/lib/complaints.ts')
+const { complaintIn, faultIn, isPosed, isStale } = await import('../src/lib/complaints.ts')
 
 /** A page with something of the site's tools over it, that says these words at these places. */
 const page = (localName, said) => {
@@ -40,4 +40,11 @@ test('страница, которой велели показать ошибк�
   const at = (defaultView) => ({ defaultView })
   assert.deepEqual([at({ tasweerState: { state: 'error' } }), at({}), at(null)].map(isPosed), [true, false, false])
   assert.deepEqual([at({ tasweerFault: 'нет чая' }), at({}), at(null)].map(faultIn), ['нет чая', undefined, undefined])
+})
+
+test('приложение, которое осталось на прежнем коде, не считается сломанным', () => {
+  const at = (defaultView, over = null) => ({ defaultView, getElementById: (id) => (id === 'error-overlay' ? over : null) })
+  const old = { tasweerStale: true, tasweerFault: 'SyntaxError' }
+  // Поверх приложения об этом говорит сам Expo, если умеет.
+  assert.deepEqual([at(old), at(old, {}), at({ tasweerFault: 'нет чая' }), at({}), at(null)].map(isStale), [true, false, false, false, false])
 })

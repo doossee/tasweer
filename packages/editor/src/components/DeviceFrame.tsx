@@ -16,11 +16,11 @@ import { RowButton } from "@/components/ui/row-button"
 import { addressOf, findWords, type EditInput, type Git, type Model, type Place } from "@/lib/api"
 import { CALLED } from "@/lib/called"
 import { isClear } from "@/lib/colors"
-import { COMPLAINING, complaintIn, FAULT, faultIn, isPosed } from "@/lib/complaints"
+import { COMPLAINING, complaintIn, FAULT, faultIn, isPosed, isStale } from "@/lib/complaints"
 import { openingAt, partOf, seenPart, type Seen } from "@/lib/cuts"
 import { groundIn, isMade, lineOf, ownAt, standsOut, wears, type Design } from "@/lib/design"
 import { distances } from "@/lib/distances"
-import { type Condition, isApp, mirrorOf } from "@/lib/flutter"
+import { type Condition, isApp, mirrorOf, WELL } from "@/lib/flutter"
 import { canReplace, isDrawing } from "@/lib/drawings"
 import { addressIn, pageOf, useReturn } from "@/lib/frame"
 import { useCut } from "@/lib/framing"
@@ -388,7 +388,7 @@ export function DeviceFrame(props: Props) {
       if (isPosed(d) && !complaint?.built) return latest.current.onHealth(!caught && (complaint?.message || empty) ? message : null, true)
       const mirror = mirrorOf(d)
       setComing(isComing())
-      latest.current.onHealth(complaint?.message || mirror?.problem || (caught || empty ? message : null), false, mirror && { unbuilt: mirror.isUnbuilt, behind: mirror.behind, start: isComing() ? null : mirror.start })
+      latest.current.onHealth(complaint?.message || mirror?.problem || (caught || empty ? message : null), false, mirror ? { unbuilt: mirror.isUnbuilt, behind: mirror.behind, start: isComing() ? null : mirror.start } : { ...WELL, unbuilt: isStale(d) })
     }
     const failed = (message: unknown, caught: boolean) => {
       fault.current = { message: String(message || 'неизвестная ошибка'), at: performance.now(), caught }
@@ -500,7 +500,8 @@ export function DeviceFrame(props: Props) {
       if (said && said.nodeType === 3 && isOn(said, x, y)) latest.current.onWish(() => (wished.current = said))
     })
     hear(d.defaultView, (e) => latest.current.onHanded(e))
-    d.defaultView.addEventListener('error', (e) => failed(e.error?.message ?? e.message, false))
+    // One that the page tells of stands until the page takes it back.
+    d.defaultView.addEventListener('error', (e) => faultIn(d) === undefined && failed(e.error?.message ?? e.message, false))
     // React tells of the errors that a boundary has caught only here.
     const { console: log } = d.defaultView as unknown as { console: Console }
     const { error } = log

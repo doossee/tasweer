@@ -193,7 +193,7 @@ export function frontOf({ base, bare = () => {}, last, hasSamples = true }) {
       if (isForPage(req)) {
         // The words of a language the framework may take from the disk itself, while the browser gets them from the desk.
         if (told.desk.dataSource() || stateOf(req) || told.desk.project.edits.some(({ file }) => mayHold(file))) bare(req)
-        dress(req, res, () => told.head(turn), { last })
+        dress(req, res, () => told.head(turn, res.statusCode), { last })
       }
       rest()
     })

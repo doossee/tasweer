@@ -7,7 +7,6 @@ import { fileURLToPath } from 'node:url'
 import { LINE, notePage } from './apart.js'
 import { aside } from './aside.js'
 import { latest, launch } from './child.js'
-import { readConfig } from './config.js'
 import { addedAt, Copies } from './copies.js'
 import { openDesk } from './desk.js'
 import { preview } from './draft.js'
@@ -32,7 +31,7 @@ import { resolver } from './resolve.js'
 import { linesTo } from './socket.js'
 import { decoded, isPicture } from './sources.js'
 import { states } from './states.js'
-import { watch } from './watch.js'
+import { watch, watchPackages } from './watch.js'
 
 const [RUN, HOOK] = ['./expo/run.js', './expo/hook.cjs'].map((file) => fileURLToPath(new URL(file, import.meta.url)))
 const BASE = '/'
@@ -43,7 +42,10 @@ const SETTLED = 300
 const REST = 10_000
 /** So long it may take to learn that Expo has ended, once nobody answers there. */
 const MOMENT = 2000
+/** So often a question is asked again of the Expo that has taken the place of the one that it has gone to. */
+const TRIES = 2
 /** Expo and Metro read these only when they start. */
+const HIDDEN = /^\.babelrc(\.\w+)?$/
 const SETTINGS = /^(app\.json|app\.config\.\w+|(metro|babel|tailwind|postcss)\.config\.\w+|\.babelrc(\.\w+)?|package\.json)$/
 /** What Expo says of itself: where it stands is no place for anybody else. How far it has come would fill the whole window, where each word of that gets a line. */
 const OWN_WORDS = /^(Starting project at |Starting Metro Bundler|Skipping TypeScript setup|Waiting on |Logs for your project will appear below|› |.*[░▓]{9,} +[\d.]+% )/
@@ -51,6 +53,8 @@ const OWN_WORDS = /^(Starting project at |Starting Metro Bundler|Skipping TypeSc
 const BY = 'okhttp/4.12.0'
 /** Folders that are made of the app, and none of its code. */
 const MADE = ['ios', 'android', 'dist', 'web-build', '.expo']
+/** What an app asks another server with goes through here in one header, see expo/outside.js. */
+const MOST_ASKED = 256 * 1024
 
 /**
  * Starts the app with the editor in front of it.
@@ -73,6 +77,7 @@ export async function openExpo(root, { port: given = FIRST, isOnly = false, env 
   /** @type {Awaited<ReturnType<typeof openDesk>> | null} */
   let desk = null
   let watcher = null
+  let packages = null
 
   const front = frontOf({ base: () => BASE, hasSamples: false })
   /** How many times something has been edited. Each page is told, see expo/page.js. */
@@ -80,16 +85,18 @@ export async function openExpo(root, { port: given = FIRST, isOnly = false, env 
   const lines = linesTo((event, _, answer) => event === 'changes' && answer(event, changes))
   const reload = () => lines.send('reload')
 
-  /** Hands a question on to Expo. When that one ends by itself, it is known here a moment later, and the question goes to the one that takes its place. */
-  const hand = (req, res) =>
-    proxy.request(req, res, async (error) => {
-      await Promise.race([running?.gone, new Promise((done) => setTimeout(done, error.code === 'ECONNREFUSED' ? MOMENT : 0))])
+  /** Hands a question on to Expo. When that one ends, by itself or for the sake of other settings, the question goes to the one that takes its place. */
+  const hand = (req, res, tries = TRIES) =>
+    proxy.request(req, res, async (error, isIdle) => {
+      if (!tries) return noApp(res, `Expo не отвечает. ${error.message}`)
+      // That it has ended by itself is known here a moment later.
+      if (!isIdle) await Promise.race([running?.gone, new Promise((done) => setTimeout(done, MOMENT))])
       await there()
-      if (!res.destroyed) proxy ? proxy.request(req, res) : noApp(res)
+      if (!res.destroyed) proxy ? hand(req, res, tries - 1) : noApp(res)
     })
-  const noApp = (res) => {
+  const noApp = (res, why = failure?.why ?? '') => {
     res.writeHead(503, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
-    res.end(notePage('Приложение не запустилось', failure?.why ?? '', waitScript(BASE)))
+    res.end(notePage('Приложение не запустилось', why, waitScript(BASE)))
   }
   const cookies = new Cookies()
   const answer = (req, res) => {
@@ -107,7 +114,7 @@ export async function openExpo(root, { port: given = FIRST, isOnly = false, env 
     await there()
     proxy ? proxy.upgrade(req, socket, head) : socket.destroy()
   }
-  const server = Object.assign(http.createServer(answer).on('upgrade', upgrade), { requestTimeout: 0 })
+  const server = Object.assign(http.createServer({ maxHeaderSize: MOST_ASKED }, answer).on('upgrade', upgrade), { requestTimeout: 0 })
   const port = await listen(server, given, isOnly)
 
   /** What is in the project, with what the drafts add to it. */
@@ -205,13 +212,16 @@ export async function openExpo(root, { port: given = FIRST, isOnly = false, env 
       if (/^[tj]sconfig\b.*\.json$/.test(rel)) resolve.renew()
       desk?.seen(event, file)
       if (isPicture(rel)) desk?.renew([rel])
-    })
+      // Expo and what works with it write these themselves, some of them at each start.
+      if (!rel.endsWith('.d.ts')) moved()
+    }, { besides: HIDDEN, made: MADE })
+    packages ??= watchPackages(root, moved)
   }
 
   /** What every page of the app runs before its own code. */
-  const head = (at) => {
+  const head = (at, status) => {
     const source = desk.dataSource()
-    return scriptsOf([{ children: pageScript(BASE, at) }, { children: outsideScript }, ...(source ? [{ children: shim(BASE, source, desk.sessions.data.writes) }] : []), { children: states(BASE) }, { children: launcher(BASE) }])
+    return scriptsOf([{ children: pageScript(BASE, at, status < 500) }, { children: outsideScript }, ...(source ? [{ children: shim(BASE, source, desk.sessions.data.writes) }] : []), { children: states(BASE) }, { children: launcher(BASE) }])
   }
 
   /** Tells the desk that the app answers. It may take more than one start until then. */
@@ -274,14 +284,20 @@ export async function openExpo(root, { port: given = FIRST, isOnly = false, env 
     if (!proxy && !coming && !(failure && Date.now() - failure.at < REST)) start().catch(() => {})
     while (coming) await coming
   }
-  let timer
+  let timer = null
   /** Its settings are read only when it starts. */
-  const again = () => {
+  const again = (after = SETTLED) => {
     clearTimeout(timer)
     timer = setTimeout(() => {
+      timer = null
       resolve.renew()
       start().catch((error) => console.error(`\n  Tasweer: ${error.message}\n`)).then(reload)
-    }, SETTLED)
+    }, after)
+  }
+  /** A file or a package is another one now. That may be what Expo has stumbled over, or what a page lacks that could not be made. */
+  const moved = () => {
+    lines.send('moved')
+    if (failure && !coming && !timer) again(Math.max(SETTLED, failure.at + REST - Date.now()))
   }
   const stop = () => running?.stop()
   process.on('exit', stop)
@@ -291,6 +307,7 @@ export async function openExpo(root, { port: given = FIRST, isOnly = false, env 
     // Where Expo has never answered nobody else has heard of the desk.
     isOpened ? front.closed() : desk?.close()
     watcher?.close()
+    packages?.close()
     leave()
     lines.close()
     icons.close()

@@ -89,6 +89,7 @@ test('зависимости приложения на Flutter ставит ег
 test('приложению на React Native пакеты для браузера ставит сам Expo, и только те, которых нет', async () => {
   const root = temp()
   fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ name: 'phone', dependencies: { expo: '58.0.0', react: '19.3.0', 'react-dom': '19.3.0', 'react-native': '0.88.0' } }))
+  fs.writeFileSync(path.join(root, 'app.json'), '{ "expo": { "name": "phone", "slug": "phone" } }')
   for (const name of ['expo', 'react', 'react-dom']) {
     fs.mkdirSync(path.join(root, 'node_modules', name), { recursive: true })
     fs.writeFileSync(path.join(root, 'node_modules', name, 'package.json'), JSON.stringify({ name, version: '58.0.0' }))

@@ -26,55 +26,107 @@ async function serverOf(t, answer = (req, res) => res.end('ok'), open = null) {
   return { at, heard, asked: () => heard.map(({ method, url }) => `${method} ${url}`) }
 }
 
+class ProgressEvent extends Event {}
+/** What hears of events. As in a browser, whoever asks to be first is told before all others. */
+class Target {
+  #all = []
+  addEventListener(name, run, how) { this.#all.push({ name, run, isFirst: how === true || Boolean(how?.capture), isOnce: Boolean(how?.once) }) }
+  removeEventListener(name, run, isFirst = false) { this.#all = this.#all.filter((one) => one.name !== name || one.run !== run || one.isFirst !== isFirst) }
+  dispatchEvent(event) {
+    let isOver = false
+    event.stopImmediatePropagation = () => (isOver = true)
+    const all = this.#all.filter(({ name }) => name === event.type)
+    for (const one of [...all.filter(({ isFirst }) => isFirst), { run: this[`on${event.type}`] }, ...all.filter(({ isFirst }) => !isFirst)]) {
+      if (isOver) return
+      if (one.isOnce) this.removeEventListener(one.name, one.run, one.isFirst)
+      one.run?.call(this, event)
+    }
+  }
+}
 /** A request of a browser as far as it is needed here. */
 const requestBy = (ask) =>
-  class XMLHttpRequest {
-    #sent = { headers: [] }
+  class XMLHttpRequest extends Target {
+    #sent = null
     #got = null
     #state = 0
+    #time = 0
     withCredentials = false
+    get timeout() { return this.#time }
+    set timeout(time) { this.#time = time }
     get readyState() { return this.#state }
     get status() { return this.#got?.status ?? 0 }
     get statusText() { return this.#got?.statusText ?? '' }
     get responseURL() { return this.#got?.url ?? '' }
     get responseText() { return this.#got?.text ?? '' }
-    open(method, address) { [this.#sent, this.#got, this.#state] = [{ method, address, headers: [] }, null, 1] }
-    setRequestHeader(name, value) { this.#sent.headers.push([name, value]) }
+    #goTo(state) { this.#state = state; this.dispatchEvent(new Event('readystatechange')) }
+    open(method, address) {
+      [this.#sent, this.#got] = [{ method, address, headers: [], gone: new AbortController() }, null]
+      if (this.#state !== 1) this.#goTo(1)
+    }
+    setRequestHeader(name, value) {
+      if (!/^[\w-]+$/.test(name) || /[^\0-\xff]/.test(value)) throw new SyntaxError('a header')
+      this.#sent.headers.push([name, value])
+    }
     getResponseHeader(name) { return this.#got?.headers.get(name) ?? null }
     getAllResponseHeaders() { return [...(this.#got?.headers ?? [])].map(([name, value]) => `${name}: ${value}\r\n`).join('') }
-    abort() { [this.#got, this.#state] = [null, 0] }
+    #end(how) {
+      this.#goTo(4)
+      for (const name of [how, 'loadend']) this.dispatchEvent(new ProgressEvent(name))
+    }
+    abort() {
+      if (!this.#sent?.isGone || this.#state === 4) return
+      this.#sent.gone.abort()
+      this.#end('abort')
+      this.#state = 0
+    }
     async send(body = null) {
-      const { method, address, headers } = this.#sent
+      const sent = Object.assign(this.#sent, { isGone: true })
+      const { method, address, headers, gone } = sent
+      const timer = this.#time && setTimeout(() => { sent.isLate = true; gone.abort() }, this.#time)
+      this.dispatchEvent(new ProgressEvent('loadstart'))
+      let how = 'load'
       try {
-        const answer = await ask(address, { method, headers, body })
-        ;[this.#got, this.#state] = [{ status: answer.status, statusText: answer.statusText, url: answer.url, headers: answer.headers, text: await answer.text() }, 4]
+        const answer = await ask(address, { method, headers, body, signal: gone.signal })
+        const got = { status: answer.status, statusText: answer.statusText, url: answer.url, headers: answer.headers, text: await answer.text() }
+        if (this.#sent !== sent) return
+        this.#got = got
+        this.#goTo(2)
       } catch {
-        ;[this.#got, this.#state] = [null, 4]
+        if (gone.signal.aborted && !sent.isLate) return
+        how = sent.isLate ? 'timeout' : 'error'
       }
-      this.onloadend?.()
+      clearTimeout(timer)
+      if (this.#sent === sent) this.#end(how)
     }
   }
-/** A page of an app that has our script in it. `own` are the requests that the browser has sent to other servers by itself, and `later` what waits for its time. */
-async function pageOf(t) {
-  const cookies = new Cookies()
+/** A page of an app that has our script in it. `own` are the requests that the browser has sent to other servers by itself, and `later` what waits for its time. Like a browser it gives no answer of a server that does not let pages have it. */
+async function pageOf(t, { cookies = new Cookies() } = {}) {
   const front = await serve(t, (req, res) => goOut(req, res, { by: 'okhttp/4.12.0', cookies }))
   const [own, later] = [[], []]
-  const ask = (what, how) => {
+  const ask = async (what, how) => {
     const url = new URL(what instanceof Request ? what.url : what, front)
-    if (url.origin !== front) own.push(url.href)
-    return fetch(what instanceof Request ? what : url, how)
+    if (url.origin === front) return fetch(what instanceof Request ? what : url, how)
+    own.push(url.href)
+    const answer = await fetch(what instanceof Request ? what : url, how)
+    if (/^http/.test(url.protocol) && !answer.headers.has('access-control-allow-origin') && how?.mode !== 'no-cors') throw new TypeError('Failed to fetch')
+    return answer
   }
   const page = { fetch: ask, XMLHttpRequest: requestBy(ask), WebSocket: class { constructor(address) { this.url = address } } }
-  new Function('window', 'document', 'location', 'XMLHttpRequest', 'setTimeout', outsideScript)(page, { baseURI: `${front}/` }, new URL(front), page.XMLHttpRequest, (run) => later.push(run))
+  // What has to wait for a long time does not hold up a test.
+  const wait = (run, time) => (time < 5000 ? setTimeout(run, time) : void later.push(run))
+  new Function('window', 'document', 'location', 'XMLHttpRequest', 'setTimeout', 'ProgressEvent', outsideScript)(page, { baseURI: `${front}/` }, new URL(front), page.XMLHttpRequest, wait, ProgressEvent)
+  /** What becomes of a request: `events` are those that the app hears of. */
   const request = (method, address, { headers = {}, body, ...more } = {}) =>
     new Promise((done) => {
-      const one = Object.assign(new page.XMLHttpRequest(), more)
+      const one = Object.assign(new page.XMLHttpRequest(), more, { events: [] })
       one.open(method, address)
       for (const [name, value] of Object.entries(headers)) one.setRequestHeader(name, value)
+      for (const name of ['loadstart', 'load', 'error', 'timeout', 'abort']) one[`on${name}`] = () => one.events.push(name)
+      one.onreadystatechange = () => one.events.push(one.readyState)
       one.onloadend = () => done(one)
       one.send(body)
     })
-  return { front, own, later, ask: page.fetch, request, Request: page.XMLHttpRequest, Socket: page.WebSocket }
+  return { front, own, later, cookies, ask: page.fetch, request, Request: page.XMLHttpRequest, Socket: page.WebSocket }
 }
 const JSON_TYPE = { 'Content-Type': 'application/json', Authorization: 'Bearer 1' }
 
@@ -98,20 +150,48 @@ test('сервер, который знает только телефоны, с�
   assert.deepEqual(own, [])
 })
 
-test('сервер, который отвечает и страницам, браузер спрашивает сам', async (t) => {
-  const { at, asked } = await serverOf(t, undefined, { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization,content-type', 'access-control-allow-methods': 'GET,PUT' })
+test('из сервера, который отвечает и страницам, браузер читает сам, а остальное идёт как с телефона', async (t) => {
+  const { at, heard, asked } = await serverOf(t, undefined, { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization,content-type', 'access-control-allow-methods': 'GET,PUT' })
   const { own, ask, request } = await pageOf(t)
   await ask(`${at}/a`, { headers: JSON_TYPE })
   await ask(`${at}/a`, { headers: JSON_TYPE })
   await ask(new Request(`${at}/b`, { method: 'POST', headers: { 'content-type': 'text/plain' }, body: 'a' }))
   await request('PUT', `${at}/c`, { headers: JSON_TYPE, body: '1' })
-  assert.deepEqual([own, asked()], [[`${at}/a`, `${at}/a`, `${at}/b`, `${at}/c`], ['OPTIONS /a', 'GET /a', 'GET /a', 'OPTIONS /b', 'POST /b', 'OPTIONS /c', 'PUT /c']])
+  assert.deepEqual([own, asked()], [[`${at}/a`, `${at}/a`], ['OPTIONS /a', 'GET /a', 'GET /a', 'OPTIONS /b', 'POST /b', 'OPTIONS /c', 'PUT /c']])
+  assert.deepEqual(heard.filter(({ method }) => /^P/.test(method)).map(({ body, headers }) => [body, headers['user-agent'], headers.authorization]), [['a', 'okhttp/4.12.0', undefined], ['1', 'okhttp/4.12.0', 'Bearer 1']])
   // Of these it has said nothing, and a browser would keep the answer to itself.
   assert.equal((await ask(`${at}/a`, { method: 'DELETE' })).status, 200)
   assert.equal((await ask(`${at}/a`, { headers: { 'x-own': '1' } })).status, 200)
   assert.equal((await ask(`${at}/a`, { credentials: 'include' })).status, 200)
   assert.equal((await request('GET', `${at}/a`, { withCredentials: true })).status, 200)
-  assert.equal(own.length, 4)
+  assert.equal(own.length, 2)
+})
+
+test('ошибку, которую сервер не даёт прочитать странице, приложение всё равно узнаёт', async (t) => {
+  // So does a gateway that lets pages in, and forgets about it where the key is too old.
+  const { at, asked } = await serverOf(t, (req, res) => res.writeHead(req.url === '/a' ? 200 : 401, req.url === '/a' ? { 'access-control-allow-origin': '*' } : {}).end(req.url))
+  const open = http.createServer((req, res) => (req.method === 'OPTIONS' ? res.writeHead(204, { 'access-control-allow-origin': '*' }).end() : http.request(at + req.url, { method: req.method }, (answer) => { res.writeHead(answer.statusCode, answer.headers); answer.pipe(res) }).end()))
+  await new Promise((done) => open.listen(0, '127.0.0.1', done))
+  t.after(() => (open.close(), open.closeAllConnections()))
+  const gate = `http://127.0.0.1:${open.address().port}`
+  const { own, ask } = await pageOf(t)
+  assert.equal(await (await ask(`${gate}/a`)).text(), '/a')
+  const late = await ask(`${gate}/orders`)
+  assert.deepEqual([late.status, late.url, await late.text()], [401, `${gate}/orders`, '/orders'])
+  // From now on nothing is tried twice there.
+  assert.equal((await ask(`${gate}/a`)).status, 200)
+  assert.deepEqual([own, asked()], [[`${gate}/a`, `${gate}/orders`], ['GET /a', 'GET /orders', 'GET /orders', 'GET /a']])
+  // What changes something is never sent twice, and goes at once where its answer can be read.
+  const other = await pageOf(t)
+  const sent = await other.ask(`${gate}/login`, { method: 'POST', body: '1' })
+  assert.deepEqual([sent.status, other.own, asked().slice(4)], [401, [], ['POST /login']])
+  // So it is with the other way to ask. The app hears of one answer, and of nothing before that.
+  const me = await other.request('GET', `${gate}/me`)
+  assert.deepEqual([me.status, me.responseURL, me.events, other.own], [401, `${gate}/me`, ['loadstart', 2, 4, 'load'], [`${gate}/me`]])
+  assert.deepEqual((await other.request('GET', `${gate}/a`)).events, ['loadstart', 2, 4, 'load'])
+  assert.deepEqual([other.own.length, asked().slice(5)], [1, ['GET /me', 'GET /me', 'GET /a']])
+  // When nobody answers there, that is how it ends.
+  await assert.rejects(ask('http://127.0.0.1:1/'), TypeError)
 })
 
 test('сервер, который знает адрес этой страницы, отвечает ей и вместе со входом', async (t) => {
@@ -210,4 +290,134 @@ test('сервер, до которого Tasweer не дошёл, ищет са
   one.abort()
   await ask(`${at}/now`)
   assert.ok(!heard.some(({ method, url }) => method === 'GET' && url === '/late'))
+})
+
+test('слова в заголовке любые: телефон шлёт их как есть, а лишний конец строки у ключа ничего не ломает', async (t) => {
+  for (const open of [null, { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*, authorization' }]) {
+    const { at, heard } = await serverOf(t, undefined, open)
+    const { front, ask, request } = await pageOf(t)
+    const headers = { 'X-City': 'Москва', Authorization: 'Bearer 1\n' }
+    const said = async (run) => { assert.equal((await run()).status, 200); const { 'x-city': city, authorization } = heard.at(-1).headers; return [Buffer.from(city, 'latin1').toString(), authorization] }
+    assert.deepEqual(await said(() => ask(`${at}/a`, { headers })), ['Москва', 'Bearer 1'])
+    assert.deepEqual(await said(() => ask(`${at}/a`, { headers: Object.entries(headers) })), ['Москва', 'Bearer 1'])
+    assert.deepEqual(await said(() => request('GET', `${at}/a`, { headers })), ['Москва', 'Bearer 1'])
+    // One that nobody can send is a mistake that the app hears of, and Tasweer goes on.
+    const { status, events } = await request('GET', `${at}/a`, { headers: { 'x city': '1' } })
+    assert.deepEqual([status, events.slice(-2)], [0, [4, 'error']])
+    const told = encodeURIComponent(JSON.stringify({ method: 'GET', headers: [['x-city', 'Москва']] }))
+    assert.equal((await fetch(`${front}/__tasweer/flutter/out/${encodeURIComponent(at)}`, { headers: { 'x-tasweer-out': told } })).status, 502)
+    assert.equal((await ask(`${at}/a`)).status, 200)
+  }
+})
+
+test('запрос, который приложение отменило, больше никому не нужен: сервер узнаёт об этом сразу и второй раз его не слышит', async (t) => {
+  let waiting = 0
+  const { at, asked } = await serverOf(t, (req, res) => {
+    if (!req.url.startsWith('/news')) return res.end('ok')
+    waiting++
+    res.on('close', () => waiting--)
+  })
+  const { ask } = await pageOf(t)
+  const until = async (is) => { for (let i = 0; i < 100 && !is(); i++) await new Promise((done) => setTimeout(done, 10)) }
+  for (let i = 0; i < 3; i++) {
+    // The line that this one has opened is kept, and the next one goes over it.
+    await (await ask(`${at}/a`)).text()
+    const gone = new AbortController()
+    const news = ask(`${at}/news?${i}`, { method: i ? 'GET' : 'DELETE', signal: gone.signal })
+    await until(() => waiting === 1)
+    gone.abort(new Error('enough'))
+    await assert.rejects(news, /enough/)
+    await until(() => waiting === 0)
+    assert.equal(waiting, 0)
+  }
+  await new Promise((done) => setTimeout(done, 50))
+  assert.deepEqual(asked().filter((one) => one.includes('news')), ['DELETE /news?0', 'GET /news?1', 'GET /news?2'])
+})
+
+test('время, которое приложение дало запросу, идёт и пока Tasweer ищет дорогу', async (t) => {
+  // It lets everybody in, and says nothing to one who asks whether a page may.
+  const mute = await serve(t, () => {})
+  const { ask, request, Request: Asking } = await pageOf(t)
+  const since = Date.now()
+  await assert.rejects(ask(`${mute}/a`, { signal: AbortSignal.timeout(60) }), { name: 'TimeoutError' })
+  await assert.rejects(ask(`${mute}/a`, { signal: AbortSignal.abort() }), { name: 'AbortError' })
+  const late = await request('GET', `${mute}/a`, { timeout: 60 })
+  assert.deepEqual([late.status, late.readyState, late.events], [0, 4, [4, 'timeout']])
+  const one = Object.assign(new Asking(), { events: [] })
+  for (const name of ['readystatechange', 'abort', 'error', 'loadend']) one.addEventListener(name, () => one.events.push(`${name} ${one.readyState}`))
+  one.open('GET', `${mute}/a`)
+  one.abort()
+  assert.deepEqual(one.events.splice(0), ['readystatechange 1'], 'it has not been sent')
+  one.send()
+  assert.throws(() => one.send(), { name: 'InvalidStateError' })
+  one.abort()
+  assert.deepEqual([one.events, one.readyState], [['readystatechange 4', 'abort 4', 'loadend 4'], 0])
+  assert.ok(Date.now() - since < 2000)
+  // The same one may ask for something else then, and has all of its time again.
+  const { at, heard } = await serverOf(t, (req, res) => setTimeout(() => res.end('ok'), req.url === '/slow' ? 400 : 0))
+  const again = (path) => new Promise((done) => { one.onloadend = () => done([one.status, one.timeout]); one.timeout = 150; one.open('GET', at + path); one.setRequestHeader('x-own', '1'); one.send() })
+  assert.deepEqual([await again('/a'), heard.at(-1).headers['x-own'], await again('/slow')], [[200, 150], '1', [0, 150]])
+})
+
+test('ответ сервера – полноценный: вид, копия и то, что сказано о содержимом', async (t) => {
+  const { at, heard } = await serverOf(t, (req, res) => {
+    if (req.url === '/odd') return res.writeHead(999).end('odd')
+    if (req.url === '/long') return res.writeHead(200, Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`x-${i}`, 'a'.repeat(1000)]))).end('long')
+    res.writeHead(200, { 'content-type': 'image/png', 'set-cookie': 'a=1' }).end('photo')
+  })
+  const { front, ask } = await pageOf(t)
+  const answer = await ask(`${at}/photo`)
+  const copy = answer.clone()
+  assert.deepEqual([copy.url, copy.clone().url, copy.headers.get('set-cookie'), (await copy.blob()).type, (await answer.blob()).type], [`${at}/photo`, `${at}/photo`, 'a=1', 'image/png', 'image/png'])
+  const odd = await ask(`${at}/odd`)
+  assert.deepEqual([odd.status, odd.ok, await odd.text()], [999, false, 'odd'])
+  const told = encodeURIComponent(JSON.stringify({ method: 'GET', headers: [] }))
+  const long = await new Promise((done) => http.get(`${front}/__tasweer/flutter/out/${encodeURIComponent(`${at}/long`)}`, { headers: { 'x-tasweer-out': told }, maxHeaderSize: 2 ** 18 }, done))
+  assert.deepEqual([long.statusCode, JSON.parse(decodeURIComponent(long.headers['x-tasweer-out'])).headers.filter(([name]) => /^x-/.test(name)).length], [200, 60])
+  long.resume()
+  // What the app wants anew is not to come from a store on the way.
+  await ask(`${at}/photo`, { cache: 'no-store' })
+  assert.equal(heard.at(-1).headers['cache-control'], 'no-cache')
+  // Firefox does not tell of the body in a request.
+  const made = Object.defineProperty(new Request(`${at}/made`, { method: 'POST', body: '{"a":1}' }), 'body', { value: undefined })
+  await ask(made)
+  assert.equal(heard.at(-1).body, '{"a":1}')
+})
+
+test('на другом адресе ключа приложения нет, а адрес самого приложения достаётся ему', async (t) => {
+  const store = await serverOf(t)
+  const { at, heard } = await serverOf(t, (req, res) => {
+    const [, name, count] = req.url.match(/^\/(\w+)\/?(\d*)/) ?? []
+    const to = { store: `${store.at}/file`, back: 'myapp://signed-in?code=1', none: 'http://[', tea: Buffer.from('/чай').toString('latin1'), round: `/round/${Number(count) + 1}`, loop: '/loop' }[name]
+    to && !(name === 'round' && Number(count) >= 20) ? res.writeHead(302, { location: to }).end() : res.end(decodeURI(req.url))
+  })
+  const { ask } = await pageOf(t)
+  const headers = { Authorization: 'Bearer 1', 'x-own': '1' }
+  await ask(`${at}/store`, { headers })
+  assert.deepEqual([store.heard.at(-1).headers.authorization, store.heard.at(-1).headers['x-own']], [undefined, '1'])
+  assert.equal(await (await ask(`${at}/tea`, { headers })).text(), '/чай')
+  assert.equal(heard.at(-1).headers.authorization, 'Bearer 1')
+  for (const [name, to] of [['back', 'myapp://signed-in?code=1'], ['none', 'http://[']]) {
+    const { status, headers, url } = await ask(`${at}/${name}`)
+    assert.deepEqual([status, headers.get('location'), url], [302, to, `${at}/${name}`])
+  }
+  assert.equal(await (await ask(`${at}/round/0`)).text(), '/round/20')
+  await assert.rejects(ask(`${at}/loop`), TypeError)
+  await assert.rejects(ask(`${at}/tea`, { redirect: 'error' }), TypeError)
+})
+
+test('сервер помнит приложение по cookie и тогда, когда отвечает любым страницам', async (t) => {
+  const { at, heard } = await serverOf(t, (req, res) => res.writeHead(200, req.url === '/login' ? { 'set-cookie': 'sid=1; Path=/' } : {}).end(req.headers.cookie ?? 'никто'), { 'access-control-allow-origin': '*' })
+  const { ask, request, own, cookies } = await pageOf(t)
+  const said = async (path, how) => (await ask(at + path, how)).text()
+  assert.deepEqual([await said('/me'), own.length], ['никто', 1])
+  await said('/login', { method: 'POST' })
+  assert.deepEqual([await said('/me'), (await request('GET', `${at}/me`)).responseText, own.length], ['sid=1', 'sid=1', 1])
+  // Whoever says that nobody is to know who asks gets that.
+  assert.equal(await said('/me', { credentials: 'omit' }), 'никто')
+  await said('/login', { method: 'POST', credentials: 'omit' })
+  assert.equal(heard.at(-1).headers.cookie, undefined)
+  // A page that is loaded anew is the same app.
+  const again = await pageOf(t, { cookies })
+  assert.deepEqual([await (await again.ask(`${at}/me`)).text(), again.own], ['sid=1', []])
 })

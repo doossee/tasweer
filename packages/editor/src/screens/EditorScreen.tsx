@@ -316,7 +316,9 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   /** The same, on a page that was asked to show itself without its data. */
   const [helpless, setHelpless] = useState<string | null>(null)
   /** How the app itself is. One that does not come to its first page is stuck at its `start`. */
-  const [{ unbuilt, behind, start: stuckAt }, setCondition] = useState<Condition>(WELL)
+  const [{ unbuilt: isOld, behind, start: stuckAt }, setCondition] = useState<Condition>(WELL)
+  /** No edit stops an app of Flutter from being made. Elsewhere one may have done that, and can be taken back. */
+  const unbuilt = isOld && (isFlutter(model) || !(model.edits.length || model.git.back))
   const lacks = model.git.back && model.git.dependencies && inDesktop
   /** A file that cannot be read. Its name says more than the words of what has stumbled over it. */
   const flawed = model.broken.find(({ file }) => broken?.includes(file))
