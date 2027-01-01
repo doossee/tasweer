@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import { shortened } from './browser.js'
+import { shortened, withViews } from './browser.js'
 import { FFI, ffiOf, isNative, withNative } from './ffi.js'
 import { Plugins } from './plugins.js'
 import { quieted, tried } from './quiet.js'
@@ -371,7 +371,7 @@ export class Stands {
 
   #other(name, code, native) {
     const { swaps, begins, how } = this.#how(name)
-    const quiet = quieted(swaps.reduce((text, [what, by]) => text.replace(what, by), code), how)
+    const quiet = quieted(swaps.reduce((text, [what, by]) => text.replace(what, by), withViews(code)), how)
     const next = native ? withNative(quiet) : quiet
     if (next !== code) this.changed.add(name)
     return begins && next.includes(begins.made) ? quieted(next, begins.how) : next
