@@ -150,7 +150,7 @@ export function editAt(edit, moved) {
     ...(resolved && { resolved: resolved.map((source) => sourceAt(source, edit.file, file, moved)) }),
   })
   at(next, ['file', 'id', 'last', 'target', 'cva', 'componentKey', 'from', 'to', 'of', 'sheet'])
-  if (edit.type === 'wear' && edit.from) next.from = sourceAt(edit.from, edit.file, file, moved)
+  if (edit.type === 'dub' && edit.from) next.from = sourceAt(edit.from, edit.file, file, moved)
   Object.assign(next, taken({ importPath: edit.importPath, resolved: edit.resolved }))
   if (edit.place) at((next.place = { ...edit.place }), Object.keys(edit.place))
   if (edit.picture) at((next.picture = { ...edit.picture, ...(edit.picture.files && { files: edit.picture.files.map((one) => placeAt(one, moved)) }) }), ['file', 'was'])

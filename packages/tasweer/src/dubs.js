@@ -111,14 +111,14 @@ export async function sourceOf(project, live, file) {
 export function classFor(project, id, { file, sheet, source, together: { ids = [id], born = [] } = {} }) {
   const { live, element } = project.find(id)
   if (!element || source === undefined) return null
-  const all = project.edits.filter((e) => e.type === 'wear')
+  const all = project.edits.filter((e) => e.type === 'dub')
   const isSame = (e, { name, sheet: home, nth = 0 }) => e.name === name && e.sheet === home && (e.nth ?? 0) === nth
   const known = all.find((e) => e.id === id && e.rev === project.read(live.file).rev && all.every((one) => ids.includes(one.id) || !isSame(one, e)))
   const word = wordFor(element)
   if (known) return { name: known.name, word, file: known.sheet, sheet: known.nth, pair: known.pair, edit: null }
   const shared = born.find((e) => e.word === word && e.sheet === file && (e.nth ?? 0) === (sheet ?? 0))
   const name = shared?.name ?? nameFor(project, live, element, { file, sheet, source })
-  const edit = { type: 'wear', file: live.file, id, name, sheet: file, ...(sheet && { nth: sheet }), ...(source !== null && { from: source }), quiet: true }
+  const edit = { type: 'dub', file: live.file, id, name, sheet: file, ...(sheet && { nth: sheet }), ...(source !== null && { from: source }), quiet: true }
   try {
     apply(live, { ...edit, uid: 'trial' })
   } catch (error) {

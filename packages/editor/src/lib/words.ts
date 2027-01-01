@@ -315,7 +315,7 @@ function describe(model: Model, e: Edit): string {
       return `Вид ${e.name}`
     case "pieces":
       return `Вид: ${plural(e.of.length, "блок", "блока", "блоков")}`
-    case "wear":
+    case "dub":
       return `Свой вид: ${name(e.id)}`
     case "rule":
     case "inline":

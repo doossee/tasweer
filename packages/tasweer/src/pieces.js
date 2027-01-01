@@ -9,7 +9,7 @@ import { isSfc } from './nodes.js'
 import { apply } from './render.js'
 import { alikeIn, hasStyles, roomIn, ruleAt, rulesIn, selectorOf, sheetsIn } from './sheets.js'
 import { STYLES } from './skin.js'
-import { classFor, sourceOf } from './wears.js'
+import { classFor, sourceOf } from './dubs.js'
 
 const newId = () => randomBytes(4).toString('hex')
 
@@ -104,14 +104,14 @@ export async function stagePiece(project, { name, piece, id, changes }, together
     }
   }
   /** The class that the block goes by from now on, where a rule is to be about it alone. */
-  let worn = null
+  let dubbed = null
   const ownPlace = (way) => {
     const room = isSfc(way.file) ? roomIn(way.file, project.current(way.file)) : null
     if (room?.isNone) return null
-    worn ??= live && classFor(project, id, { file: way.file, sheet: way.sheet ?? room?.sheet, source: sources.get(way.file), together })
-    if (!worn) return null
-    const { file, sheet } = worn
-    return { to: 'new', selector: way.selector.replaceAll('&', `.${worn.name}`), ...(way.at && { at: way.at }), file, ...(sheet !== undefined && { sheet }), ...(way.after && file === way.file && { after: way.after }) }
+    dubbed ??= live && classFor(project, id, { file: way.file, sheet: way.sheet ?? room?.sheet, source: sources.get(way.file), together })
+    if (!dubbed) return null
+    const { file, sheet } = dubbed
+    return { to: 'new', selector: way.selector.replaceAll('&', `.${dubbed.name}`), ...(way.at && { at: way.at }), file, ...(sheet !== undefined && { sheet }), ...(way.after && file === way.file && { after: way.after }) }
   }
   for (const [key, { css, util = null, color, ways }] of Object.entries(changes)) {
     const paint = color === undefined ? null : cssColor(colors, color)
@@ -157,17 +157,17 @@ export async function stagePiece(project, { name, piece, id, changes }, together
     if (!done) throw new EditError('В коде нет места, где это задать. Поручите это Claude.')
   }
   if (!wanted.length) return { files: [], select: null }
-  const pair = wanted.length > 1 || worn?.edit ? newId() : null
-  const isIdle = (e) => e.type === 'wear' && !project.edits.some((one) => one.type !== 'wear' && one.pair === e.pair)
+  const pair = wanted.length > 1 || dubbed?.edit ? newId() : null
+  const isIdle = (e) => e.type === 'dub' && !project.edits.some((one) => one.type !== 'dub' && one.pair === e.pair)
   /** The class among the drafts that a rule cannot do without. */
-  const classOf = ({ type, file, selector }) => project.edits.find((e) => type === 'rule' && e.type === 'wear' && e.sheet === file && isAbout(selector, e.name))
+  const classOf = ({ type, file, selector }) => project.edits.find((e) => type === 'rule' && e.type === 'dub' && e.sheet === file && isAbout(selector, e.name))
   const files = new Set(wanted.map(({ edit }) => edit.file))
   try {
-    for (const { last, edit } of [...(worn?.edit ? [{ edit: worn.edit }] : []), ...wanted]) {
+    for (const { last, edit } of [...(dubbed?.edit ? [{ edit: dubbed.edit }] : []), ...wanted]) {
       project.writable(edit.file)
       const mod = project.isModule(edit.file) ? project.read(edit.file) : null
       if (mod) project.sources[mod.rev] = mod.code
-      const its = (edit === worn?.edit && worn.pair) || (classOf(edit)?.pair ?? (last ? last.pair : pair))
+      const its = (edit === dubbed?.edit && dubbed.pair) || (classOf(edit)?.pair ?? (last ? last.pair : pair))
       const next = { ...edit, uid: last?.uid ?? newId(), rev: mod?.rev ?? '', ...(last && { v: (last.v ?? 0) + 1 }), ...(its && { pair: its }) }
       const at = last ? project.edits.indexOf(last) : project.edits.length
       const rest = project.edits.filter((e) => e !== last)
@@ -175,12 +175,12 @@ export async function stagePiece(project, { name, piece, id, changes }, together
       const plain = project.current(edit.file)
       project.edits = rest.toSpliced(at, 0, next)
       if (project.stale().has(next)) throw new EditError('Этого места в коде больше нет. Обновите страницу редактора.')
-      if (edit === worn?.edit) together?.born.push({ ...next, word: worn.word })
+      if (edit === dubbed?.edit) together?.born.push({ ...next, word: dubbed.word })
       // One that says what the code says without it is none.
       if (project.current(edit.file) === plain) project.edits = rest
     }
     // A class goes with the last of the rules about it.
-    for (const e of [...before, ...project.edits]) if (e.type === 'wear' && (isIdle(e) || !before.includes(e))) files.add(e.file)
+    for (const e of [...before, ...project.edits]) if (e.type === 'dub' && (isIdle(e) || !before.includes(e))) files.add(e.file)
     project.edits = project.edits.filter((e) => !isIdle(e))
     return { files: [...files], select: null }
   } catch (error) {

@@ -358,7 +358,7 @@ const change = {
     if (classes) setAttr(s, mod, element, 'className', classes, edit.kind)
   },
   /** A class beside those that a block has, for a rule that is to be about it alone. With `from` it is one of a sheet that the file calls by a name of its own. */
-  wear(s, mod, { id, name, from }) {
+  dub(s, mod, { id, name, from }) {
     const element = need(mod.elements, id)
     const { className: look, hasClassName } = element
     const sheet = from === undefined ? null : sheetsTaken(mod).find(({ source }) => source === from)

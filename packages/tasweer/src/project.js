@@ -175,7 +175,7 @@ function goingWith(edits, gone) {
   const uids = new Set(gone.map((e) => e.uid))
   const pairs = new Map()
   for (const { pair } of gone) if (pair) pairs.set(pair, edits.filter((e) => e.pair === pair))
-  const isWhole = (all) => !all.some((e) => e.type === 'wear') || all.every((e) => e.type === 'wear' || uids.has(e.uid)) || all.some((e) => e.type === 'wear' && uids.has(e.uid))
+  const isWhole = (all) => !all.some((e) => e.type === 'dub') || all.every((e) => e.type === 'dub' || uids.has(e.uid)) || all.some((e) => e.type === 'dub' && uids.has(e.uid))
   return edits.filter((e) => pairs.has(e.pair) && (uids.has(e.uid) || isWhole(pairs.get(e.pair))))
 }
 /** Of a block on its way to another file there is no half: when the person lets one go, the other goes too. What Claude has done in several files is no such pair. */

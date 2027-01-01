@@ -20,7 +20,7 @@ const resolveIn = (root) => async (source, from) => {
   return ['', '.tsx', '.ts'].map((end) => full + end).find((one) => fs.existsSync(one)) ?? null
 }
 async function projectWith(files) {
-  const root = temp('wears')
+  const root = temp('dubs')
   for (const [name, text] of Object.entries({ 'package.json': '{ "type": "module" }', ...files })) {
     fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true })
     fs.writeFileSync(path.join(root, name), text)
@@ -68,7 +68,7 @@ test('блок без класса получает его вместе с пр�
   await stage(id, red(own('src/App.css', 'h1&')))
   await stage(id, red(own('src/App.css')))
   assert.equal(project.current('src/App.css'), `${CSS}\n.hero-title {\n  font-size: 40px;\n  color: #ff0000;\n}\n\nh1.hero-title {\n  color: #ff0000;\n}\n`)
-  assert.deepEqual(project.edits.map(({ type, quiet, pair }) => [type, quiet, pair === project.edits[0].pair]), [['wear', true, true], ['rule', undefined, true], ['rule', undefined, true]])
+  assert.deepEqual(project.edits.map(({ type, quiet, pair }) => [type, quiet, pair === project.edits[0].pair]), [['dub', true, true], ['rule', undefined, true], ['rule', undefined, true]])
   assert.equal(project.stale().size, 0)
 })
 
@@ -134,16 +134,16 @@ test('класс уходит вместе с последним из прави
   const id = idOf('src/App.tsx', 'h1')
   await stage(id, size(40, own('src/App.css')))
   await stage(id, { 'hover/color': { css: { color: '' }, color: '[#ff0000]', ways: [{ to: 'new', file: 'src/App.css', selector: '.hero-title:hover', after: '.hero-title' }] } })
-  const [wear, first, second] = project.edits
-  assert.deepEqual([wear.type, first.selector, second.selector, second.pair === wear.pair], ['wear', '.hero-title', '.hero-title:hover', true], 'правило о таком классе без него ничего не значит')
+  const [dub, first, second] = project.edits
+  assert.deepEqual([dub.type, first.selector, second.selector, second.pair === dub.pair], ['dub', '.hero-title', '.hero-title:hover', true], 'правило о таком классе без него ничего не значит')
   const before = project.edits
   project.unstage(first.uid)
-  assert.deepEqual(project.edits, [wear, second])
+  assert.deepEqual(project.edits, [dub, second])
   project.unstage(second.uid)
   assert.deepEqual(project.edits, [])
   // Без класса правилам не о чем говорить.
   project.edits = before
-  project.unstage(wear.uid)
+  project.unstage(dub.uid)
   assert.deepEqual(project.edits, [])
   // Правка, которая вернула всё как было, тоже его забирает.
   await stage(id, size(40, own('src/App.css')))
@@ -202,7 +202,7 @@ test('имя класса берётся от блока и того, в чём 
   const { project, idOf, stage } = await projectWith(files)
   const nameOf = async (tag, n) => {
     await stage(idOf('src/App.tsx', tag, n), size(20, own('src/App.css')))
-    return project.edits.findLast((e) => e.type === 'wear').name
+    return project.edits.findLast((e) => e.type === 'dub').name
   }
   assert.equal(await nameOf('h2'), 'shop-title-3', 'первые два заняты в другом файле')
   assert.equal(await nameOf('img'), 'shop-image', 'имя от блока вокруг занято, и берётся имя компонента')
@@ -315,7 +315,7 @@ test('класс из CSS-модуля встаёт рядом с тем, что
 })
 
 test('файлы, которые теперь называются иначе, свой класс не теряют', () => {
-  const edit = { type: 'wear', file: 'src/page.tsx', id: 'src/page.tsx:3:4', name: 'title', sheet: 'src/page.module.css', from: './page.module.css' }
+  const edit = { type: 'dub', file: 'src/page.tsx', id: 'src/page.tsx:3:4', name: 'title', sheet: 'src/page.module.css', from: './page.module.css' }
   const [both, one] = [{ 'src/page.tsx': 'src/home/index.tsx', 'src/page.module.css': 'src/home/home.module.css' }, { 'src/page.tsx': 'src/home/index.tsx' }].map((all) => editAt(edit, moves(new Map(Object.entries(all)))))
   assert.deepEqual([both.id, both.sheet, both.from], ['src/home/index.tsx:3:4', 'src/home/home.module.css', './home.module.css'])
   assert.deepEqual([one.sheet, one.from], ['src/page.module.css', '../page.module.css'])
@@ -324,7 +324,7 @@ test('файлы, которые теперь называются иначе, �
 test('слово из общих стилей встаёт рядом с кодом', () => {
   const put = (value) => {
     const mod = parseModule('a.tsx', `import styles from './a.module.css'\nexport const A = ({ on, className }) => <p className=${value} />\n`)
-    return apply(mod, { type: 'wear', id: [...mod.elements.keys()][0], name: 'lead' }).match(/className=([^]*) \/>/)[1]
+    return apply(mod, { type: 'dub', id: [...mod.elements.keys()][0], name: 'lead' }).match(/className=([^]*) \/>/)[1]
   }
   assert.equal(put('"a b"'), '"a b lead"')
   assert.equal(put('{styles.card}'), '{`${styles.card} lead`}')
