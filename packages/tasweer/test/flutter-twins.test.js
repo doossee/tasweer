@@ -132,6 +132,13 @@ test('занятое имя копия не берёт', async () => {
   assert.equal((await alone(idOf('StatCard'))).alone.key, `${CARD}#DashboardStatCard2`)
 })
 
+test('копия того, что названо по этому месту, вторым словом о нём не зовётся', async () => {
+  const { code, idOf, alone } = await project({ [CARD]: statCard(PLAIN, ''), [PAGE]: page('StatCard(), StatCard()') })
+  await alone([idOf('StatCard'), idOf('StatCard', PAGE, 1)])
+  assert.equal((await alone(idOf('DashboardStatCard'))).alone.key, `${CARD}#DashboardStatCard2`)
+  assert.match(code(PAGE), /const \[DashboardStatCard2\(\), DashboardStatCard\(\)\]/)
+})
+
 const ROW = 'lib/widgets/stat_row.dart'
 const row = (children, more = '') => `import 'package:flutter/material.dart';
 
@@ -154,6 +161,8 @@ test('компонент внутри компонента: копия есть 
   assert.match(code(PAGE), /children: const \[DashboardStatRow\(\), StatRow\(\)\]/)
   assert.match(code(ROW), /class StatRow [^]*const \[StatCard\(title: 'Один'\), StatCard\(\)\][^]*class DashboardStatRow [^]*const \[DashboardStatCard\(title: 'Один'\), StatCard\(\)\]/)
   assert.equal(p.live(p.read(CARD)).elements.get(born[text]).owner, 'DashboardStatCard')
+  // The place shows the copy by now, and the page has asked for a block of the first one.
+  await assert.rejects(alone(idOf('DashboardStatRow'), [idOf('StatCard', ROW)]), /Элемент не найден/)
 })
 
 test('компонент с состоянием вокруг остаётся один, а копия есть у того, что в нём', async () => {

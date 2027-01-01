@@ -70,8 +70,12 @@ export async function detach(project, { ids, inside = [] }) {
     const { shown, file, name, home, prefix: first } = shownAt(project, mods, places)
     prefix ??= first
     const isTaken = (one) => project.libraries.find(home.unit, one) || shown.some(({ live }) => project.libraries.find(live.unit, one)) || [...mods.values()].some(({ components }) => components.has(one))
-    const as = freeName((name.startsWith('_') ? '_' : '') + prefix + openName(name), isTaken)
+    const own = openName(name)
+    // What is a copy for this place already, or called after it, needs no second word for it.
+    const as = freeName((name.startsWith('_') ? '_' : '') + (own.startsWith(prefix) ? own : prefix + own), isTaken)
     const order = blocksOf(home, name)
+    // A page may be older than the code.
+    if (next && !order.includes(next)) throw missing(next)
     await stage({ type: 'twin', file, name, as })
     const { uid } = project.edits.findLast((e) => e.type === 'twin' && e.file === file && e.as === as)
     key = `${file}#${as}`
