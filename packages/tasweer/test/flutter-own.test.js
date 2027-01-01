@@ -259,8 +259,8 @@ test('виджет из библиотеки, части которой назв
 test('импорт с оператором остаётся, пока в файле есть такой знак', async () => {
   const own = `import 'package:flutter/material.dart';\n\nextension Sum on Widget {\n  Widget operator +(Widget other) => Column(children: [this, other]);\n  Widget operator [](int nth) => this;\n}\n`
   const page = (body) => `import 'package:flutter/material.dart';\nimport 'sum.dart';\n\nclass Page extends StatelessWidget {\n  const Page({super.key});\n\n  @override\n  Widget build(BuildContext context) => ${body};\n}\n`
-  const gone = async (before, more = own) => {
-    const lab = await shop({ [PAGE]: page(before), 'lib/sum.dart': more })
+  const gone = async (before, more = own, shown = '') => {
+    const lab = await shop({ [PAGE]: page(before).replace("'sum.dart'", `'sum.dart'${shown}`), 'lib/sum.dart': more })
     await lab.project.stage({ type: 'remove', id: lab.at(PAGE, 'Icon') }, 'удаление')
     return lab.code(PAGE)
   }
@@ -271,6 +271,13 @@ test('импорт с оператором остаётся, пока в фай�
   const marked = `import 'package:flutter/material.dart';\n\nextension Nth on String {\n  String operator [](int nth) => this;\n}\n\nconst kTag = 'а';\n`
   assert.equal(await gone("Column(children: [Icon(Icons.star, semanticLabel: kTag), Text('а')])", marked), without.replace("import 'sum.dart';\n", ''))
   assert.equal(await gone("Column(children: [Icon(Icons.star, semanticLabel: kTag), Text('а'[0])])", marked), page("Column(children: [Text('а'[0])])"))
+  // Here the import has never brought the operator, and of several names only those stay that somebody asks for.
+  assert.equal(await gone("Column(children: [Icon(Icons.star, semanticLabel: kTag), Text('а'[0])])", marked, ' show kTag'), page("Column(children: [Text('а'[0])])").replace("import 'sum.dart';\n", ''))
+  const more = `${marked}const kOther = 'б';\nconst kLast = 'в';\n`
+  const shown = (names, body) => page(body).replace("'sum.dart'", `'sum.dart' show ${names}`)
+  assert.equal(await gone("Column(children: [Icon(Icons.star, semanticLabel: kTag), Text(kOther)])", more, ' show kTag, kOther'), shown('kOther', 'Column(children: [Text(kOther)])'))
+  assert.equal(await gone("Column(children: [Icon(Icons.star, semanticLabel: kTag + kLast), Text(kOther)])", more, ' show kOther, kTag, kLast'), shown('kOther', 'Column(children: [Text(kOther)])'))
+  assert.equal(await gone("Column(children: [Icon(Icons.star, semanticLabel: kTag), Text('а'[0])])", more, ' show kTag, Nth'), shown('Nth', "Column(children: [Text('а'[0])])"))
 })
 
 test('импорт остаётся, пока он нужен какой-нибудь части файла', async () => {

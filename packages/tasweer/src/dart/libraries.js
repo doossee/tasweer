@@ -155,7 +155,7 @@ const faceOf = ({ imports, exports, parts, of, things }) => JSON.stringify([impo
 /** Flutter has very much to look through, and no extension that an app would ask for. */
 const OWN = /^(dart:|package:(flutter|material_ui|cupertino_ui)\/)/
 
-const isLet = ({ only, but }, name) => (!only || only.includes(name)) && !but.includes(name)
+export const isLet = ({ only, but }, name) => (!only || only.includes(name)) && !but.includes(name)
 
 /** All the libraries that a project can see. */
 export class Libraries {

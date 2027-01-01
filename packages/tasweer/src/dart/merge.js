@@ -103,7 +103,7 @@ function joinImports(s, mod, base, mine) {
   const names = freeNames(mod.ast).filter((name) => !libraries.gives(left, name))
   for (const node of gone) {
     const line = lineFor(mod, node)
-    const isNeeded = names.some((name) => name === line.as || libraries.gives({ path: mod.unit.path, imports: [line] }, name)) || isUsedInside(libraries, libraries.fileOf(line, mod.unit.path), mod)
+    const isNeeded = names.some((name) => name === line.as || libraries.gives({ path: mod.unit.path, imports: [line] }, name)) || isUsedInside(libraries, line, libraries.fileOf(line, mod.unit.path), mod)
     if (!isNeeded) takeLine(s, mod, node)
   }
 }

@@ -4,6 +4,7 @@ import { EditError } from '../errors.js'
 import { lineStart } from '../layout.js'
 import { children } from '../nodes.js'
 import { written } from './lex.js'
+import { isLet } from './libraries.js'
 import { librariesNow } from './module.js'
 import { askedOf, freeNames } from './names.js'
 import { treeOf } from './uses.js'
@@ -230,9 +231,9 @@ function signsIn(ast) {
 }
 /** Whether a file may ask for something by such a name. An operator, `Text('a') + Text('b')`, comes without a dot. */
 const mayAsk = ({ code, ast }, name) => (/^\w+$/.test(name) ? new RegExp(`\\.\\s*${name}\\b`).test(code) : signsIn(ast).has(name.replace(/^unary|(?<=^\[\])=$/, '')))
-/** A library whose things are used without a name: `list.firstOrNull` comes with `package:collection`. @param {{ code: string, ast: object }} mod */
-export function isUsedInside(libraries, file, mod) {
-  for (const thing of libraries.all(file)) if (thing.members?.some((name) => mayAsk(mod, name))) return true
+/** A library whose things are used without a name: `list.firstOrNull` comes with `package:collection`. @param {object} line the import that brings it @param {{ code: string, ast: object }} mod the code that may ask for them */
+export function isUsedInside(libraries, line, file, mod) {
+  for (const thing of libraries.all(file)) if (isLet(line, thing.name) && thing.members?.some((name) => mayAsk(mod, name))) return true
   return false
 }
 
@@ -241,13 +242,8 @@ export function partsOf({ unit }) {
   const { libraries, nowIn } = librariesNow()
   return unit.parts.length ? libraries.libraryOf(unit).slice(1).map((part) => nowIn?.(part) ?? { ast: treeOf(part), code: part.code }) : []
 }
-/** Names that a file takes from others, and those that whole libraries go by in it. */
-function takenIn({ ast, unit }) {
-  const names = new Set(freeNames(ast))
-  const libraries = new Set(unit.imports.flatMap((line) => line.as ?? []))
-  if (libraries.size) for (const line of ast.list) if (line.type !== 'Import') for (const name of freeNames(line)) if (libraries.has(name)) names.add(name)
-  return names
-}
+/** Names that a file takes from others, and those that whole libraries go by in it. The lines that bring and give them, `import 'a.dart' show A`, use none themselves. */
+const takenIn = ({ ast }) => new Set(freeNames({ ...ast, list: ast.list.filter(({ type }) => !/^(Import|Export)$/.test(type)) }))
 
 /** Removes the lines that the drafts have left without use. Those that were already unused stay. */
 export function dropImports(s, mod, before) {
@@ -256,7 +252,7 @@ export function dropImports(s, mod, before) {
   // Nobody can tell what a file needs that cannot be read.
   if (parts.some(({ ast }) => !ast)) return
   const [was, now] = [before, mod].map(takenIn)
-  for (const { ast } of parts) for (const name of takenIn({ ast, unit: mod.unit })) now.add(name)
+  for (const part of parts) for (const name of takenIn(part)) now.add(name)
   const [had, has] = [before, mod].map((one) => new Set(askedOf(one.ast).keys()))
   if ([...was].every((name) => now.has(name)) && [...had].every((name) => has.has(name)) && mod.importNodes.length === before.importNodes.length) return
   const old = new Set(before.importNodes.map(uriOf))
@@ -265,10 +261,25 @@ export function dropImports(s, mod, before) {
     const file = libraries.fileOf(line, mod.unit.path)
     const gives = (names) => (line.as ? names.has(line.as) : [...names].some((name) => libraries.gives({ path: mod.unit.path, imports: [line] }, name)))
     const isNew = !old.has(uriOf(node))
-    if (gives(now) || !file || [mod, ...parts].some((one) => isUsedInside(libraries, file, one))) continue
-    if (!isNew && !gives(was) && !isUsedInside(libraries, file, before)) continue
+    if (gives(now) || !file || [mod, ...parts].some((one) => isUsedInside(libraries, line, file, one))) {
+      // Of the names that a line asks for, `show A, B`, those go that the drafts have left without use.
+      const isIdle = ({ name }) => !now.has(name) && (was.has(name) || isNew) && !libraries.named(file, name)?.members
+      if (file && !line.as) takeNames(s, node.only, node.only.filter(isIdle))
+      continue
+    }
+    if (!isNew && !gives(was) && !isUsedInside(libraries, line, file, before)) continue
     // Another line may give the same names, and then this one was not needed before either.
     takeLine(s, mod, node)
+  }
+}
+/** Takes some of several names out of a list of them, each with its comma. */
+function takeNames(s, all, gone) {
+  if (gone.length === all.length) return
+  const first = all.find((one) => !gone.includes(one))
+  for (const one of gone) {
+    const at = all.indexOf(one)
+    if (one.start < first?.start) s.remove(one.start, all[at + 1].start)
+    else s.remove(all[at - 1].end, one.end)
   }
 }
 /** Takes a line of imports out. */
