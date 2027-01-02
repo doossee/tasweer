@@ -114,10 +114,12 @@ const isLine = (dom: Element | undefined) => Boolean(dom?.parentElement?.closest
 /** A box and words in one. */
 const BUTTON = ["bg", "color", "fontSize", "radius"]
 /** Where only some of the look can be changed, those that count most go first. Sizes are for what has little else. */
-const FIRST = ["fontSize", "weight", "size", "cols", "direction", "gap", "gapX", "gapY", "items", "bg", "color", "align", "p", "radius", "fit", "opacity", "aspect"]
+const FIRST = ["fontSize", "weight", "size", "cols", "direction", "gap", "gapX", "gapY", "items", "bg", "color", "innerAt", "align", "p", "radius", "fit", "opacity", "aspect"]
 const SIZES = ["w", "h", "maxW"]
 /** What each block has on a site, and a person looks for first. */
 const DRESS = ["bg", "radius"]
+/** With one of these a block may be larger than what is in it, and that has a place there. */
+const ROOMY = ["w", "h", "size", "minW", "minH", "aspect", "stretch"]
 const USUAL = ["typo", "fontSize", "weight", "color", "align", "size", "cols", "direction", "items", "justify", "gap", "gapX", "gapY", "bg", "radius", "fit", "opacity", "aspect"]
 /** So many have room in the bar. */
 const FEW = 4
@@ -149,8 +151,13 @@ export function quickOf(el: ElementInfo, dom: Element | undefined): string[] {
 
 /** What the panel shows even while nothing is set. `pair`: the design system has one class for the width and the height. */
 export function usualOf(el: ElementInfo, dom: Element | undefined, pair: boolean): string[] {
-  const can = el.className?.can
-  if (can) return [...[...USUAL, ...(can.includes("bg") ? [] : SIZES)].filter((property) => can.includes(property)), ...DRESS.filter((property) => madeFor(el.className!).includes(property))]
+  const { can, classes = "" } = el.className ?? {}
+  if (can) {
+    const may = [...can, ...madeFor(el.className!)]
+    // A row or a column says itself where its blocks stand.
+    const isRoomy = !can.includes("direction") && (tokens(classes) as string[]).some((cls) => ROOMY.includes(propertyOf(cls) ?? ""))
+    return [...[...USUAL, ...(can.includes("bg") ? [] : SIZES)].filter((property) => can.includes(property)), ...[...DRESS, ...(isRoomy ? ["innerAt"] : [])].filter((property) => may.includes(property))]
+  }
   const { grid, flex, text, picture, has } = kindOf(el, dom)
   if (isLine(dom)) return []
   if (isDrawing(el, dom)) return [...(pair && !has("w", "h") ? ["size"] : ["w", "h"]), "color"]

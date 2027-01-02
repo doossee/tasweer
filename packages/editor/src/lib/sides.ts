@@ -60,16 +60,25 @@ export function sideChanges({ box, codes }: { box: Box; codes: Side[] }, classes
 
 const CSS = { p: "padding", m: "margin" }
 const EDGE = { t: "Top", r: "Right", b: "Bottom", l: "Left" }
-/** A widget may have room that nobody has told it: a field and a button get theirs from the theme. Dart tells all sides together, so a change of one goes with what the others are on the page. */
+/**
+ * A widget may have room that nobody has told it: a field and a button get theirs from the theme. Dart tells all sides together, so a change of one goes with what the others are on the page.
+ * And a box that gets told for the first time where something stands in it would grow to all the room that there is, unless it is as large as what is around it says.
+ */
 export function withRoom(model: Pick<Model, "platform" | "elements">, edit: EditInput, domOf: (id: string) => Element | undefined): EditInput {
   if (edit.type !== "class" || !isFlutter(model)) return edit
   const classes = model.elements[edit.target]?.className?.classes ?? ""
   const boxes = (["p", "m"] as const).filter((box) => codesOf(box).some((code) => edit.changes[`/${code}`]) && !codesOf(box).some((code) => given(classes, [code], "")))
-  const dom = boxes.length ? domOf(edit.target) : undefined
+  const isPlaced = Boolean(edit.changes["/innerAt"]) && !given(classes, ["innerAt"], "")
+  const dom = boxes.length || isPlaced ? domOf(edit.target) : undefined
   if (!dom) return edit
   const sidesIn = (box: Box) => {
     const look = lookOf(dom)
     return Object.fromEntries(ALL.map((side) => [side, Math.round((Number.parseFloat(look[`${CSS[box]}${EDGE[side]}` as "color"]) || 0) * 100) / 100]))
   }
-  return { ...edit, room: without(() => Object.fromEntries(boxes.map((box) => [box, sidesIn(box)]))) }
+  const fixed = Number(lookOf(dom).getPropertyValue("--tasweer-fixed"))
+  return {
+    ...edit,
+    ...(boxes.length > 0 && { room: without(() => Object.fromEntries(boxes.map((box) => [box, sidesIn(box)]))) }),
+    ...(isPlaced && { fixed: { x: (fixed & 1) > 0, y: (fixed & 2) > 0 } }),
+  }
 }

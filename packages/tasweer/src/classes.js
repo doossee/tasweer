@@ -67,7 +67,7 @@ const RULES = [
   ['aspect', /^aspect-/],
   ['fit', /^object-(cover|contain|fill|none|scale-down)$/],
   ['fitAt', /^object-/],
-  ...[['innerAt', 'place'], ['selfAt', 'place-self']].map(([property, name]) => [property, new RegExp(`^${name}-(center|(left|right|top|bottom)(-(left|right|top|bottom))?|\\[-?[\\d.]+%_-?[\\d.]+%\\])$`)]),
+  ...[['innerAt', 'place'], ['selfAt', 'stand']].map(([property, name]) => [property, new RegExp(`^${name}-(center|(left|right|top|bottom)(-(left|right|top|bottom))?|\\[-?[\\d.]+%_-?[\\d.]+%\\])$`)]),
   ['overflow', /^overflow-(hidden|clip|visible|auto|scroll)$/],
   ['display', /^(block|inline-block|inline|flex|inline-flex|grid|inline-grid|hidden)$/],
   ['direction', /^flex-(row|col)(-reverse)?$/],

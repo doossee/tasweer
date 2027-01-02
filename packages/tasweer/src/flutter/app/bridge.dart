@@ -1553,7 +1553,7 @@ class _Look {
       final Container now = c.widget as Container;
       // The app has made it anew in the meantime.
       if (!identical(now, tried.worn)) tried.own = now;
-      final RenderObject? around = tried.outer?.renderObject;
+      final RenderObject? around = c.renderObject;
       final Container next = _remade(tried.own!, left, around is RenderBox ? around.constraints : const BoxConstraints());
       if (!_isAlike(now, next)) _swap(c, tried.worn = next);
     }

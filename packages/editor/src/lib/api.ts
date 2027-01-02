@@ -377,9 +377,9 @@ export type EditInput =
   | (Pick<Shown, 'ids' | 'lines'> & Photo & { type: 'picture'; drawn: Standing })
   /**
    * `alone`: only the state on the page changes, and the others keep what they had of these classes, which are those from before.
-   * `room` is how much an app shows inside and outside of a widget that is told none of it.
+   * `room` is how much an app shows inside and outside of a widget that is told none of it, and `fixed` whether what is around one says how wide and how high it is.
    */
-  | { type: 'class'; target: string; picked?: Slot['picked']; changes: Changes; alone?: string; room?: Partial<Record<'p' | 'm', Partial<Record<'t' | 'r' | 'b' | 'l', number>>>> }
+  | { type: 'class'; target: string; picked?: Slot['picked']; changes: Changes; alone?: string; room?: Partial<Record<'p' | 'm', Partial<Record<'t' | 'r' | 'b' | 'l', number>>>>; fixed?: { x: boolean; y: boolean } }
   | { type: 'replace'; id: string; componentKey: string; props: Record<string, string | number | boolean | null> }
   | { type: 'variant'; cva: string; group: string; name: string; classes: string }
   /** Another colour of the whole site, or other corners. `name` is what it is called there, and `also` are other places that say the same. */

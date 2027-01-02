@@ -8,7 +8,7 @@
   const root = document.createElement('div')
   root.id = 'tasweer-mirror'
   // They are about one box, and not about what is in it.
-  for (const name of ['--taken', '--lent']) CSS.registerProperty({ name, syntax: '*', inherits: false })
+  for (const name of ['--taken', '--lent', '--tasweer-fixed']) CSS.registerProperty({ name, syntax: '*', inherits: false })
   const sheet = new CSSStyleSheet()
   sheet.replaceSync(`
     #tasweer-mirror { position: fixed; inset: 0; opacity: 0; pointer-events: none; overflow: hidden; z-index: 2147483000 }
@@ -253,7 +253,7 @@
       `left:${n(x - holder.x + holder.left - triedOn(one, 'margin-left', left))}`, `top:${n(y - holder.y + holder.top - triedOn(one, 'margin-top', up))}`,
       `width:${n(w === null ? width : still.width)}${fixed & 1 ? ' !important' : ''}`, `height:${n(h === null ? height : still.height)}${fixed & 2 ? ' !important' : ''}`,
       ...(margin ? [`margin:${margin.map(n).join(' ')}`] : []), ...(shrunk.some((by) => by !== 1) ? [`transform:scale(${shrunk})`, 'transform-origin:0 0'] : []),
-      ...(box.scroll ? ['overflow:auto'] : []), ...(box.lines ? inLines(box) : []), box.css, ...(one.kept ? [one.kept.css] : []),
+      ...(fixed ? [`--tasweer-fixed:${fixed}`] : []), ...(box.scroll ? ['overflow:auto'] : []), ...(box.lines ? inLines(box) : []), box.css, ...(one.kept ? [one.kept.css] : []),
     ].join(';')
   }
   /** Pictures that have got others in their files, and how many times. By the address alone the browser would go on with the one that it has. */

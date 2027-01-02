@@ -25,10 +25,11 @@ export const nthIn = (model: Model, { id, picked }: Block) => {
   const ids = Object.keys(model.elements)
   return ids.indexOf(picked) - ids.indexOf(id)
 }
-/** The same one in a copy of the block, whose elements are numbered in that order. */
+/** The same one in a copy of the block. Its elements are numbered in that order, and not each of them is one that a person picks: in an app several widgets may be one block. */
 export const nthOf = (model: Model, copy: string, n: number) => {
-  const id = copy.replace(/\d+$/, String(n))
-  return model.elements[id] ? id : copy
+  const ids = Object.keys(model.elements)
+  const id = ids[ids.indexOf(copy) + n]
+  return n && id?.replace(/\d+$/, "") === copy.replace(/\d+$/, "") ? id : copy
 }
 
 /** Whether they stand in one box, so that they can be wrapped together. */

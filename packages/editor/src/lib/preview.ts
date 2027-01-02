@@ -1,10 +1,11 @@
 // Shows a look on the page before the code has it: straight on the elements, and nothing goes into the code.
+import { widgetsAt } from "@/lib/flutter"
 import { lookOf } from "@/lib/tree"
 
 export type Look = Record<string, string>
 
-/** `was` is what the elements said themselves, and `set` what they say with our look, the way the browser writes it. Null where one keeps its own. */
-type Shown = { elements: HTMLElement[]; names: [string, string][]; was: Said[][]; set: (string | null)[][] }
+/** `was` is what the elements said themselves, and `set` what they say with our look, the way the browser writes it. Null where one keeps its own. `stood` are the widgets that each of them stood for, where it is an app. */
+type Shown = { elements: HTMLElement[]; names: [string, string][]; was: Said[][]; set: (string | null)[][]; stood: string[][] }
 type Said = { value: string; priority: string }
 /** What has been chosen and waits for the code, the latest last. */
 let waiting: Shown[] = []
@@ -80,7 +81,7 @@ export function preview(doms: Element[], look: Look | null, keeps: (dom: Element
   if (!elements.length) return
   const was = elements.map(({ style }) => names.map(([name]) => saidOn(style, name)))
   const set = elements.map((dom) => names.map(([name, value]) => (keeps(dom, name) ? null : lay(dom.style, name, value))))
-  tried = { elements, names, was, set }
+  tried = { elements, names, was, set, stood: elements.map(widgetsAt) }
 }
 /** Nothing is waited for any more: the code goes back to what it was. */
 export const drop = () => release(all())
@@ -93,9 +94,9 @@ const isSame = (one: string, other: string) => {
   return one === other || (parts.length === others.length && parts.every((part, i) => Math.abs(Number.parseFloat(part) - Number.parseFloat(others[i])) < HAIR))
 }
 
-/** The element that tells for all of them. */
+/** The element that tells for all of them. One of an app may stand for something else by now: with a background a text is in a box, which is the block from then on, and the element only its words. */
 function witness(at: Shown): HTMLElement | undefined {
-  const there = at.elements.filter((one) => one.isConnected)
+  const there = at.elements.filter((one, i) => one.isConnected && (!at.stood[i].length || at.stood[i].some((id) => widgetsAt(one).includes(id))))
   return there.find((one) => !at.set[at.elements.indexOf(one)].includes(null)) ?? there[0]
 }
 /** What the page shows of it now. */

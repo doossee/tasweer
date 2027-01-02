@@ -79,6 +79,8 @@ export const widgetsAt = (dom: Element) => (dom as Stand).tasweer ?? []
 
 /** Whether the page only stands for what is painted on the canvas. */
 export const isMirrored = (dom: Element) => Boolean(mirrorRoot(dom.ownerDocument)?.contains(dom))
+/** Whether it is no block by itself there: the words of a badge lie in a box of theirs, and both are one block. */
+export const isUnnamed = (dom: Element) => isMirrored(dom) && !widgetsAt(dom).length
 
 let meant = new Set<string>()
 /** Tells which widgets are picked. Several of them may share one box of the page. */
@@ -94,8 +96,8 @@ function lentTo(dom: Stand, style: CSSStyleDeclaration, isMeant: (id: string) =>
   const at = lent ? Math.max(...dom.tasweer!.map((id, i) => (isMeant(id) ? i : -1))) : -1
   return lent.split(' ').map((one) => one.split('/')).flatMap(([property, last]) => (Number(last) < at ? property : []))
 }
-/** Whether a widget shows the look of what is in it, and has none itself. */
-export const isHolder = (dom: Element, id: string) => Boolean((dom as Stand).tasweer) && lentTo(dom, dom.ownerDocument.defaultView!.getComputedStyle(dom), (one) => one === id).length > 0
+/** Whether a widget shows the look of what is in it, and has none itself. The room around a copy of it is no look. */
+export const isHolder = (dom: Element, id: string) => Boolean((dom as Stand).tasweer) && lentTo(dom, dom.ownerDocument.defaultView!.getComputedStyle(dom), (one) => one === id).some((property) => property !== 'm')
 
 const placed = new WeakMap<Element, CSSStyleDeclaration>()
 /** The look of such an element. Each of them is put in its place by hand, so the page says that all of them float, and only the app knows which of them really do. */
@@ -194,9 +196,12 @@ export function smallName(what: object): string | null {
 /** Some of what has a place of its own in a widget, in the words of a person: the rest is like that. */
 export const spotWords = (spots: string[]) =>
   [['icon', 'иконка'], ['text', 'текст'], ['IconButton', 'кнопка с иконкой'], ['Checkbox', 'галочка'], ['CupertinoSwitch', 'выключатель']].flatMap(([name, words]) => (spots.includes(name) ? [words] : [])).slice(0, 4).join(', ')
-/** The name of a widget that is not one of the project. `ListView.builder` is a list like any other. */
-export function widgetName({ tag, hasElements }: Pick<ElementInfo, 'tag' | 'hasElements'>) {
-  const [name] = tag.split('.')
+/** These say no more than where something stands. */
+const PLACERS = /^(Animated)?(Padding|Center|Align)$/
+/** The name of a widget that is not one of the project. `ListView.builder` is a list like any other. What stands around it in the code belongs to it: a column in a card is that card, and what is in the middle of a painted box is the box. */
+export function widgetName({ tag, hasElements, shells = [] }: Pick<ElementInfo, 'tag' | 'hasElements' | 'shells'>) {
+  const [own, ...around] = [tag, ...shells].map((one) => one.split('.')[0])
+  const name = around.includes('Card') ? 'Card' : (PLACERS.test(own) && around.find((one) => WIDGETS[one] === WIDGETS.Container)) || own
   // Many apps have it between blocks instead of a gap.
   if (name === 'SizedBox' && !hasElements) return 'Промежуток'
   return Object.hasOwn(WIDGETS, name) ? WIDGETS[name] : /[a-z]Icon$/.test(name) ? WIDGETS.Icon : tag

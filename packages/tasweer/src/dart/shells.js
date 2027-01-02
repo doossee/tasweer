@@ -251,7 +251,7 @@ const GROUPS = { radius: 'paint' }
 const groupOf = (property) => GROUPS[kindOf(property)] ?? kindOf(property)
 
 /** A class of a shell in the words for the block, and back. @type {Record<string, [RegExp, string][]>} */
-const WORDS = { room: [[/^p(?=[xytrbl]?-)/, 'm'], [/^m(?=[xytrbl]?-)/, 'p']], self: [[/^place-(?!self-)/, 'place-self-'], [/^place-self-/, 'place-']] }
+const WORDS = { room: [[/^p(?=[xytrbl]?-)/, 'm'], [/^m(?=[xytrbl]?-)/, 'p']], self: [[/^place-/, 'stand-'], [/^stand-/, 'place-']] }
 const said = (role, cls) => (WORDS[role] ? cls.replace(...WORDS[role][0]) : cls)
 const OWN = { room: (property) => property.replace(/^m(?=[xytrbl]?$)/, 'p'), self: (property) => (property === 'selfAt' ? 'innerAt' : property) }
 /** The name that a property of a block has in the look of the shell. */

@@ -40,6 +40,8 @@ export type Property = {
   icon?: LucideIcon
   /** The steps are sizes: they can be typed, and one is larger than another. */
   sized?: boolean
+  /** The steps are the nine places in a box, and are shown the way they lie in it. */
+  isPad?: boolean
   /** Only some projects have it at all. */
   isIn?(theme: Theme): boolean
 }
@@ -54,18 +56,25 @@ const spacing = (prefix: string, most = Infinity, words: Step[] = []) => (theme:
   ...words,
   ...sizes(theme.spacing).filter(([, px]) => px <= most).map(([code, px]) => ({ util: `${prefix}-${code}`, name: round(px), code, px, css: cssOf(px, theme.units?.[code]) })),
 ]
-/** Which part of a picture is seen in a frame that cuts it. */
+/** Which part of a picture is seen in a frame that cuts it, and where something stands in a place that is larger than itself. */
 const SPOTS: Record<string, [css: string, name: string]> = {
   center: ["50% 50%", "Середина"], top: ["50% 0%", "Верх"], bottom: ["50% 100%", "Низ"], left: ["0% 50%", "Левый край"], right: ["100% 50%", "Правый край"],
   "left-top": ["0% 0%", "Слева сверху"], "right-top": ["100% 0%", "Справа сверху"], "left-bottom": ["0% 100%", "Слева снизу"], "right-bottom": ["100% 100%", "Справа снизу"],
 }
 const spots = (prefix: string) => (): Step[] => Object.entries(SPOTS).map(([code, [css, name]]) => ({ util: `${prefix}-${code}`, name, css }))
-/** Any other place of the picture: the shares of what is cut off that are on the left and at the top. */
-export function spotAt(property: "fitAt" | "bgAt", x: number, y: number): Step {
+const SPOTTED = { fitAt: "object", bgAt: "bg", innerAt: "place", selfAt: "stand" }
+export const isSpotted = (property: string): property is keyof typeof SPOTTED => property in SPOTTED
+/** Any other place: the shares of what is cut off, or of the free room, that are on the left and at the top. */
+export function spotAt(property: keyof typeof SPOTTED, x: number, y: number): Step {
   const css = `${x}% ${y}%`
   const name = [x !== 50 && `${x}% слева`, y !== 50 && `${y}% сверху`].filter(Boolean).join(", ")
-  const [prefix, util] = property === "fitAt" ? ["object", `object-[${x}%_${y}%]`] : ["bg", `bg-[position:${x}%_${y}%]`]
-  return spots(prefix)().find((s) => s.css === css) ?? { util, name, css }
+  const prefix = SPOTTED[property]
+  return spots(prefix)().find((s) => s.css === css) ?? { util: `${prefix}-[${property === "bgAt" ? "position:" : ""}${x}%_${y}%]`, name, css }
+}
+/** So much of the free room is on the left and at the top, in per cent, for what a place is in CSS. */
+export const sharesOf = (css = ""): [x: number, y: number] | null => {
+  const [, x, y] = css.match(/^(-?[\d.]+)% (-?[\d.]+)%$/) ?? []
+  return x ? [Number(x), Number(y)] : null
 }
 const words = (list: Record<string, string>, css: Record<string, string> = {}) => (): Step[] => Object.entries(list).map(([util, name]) => ({ util, name, css: css[util] }))
 const auto = (prefix: string): Step => ({ util: `${prefix}-auto`, name: "авто", css: "auto" })
@@ -151,6 +160,7 @@ export const PROPERTIES: Record<string, Property> = {
     label: "Вдоль", group: "inside", css: ["justifyContent"],
     icons: { "justify-start": [AlignHorizontalJustifyStart, "К началу", "flex-start"], "justify-center": [AlignHorizontalJustifyCenter, "По центру", "center"], "justify-end": [AlignHorizontalJustifyEnd, "К концу", "flex-end"], "justify-between": [AlignHorizontalSpaceBetween, "Развести", "space-between"] },
   },
+  innerAt: { label: "Место содержимого", group: "inside", css: ["offsetAnchor"], isPad: true, steps: spots("place"), isIn: (t) => Boolean(t.plain) },
   wrap: { label: "Если не влезает", group: "inside", css: ["flexWrap"], steps: words({ "flex-wrap": "Переносить", "flex-nowrap": "В один ряд" }, { "flex-wrap": "wrap", "flex-nowrap": "nowrap" }) },
 
   ...sides("p", "Отступ внутри", "padding"),
@@ -188,6 +198,7 @@ export const PROPERTIES: Record<string, Property> = {
   fit: { label: "Картинка в рамке", group: "look", css: ["objectFit"], steps: words({ "object-cover": "Заполнить", "object-contain": "Целиком", "object-fill": "Растянуть", "object-none": "Как есть" }, { "object-cover": "cover", "object-contain": "contain", "object-fill": "fill", "object-none": "none" }) },
   fitAt: { label: "Видимая часть", group: "look", css: ["objectPosition"], steps: spots("object") },
 
+  selfAt: { label: "Место", group: "place", css: ["offsetPosition"], isPad: true, steps: spots("stand"), isIn: (t) => Boolean(t.plain) },
   self: { label: "Среди соседей", group: "place", css: ["alignSelf"], steps: words({ "self-auto": "Как у всех", "self-start": "К началу", "self-center": "По центру", "self-end": "К концу", "self-stretch": "Растянуть" }, { "self-auto": "auto", "self-start": "flex-start", "self-center": "center", "self-end": "flex-end", "self-stretch": "stretch" }) },
   position: { label: "Держится", group: "place", css: ["position"], steps: words({ static: "На своём месте", relative: "На месте, со сдвигом", absolute: "Поверх блока", fixed: "Поверх экрана", sticky: "Прилипает" }, { static: "static", relative: "relative", absolute: "absolute", fixed: "fixed", sticky: "sticky" }) },
   ...offsets,
@@ -349,8 +360,8 @@ export function stepBy(property: string, util: string, theme: Theme): Step | nul
   // Two in one: `text-sm/6` is a size and the height of its lines, and that one has a field of its own.
   const letters = property === "fontSize" ? util.match(/^(text-(?:\[[^\]]+\]|[^/[]+))\/./)?.[1] : null
   if (letters) return { ...stepBy(property, letters, theme), util } as Step
-  if (property === "fitAt" || property === "bgAt") {
-    const [, x, y] = util.match(/\[(?:position:)?([\d.]+)%_([\d.]+)%\]$/) ?? []
+  if (isSpotted(property)) {
+    const [, x, y] = util.match(/\[(?:position:)?(-?[\d.]+)%_(-?[\d.]+)%\]$/) ?? []
     // Newer sites name a corner the other way round.
     const corner = SPOTS[util.replace(/^.*-(top|bottom)-(left|right)$/, "$2-$1")]
     return { ...(x ? spotAt(property, Number(x), Number(y)) : { name: corner?.[1] ?? util, css: corner?.[0] }), util }
