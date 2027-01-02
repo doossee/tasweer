@@ -56,14 +56,14 @@ async function pageOf(...told) {
 }
 const rows = (text) => text.split('\n').filter((row) => row.trim()).map((row, _, [first]) => row.slice(first.search(/\S/))).join('\n')
 const shows = async (widget, told, has, more) => assert.equal(await pageOf(widget, told, more), rows(has))
-/** Which widget wears what is tried on at the element of a block: `margin` is there `padding` of one around it. */
+/** Which widget wears what is tried on at the element of a block: `margin` is there `padding` of one around it. With a `+` the code has nothing for it yet, and a box right around that widget is going to. */
 async function triedOn(block, looks, ...told) {
   const { made, names } = await boxesOf(...told)
   const tagOf = (key) => made.find((box) => box.key === key).widgets.map(({ id }) => names.get(id)).join(' ')
   const { key, lends } = made.find(({ ids }) => ids.some((id) => names.get(id) === block))
   return looks.map((look) => {
-    const { keys, as } = lends.find(({ test }) => test.test(look)) ?? { keys: [key] }
-    return `${keys.map(tagOf).join(', ')}: ${as ? look.replace(...as) : look}`
+    const { keys, as, isNew } = lends.find(({ test }) => test.test(look)) ?? { keys: [key] }
+    return `${keys.map(tagOf).join(', ')}: ${isNew ? '+' : ''}${as ? look.replace(...as) : look}`
   })
 }
 
@@ -231,6 +231,22 @@ test('что примеряют на блок, то надевает тот из
     Center | offset-anchor:50% 50%
       Text | color:white | Чай
   `), ['Center: offset-anchor', 'Text: color'])
+})
+
+test('чего в коде ещё нет, то примеряет виджет, вокруг которого оно появится', async () => {
+  const ROUND = 'border-top-left-radius'
+  assert.deepEqual(await triedOn('Text', ['background-color', ROUND, 'padding-top', 'min-height', 'opacity', 'color', 'margin-top'], `Text('Чай')`, `
+    Text | color:white | Чай
+  `), ['Text: +background-color', `Text: +${ROUND}`, 'Text: +padding-top', 'Text: +min-height', 'Text: +opacity', 'Text: color', 'Text: margin-top'])
+  // Each thing goes around another of the widgets of a block, and what one of them says already stays with that.
+  assert.deepEqual(await triedOn('Text', ['padding-top', 'background-color', 'margin-top', 'opacity', 'offset-anchor'], `Padding(padding: EdgeInsets.all(8), child: Text('Чай'))`, `
+    Padding | padding:8px 8px 8px 8px
+      Text | color:white | Чай
+  `), ['Padding: padding-top', 'Padding: +background-color', 'Padding: +margin-top', 'Text: +opacity', 'Text: +offset-anchor'])
+  // A picture has its corners cut off, and not painted.
+  assert.deepEqual(await triedOn('Image.asset', [ROUND, 'width', 'object-fit'], `Image.asset('tea.png')`, `
+    Image.asset | object-fit:cover
+  `), ['Image.asset: +clip-top-left-radius', 'Image.asset: width', 'Image.asset: object-fit'])
 })
 
 test('виджет, который на всё приложение один, — часть того блока, который есть в коде сейчас', () => {

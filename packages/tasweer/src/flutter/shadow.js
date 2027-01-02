@@ -6,6 +6,7 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { MARKED } from '../dart/lex.js'
 import { isDart, librariesNow } from '../dart/module.js'
+import { lacksIn } from '../dart/reshell.js'
 import { faceOf, joined, joinedLook } from '../dart/shells.js'
 import { apartBy } from '../dart/spacing.js'
 import { isPiece } from '../dart/spans.js'
@@ -27,7 +28,7 @@ const ASIDE = new Set(['lib', 'web', 'build', 'pubspec.yaml', 'pubspec.lock', 'a
 /** The folder in `lib` with what Tasweer adds. */
 export const OWN = 'tasweer_bridge'
 const PARTS = fileURLToPath(new URL('./app/', import.meta.url))
-const FILES = ['bridge', 'phone', 'answers', 'known', 'bases', 'views', 'threads', 'line', 'longs', 'trust'].map((name) => `${name}.dart`)
+const FILES = ['bridge', 'shell', 'phone', 'answers', 'known', 'bases', 'views', 'threads', 'line', 'longs', 'trust'].map((name) => `${name}.dart`)
 /** The package that parts of plugins for browsers tell of themselves. */
 const REGISTRAR = 'flutter_web_plugins'
 /** A project may have begun years ago and be written in the Dart of that time, but what is added here is not. */
@@ -372,6 +373,7 @@ function homeOf(way) {
  * @property {string} [block] the block of the page that it is a part of, where that is made of several widgets: the id of the innermost one
  * @property {import('../dart/shells.js').Role | 'core'} [role] what it is to that block
  * @property {true} [isFace] the block is as large on the page as this one of its widgets
+ * @property {string} [lacks] what the code has nothing for yet and would be said by a box right around this widget, `paint p size`, by the names in `MADE` of ../classes.js, and by single properties where the block has the others
  * @property {string[]} [owns] what the look of the block has from this one, where that is not the face
  */
 
@@ -466,9 +468,11 @@ function partOf(mod, el) {
   if (!mod.elements.has(el.id)) return {}
   const block = joined(mod, el)
   const { core, members, roles } = block
-  if (members.length < 2) return {}
+  const lacks = lacksIn(mod, block).get(el)
+  const more = lacks ? { lacks: lacks.join(' ') } : {}
+  if (members.length < 2) return more
   const owns = [...joinedLook(block).owners].flatMap(([property, voice]) => (voice.element === el ? property : []))
-  return { block: core.id, role: roles[members.indexOf(el)], ...(faceOf(block) === el ? { isFace: true } : owns.length ? { owns } : {}) }
+  return { block: core.id, role: roles[members.indexOf(el)], ...(faceOf(block) === el ? { isFace: true } : owns.length ? { owns } : {}), ...more }
 }
 
 const isOurs = (thing) => Boolean(thing?.unit.path.startsWith(`${librariesNow().root}/`))

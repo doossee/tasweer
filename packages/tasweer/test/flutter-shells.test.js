@@ -1,6 +1,7 @@
 // A block that the code builds of several widgets, one around another: what belongs to it, and where a change of its look or of its place is written.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { placesOf } from '../src/flutter/shadow.js'
 import { copy, move, pageWith, remove, shop, shownBy, wrap } from './flutter.js'
 
 process.env.TASWEER_OFFLINE = '1'
@@ -192,6 +193,29 @@ test('что блоку можно задать, собрано со всех е
   // Words on a painted ground are a box: another block can be put to them.
   assert.equal(badge.takes, true)
   assert.ok(!text.takes)
+})
+
+test('страница знает, вокруг какого виджета блока появится то, чего в коде ещё нет', async () => {
+  const cases = [
+    [`Text('а')`, ['Text: paint radius p size opacity']],
+    // Words in a padding get their ground around that, and more room around all. Where they stand in it is said right around them.
+    [PADDED, ['Padding: paint radius m size', 'Text: opacity at']],
+    [PAINTED, ['Container: opacity']],
+    [`SizedBox(height: 40, child: Text('а'))`, ['SizedBox: m minW maxW minH maxH', 'Text: paint radius p opacity at']],
+    [`ColoredBox(color: Colors.white, child: Text('а'))`, ['ColoredBox: borderWidth borderColor shadow clip m size opacity', 'Text: p at']],
+    // A button that stands in the middle stays there with its room, and words alone would take that for a padding.
+    [`Center(child: ${BUTTON})`, ['OutlinedButton: m size opacity', 'Text: paint radius p size opacity']],
+    [`Center(child: Text('а'))`, ['Center: m', 'Text: paint radius p size opacity']],
+    // The corners of a picture are cut off, and those of a ground that is there already.
+    [`Image.asset('a.png')`, ['Image.asset: clip m minW maxW minH maxH opacity']],
+    [`Stack(children: [Positioned(top: 4, child: Icon(Icons.search))])`, ['Stack: paint radius p size opacity', 'Icon: m opacity']],
+    [`Column(children: [SizedBox(height: 8), Spacer()])`, ['Column: paint radius p size opacity']],
+  ]
+  for (const [widget, lacks] of cases) {
+    await blocksOf(widget)
+    const places = placesOf(lab.project.live(lab.project.read(FILE)))
+    assert.deepEqual(places.flatMap((place) => (place.lacks ? [`${place.tag}: ${place.lacks}`] : [])), lacks, widget)
+  }
 })
 
 test('вокруг того, что код ждёт именно таким, ничего не появляется', async () => {

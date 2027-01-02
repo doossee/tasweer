@@ -243,7 +243,9 @@
     const [up, , , left] = margin ?? NONE
     const still = one.still ?? box
     const [w, h] = ['width', 'height'].map((name) => triedOn(one, name, null))
-    const shrunk = [w && Math.abs(w - width) > 1 ? width / w : 1, h && Math.abs(h - height) > 1 ? height / h : 1]
+    /** How large the browser makes it by all that is tried on. */
+    const asked = (name, size) => Math.max(triedOn(one, `min-${name}`, 0), Math.min(triedOn(one, `max-${name}`, Infinity), size))
+    const shrunk = [[asked('width', w ?? width), width], [asked('height', h ?? height), height]].map(([wanted, is]) => (wanted > 0 && Math.abs(wanted - is) > 1 ? is / wanted : 1))
     return [
       `left:${n(x - holder.x + holder.left - triedOn(one, 'margin-left', left))}`, `top:${n(y - holder.y + holder.top - triedOn(one, 'margin-top', up))}`,
       `width:${n(w === null ? width : still.width)}${fixed & 1 ? ' !important' : ''}`, `height:${n(h === null ? height : still.height)}${fixed & 2 ? ' !important' : ''}`,
@@ -561,9 +563,10 @@
     if (isPlaced(was) && !isPlaced(worn) && place(one)) tellOfMoves()
     const shares = new Map([one, ...one.lent].map((to) => [to, null]))
     for (const [name, value] of Object.entries(all)) {
-      const { keys = [], as } = one.lends.find(({ test }) => test.test(name)) ?? {}
+      const { keys = [], as, isNew } = one.lends.find(({ test }) => test.test(name)) ?? {}
       const wearers = keys.flatMap((key) => known.get(key) ?? [])
-      const named = as && wearers.length ? name.replace(...as) : name
+      // What the code has nothing for yet is a matter of a box that is going to be around it.
+      const named = `${isNew ? '+' : ''}${as && wearers.length ? name.replace(...as) : name}`
       for (const to of wearers.length ? wearers : [one]) shares.set(to, { ...shares.get(to), [named]: value })
     }
     one.lent = [...shares.keys()].filter((to) => to !== one && shares.get(to))
