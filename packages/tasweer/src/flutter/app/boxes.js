@@ -20,6 +20,24 @@
    * @property {[property: string, copy: Widget][]} [lent] the last of its widgets that each of those properties is a matter of
    */
 
+  /**
+   * What the project knows of the widget that its code makes at a place.
+   * @param {Map<number, Record<string, Map<string, Widget>>>} versions the numbers of the code, and what was where in its files then
+   * @param {{ file: string, place: string, name: string }} made
+   * @param {number} version the code that has made it
+   * @param {number} [newest] the code that runs. What is made once for the whole app, `const Text('…')`, is the very same thing again where that code has it at the same place, and only says which one was the
+   *   first to have it. But the block that it is a part of may be made of other widgets by now
+   * @returns {Widget | null}
+   */
+  function madeAt(versions, made, version, newest = version) {
+    // What has not changed for that long is still at the place where it was.
+    const found = (versions.get(version) ?? versions.values().next().value)?.[made.file]?.get(made.place)
+    // Something that was kept from an older code may point at another widget by now.
+    if (!found || found.tag.split('.')[0] !== made.name.replace(/<.*/, '')) return null
+    const now = newest !== version && versions.has(newest) ? madeAt(versions, made, newest) : null
+    return now?.sum === found.sum ? now : { ...found, file: made.file, from: version }
+  }
+
   /** So little may two sizes differ and still be one. */
   const HAIR = 0.5
   /** An empty box between others. One that has come from a package, `16.verticalSpace`, has no widget of the project, and the app knows it by itself. */
@@ -247,5 +265,5 @@
     })
   }
 
-  window.tasweerBoxes = { spaced, lend, fold }
+  window.tasweerBoxes = { madeAt, spaced, lend, fold }
 })()

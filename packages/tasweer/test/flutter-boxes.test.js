@@ -7,7 +7,7 @@ import { PAGE, pageWith, shop } from './flutter.js'
 
 const page = {}
 new Function('window', readFileSync(new URL('../src/flutter/app/boxes.js', import.meta.url), 'utf8'))(page)
-const { spaced, lend, fold } = page.tasweerBoxes
+const { madeAt, spaced, lend, fold } = page.tasweerBoxes
 
 const sidesIn = (said) => said?.match(/-?[\d.]+/g).map(Number) ?? null
 /**
@@ -231,4 +231,19 @@ test('что примеряют на блок, то надевает тот из
     Center | offset-anchor:50% 50%
       Text | color:white | Чай
   `), ['Center: offset-anchor', 'Text: color'])
+})
+
+test('виджет, который на всё приложение один, — часть того блока, который есть в коде сейчас', () => {
+  const at = (place) => ({ file: 'page.dart', place, name: 'Column' })
+  const code = (...widgets) => ({ 'page.dart': new Map(widgets.map(([place, more]) => [place, { id: 'a', tag: 'Column', sum: 'x', ...more }])) })
+  // The same constant was there two codes ago, by itself. Now there is a padding around it.
+  const versions = new Map([[1, code(['3:5'])], [2, code(['9:9'])], [3, code(['3:5', { block: 'a', role: 'core' }], ['7:7', { sum: 'y' }])]])
+  assert.deepEqual(madeAt(versions, at('3:5'), 1, 3), { id: 'a', tag: 'Column', sum: 'x', block: 'a', role: 'core', file: 'page.dart', from: 3 })
+  // One that is there no more, or has another code, was kept by something, and is known from its own time.
+  assert.equal(madeAt(versions, at('9:9'), 2, 3).from, 2)
+  versions.set(4, code(['3:5', { sum: 'z' }]))
+  assert.deepEqual([madeAt(versions, at('3:5'), 3, 4).from, madeAt(versions, at('3:5'), 4, 4).from], [3, 4])
+  // The page may hear of a code later than it runs.
+  assert.equal(madeAt(versions, at('3:5'), 3, 5).from, 3)
+  assert.equal(madeAt(versions, { ...at('3:5'), name: 'Row' }, 3, 4), null)
 })

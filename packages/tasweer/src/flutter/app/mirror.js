@@ -3,7 +3,7 @@
 (() => {
   /** The name of its package. */
   const { app: OWN } = document.currentScript.dataset
-  const { spaced, lend, fold } = window.tasweerBoxes
+  const { madeAt, spaced, lend, fold } = window.tasweerBoxes
   const APART = 'http://www.w3.org/2000/svg'
   const root = document.createElement('div')
   root.id = 'tasweer-mirror'
@@ -59,13 +59,8 @@
   /** `12 pages/home.dart:4:7 Text` → what the project knows of the widget that is made there. `text` are the words that it has, if it has any, and `win` is the window that it is in. */
   const widgetAt = (made, text, win) => {
     const [, version, file, place, name] = made.match(/^(\d+) (.+?\.dart):(\d+:\d+) (\S+)/) ?? []
-    const at = (from) => {
-      // What has not changed for that long is still at the place where it was.
-      const found = (versions.get(from) ?? versions.values().next().value)?.[file]?.get(place)
-      // Something that was kept from an older code may point at another widget by now.
-      return found && found.tag.split('.')[0] === name.replace(/<.*/, '') ? { ...found, file, from } : null
-    }
-    const found = at(Number(version))
+    const at = (from, newest) => madeAt(versions, { file, place, name }, from, newest)
+    const found = at(Number(version), last[1])
     if (win) {
       const first = at(win.from)
       // What runs in the window itself is new when the code is, and all else in it was made by the code that has opened it.
