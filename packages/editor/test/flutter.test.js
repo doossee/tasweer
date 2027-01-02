@@ -6,7 +6,7 @@ import { PAGE, pageWith, shop } from '../../tasweer/test/flutter.js'
 import './alias.js'
 import { inline } from './page.js'
 
-const { canWrap, copyAll, moveAll, outermost, wrapAll } = await import('../src/lib/blocks.ts')
+const { canWrap, copyAll, moveAll, nthIn, nthOf, outermost, wrapAll } = await import('../src/lib/blocks.ts')
 const { copyAround, isAbout, saidBy } = await import('../src/lib/copies.ts')
 const { optionsOf, storyOf, titleOf } = await import('../src/lib/disputes.ts')
 const { WELL, comingOf, conditionNow, isHolder, isPiece, mean, plainTrouble, readyName, smallName } = await import('../src/lib/flutter.ts')
@@ -17,7 +17,7 @@ const { listOf, propertiesOf, shownNow, stepBy, stepFor, stepsOf, themeFor } = a
 const { colorWords, propName, typeWords, valueName } = await import('../src/lib/names.ts')
 const { preview } = await import('../src/lib/preview.ts')
 const { decidesOn, withRoom } = await import('../src/lib/sides.ts')
-const { findDrops, homeIn, isBox, linesIn, lookOf, meant, nextTo, pulledBy, readTree, wholeOf } = await import('../src/lib/tree.ts')
+const { findDrops, homeIn, isBox, linesIn, lookOf, meant, nextTo, pulledBy, readTree, step, wholeOf } = await import('../src/lib/tree.ts')
 const { choicesOf } = await import('../src/lib/variants.ts')
 const { linesOf, nameOf } = await import('../src/lib/words.ts')
 
@@ -28,7 +28,7 @@ const widget = (...asked) => model.elements[at(...asked)]
 
 test('widgets go by the words of a person, and those of the project by their names', () => {
   const named = (...asked) => nameOf(model, widget(...asked))
-  assert.deepEqual([[HOME, 'Scaffold'], [HOME, 'AppBar'], [HOME, 'ListView'], [HOME, 'Row'], [HOME, 'SizedBox'], [HOME, 'ProductCard'], [BUTTON, 'FilledButton'], [BADGE, 'Container']].map((asked) => named(...asked)), ['Страница', 'Шапка', 'Список', 'Ряд', 'Промежуток', 'ProductCard', 'Кнопка', 'Блок'])
+  assert.deepEqual([[HOME, 'Scaffold'], [HOME, 'AppBar'], [HOME, 'ListView'], [HOME, 'Row'], [HOME, 'SizedBox'], [HOME, 'ProductCard'], [BUTTON, 'FilledButton'], [BADGE, 'Container']].map((asked) => named(...asked)), ['Страница', 'Шапка', 'Список', 'Ряд', 'Промежуток', 'ProductCard', 'Кнопка', 'Текст'])
   assert.equal(nameOf(model, { ...widget(HOME, 'ListView'), tag: 'ListView.builder' }), 'Список')
   assert.equal(nameOf(model, { ...widget(HOME, 'Row'), tag: 'Hopscotch' }), 'Hopscotch')
   assert.deepEqual(['headlineSmall', 'labelLarge', 'AppText.price'].map(typeWords), ['Заголовок страницы, мелкий', 'Подпись, крупная', 'price'])
@@ -38,15 +38,61 @@ test('widgets go by the words of a person, and those of the project by their nam
 test('of a widget only that is shown which it can be told', () => {
   assert.deepEqual(quickOf(widget(HOME, 'Text', 1)), ['fontSize', 'weight', 'color', 'align'])
   assert.deepEqual(quickOf(widget(HOME, 'Row')), ['direction', 'gap', 'items'])
+  // A badge is its words and the ground behind them, as a button is.
+  assert.deepEqual(quickOf(widget(BADGE, 'Container')), ['bg', 'color', 'fontSize', 'radius'])
   // Its padding is not the same on all sides.
-  assert.deepEqual(quickOf(widget(BADGE, 'Container')), ['bg', 'px', 'py', 'radius'])
+  const box = { ...widget(HOME, 'Row'), className: { target: 'a', classes: 'px-8 py-2 bg-primary', can: ['bg', 'radius', 'p', 'px', 'py'] } }
+  assert.deepEqual(quickOf(box), ['bg', 'px', 'py', 'radius'])
   assert.deepEqual(quickOf(widget(BUTTON, 'Icon')), ['size', 'color'])
-  assert.deepEqual(usualOf(widget(HOME, 'Row')), ['direction', 'items', 'justify', 'gap'])
+  // A ground and corners are not in the code of the row, and come into it with the first of them.
+  assert.deepEqual(usualOf(widget(HOME, 'Row')), ['direction', 'items', 'justify', 'gap', 'bg', 'radius'])
   const [text, icon, card] = [widget(HOME, 'Text', 1), widget(BUTTON, 'Icon'), widget(HOME, 'ProductCard')].map((el) => el.className)
-  assert.deepEqual(onlyInAll([text, icon], false, false), ['color'])
-  assert.deepEqual(onlyInAll([card, card], true, true), ['stretch'])
+  assert.deepEqual(onlyInAll([text, icon], false, false), ['color', 'opacity'])
+  // Copies of a component have room around them and a size, as any block has. What they are painted with is a thing of the component.
+  assert.deepEqual(['stretch', 'm', 'w', 'opacity', 'p', 'bg'].filter((property) => onlyInAll([card, card], true, true).includes(property)), ['stretch', 'm', 'w', 'opacity'])
   assert.deepEqual([isDeaf(model, widget('lib/main.dart', 'MaterialApp')), isDeaf(model, widget(HOME, 'Text'))], [true, false])
   assert.ok(!isStaged(model, model.insertable[0].key), 'there is no page with its variants')
+})
+
+/** A page with one widget, the way the editor knows it. */
+async function paged(widget) {
+  const lab = await shop({ [PAGE]: pageWith(widget) })
+  const model = { ...(await lab.project.model()), platform: 'flutter' }
+  return { model, of: (...asked) => model.elements[lab.at(PAGE, ...asked)] }
+}
+
+test('a block that the code builds of several widgets is one for the editor, and is called by what it is as a whole', async () => {
+  const cases = [
+    [`Card(child: Padding(padding: const EdgeInsets.all(8), child: Column(children: [Text('а')])))`, 'Column', 'Карточка'],
+    [`Padding(padding: const EdgeInsets.all(8), child: Row(children: [Text('а')]))`, 'Row', 'Ряд'],
+    [`SizedBox(width: 90, child: OutlinedButton(onPressed: () {}, child: Text('а')))`, 'OutlinedButton', 'Кнопка'],
+    // What stands in the middle of a painted box is another block, and the box is the one that says where.
+    [`Container(height: 44, color: Colors.white, child: Center(child: Icon(Icons.search)))`, 'Center', 'Блок'],
+    [`Center(child: Icon(Icons.search))`, 'Icon', 'Иконка'],
+  ]
+  for (const [widget, tag, name] of cases) {
+    const { model, of } = await paged(widget)
+    assert.equal(nameOf(model, of(tag)), name, widget)
+  }
+})
+
+test('what the code has nothing of yet is offered all the same, where a widget around the block can say it', async () => {
+  const { model, of } = await paged(`Column(children: [Text('а'), Container(height: 96, color: Colors.white, child: Text('б')), Icon(Icons.home), Image.asset('a.png'), Row(children: [Text('в')])])`)
+  const [text, banner, icon, picture, row] = [['Text'], ['Text', 1], ['Icon'], ['Image.asset'], ['Row']].map((asked) => of(...asked))
+  const offered = (el, ...names) => names.filter((name) => onlyInAll([el.className], false, false).includes(name))
+  const all = ['p', 'm', 'bg', 'radius', 'w', 'opacity']
+  assert.deepEqual([text, banner, icon, picture].map((el) => offered(el, ...all)), [['p', 'bg', 'radius', 'w', 'opacity'], all, ['m', 'opacity'], ['m', 'radius', 'w', 'opacity']])
+  // The ground and the corners are looked for first. A place for what is in it has only a block that may be larger than that.
+  assert.deepEqual([text, banner, row].map((el) => usualOf(el).filter((name) => ['bg', 'radius', 'innerAt'].includes(name))), [['bg', 'radius'], ['bg', 'radius', 'innerAt'], ['bg', 'radius']])
+  assert.deepEqual(quickOf(banner), ['bg', 'color', 'fontSize', 'radius'])
+  assert.deepEqual(slotOf(model, icon, undefined).makes, ['m', 'opacity'])
+})
+
+test('the hint of a button is called that in its panel and in the list of changes', async () => {
+  const { model, of } = await paged(`Tooltip(message: 'Поделиться', child: IconButton(onPressed: () {}, icon: Icon(Icons.share)))`)
+  const button = of('IconButton')
+  assert.deepEqual(button.settings.map(({ as, name }) => propName(as ?? name)), ['Вариант', 'Подсказка'])
+  assert.equal(linesOf(model, { type: 'prop', id: button.id, name: 'message', value: 'Отправить' })[0].text, 'Подсказка: «Отправить»')
 })
 
 test('a widget that Flutter has ready comes in kinds, and is called by its name in the list of changes', () => {
@@ -239,10 +285,21 @@ test('blocks step over the room between them, and are neighbours with nothing bu
   assert.deepEqual([place(null, 43), place(null, 47), place(null, 300), place(icon, 90), place(icon, 101)], [{ after: a }, { before: b }, { after: maybe }, { after: b }, { before: card }])
   // Room goes beside room as well.
   assert.deepEqual(place(small, 90), { before: large })
-  // In the list of layers it is seen where a block stands already.
+  // In the list of layers it is seen where a block stands already. The gaps of the row are not there, and the keyboard goes over them. A line is seen, and so is room that stands behind all others.
   const rows = layerRows(model, tree, null, new Map(), new Set())
+  assert.deepEqual(rows.slice(1).map(({ nodes }) => nodes[0].id), [a, b, card, line, icon, maybe, foot])
+  column.children.forEach((dom) => (dom.getClientRects = () => [dom.getBoundingClientRect()]))
+  const walk = (id, way) => step(model, tree, tree.byId.get(id)[0], null, way)?.id
+  assert.deepEqual([walk(a, 'next'), walk(b, 'previous'), walk(card, 'next'), walk(small, 'next'), walk(maybe, 'next')], [b, a, line, b, foot])
   const drop = (dragged, over, part) => dropAt(model, tree, null, rows, rows.findIndex(({ nodes }) => nodes[0].id === over), part, dragged, false)?.place ?? null
   assert.deepEqual([drop(a, b, 0.1), drop(a, b, 0.9), drop(b, a, 0.9), drop(small, b, 0.1), drop(small, b, 0.9)], [null, { after: b }, null, null, { after: b }])
+})
+
+test('the part that was picked in a block is picked in its copy, though not each number there is a block', () => {
+  const ids = ['lib/a.dart:5:3', 'lib/a.dart:6:5', 'lib/a.dart:+u:0', 'lib/a.dart:+u:2', 'lib/a.dart:+u:5', 'lib/a.dart:+v:0']
+  const model = { elements: Object.fromEntries(ids.map((id) => [id, { id }])) }
+  assert.equal(nthIn(model, { id: ids[0], picked: ids[1] }), 1)
+  assert.deepEqual([0, 1, 2, 3].map((n) => nthOf(model, ids[2], n)), [ids[2], ids[3], ids[4], ids[2]])
 })
 
 test('a button and a row of a list go as a whole when they are taken by their words', async () => {
@@ -347,6 +404,8 @@ test('a copy wears the look of what is in it, and the box around that has none o
   }
   assert.deepEqual([seen('copy'), seen('box')], [['rgb(255, 0, 0)', '12px', '24px'], ['rgba(0, 0, 0, 0)', '0px', '24px']])
   assert.deepEqual([isHolder(dom, 'copy'), isHolder(dom, 'box'), isHolder(stand(['copy', 'box'], {}), 'box')], [false, true, false])
+  // The room around a copy is not what the eye sees of it.
+  assert.equal(isHolder(stand(['copy', 'box'], {}, { '--lent': 'm/0' }), 'box'), false)
   mean([])
 })
 
@@ -419,6 +478,13 @@ test('one side of a room that nobody has told goes to the code with the others',
   assert.equal(lookOf(dom).paddingLeft, '32px')
   assert.deepEqual(room('', { '/pl': 'pl-32' }), { p })
   preview([], null)
+})
+
+test('with the first place for what is in a block the code is told how large the block is by what is around it', () => {
+  const edit = (classes, changes, fixed = '0') => withRoom({ platform: 'flutter', elements: { a: { className: { classes } } } }, { type: 'class', target: 'a', changes }, () => stand(['a'], {}, { '--tasweer-fixed': fixed })).fixed
+  assert.deepEqual(['0', '1', '2', '3'].map((fixed) => edit('h-96', { '/innerAt': 'place-center' }, fixed)), [{ x: false, y: false }, { x: true, y: false }, { x: false, y: true }, { x: true, y: true }])
+  // It has one already, or loses it.
+  assert.deepEqual([edit('h-96 place-left', { '/innerAt': 'place-center' }, '3'), edit('h-96', { '/innerAt': null }, '3')], [undefined, undefined])
 })
 
 test('what two sides have made of a widget is asked about in the words of a person', async () => {

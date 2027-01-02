@@ -296,6 +296,12 @@ class DecoratedBox extends Widget {
   final Widget? child;
 }
 
+class ColoredBox extends Widget {
+  const ColoredBox({super.key, required this.color, this.child});
+  final Color color;
+  final Widget? child;
+}
+
 class ClipRRect extends Widget {
   const ClipRRect({super.key, this.borderRadius = BorderRadius.zero, this.child});
   final BorderRadius borderRadius;
@@ -338,7 +344,7 @@ class SafeArea extends StatelessWidget {
 }
 
 class ConstrainedBox extends Widget {
-  const ConstrainedBox({super.key, required this.constraints, this.child});
+  ConstrainedBox({super.key, required this.constraints, this.child});
   final BoxConstraints constraints;
   final Widget? child;
 }
@@ -415,7 +421,8 @@ class Wrap extends Widget {
 }
 
 class Stack extends Widget {
-  const Stack({super.key, this.fit = StackFit.loose, this.children = const <Widget>[]});
+  const Stack({super.key, this.alignment = AlignmentDirectional.topStart, this.fit = StackFit.loose, this.children = const <Widget>[]});
+  final AlignmentGeometry alignment;
   final StackFit fit;
   final List<Widget> children;
 }

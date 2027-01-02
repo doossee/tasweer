@@ -330,11 +330,12 @@ class ScaffoldMessengerState extends State<ScaffoldMessenger> {
 }
 
 class Card extends StatelessWidget {
-  const Card({super.key, this.color, this.elevation, this.margin, this.child});
-  const Card.filled({super.key, this.color, this.elevation, this.margin, this.child});
-  const Card.outlined({super.key, this.color, this.elevation, this.margin, this.child});
+  const Card({super.key, this.color, this.elevation, this.shape, this.margin, this.child});
+  const Card.filled({super.key, this.color, this.elevation, this.shape, this.margin, this.child});
+  const Card.outlined({super.key, this.color, this.elevation, this.shape, this.margin, this.child});
   final Color? color;
   final double? elevation;
+  final ShapeBorder? shape;
   final EdgeInsets? margin;
   final Widget? child;
 }
@@ -429,6 +430,16 @@ class Material extends StatefulWidget {
   final Color? color;
   final BorderRadius? borderRadius;
   final ShapeBorder? shape;
+  final Widget? child;
+}
+
+class Ink extends StatefulWidget {
+  Ink({super.key, this.padding, this.color, this.decoration, this.width, this.height, this.child});
+  final EdgeInsets? padding;
+  final Color? color;
+  final BoxDecoration? decoration;
+  final double? width;
+  final double? height;
   final Widget? child;
 }
 

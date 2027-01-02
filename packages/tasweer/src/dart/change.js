@@ -358,9 +358,9 @@ function beside(s, mod, edit, goal, side, block, n = 0) {
   const wasFixed = Boolean(fixedBy(up))
   const isFixed = fixedFor(s, mod, up, piece)
   if (isNothing(bare(unitNode)) && listNode) return void s.overwrite(unitNode.start, unitNode.end, indented(alone(mod, edit, piece, isFixed, 'sure'), indentAt(mod.code, unitNode.start)))
-  // An icon stands in one line with the words that it belongs to.
+  // An icon stands in one line with the words that it belongs to, also when it comes from another place.
   const [holds, told] = attr.name === 'sliver' ? ['SliverMainAxisGroup', []]
-    : edit.icon || isSideways(goal) ? ['Row', ['mainAxisSize: MainAxisSize.min,', `spacing: ${sizedAs('8', 'across', unitsIn(mod))},`]]
+    : edit.icon || /Icon$/.test(block.name ?? '') || isSideways(goal) ? ['Row', ['mainAxisSize: MainAxisSize.min,', `spacing: ${sizedAs('8', 'across', unitsIn(mod))},`]]
     : ['Column', ['mainAxisSize: MainAxisSize.min,']]
   const narrow = narrowAt([...up, unitNode], placeIn(mod, up))
   if (narrow && narrow.name !== holds) {
@@ -781,7 +781,7 @@ const change = {
             if (form) inForm(copy, shown[n], form, { ...placeIn(mod, above(element.way, shown[n])), isFixed })
             return copies.words(shown[n], { s: copy, start: shown[n].start })
           }
-          beside(s, mod, edit, { ...element, unitNode: shown[n] }, 'after', { isConst: true, isSliver: isSliver(element), code }, n)
+          beside(s, mod, edit, { ...element, unitNode: shown[n] }, 'after', { name: madeIn(shown[n])?.name, isConst: true, isSliver: isSliver(element), code }, n)
         })
       })
     }

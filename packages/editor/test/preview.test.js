@@ -82,6 +82,21 @@ test('what was chosen stays on the page until the code has it', async (t) => {
   assert.deepEqual([title.dom.style.width, seen(title)], ['', ['red', '20px']])
 })
 
+test('an element of an app that stands for another widget by now tells nothing of what was chosen', (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const words = element({ color: 'black', width: '10px' })
+  words.dom.tasweer = ['lib/a.dart:3:5']
+  const said = []
+  preview([words.dom], { width: '20px' })
+  keepPreview([words.dom], { isTaken: () => true, isHere: () => true, onLost: () => said.push('lost') })
+  t.mock.timers.tick(60)
+  assert.deepEqual(seen(words), ['black', '20px'])
+  // A box has come around the words, and that is the block now.
+  words.dom.tasweer = []
+  t.mock.timers.tick(60)
+  assert.deepEqual([words.dom.style.width, seen(words), said], ['', ['black', '10px'], []])
+})
+
 test('the last choice counts, and one that comes to nothing goes away alone', (t) => {
   t.mock.timers.enable({ apis: ['setInterval'] })
   const title = element({ color: 'black', width: '10px' })

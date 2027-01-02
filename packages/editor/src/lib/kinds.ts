@@ -156,7 +156,7 @@ export function usualOf(el: ElementInfo, dom: Element | undefined, pair: boolean
     const may = [...can, ...madeFor(el.className!)]
     // A row or a column says itself where its blocks stand.
     const isRoomy = !can.includes("direction") && (tokens(classes) as string[]).some((cls) => ROOMY.includes(propertyOf(cls) ?? ""))
-    return [...[...USUAL, ...(can.includes("bg") ? [] : SIZES)].filter((property) => can.includes(property)), ...[...DRESS, ...(isRoomy ? ["innerAt"] : [])].filter((property) => may.includes(property))]
+    return [...new Set([...[...USUAL, ...(can.includes("bg") ? [] : SIZES)].filter((property) => can.includes(property)), ...[...DRESS, ...(isRoomy ? ["innerAt"] : [])].filter((property) => may.includes(property))])]
   }
   const { grid, flex, text, picture, has } = kindOf(el, dom)
   if (isLine(dom)) return []

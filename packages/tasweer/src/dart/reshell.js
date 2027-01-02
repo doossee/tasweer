@@ -97,7 +97,7 @@ function make(s, mod, block, property, { made, born }) {
   }
   const id = born()
   const told = { Padding: 'padding: EdgeInsets.zero, ', Opacity: 'opacity: 1, ', ConstrainedBox: 'constraints: const BoxConstraints(), ' }[name] ?? (box && `decoration: ${box}, `)
-  around(s, mod, { ...of, cover: of.node }, `${name}${markOf(id)}`, told, !/^(Container|Ink)$/.test(name))
+  around(s, mod, { ...of, cover: of.node }, `${name}${markOf(id)}`, told, !/^(Container|ConstrainedBox|Ink)$/.test(name))
   made.set(placeOf(property), { id, role })
 }
 
