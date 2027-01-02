@@ -86,7 +86,7 @@ class _DotState extends State<_Dot> {
 const _words = 'а';
 `
   const page = file(widget('Trial', `Column(children: [Card(child: _Dot()), Text('б')])`) + `\n${dot}`)
-  assert.deepEqual(await both(page, EMPTY, carry('Card')), [file(widget('Trial', `Column(children: [Text('б')])`)), other('Card(child: _Dot())', '', dot)])
+  assert.deepEqual(await both(page, EMPTY, carry('Card')), [file(widget('Trial', `Column(children: [Text('б')])`)), other('const Card(child: _Dot())', '', dot)])
   const button = `Widget _button() => FilledButton(onPressed: _go, child: Text('а'));\n\nvoid _go() => print('го');`
   assert.deepEqual(await both(file(widget('Trial', `Column(children: [_button(), Text('б')])`, button)), EMPTY, carry('FilledButton')), [file(widget('Trial', `Column(children: [Text('б')])`)), other('_button()', button)])
 })
@@ -152,6 +152,22 @@ test('функция, которой нужна тема, получает её 
   assert.deepEqual(await both(file(widget('Trial', `Column(children: [_header(context), Text('б')])`, told)), file(live('Other', `Column(children: [Text('там')])`)), carry('Row')), [file(widget('Trial', `Column(children: [Text('б')])`)), file(live('Other', `Column(children: [Text('там'), _header(context)])`, told))])
 })
 
+test('контекст на новом месте тот, что там есть, как бы его ни звали на прежнем', async () => {
+  const text = (style) => `Text('а', style: ${style}.textTheme.titleLarge)`
+  const page = (made) => file(widget('Trial', `Column(children: [Builder(builder: ${made}), Text('б')])`))
+  const now = other(text('Theme.of(context)'))
+  assert.equal((await both(page(`(ctx) => Row(children: [${text('Theme.of(ctx)')}])`), EMPTY, paste('Text')))[1], now)
+  // So it is with a name that the old place has for the whole theme.
+  assert.equal((await both(page(`(ctx) { final theme = Theme.of(ctx); return Row(children: [${text('theme')}]); }`), EMPTY, paste('Text')))[1], now)
+  const theirs = file(widget('Other', `Builder(builder: (inner) => Column(children: [Text('там')]))`))
+  assert.equal((await both(page(`(ctx) => Row(children: [${text('Theme.of(ctx)')}])`), theirs, paste('Text')))[1], theirs.replace(`Text('там')`, `Text('там'), ${text('Theme.of(inner)')}`))
+})
+
+test('копия, вся постоянная, говорит об этом один раз', async () => {
+  const row = (fixed) => `Row(children: [Icon(Icons.home), ${fixed}Text('а'), Padding(padding: ${fixed}EdgeInsets.all(8), child: ${fixed}Text('б'))])`
+  assert.equal((await both(file(widget('Trial', `Column(children: [${row('const ')}])`)), EMPTY, paste('Row')))[1], other(`const ${row('')}`))
+})
+
 test('доля места в ряду не едет туда, где ряда нет', async () => {
   const page = file(widget('Trial', `Row(children: [_left(), Text('б')])`, `Widget _left() => const Expanded(child: Icon(Icons.home));`))
   const [left, right] = await both(page, file(widget('Other', `Stack(children: [Text('там')])`)), carry('Icon'))
@@ -167,6 +183,22 @@ test('библиотеки, в которых одно имя значит ра�
   const lab = await edited(page(`Card(child: Text(kWords, style: TextStyle(fontSize: Sizes.big))), `), [], { files: { [OTHER]: EMPTY, 'lib/sizes.dart': `const kWords = 'б';\n\nclass Sizes {\n  static const big = 30.0;\n}\n` } })
   await carry('Card')(lab)
   assert.ok(lab.code(OTHER).startsWith(`import 'package:flutter/material.dart';\n\nimport 'sizes.dart' show Sizes;\nimport 'trial.dart';\n\nclass Other`), lab.code(OTHER))
+})
+
+test('имя, которое две библиотеки нового файла дают разному, пишется с именем библиотеки', async () => {
+  const sizes = (name, size) => `const ${name} = 1;\nconst size = ${size};\n`
+  const brought = (...lines) => EMPTY.replace("material.dart';\n", ["material.dart';", '', ...lines, ''].join('\n'))
+  const [one, two] = [`import 'one.dart';`, `import 'two.dart';`]
+  const page = file(widget('Trial', `Column(children: [Icon(Icons.home, size: size), Text('б')])`)).replace("material.dart';\n", `material.dart';\n\n${one}\n`)
+  const lab = await edited(page, [], { files: { [OTHER]: brought(one, two), 'lib/one.dart': sizes('kOne', '20.0'), 'lib/two.dart': sizes('kTwo', '30.0') } })
+  await carry('Icon')(lab)
+  assert.equal(lab.code(OTHER), brought(one, `import 'one.dart' as one;`, two).replace(`Text('там')`, `Text('там'), const Icon(Icons.home, size: one.size)`))
+})
+
+test('имя, которое есть и у самого Dart, значит то, что у Flutter', async () => {
+  const page = (...blocks) => `import 'dart:ui';\n\n${file(widget('Trial', `Column(children: [${blocks.join(', ')}])`))}`
+  const [card, blur] = [`Card(child: Text('а', style: TextStyle(fontSize: 20)))`, `Text('\${ImageFilter.blur()}')`]
+  assert.deepEqual(await both(page(card, blur), EMPTY, carry('Card')), [page(blur), other(`const ${card}`)])
 })
 
 test('значение, которое на новом месте стоит вместо имени, приносит и то, чего просит само', async () => {
@@ -225,6 +257,15 @@ test('где может стоять только один вид виджета
   for (const act of [carry, paste]) {
     await assert.rejects(moved(act, 'Widget', `Row(children: [Text('а')])`), { message: 'Здесь в коде может стоять только Mark.' })
     assert.equal(await moved(act, 'Mark', `Mark()`), 'list: [Mark(), row()]')
+    // So is a widget that only its own file knows.
+    const row = async (parent) => {
+      const page = file(widget('Trial', `Column(children: [_Row(), Text('б')])`), parent).replace("material.dart';\n", "material.dart';\nimport 'steps.dart';\n")
+      const lab = await edited(page, [], { files: { [OTHER]: other, 'lib/steps.dart': steps } })
+      await act('_Row', 0, (lab) => ({ after: lab.at(OTHER, 'Mark') }))(lab)
+      return lab.code(OTHER).match(/list: .*(?=\))/)[0]
+    }
+    await assert.rejects(row(widget('_Row', `Text('а')`)), { message: 'Здесь в коде может стоять только Mark.' })
+    assert.equal(await row('class _Row extends Mark {\n  const _Row();\n}\n'), 'list: [Mark(), const _Row()]')
   }
 })
 
@@ -253,8 +294,56 @@ test('то, что живёт только в своём виджете, в др
   const row = '\n\nWidget _header() => Row(children: [Icon(Icons.home, size: _size)]);'
   const page = file(widget('Trial', `Column(children: [_header(), Text('б')])`, sized('20.0', row)))
   const big = (size) => file(widget('Other', `Column(children: [Text('там'), Icon(Icons.home, size: _size)])`, sized(size)))
-  await assert.rejects(both(page, big('30.0'), carry('Row')), { message: 'Здесь именем _size названо другое, и блок показал бы не то.' })
   assert.equal((await both(page, big('20.0'), carry('Row')))[1], file(widget('Other', `Column(children: [Text('там'), _header(), Icon(Icons.home, size: _size)])`, sized('20.0', row))))
+  // One of two that go by the same name gets another.
+  const second = `\n\nstatic const _size2 = 20.0;${row.replace('_size', '_size2')}`
+  assert.equal((await both(page, big('30.0'), carry('Row')))[1], file(widget('Other', `Column(children: [Text('там'), _header(), Icon(Icons.home, size: _size)])`, sized('30.0', second))))
+})
+
+test('у виджета с другого места другое имя, если такое здесь уже занято', async () => {
+  const dot = (name = '_Dot', state = '_DotState', word = '_words') => `class ${name} extends StatefulWidget {
+  const ${name}({this.size = 8});
+
+  const ${name}.small() : this(size: 4);
+
+  final double size;
+
+  @override
+  State<${name}> createState() => ${state}();
+}
+
+class ${state} extends State<${name}> {
+  @override
+  Widget build(BuildContext context) => Text(${word});
+}
+`
+  const page = file(widget('Trial', `Column(children: [Card(child: _Dot.small()), Text('б')])`) + `\n${dot()}\nconst _words = 'а';\n`)
+  const right = (words, code = '', more = '', last = '') => file(widget('Other', `Column(children: [Text('там'), ${code}_Dot()])`) + `\n${dot()}${more}\nconst _words = '${words}';\n${last}`)
+  assert.equal((await both(page, right('а'), paste('Card')))[1], right('а', 'const Card(child: _Dot.small()), '))
+  // What is the same word for word is the same only with all that it asks for.
+  assert.equal((await both(page, right('я'), paste('Card')))[1], right('я', 'const Card(child: _Dot2.small()), ', `\n${dot('_Dot2', '_DotState2', '_words2')}`, `\nconst _words2 = 'а';\n`))
+})
+
+test('то, что в своём виджете знало контекст и без скобок, в другом становится функцией', async () => {
+  const page = file(live('Trial', `Column(children: [Row(children: [_title, Text('б')]), Text('в')])`, `Widget get _title => Text('Ширина \$_half, \${_half.round()}');\n\n  double get _half => MediaQuery.sizeOf(context).width / 2;`))
+  const lines = `Widget _title(BuildContext context) => Text('Ширина \${_half(context)}, \${_half(context).round()}');\n\ndouble _half(BuildContext context) => MediaQuery.sizeOf(context).width / 2;`
+  assert.equal((await both(page, EMPTY, paste('Row')))[1], other(`Row(children: [_title(context), Text('б')])`, lines))
+})
+
+test('то, что класс держит при себе, в другом файле не спросить, хотя такое же имя едет с блоком', async () => {
+  const page = (size) => file(widget('Trial', `Column(children: [_dot(), Text('б')])`, `static const _size = 8.0;\n\nWidget _dot() => Card(child: _Dot(size: _size));`), `class _Dot extends StatelessWidget {\n  const _Dot({required this.size});\n\n  final double size;\n\n  @override\n  Widget build(BuildContext context) => Icon(Icons.home, size: ${size});\n}\n`)
+  await assert.rejects(both(page('Trial._size'), EMPTY, paste('Card')), { message: 'Этот блок показывает данные, которых здесь нет.' })
+  assert.match((await both(page('size'), EMPTY, paste('Card')))[1], /\[Text\('там'\), _dot\(\)\][^]*static const _size = 8\.0;[^]*class _Dot /)
+})
+
+test('имя, занятое в другой части той же библиотеки, занято и здесь', async () => {
+  const dot = (name) => `class ${name} extends StatelessWidget {\n  const ${name}();\n\n  @override\n  Widget build(BuildContext context) => Text('а');\n}\n`
+  const part = (children) => `part of 'pages.dart';\n\n${widget('Other', `Column(children: [${children}])`)}`
+  const files = { 'lib/pages.dart': `import 'package:flutter/material.dart';\n\npart 'other.dart';\npart 'last.dart';\n`, [OTHER]: part(`Text('там')`), 'lib/last.dart': part(`Text('там')`).replaceAll('Other', 'Last') }
+  const lab = await edited(file(widget('Trial', `Column(children: [_Dot(), Text('б')])`), dot('_Dot')), [], { files })
+  for (const where of [OTHER, 'lib/last.dart']) await paste('_Dot', 0, (lab) => ({ after: lab.at(where, 'Text') }))(lab)
+  assert.equal(lab.code(OTHER), `${part(`Text('там'), const _Dot()`)}\n${dot('_Dot')}`)
+  assert.equal(lab.code('lib/last.dart'), `${part(`Text('там'), const _Dot2()`).replaceAll('Other', 'Last')}\n${dot('_Dot2')}`)
 })
 
 test('файлы одной библиотеки знают, что она держит при себе', async () => {

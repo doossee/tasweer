@@ -45,6 +45,37 @@ test('функция, которой не хватает контекста, п�
   assert.equal(await put(page('Center(child: _top())', 'Widget _top() => const Center(child: Icon(Icons.star));'), dress('Icon', { '/color': 'text-primary' })), page('Center(child: _top(context))', 'Widget _top(BuildContext context) => Center(child: Icon(Icons.star, color: Theme.of(context).colorScheme.primary));'))
 })
 
+test('контекст узнаётся и там, где о нём говорит только тот, кто функцию зовёт', async () => {
+  const primary = (context) => PAINTED.replace('of(context)', `of(${context})`)
+  // Below another theme the nearest context is the one that knows it.
+  const themed = (made) => page(`Theme(data: dark, child: Builder(builder: ${made}))`, '')
+  assert.equal(await put(themed(`(ctx) => ${BOX}`)), themed(`(ctx) => ${primary('ctx')}`))
+  assert.equal(await put(themed(`(ctx) { return ${BOX}; }`)), themed(`(ctx) { return ${primary('ctx')}; }`))
+  // One that nobody names is no help, and a number is no context.
+  assert.equal(await put(themed(`(_) => ${BOX}`)), themed(`(_) => ${primary('context')}`))
+  const rows = (made) => page(`ListView.builder(itemBuilder: ${made})`, '')
+  assert.equal(await put(rows(`(ctx, i) => ${BOX}`)), rows(`(ctx, i) => ${primary('ctx')}`))
+  const list = (made) => page(`Column(children: [1, 2].map(${made}).toList())`, '')
+  assert.equal(await put(list(`(n) => ${BOX}`)), list(`(n) => ${primary('context')}`))
+  // A function that is called in there is told the same.
+  assert.equal(await put(page('Builder(builder: (ctx) => _top())', `static Widget _top() => ${BOX};`)), page('Builder(builder: (ctx) => _top(ctx))', `static Widget _top(BuildContext context) => ${PAINTED};`))
+})
+
+test('то, что пишут без скобок, становится функцией, когда ему нужен контекст', async () => {
+  const cases = [
+    ['Center(child: _top)', `Widget get _top => ${BOX};`, 'Center(child: _top(context))', `Widget _top(BuildContext context) => ${PAINTED};`],
+    ['Column(children: [_top, this._top])', `Widget get _top {\n    return ${BOX};\n  }`, 'Column(children: [_top(context), this._top(context)])', `Widget _top(BuildContext context) {\n    return ${PAINTED};\n  }`],
+    ['Center(child: Trial.top)', `static Widget get top => ${BOX};`, 'Center(child: Trial.top(context))', `static Widget top(BuildContext context) => ${PAINTED};`],
+    ['Center(child: _all)', `Widget get _all => _top(2);\n\n  Widget _top(int n) => ${BOX};`, 'Center(child: _all(context))', `Widget _all(BuildContext context) => _top(context, 2);\n\n  Widget _top(BuildContext context, int n) => ${PAINTED};`],
+  ]
+  for (const [body, more, told, now] of cases) assert.equal(await put(page(body, more)), page(told, now), body)
+  assert.equal(await put(`${HEAD}\nWidget get line => ${BOX};\n${widget('Center(child: line)', '')}`), `${HEAD}\nWidget line(BuildContext context) => ${PAINTED};\n${widget('Center(child: line(context))', '')}`)
+  // A state has a context of its own, and nobody gives a function a new value.
+  const state = (top) => page('Center(child: _top)', `Widget get _top => ${top};`, { parent: 'State<Object>' })
+  assert.equal(await put(state(BOX)), state(PAINTED))
+  await assert.rejects(put(page('Center(child: _top)', `Widget get _top => ${BOX};\n\n  set _top(Widget value) {}`)), unknown)
+})
+
 test('на нескольких строках контекст встаёт на свою', async () => {
   const tall = (call, told, body) => page(`Center(\n    child: _top(${call}\n    ),\n  )`, `Widget _top(${told}) => ${body};`)
   assert.equal(await put(tall("\n      'а',\n      n: 1,", '\n    // How it is called.\n    String name, {\n    int? n,\n  }', BOX)), tall("\n      context,\n      'а',\n      n: 1,", '\n    BuildContext context,\n    // How it is called.\n    String name, {\n    int? n,\n  }', PAINTED))
@@ -57,7 +88,6 @@ test('чего нельзя передать всем, того правка н�
   for (const [name, code] of Object.entries({
     // Handed on as it is, it is called by somebody else.
     torn: page('Column(children: names.map(_top).toList())', `Widget _top(String name) => ${BOX};`),
-    getter: page('Center(child: _top)', `Widget get _top => ${BOX};`),
     // A state that is only being made may not ask for the theme yet.
     early: state('@override\n  void initState() {\n    super.initState();\n    kept = _top();\n  }'),
     nobody: page('Center()', top),

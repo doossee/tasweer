@@ -7,6 +7,7 @@ import { indentAt, lineStart } from '../layout.js'
 import { children } from '../nodes.js'
 import { givenBy } from './built.js'
 import { asksFor, isFromBefore, isKnownElsewhere, usesOf } from './context.js'
+import { besideOf } from './imports.js'
 import { MARKED, markOf } from './lex.js'
 import { librariesNow } from './module.js'
 import { classFor, madeByLine, renames } from './names.js'
@@ -260,6 +261,13 @@ function readLine({ code, isMember }) {
   const { file } = read(text)
   return { text, from: head.length, to: text.length - tail.length, line: isMember ? file.list[0].list[0] : file.list[0] }
 }
+/** Where a line says its name. Null for one that has several or none. */
+function nameIn({ type, at, list }) {
+  const [only, ...more] = type === 'Field' ? list : []
+  return at ?? (only && !more.length ? { start: only.start, end: only.start + only.name.length } : null)
+}
+/** A class says its own once more before each of its constructors. */
+const namesBefore = ({ type, list }) => (type === 'Class' ? list.flatMap((line) => (line.type === 'Constructor' && line.at) || []) : [])
 /** What the lines are that a block brings along. @param {Brought[]} lines */
 export const readLines = (lines) => lines.map((one) => readLine(one).line)
 /** The places of a line that go by one of these names, `this._top()` as well, and what stands there then. */
@@ -286,34 +294,44 @@ export function bring(s, mod, way, lines, locals = new Map()) {
   const at = { way, scope: mod.unit, libraries: librariesNow().libraries }
   const homeOf = ({ isMember }) => (isMember && into) || file
   const plain = (text) => unmarked(text).replace(/\s+/g, ' ').trim()
-  const known = ({ name, code, ...one }) => {
-    const line = homeOf(one).list.find((other) => madeByLine(other).includes(name))
-    return Boolean(line) && !(isFunction(line) && doesShow(mod, line)) && plain(pieceOf(new MagicString(mod.code), mod, startOf(mod, line), line.end)) === plain(code)
+  const lineFor = ({ name, ...one }) => homeOf(one).list.find((other) => madeByLine(other).includes(name))
+  const isLike = (one) => {
+    const line = lineFor(one)
+    return Boolean(line) && plain(pieceOf(new MagicString(mod.code), mod, startOf(mod, line), line.end)) === plain(one.code)
   }
-  const fresh = lines.filter((one) => !known(one))
+  // One that is the same word for word may ask for another one that is not.
+  let same = lines.filter(isLike)
+  for (let before = null; before !== same.length; ) {
+    before = same.length
+    same = same.filter(({ name, code }) => lines.every((one) => one.name === name || same.includes(one) || !isWordOf(code, one.name)))
+  }
+  const fresh = lines.filter((one) => !same.includes(one) || (isFunction(lineFor(one)) && doesShow(mod, lineFor(one))))
   const names = new Map()
   const own = fresh.map(({ name }) => name)
+  // A name in another part of the same library is known here as well.
+  const beside = new Set(besideOf(mod).flatMap(({ ast }) => ast?.list.flatMap(madeByLine) ?? []))
   for (const { name, ...one } of fresh) {
     const home = homeOf(one)
-    const isTaken = (next) => [...names.values()].includes(next) || isWordOf(mod.code.slice(home.start, home.end), next) || (home === into && isFromBefore(home, next, at))
+    const isTaken = (next) => [...names.values()].includes(next) || isWordOf(mod.code.slice(home.start, home.end), next) || (home === into ? isFromBefore(home, next, at) : beside.has(next))
     if (!isTaken(name)) continue
-    if (!/^(Method|Getter|NamedFunction)$/.test(readLine({ name, ...one }).line.type)) throw new EditError(`Здесь именем ${name} названо другое, и блок показал бы не то.`)
+    if (!nameIn(readLine({ name, ...one }).line)) throw new EditError(`Здесь именем ${name} названо другое, и блок показал бы не то.`)
     names.set(name, nextName(name, (next) => own.includes(next) || isTaken(next)))
   }
   const all = new Map([...locals, ...names])
+  // A widget and its state stand together, behind those two that have had their names before.
+  const classes = fresh.map(lineFor).filter((line) => line?.type === 'Class').toSorted((a, b) => a.start - b.start)
   let last = null
   for (const one of fresh) {
     const { text, from, to, line: made } = readLine(one)
     const copy = new MagicString(text)
     for (const { start, end, text } of placesOf(made, all)) copy.overwrite(start, end, text)
-    if (names.has(one.name)) copy.overwrite(made.at.start, made.at.end, names.get(one.name))
+    if (names.has(one.name)) for (const { start, end } of [nameIn(made), ...namesBefore(made)]) copy.overwrite(start, end, names.get(one.name))
     const home = homeOf(one)
     if (home === file && made.words?.has('static')) {
       const at = made.start + text.slice(made.start).search(/\bstatic\s/)
       copy.remove(at, at + 'static '.length)
     }
-    const like = home.list.find((other) => madeByLine(other).includes(one.name))
-    const line = like ?? (home === file ? top : home.list.at(-1))
+    const line = (made.type === 'Class' && classes.at(-1)) || lineFor(one) || (home === file ? top : home.list.at(-1))
     writeBehind(s, mod, line, copy.snip(from, to).toString(), one.isUnder && last?.line === line && lines.indexOf(one) === lines.indexOf(last.one) + 1)
     last = { one, line }
   }

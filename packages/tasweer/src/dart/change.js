@@ -16,7 +16,7 @@ import { handContext } from './hand.js'
 import { iconNamed, isFixedIcon, placeFor, setBy, widgetFor, widgetOf } from './icons.js'
 import { addImports, isFromFar, lackOf, nameConstants, stringOf } from './imports.js'
 import { MARKED, markOf, written } from './lex.js'
-import { OF_FLUTTER } from './libraries.js'
+import { OF_FLUTTER, unitOf } from './libraries.js'
 import { listIn, roomsIn } from './lists.js'
 import { isLone, isPicking, isSideways } from './lone.js'
 import { redress } from './look.js'
@@ -216,18 +216,17 @@ function unshare(s, mod, ids) {
 
 /** Where code that Tasweer has written itself says that something is made once for the whole app: all is that can be. */
 const constPoints = (node, at) => (canBeConst(node, at) ? fixPoints(node) : [...children(node)].flatMap((child) => constPoints(child, at)))
-/** A block out of code that comes from elsewhere, where it may have been one of many: `if (isNew) Badge()`. `needs` tells where its names come from, `isOurs` that nobody has written it yet, and `way` what its functions are to be found in. */
-function newBlock(mod, code, names, { needs = [], isOurs = false, way = [] } = {}) {
+/** A block out of code that comes from elsewhere, where it may have been one of many: `if (isNew) Badge()`. `needs` tells where its names come from, `isOurs` that nobody has written it yet, and `lines` what comes along with it to the place that `way` leads to. */
+function newBlock(mod, code, names, { needs = [], isOurs = false, way = [], lines = [] } = {}) {
   const made = valueOf(`[${code}]`)
   const [node] = made.node?.list ?? []
   if (!node) throw new EditError('Этот блок в коде не прочитать.')
   const { libraries, ...here } = placeIn(mod, [])
-  const brought = (name) => {
-    const uri = needs.find((one) => one.component === name)?.importPath
-    return uri ? libraries.named(libraries.where(uri, mod.unit.path), name) : null
-  }
-  // What it brings along is known here as well, though the file does not import it yet.
-  const all = Object.create(libraries, { find: { value: (unit, name, prefix) => libraries.find(unit, name, prefix) ?? (prefix ? null : brought(name)) } })
+  const along = unitOf(mod.unit.path, lines.flatMap((one) => (one.isMember ? [] : one.code)).join('\n'))
+  along.imports = [...mod.unit.imports, ...needs.flatMap(({ component, importPath: uri, isPrefix }) => (uri ? { uri, as: isPrefix ? component : null, only: isPrefix ? null : [component], but: [] } : []))]
+  const brought = (name, prefix = null) => (prefix ? null : along.things.get(name)) ?? libraries.gives(along, name, prefix)?.thing ?? null
+  // What it brings along is known here as well, though the file does not have it yet, or has something else by that name.
+  const all = Object.create(libraries, { find: { value: (unit, name, prefix) => (unit === mod.unit && !prefix && along.things.get(name)) || (libraries.find(unit, name, prefix) ?? brought(name, prefix)) } })
   const at = { ...here, libraries: all, code: made.code }
   return {
     isConst: saysConst(node) || canBeConst(node, at),
@@ -236,7 +235,11 @@ function newBlock(mod, code, names, { needs = [], isOurs = false, way = [] } = {
       for (const { start, end, text } of renames(node, names)) s.overwrite(start, end, text)
       if (isFixed) sayConst(s, made, node, false, true)
       else if (isOurs) for (const point of constPoints(node, at)) s.appendRight(point, 'const ')
-      else if (!saysConst(node) && canBeConst(node, at) && fixPoints(node)[0] === node.start) s.appendRight(node.start, 'const ')
+      else if (!saysConst(node) && canBeConst(node, at) && fixPoints(node)[0] === node.start) {
+        // Nothing in there has to say it any more.
+        sayConst(s, made, node, false, true)
+        s.appendRight(node.start, 'const ')
+      }
       if (form) inForm(s, node, form, { ...at, way, isFixed })
       return s.snip(node.start, node.end).toString()
     },
@@ -876,7 +879,7 @@ const change = {
         if (!context) throw new EditError('Здесь код не знает темы приложения, а блоку она нужна.')
         locals.set('context', context)
       }
-      const block = newBlock(mod, code, locals, { needs: edit.needs, isOurs: Boolean(edit.block || edit.icon || edit.componentKey), way: [...way, { type: 'File', list: readLines(lines) }] })
+      const block = newBlock(mod, code, locals, { needs: edit.needs, isOurs: Boolean(edit.block || edit.icon || edit.componentKey), way: [...way, { type: 'File', list: readLines(lines) }], lines })
       put(s, mod, edit, block)
     })
   },
@@ -890,7 +893,7 @@ const change = {
 }
 
 /** Whatever an edit has written, the names in it have to be known in the file. */
-function withImports(before, now) {
+export function withImports(before, now) {
   const known = new Set(freeNames(before.ast))
   const fresh = freeNames(now.ast).filter((name) => isFromFar(name) && !known.has(name))
   // A size that grows with the screen has no name to be found by, and comes from a package all the same.

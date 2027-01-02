@@ -272,8 +272,12 @@ test('блок не уходит туда, где нет того, что он �
   // What is once for the whole class knows nothing of the thing itself.
   const once = classOf(`  int count = 0;\n  static Widget get head => Row(children: [Text('а')]);\n\n${BUILD(`    return Column(children: [head, Text('$count'), Text('б', style: Theme.of(context).textTheme.bodyLarge)]);`)}`)
   await assert.rejects(edited(once, move('Text', 1, (at) => ({ into: at('Row') }))), LACKS)
-  await assert.rejects(edited(once, move('Text', 2, (at) => ({ into: at('Row') }))), LACKS)
-  await assert.rejects(edited(once, dress('Text', { '/typo': 'textstyle-bodyLarge' })), { message: 'Здесь код не знает темы приложения. Выберите цвет или стиль, который не из неё.' })
+  // One who is asked each time can be told of the theme, and what is made only once cannot.
+  const head = `Row(children: [Text('а'), Text('б', style: Theme.of(context).textTheme.bodyLarge)])`
+  assert.match((await edited(once, move('Text', 2, (at) => ({ into: at('Row') })))).code(PAGE), new RegExp(`static Widget head\\(BuildContext context\\) => ${head.replace(/[.()[\]]/g, '\\$&')};[^]*children: \\[head\\(context\\), `))
+  const kept = once.replace('static Widget get head =>', 'static final Widget head =')
+  await assert.rejects(edited(kept, move('Text', 2, (at) => ({ into: at('Row') }))), LACKS)
+  await assert.rejects(edited(kept, dress('Text', { '/typo': 'textstyle-bodyLarge' })), { message: 'Здесь код не знает темы приложения. Выберите цвет или стиль, который не из неё.' })
   // What a class has for itself is out of reach in another file, even with the name of the class before it.
   const shelf = `import 'package:flutter/material.dart';\n\nclass Shelf {\n  static const _title = 'а';\n  static const word = 'б';\n}\n\nclass Page extends StatelessWidget {\n  const Page({super.key});\n\n  @override\n  Widget build(BuildContext context) => Column(children: [Text(Shelf._title), Text(Shelf.word), Text('в')]);\n}\n`
   const other = { files: { 'lib/other.dart': pageWith(`Row(children: [Text('г')])`) } }
