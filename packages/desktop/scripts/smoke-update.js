@@ -7,6 +7,8 @@ import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { _electron } from 'playwright-core'
+import { prove } from '../src/updater.js'
+import { signing } from './signing.js'
 
 if (process.platform !== 'darwin') {
   console.log('    обновление проверяется только на Mac')
@@ -24,14 +26,15 @@ const run = (file, ...args) => execFileSync(file, args, { encoding: 'utf8' }).tr
 const versionOf = (bundle) => run('plutil', '-extract', 'CFBundleShortVersionString', 'raw', path.join(bundle, 'Contents/Info.plist'))
 
 /** A copy of the app that says it is another version. */
-function copy(to, as, change = () => {}) {
+function copy(to, as, change = () => {}, certificate = null) {
   run('ditto', built, to)
   for (const key of ['CFBundleShortVersionString', 'CFBundleVersion']) run('plutil', '-replace', key, '-string', as, path.join(to, 'Contents/Info.plist'))
   const inside = path.join(to, 'Contents/Resources/app')
   const about = path.join(inside, 'package.json')
   fs.writeFileSync(about, JSON.stringify({ ...JSON.parse(fs.readFileSync(about, 'utf8')), version: as }))
   change(inside)
-  run('codesign', '--force', '--deep', '--sign', '-', to)
+  if (certificate) run('codesign', '--force', '--sign', certificate.identity, '--keychain', certificate.keychain, '--preserve-metadata=entitlements,flags', to)
+  else run('codesign', '--force', '--deep', '--sign', '-', to)
 }
 
 const wait = (ms) => new Promise((done) => setTimeout(done, ms))
@@ -94,6 +97,20 @@ try {
   console.log(`    метки macOS: ${run('xattr', app) || 'нет'}`)
   if (run('xattr', app).includes('quarantine')) throw new Error('macOS снова спросит разрешение на запуск')
   await quit()
+
+  const certificate = await signing()
+  if (certificate) {
+    fs.rmSync(data, { recursive: true, force: true })
+    fs.rmSync(app, { recursive: true })
+    copy(app, '0.0.2', undefined, certificate)
+    await prove(broken, app).then(
+      () => { throw new Error('Подписанное приложение приняло версию без сертификата') },
+      () => console.log('ok  версия без сертификата на место подписанной не встаёт')
+    )
+    await update('update-signed.png')
+    await until(`подписанное приложение обновилось до ${version}`, () => versionOf(app) === version && running())
+    await quit()
+  }
 } catch (error) {
   failed = error
   console.error(error)

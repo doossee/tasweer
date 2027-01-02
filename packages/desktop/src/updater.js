@@ -1,8 +1,7 @@
-// Keeps the app up to date from the releases on GitHub. Electron's own updater accepts a new
-// version only when both are signed with the same Apple certificate, and there is none yet, so the
-// check, the download and the swap (swap.sh) are done here. Any valid signature is accepted, on
-// purpose: an app from before the certificate can then update to the first one that has it. After
-// that, Electron's autoUpdater can stand behind check(), offer and swap().
+// Keeps the app up to date from the releases on GitHub. Electron's own updater takes only versions
+// signed with the same Apple certificate, and versions before 1.50 have none, so the check, the
+// download and the swap (swap.sh) are done here. This one also brings the old version back when the
+// new one does not start.
 import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
@@ -35,6 +34,17 @@ export function pickRelease(release, arch, files = FILES) {
 
 const call = (file, args) =>
   new Promise((resolve, reject) => execFile(file, args, { timeout: 180_000 }, (error, stdout) => (error ? reject(error) : resolve(stdout.trim()))))
+
+/** What the app at this place says of whoever may replace it: the same name and, once it has a certificate, the same developer. */
+const designated = async (app) => (await call('/usr/bin/codesign', ['--display', '-r-', app])).match(/^designated => (.+)$/m)?.[1]
+
+/** Fails when the new app is not whole, or is not by the developer of the one it replaces. */
+export async function prove(fresh, bundle) {
+  await call('/usr/bin/codesign', ['--verify', '--deep', '--strict', fresh])
+  // A signature without a certificate may say nothing, and then any other will do.
+  const requirement = await designated(bundle)
+  if (requirement) await call('/usr/bin/codesign', ['--verify', `-R=${requirement}`, fresh])
+}
 
 /** Whether the app at this place can be replaced by a program of the same person. */
 export function obstacle(bundle) {
@@ -136,7 +146,7 @@ export class Updater {
     fs.rmSync(this.file('new'), { recursive: true, force: true })
     await call('/usr/bin/ditto', ['-x', '-k', zip, this.file('new')])
     const app = this.file('new/Tasweer.app')
-    await call('/usr/bin/codesign', ['--verify', '--deep', '--strict', app])
+    await prove(app, this.host.bundle)
     const info = (key) => call('/usr/bin/plutil', ['-extract', key, 'raw', path.join(app, 'Contents/Info.plist')])
     if ((await info('CFBundleIdentifier')) !== BUNDLE_ID || (await info('CFBundleShortVersionString')) !== version) throw new Error('the archive holds another app')
   }

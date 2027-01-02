@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
+import { ENTITLEMENTS, signing } from './signing.js'
 import { whisper } from './whisper.js'
 
 const desktop = path.join(import.meta.dirname, '..')
@@ -33,6 +34,12 @@ pack('tasweer', desktop)
 if (!fs.existsSync(path.join(stage, 'node_modules/tasweer/dist/desktop.html'))) throw new Error('Сначала соберите интерфейс: npm run build:editor')
 
 const id = 'dev.tasweer.desktop'
+const certificate = await signing()
+/** Only the app itself is the Node of the projects and hears the microphone. Its parts get no more than Electron needs. */
+function optionsForFile(file) {
+  if (!file.includes('.app/') || file.endsWith('/Contents/MacOS/Tasweer')) return { entitlements: ENTITLEMENTS }
+  return /\((Plugin|GPU|Renderer)\)\.app/.test(file) ? null : { entitlements: ['com.apple.security.cs.allow-jit'] }
+}
 const why = 'Tasweer открывает проекты, которые лежат в этой папке.'
 for (const arch of archs) {
   const [dir] = await packager({
@@ -57,14 +64,20 @@ for (const arch of archs) {
       NSDownloadsFolderUsageDescription: why,
       NSMicrophoneUsageDescription: 'Чтобы диктовать задачи для Claude. Речь распознаётся на этом Mac.',
     },
+    ...(certificate && {
+      osxSign: { identity: certificate.identity, keychain: certificate.keychain, optionsForFile, preAutoEntitlements: false, continueOnError: false },
+      osxNotarize: certificate.api,
+    }),
   })
   const app = path.join(dir, `${own.productName}.app`)
+  if (certificate) console.log(`${arch}: подписано и проверено Apple`)
   // Packing changes the bundle, and Apple silicon starts nothing with a broken signature.
-  if (process.platform === 'darwin') {
+  else if (process.platform === 'darwin') {
     const sign = (...options) => execFileSync('codesign', ['--force', '--sign', '-', ...options, app], { stdio: 'inherit' })
     sign('--deep')
     // Without a certificate macOS would take every version for another app and forget what this one was allowed, the microphone too.
-    sign(`-r=designated => identifier "${id}"`)
+    // The limits are those of the signed app, so that whatever they break is found before a release.
+    sign(`-r=designated => identifier "${id}"`, '--options', 'runtime', '--entitlements', ENTITLEMENTS)
   }
   else execFileSync(process.env.RCODESIGN ?? 'rcodesign', ['sign', app], { stdio: ['ignore', 'ignore', 'inherit'] })
   const zip = path.join(out, `Tasweer-${own.version}-${arch === 'arm64' ? 'apple-silicon' : 'intel'}.zip`)

@@ -1,9 +1,9 @@
 // Starts the packed app the way a person would and goes through the first minute with it:
 // a project is opened on its site, a heading changed, the app quit.
-import { execSync } from 'node:child_process'
+import { execFileSync, execSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import { check, servers, shot, until, wait } from './packed.js'
+import { check, program, servers, shot, until, wait } from './packed.js'
 
 const demo = path.join(import.meta.dirname, '../../../apps/demo')
 
@@ -16,6 +16,13 @@ const drop = (page, place) =>
     dataTransfer.items.add(new File([await canvas.convertToBlob()], 'Снимок.png', { type: 'image/png' }))
     at.dispatchEvent(new DragEvent('drop', { dataTransfer, bubbles: true, cancelable: true }))
   })
+
+if (process.platform === 'darwin') {
+  // On a Mac without Node.js the app is the Node of the projects, and their native modules are signed by others.
+  const native = `@tailwindcss/oxide-darwin-${process.arch}`
+  execFileSync(program, ['-e', `require(${JSON.stringify(native)})`], { cwd: demo, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: 'inherit' })
+  console.log('ok  приложение загружает чужие модули проекта')
+}
 
 const code = await check(async ({ app, window, list, open, editor: opened }) => {
   await until('окно открылось', () => window.getByRole('heading', { name: 'Что меняем?' }).isVisible())
