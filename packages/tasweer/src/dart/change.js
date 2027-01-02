@@ -355,20 +355,22 @@ function beside(s, mod, edit, goal, side, block, n = 0) {
   if (kind && kind !== 'Widget') throw new EditError('Здесь есть место только для одного блока, рядом с ним ничего не поставить.')
   const unitNode = listNode ? placedIn(goal, goal.unitNode) : goal.unitNode
   const up = listNode ? [...above(way, listNode), listNode] : [...above(way, attr), attr]
-  const wasFixed = Boolean(fixedBy(up))
-  const isFixed = fixedFor(s, mod, up, piece)
-  if (isNothing(bare(unitNode)) && listNode) return void s.overwrite(unitNode.start, unitNode.end, indented(alone(mod, edit, piece, isFixed, 'sure'), indentAt(mod.code, unitNode.start)))
+  if (isNothing(bare(unitNode)) && listNode) return void s.overwrite(unitNode.start, unitNode.end, indented(alone(mod, edit, piece, fixedFor(s, mod, up, piece), 'sure'), indentAt(mod.code, unitNode.start)))
   // An icon stands in one line with the words that it belongs to, also when it comes from another place.
   const [holds, told] = attr.name === 'sliver' ? ['SliverMainAxisGroup', []]
     : edit.icon || /Icon$/.test(block.name ?? '') || isSideways(goal) ? ['Row', ['mainAxisSize: MainAxisSize.min,', `spacing: ${sizedAs('8', 'across', unitsIn(mod))},`]]
     : ['Column', ['mainAxisSize: MainAxisSize.min,']]
+  // A gap that grows with the screen is not known before the app runs.
+  const isKnown = piece.isConst && !isCounted(told.join(' '))
+  const wasFixed = Boolean(fixedBy(up))
+  const isFixed = fixedFor(s, mod, up, { isConst: isKnown })
   const narrow = narrowAt([...up, unitNode], placeIn(mod, up))
   if (narrow && narrow.name !== holds) {
     if (!narrow.word) throw new EditError(`Здесь в коде может стоять только ${narrow.name}, поэтому рядом с ним ничего не поставить.`)
     widen(s, narrow)
   }
   // Where each of the two is made once for the whole app, both are together.
-  const isOnce = !isFixed && saysConst(unitNode) && piece.isConst && !isCounted(told.join(' '))
+  const isOnce = !isFixed && saysConst(unitNode) && isKnown
   const old = new MagicString(mod.code)
   sayConst(old, mod, unitNode, wasFixed, isFixed || isOnce)
   inForm(old, unitNode, 'one of many', { ...placeIn(mod, up), isFixed })
@@ -759,10 +761,11 @@ const change = {
       return inSteps(mod, (s) => {
         copies.write(s)
         all.forEach((element, n) => {
+          const way = above(element.way, shown[n])
           const code = (isFixed, form) => {
             const copy = copies.of(shown[n])
-            if (isFixed) sayConst(copy, mod, shown[n], false, true)
-            if (form) inForm(copy, shown[n], form, { ...placeIn(mod, above(element.way, shown[n])), isFixed })
+            sayConst(copy, mod, shown[n], Boolean(fixedBy(way)), isFixed)
+            if (form) inForm(copy, shown[n], form, { ...placeIn(mod, way), isFixed })
             return copies.words(shown[n], { s: copy, start: shown[n].start })
           }
           beside(s, mod, edit, { ...element, unitNode: shown[n] }, 'after', { name: madeIn(shown[n])?.name, isConst: true, isSliver: isSliver(element), code }, n)
