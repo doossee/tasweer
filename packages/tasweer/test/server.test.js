@@ -342,6 +342,38 @@ test('страница узнаёт о записанном файле и тог
   }
 })
 
+test('роутер даёт страницу двумя частями, а другой плагин помечает код раньше всех: правки и места на ней те же', async () => {
+  const react = { name: 'react', enforce: 'pre', resolveId: (id) => (id.startsWith('react/') ? '\0react' : null), load: (id) => (id === '\0react' ? 'export const jsxDEV = null' : null) }
+  // As the tools of TanStack do, and its router after them.
+  const marks = { name: 'marks', enforce: 'pre', transform: { order: 'pre', handler: (code, id) => (/\.tsx(?!\?raw)/.test(id) ? { code: code.replace(/<(?=[a-z])[a-z\d]+/g, '$& data-at="here"'), map: null } : undefined) } }
+  const parts = { name: 'parts', enforce: 'pre', transform: (code, id) => (/\.tsx\?part=/.test(id) ? { code: code.replace('function Page', 'function Part'), map: null } : undefined) }
+  const site = await open('', { files: { 'src/Page.tsx': 'export function Page() {\n  return <main><h1>Чай <b>и <i>кофе</i></b></h1></main>\n}\n' }, plugins: [react, marks, parts] })
+  try {
+    const part = async (ask = '?part=page') => (await fetch(`${site.url}/src/Page.tsx${ask}`)).text()
+    const places = (code) => [...code.matchAll(/"data-tsv": "([^"]+)"/g)].map(([, id]) => id)
+    await site.call('edit', { edit: { type: 'text', id: site.id('i'), index: 0, value: 'какао' } })
+    const known = Object.keys((await site.call('model')).elements)
+    for (const code of [await part(), await part('')]) assert.deepEqual([places(code), /какао/.test(code), /кофе/.test(code), /data-at/.test(code)], [known, true, false, true])
+    assert.match(await part(), /function Part\b/)
+    assert.match(await part('?raw'), /^export default .*кофе/, 'кто просит сам текст, получает его как есть')
+  } finally {
+    await site.close()
+  }
+})
+
+test('новые классы есть и в стилях, которые страница подключает ссылкой', async () => {
+  const tailwind = { name: 'tailwind', enforce: 'pre', transform: (code, id) => (/\.css\b/.test(id) ? { code: `.got { content: ${JSON.stringify(JSON.stringify(code))} }`, map: null } : undefined) }
+  const site = await open('', { files: { 'src/index.css': '@import "tailwindcss";\n' }, plugins: [tailwind] })
+  try {
+    const ask = async (query, accept = '*/*') => (await fetch(`${site.url}/src/index.css${query}`, { headers: { accept } })).text()
+    assert.match(await ask('', 'text/css,*/*;q=0.1'), /@source [^;]*tasweer-classes\.txt/)
+    for (const query of ['', '?inline']) assert.match(await ask(query), /@source [^;]*tasweer-classes\.txt/)
+    assert.doesNotMatch(await ask('?raw'), /@source/)
+  } finally {
+    await site.close()
+  }
+})
+
 test('первые стили компонента Vue уходят вместе с ним, и Vue о них больше не спрашивают', async () => {
   const file = 'src/Card.vue'
   const told = []
