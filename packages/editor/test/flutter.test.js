@@ -11,7 +11,7 @@ const { copyAround, isAbout, saidBy } = await import('../src/lib/copies.ts')
 const { optionsOf, storyOf, titleOf } = await import('../src/lib/disputes.ts')
 const { WELL, comingOf, conditionNow, isHolder, isPiece, mean, plainTrouble, readyName, smallName } = await import('../src/lib/flutter.ts')
 const { rowOf } = await import('../src/lib/icons.ts')
-const { hasOwnLook, isDeaf, isStaged, onlyInAll, quickOf, slotOf, usualOf } = await import('../src/lib/kinds.ts')
+const { hasOwnLook, inHand, isDeaf, isStaged, onlyInAll, quickOf, slotOf, usualOf } = await import('../src/lib/kinds.ts')
 const { dropAt, layerRows } = await import('../src/lib/layers.ts')
 const { listOf, propertiesOf, shownNow, stepBy, stepFor, stepsOf, themeFor } = await import('../src/lib/properties.ts')
 const { colorWords, propName, typeWords, valueName } = await import('../src/lib/names.ts')
@@ -86,6 +86,16 @@ test('what the code has nothing of yet is offered all the same, where a widget a
   assert.deepEqual([text, banner, row].map((el) => usualOf(el).filter((name) => ['bg', 'radius', 'innerAt'].includes(name))), [['bg', 'radius'], ['bg', 'radius', 'innerAt'], ['bg', 'radius']])
   assert.deepEqual(quickOf(banner), ['bg', 'color', 'fontSize', 'radius'])
   assert.deepEqual(slotOf(model, icon, undefined).makes, ['m', 'opacity'])
+})
+
+test('a hand pulls a block also by what its code says nothing of yet', async () => {
+  const { model, of } = await paged(`Column(children: [OutlinedButton(onPressed: () {}, child: Text('а')), Row(children: [Text('б')]), Container(height: 1 > 2 ? 40 : 60, color: Colors.white, child: Text('в'))])`)
+  const pulled = (el) => ['w', 'h', 'minH', 'p', 'radius'].filter((name) => inHand(model, el.className, false, { tasweer: [el.id] }).includes(name))
+  // A button is as high as it is told. What a row holds may be more than that.
+  assert.deepEqual([pulled(of('OutlinedButton')), pulled(of('Row'))], [['w', 'h', 'p', 'radius'], ['w', 'h', 'minH', 'p', 'radius']])
+  // How high this one is the code decides.
+  assert.deepEqual(pulled(of('Text', 2)), ['w', 'minH', 'p', 'radius'])
+  assert.deepEqual(inHand(model, { ...of('Row').className, own: { gap: ['gap'] } }, false, undefined).includes('gap'), false)
 })
 
 test('the hint of a button is called that in its panel and in the list of changes', async () => {

@@ -3,7 +3,7 @@ import { MADE, propertyOf, splitClass, tokens } from "tasweer/classes"
 
 import type { ComponentInfo, ElementInfo, Model, Slot, Theme } from "@/lib/api"
 import { ownOf } from "@/lib/copies"
-import { isFlutter } from "@/lib/flutter"
+import { isButton, isFlutter, widgetsAt } from "@/lib/flutter"
 import { acting } from "@/lib/properties"
 import { lookOf, speaks } from "@/lib/tree"
 import { wornBy } from "@/lib/ways"
@@ -26,6 +26,13 @@ const madeFor = ({ makes = [] }: Slot): string[] => makes.flatMap((kind) => MADE
 export const onlyIn = (slot: Slot, isInstance: boolean): string[] | undefined => {
   const { can, busy = [], classes } = slot
   return can ? [...new Set([...can, ...busy, ...madeFor(slot)])] : isInstance ? [...PLACING, ...ownLook(classes)] : undefined
+}
+/** What of it a hand can change on the page. What the code picks stays as it is, and so does what this copy of a component says itself. */
+export function inHand(model: Model, slot: Slot, isInstance: boolean, dom: Element | undefined): string[] | null {
+  const { busy = [], own = {} } = slot
+  // A button of an app draws itself as high as it is told. All else may hold more than fits, and gets no lower than that.
+  const isPressed = isFlutter(model) && dom && widgetsAt(dom).some((id) => model.elements[id] && isButton(model.elements[id]))
+  return onlyIn(slot, isInstance)?.filter((property) => !busy.includes(property) && !own[property] && !(isPressed && property === "minH")) ?? null
 }
 /** The same for several of them together: what one of them has and another does not is no business of all. */
 export function onlyInAll(slots: Slot[], areInstances: boolean, isOneKind: boolean): string[] | undefined {
