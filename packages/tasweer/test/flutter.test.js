@@ -382,7 +382,7 @@ test('копия для запуска не трогает сам проект',
   const read = (file) => fs.readFileSync(path.join(dir, file), 'utf8')
   const begins = () => read('lib/tasweer_bridge/main.dart')
   // What the app has kept the last time is there before its first line runs.
-  assert.match(begins(), /import 'package:shop\/main\.dart' as app;[^]*\nFuture<void> main\(\) async \{\n {2}await unpack\(\);\n {2}standIn\(phone: TargetPlatform\.iOS, isOnlyThere: false, town: \(name: "[^"]+", country: '\w\w', latitude: -?[\d.]+, longitude: -?[\d.]+\), forBrowsers: true\);\n {2}begin\([^]*TargetPlatform\.iOS, isOnlyThere: false, added: added, given: given\);\n {2}run\(app\.main\);/)
+  assert.match(begins(), /import 'package:shop\/main\.dart' as app;[^]*\nFuture<void> main\(\) async \{\n {2}await unpack\(\);\n {2}standIn\(phone: TargetPlatform\.iOS, isOnlyThere: false, town: \(name: "[^"]+", country: '\w\w', latitude: -?[\d.]+, longitude: -?[\d.]+\), forBrowsers: true\);\n {2}begin\([^]*TargetPlatform\.iOS, isOnlyThere: false, sampled: \(\) => \(ways: samples\.ways, ground: samples\.ground\), added: added, given: given\);\n {2}run\(app\.main\);/)
   assert.doesNotMatch(begins(), /plugins/)
   assert.match(read('lib/tasweer_bridge/phone.dart'), /void standIn\(/)
   assert.match(read('lib/tasweer_bridge/version.dart'), /int version\(\) => 0;[^]*added\(\) => \{\};/)
@@ -400,7 +400,15 @@ test('копия для запуска не трогает сам проект',
   assert.equal(packages.find((p) => p.name === 'shop').rootUri, '../')
   assert.equal(shadow.put(new Map([['lib/a.dart', 'x']])), true)
   assert.equal(shadow.put(new Map([['lib/a.dart', 'x']])), false)
+  // Nothing is shown by itself until somebody asks for that, and then it stays when the app is made anew.
+  const samples = () => read('lib/tasweer_bridge/sampled.dart')
+  assert.match(samples(), /^\/\/ @dart=3\.8\nimport 'package:flutter\/widgets\.dart';\n\nMap<String, List<WidgetBuilder>> get ways => \{\};\n/)
+  assert.deepEqual([shadow.sample('a sample'), shadow.sample('a sample')], [true, false])
   shadow.tidy(['lib/main.dart'])
+  shadow.make({ takesArgs: false })
+  assert.equal(samples(), 'a sample')
+  shadow.sample(null)
+  assert.match(samples(), /get ways => \{\};/)
   assert.equal(fs.existsSync(path.join(dir, 'lib/a.dart')), false)
   assert.equal(fs.existsSync(path.join(root, 'lib/tasweer_bridge')), false)
   // An app with plugins for browsers gives them their messages, and one that is told something at its start hears it.

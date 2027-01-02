@@ -1004,6 +1004,8 @@ export async function openDesk(host, settings = {}) {
     'picture-take': ({ pictures, title, page }) => change(() => project.images().take(pictures), title, page),
     /** Whether something that is being carried can go to a place. */
     fits: async ({ edit, place, clip, seen }) => ({ why: await project.refusal(() => (clip ? project.paste(place, clip, undefined, seen) : project.stageAll(edit))) }),
+    /** An app makes samples of its components by itself. */
+    samples: async (asked) => (await host.samples?.(asked)) ?? { number: null },
     clear: () =>
       change(() => {
         const files = [...new Set(project.edits.map((e) => e.file))]

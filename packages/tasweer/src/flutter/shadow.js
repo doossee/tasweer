@@ -20,6 +20,7 @@ import { forBrowser } from './browser.js'
 import { isForWeb, optionsIn } from './firebase.js'
 import { plainly as plainOf } from './once.js'
 import { listIn, packagesOf } from './packages.js'
+import { NONE, SAMPLED } from './sampled.js'
 import { Stands } from './stands.js'
 import { townOf } from './town.js'
 
@@ -28,7 +29,7 @@ const ASIDE = new Set(['lib', 'web', 'build', 'pubspec.yaml', 'pubspec.lock', 'a
 /** The folder in `lib` with what Tasweer adds. */
 export const OWN = 'tasweer_bridge'
 const PARTS = fileURLToPath(new URL('./app/', import.meta.url))
-const FILES = ['bridge', 'shell', 'told', 'phone', 'answers', 'known', 'bases', 'views', 'threads', 'line', 'longs', 'trust'].map((name) => `${name}.dart`)
+const FILES = ['bridge', 'shell', 'told', 'phone', 'answers', 'known', 'bases', 'views', 'threads', 'line', 'longs', 'trust', 'samples'].map((name) => `${name}.dart`)
 /** The package that parts of plugins for browsers tell of themselves. */
 const REGISTRAR = 'flutter_web_plugins'
 /** A project may have begun years ago and be written in the Dart of that time, but what is added here is not. */
@@ -90,6 +91,8 @@ export class Shadow {
     this.texts = new Map()
     this.marks = new Map()
     this.strings = new Map()
+    /** The code of the samples that the editor shows, or null while it shows the pages of the app. */
+    this.samples = null
   }
 
   /** The strings of each file of code or data that the app is made of. */
@@ -135,6 +138,7 @@ export class Shadow {
     const tells = textOf(framework).includes('track-creation-locations')
     put('place.dart', fs.readFileSync(path.join(PARTS, tells ? 'place.dart' : 'place_before.dart'), 'utf8'))
     this.number(version, added)
+    this.sample(this.samples)
     const more = [
       units.length && `units: {${units.map((unit) => `'${unit}': () => 1.${unit}`).join(', ')}}`,
       fields && `fielded: (made: ${FIELDED}, form: (dynamic round, dynamic side) => fields.OutlineInputBorder(borderRadius: round, borderSide: side), all: (dynamic context) => fields.Theme.of(context).inputDecorationTheme)`,
@@ -155,12 +159,13 @@ ${hasPlugins ? `import 'package:flutter_web_plugins/flutter_web_plugins.dart' as
 
 ${this.stands.engines.length ? "import 'bases.dart';\n" : ''}import 'bridge.dart';
 import 'phone.dart';
+import '${SAMPLED}' as samples;
 import 'version.dart';
 
 Future<void> main(${takesArgs ? 'List<String> args' : ''}) async {
   await unpack();
 ${this.stands.engines.length ? `  await haveMachine(<String>[${this.stands.engines.filter((name) => name !== 'sqlite').map((name) => `'${name}'`).join(', ')}]);\n` : ''}  standIn(${[used, here, `forBrowsers: ${!this.stands.phone}`, ...(hasPlugins ? ['pass: plugins.webPluginRegistrar.handleFrameworkMessage'] : [])].join(', ')});
-${parts.length ? `  beginWith(<void Function()>[${parts.map(({ made, isForBrowsers }, i) => (isForBrowsers ? `() => part${i}.${made}.registerWith(plugins.webPluginRegistrar)` : `part${i}.${made}.registerWith`)).join(', ')}]);\n` : ''}  begin(version, ${JSON.stringify(pathToFileURL(path.join(dir, 'lib')).href).replaceAll('$', '\\$')}, ${used}, ${['added: added', 'given: given', ...more].join(', ')});
+${parts.length ? `  beginWith(<void Function()>[${parts.map(({ made, isForBrowsers }, i) => (isForBrowsers ? `() => part${i}.${made}.registerWith(plugins.webPluginRegistrar)` : `part${i}.${made}.registerWith`)).join(', ')}]);\n` : ''}  begin(version, ${JSON.stringify(pathToFileURL(path.join(dir, 'lib')).href).replaceAll('$', '\\$')}, ${used}, ${['sampled: () => (ways: samples.ways, ground: samples.ground)', 'added: added', 'given: given', ...more].join(', ')});
   run(${takesArgs ? '() => (app.main as dynamic Function(List<String>))(args)' : 'app.main'});
 }
 `)
@@ -319,12 +324,18 @@ ${parts.length ? `  beginWith(<void Function()>[${parts.map(({ made, isForBrowse
 
   /** Takes away what an earlier copy has left. */
   tidy(files) {
-    const known = new Set([...files, ...[...FILES, 'pages.dart', 'main.dart', 'place.dart', 'version.dart'].map((name) => `lib/${OWN}/${name}`)])
+    const known = new Set([...files, ...[...FILES, 'pages.dart', 'main.dart', 'place.dart', 'version.dart', SAMPLED].map((name) => `lib/${OWN}/${name}`)])
     const lib = path.join(this.dir, 'lib')
     for (const one of fs.readdirSync(lib, { recursive: true, withFileTypes: true })) {
       const full = path.join(one.parentPath ?? one.path, one.name)
       if (one.isFile() && !known.has(path.relative(this.dir, full).split(path.sep).join('/'))) fs.rmSync(full)
     }
+  }
+
+  /** Lays the samples beside the code, see sampled.js. @param {string | null} text @returns {boolean} whether they are others now */
+  sample(text) {
+    this.samples = text
+    return write(path.join(this.dir, 'lib', OWN, SAMPLED), text ?? OF_NOW + NONE)
   }
 
   /**

@@ -207,6 +207,18 @@ test('what stands for the widgets is read as the tree of any page', () => {
   assert.deepEqual([list, title, row].map((id) => isBox(model, tree.byId.get(id)[0])), [true, false, true])
 })
 
+test('while a component is shown by itself, the tree has its samples and not the page under them', () => {
+  const [title, button, other] = [at(HOME, 'Text', 1), at(HOME, 'AppButton'), at(HOME, 'AppButton', 1)]
+  const inside = at('lib/widgets/app_button.dart', 'FilledButton')
+  const { doc, root } = page([[title], ''], ['', '', [[button, inside], ''], [[other, inside], '']])
+  const samples = root.children[1]
+  assert.deepEqual(readTree(doc).roots.map(({ id }) => id), [title, button, other])
+  doc.querySelector = (words) => (words === '[data-samples]' ? samples : null)
+  const tree = readTree(doc)
+  assert.deepEqual(tree.all.map((node) => [node.id, node.parent?.id ?? null]), [[button, null], [inside, button], [other, null], [inside, other]])
+  assert.equal(tree.byId.get(inside).length, 2)
+})
+
 test('a block that comes to a cell of a table is shown a line in that cell, and one of its row another place in the row', async () => {
   const lab = await shop({ [PAGE]: pageWith(`Table(children: [TableRow(children: [Text('а'), Text('б')])])`) })
   const model = { ...(await lab.project.model()), platform: 'flutter' }

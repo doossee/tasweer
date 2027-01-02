@@ -285,6 +285,23 @@
   let moves = 0
   /** Rules change without a sign, and the editor looks at this one. */
   const tellOfMoves = () => root.style.setProperty('--moved', ++moves)
+  /** The samples of a component that somebody wants to see over the page, and what the app says of them. */
+  let wanted = null
+  let sampled = null
+  /** A box may stand for one of the samples, or for all of them. */
+  const SAMPLE = /^(sheet|cell (.*))$/s
+  const markOf = (made) => {
+    const [, is, id] = made.map((one) => one.match(SAMPLE)).find(Boolean) ?? []
+    return is && { id }
+  }
+  function dressSample(dom, mark) {
+    const look = wanted?.looks[mark?.id]
+    for (const [name, value] of [['samples', mark && mark.id === undefined ? '' : undefined], ['cell', mark?.id], ['look', look]]) {
+      if (value === undefined) delete dom.dataset[name]
+      else if (dom.dataset[name] !== value) dom.dataset[name] = value
+    }
+  }
+
   function show(json, version, isNew = version !== last[1]) {
     if (version !== last[1]) since = Date.now()
     last = [json, version]
@@ -292,6 +309,7 @@
     for (const key of [...windows.keys()]) if (!boxes.some(({ over }) => over === key)) windows.delete(key)
     for (const box of boxes) {
       box.over = box.over ? windowOf(box.over) : null
+      box.mark = markOf(box.made)
       box.widgets = box.made.map((made) => widgetAt(made, box.text, box.over)).filter(Boolean)
     }
     const all = spaced(boxes)
@@ -352,6 +370,7 @@
         one.look = look
       }
       dom.toggleAttribute('data-tasweer-gap', Boolean(box.isRoom))
+      if (box.mark || 'cell' in dom.dataset || 'samples' in dom.dataset) dressSample(dom, box.mark)
       dom.tasweer = box.ids
       const said = dom.tasweer.join(' ')
       if (dom.getAttribute('data-tsv') !== said) said ? dom.setAttribute('data-tsv', said) : dom.removeAttribute('data-tsv')
@@ -949,6 +968,23 @@
       app = next
       begin(true)
       here()
+      if (wanted) app.sample(JSON.stringify(wanted))
+    },
+    /**
+     * Shows the samples of a component over the page, or the page itself with null.
+     * @param {{ number: number, rows: { title: string, cells: { id: string, label: string, look: string }[] }[], paper?: number | null, width?: number | null } | null} next `number` is that of the code that they came with
+     */
+    sample(next) {
+      wanted = next && { ...next, looks: Object.fromEntries(next.rows.flatMap(({ cells }) => cells.map(({ id, look }) => [id, look]))) }
+      sampled = null
+      app?.sample(next && JSON.stringify(next))
+    },
+    sampled(json) {
+      sampled = JSON.parse(json)
+    },
+    /** What has come of the samples, once that is known: those that lack something, and those of which nothing is seen. */
+    get samples() {
+      return sampled
     },
     failed,
     said(line) {

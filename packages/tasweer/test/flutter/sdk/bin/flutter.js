@@ -10,9 +10,10 @@ const say = (message) => console.log(JSON.stringify([message]))
 const note = (what) => fs.appendFileSync(path.join('.dart_tool', 'asked.txt'), `${what}\n`)
 function broken() {
   const { packages } = JSON.parse(fs.readFileSync(path.join('.dart_tool', 'package_config.json'), 'utf8'))
+  const refused = ['BROKEN', ...(fs.existsSync(path.join('.dart_tool', 'refuses.txt')) ? [fs.readFileSync(path.join('.dart_tool', 'refuses.txt'), 'utf8')] : [])]
   const wrongIn = (line) => {
     const [, uri, name] = /^import '(package:(\w+)\/[^']+)'/.exec(line) ?? []
-    return line.includes('BROKEN') ? 'BROKEN' : name && !packages.some((one) => one.name === name) ? uri : null
+    return refused.find((words) => line.includes(words)) ?? (name && !packages.some((one) => one.name === name) ? uri : null)
   }
   for (const name of fs.readdirSync('lib', { recursive: true }).filter((one) => one.endsWith('.dart'))) {
     const file = path.posix.join('lib', name)

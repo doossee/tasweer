@@ -27,7 +27,8 @@ import { codeIn, Gone, isMadeOf, isOnceOther, onceInData } from './once.js'
 import { shelfOf } from './packages.js'
 import { FlutterProject, SCREEN, SVG } from './project.js'
 import { problemsIn, Runner } from './runner.js'
-import { entryOf, filesIn, marksIn, placesOf, Shadow, usedOn, wearsOf } from './shadow.js'
+import { refusedIn, SAMPLED, sampledOf } from './sampled.js'
+import { entryOf, filesIn, marksIn, OWN, placesOf, Shadow, usedOn, wearsOf } from './shadow.js'
 import { PageSocket } from './socket.js'
 import { Supplies } from './supplies.js'
 import { Taken } from './taken.js'
@@ -89,6 +90,9 @@ async function freeOf(ports) {
 }
 /** From here on an app looks for a port of its own. */
 const FIRST = 5273
+
+/** The code of the samples, as the page knows it. */
+const SAMPLES = `${OWN}/${SAMPLED}`
 
 const isText = (file) => /\.(arb|json|ya?ml|txt|md|html?|csv|css|js|xml|svg)$/.test(file)
 /** `3.12`, as an app says it of itself. */
@@ -223,6 +227,30 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     shadow.stands.again()
     return make(version)
   }
+  /**
+   * The component that the editor shows by itself over the page, and what of its samples the app could not be made with.
+   * @type {{ asked: import('./sampled.js').Asked, refused: Set<string>, made: import('./sampled.js').Sampled } | null}
+   */
+  let staged = null
+  const sampledAt = () => (staged ? { [SAMPLES]: staged.made.places } : {})
+  /** The samples of the code as it is now. */
+  const sampling = ({ asked, refused }) => {
+    const made = sampledOf(desk.page, asked, refused)
+    return made && { asked, refused, made }
+  }
+  const putOnStage = (next) => {
+    staged = next
+    shadow.sample(staged?.made.text ?? null)
+  }
+  /** Nobody has written the samples, so what is wrong with them is left out, and the project hears nothing of it. @returns {boolean} whether there was something */
+  const leaveOut = (problem) => {
+    const wrong = staged && refusedIn(staged.made, problem)
+    if (!wrong) return false
+    putOnStage(wrong.length ? sampling({ ...staged, refused: new Set([...staged.refused, ...wrong]) }) : null)
+    places = { ...places, files: { ...places.files, ...sampledAt() } }
+    tell('places', { version: places.version, files: sampledAt(), wears: {}, gone: gone.told((pattern) => shadow.like(pattern)) })
+    return true
+  }
   /** The app has got something that it sees only when it starts, and could not be made with the code that was there then. */
   let isDue = false
   /** Puts the code as it is into the app. Where it is not enough that the app goes on with it, the app starts again. */
@@ -240,6 +268,7 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
       tell('ran', { version })
       return problem
     }
+    if (leaveOut(problem)) return run(version, isFull)
     if (shadow.stands.learn(problem, { isOpen: true })) return run(version, make(version) || isFull)
     // What the app is to begin anew for is still to come, whatever makes it whole again.
     isDue ||= isFull
@@ -297,12 +326,15 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
       else texts.set(file, now.text), marks.set(file, now.marks)
       if (isDart(file)) [told[file.slice(4)], wears[file.slice(4)]] = [now.places, now.wears]
     }
-    if (!hasOther && ![...texts].some(([file, text]) => hadOf(project, file) !== text)) return desk.project.problem
+    const next = staged && sampling(staged)
+    if (!hasOther && next?.made.text === staged?.made.text && ![...texts].some(([file, text]) => hadOf(project, file) !== text)) return desk.project.problem
     await allHere()
     const version = places.version + 1
     // Flutter makes code out of its own translations each time.
     const changes = [...texts].filter(([file]) => !isWords(file)).map(([file, text]) => [file, hadOf(project, file), text])
     shadow.put(texts, marks)
+    putOnStage(next)
+    Object.assign(told, sampledAt())
     const isBegun = keepUp(version)
     shadow.number(version, project.added())
     for (const edit of project.edits) if (edit.type === 'picture' && edit.piece) for (const word of [edit.was, edit.code]) pictured.add(word)
@@ -328,15 +360,16 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     await bringLetters(changed)
     const before = new Map(files.map((file) => [file, hadOf(project, file)]))
     const marks = new Map(shadow.marks)
-    const [{ files: at, wears }, had] = [places, gone]
+    const [{ files: at, wears }, had, stage] = [places, gone, staged]
     const problem = await show(files)
     if (!problem) return
     shadow.put(before, marks)
+    putOnStage(stage)
     places = { ...places, files: at, wears }
     gone = had
     isDue = wasDue
     const as = (known, none) => Object.fromEntries(files.filter(isDart).map((file) => [file.slice(4), known[file.slice(4)] ?? none]))
-    tell('places', { version: places.version, files: as(at, []), wears: as(wears, {}), gone: gone.told((pattern) => shadow.like(pattern)) })
+    tell('places', { version: places.version, files: { ...as(at, []), ...sampledAt() }, wears: as(wears, {}), gone: gone.told((pattern) => shadow.like(pattern)) })
     const [first] = problemsIn(problem)
     const said = problem.slice(0, LONGEST)
     if (first?.phrase) throw new BuildError('Эту фразу Flutter не прочитает. В фигурных скобках стоит то, что подставляет код, поэтому лишних скобок в ней быть не может.', said)
@@ -469,6 +502,32 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
         return said
       }))
     },
+    /**
+     * Has the app make some looks of a component, for the editor to show them in the place of the page. Without a component it has its page back.
+     * @param {{ key: string | null, cells?: import('./sampled.js').Cell[], id?: string | null }} asked
+     * @returns {Promise<{ number: number | null, lacks?: string[], same?: string[] }>} the number of the code that has them, with those that nothing could be made up for, and those that are like the first one. Null where the app cannot show any
+     */
+    samples: ({ key, cells = [], id = null }) => inTurn(async () => {
+      const next = key && lost === null && runner.isOpen ? sampling({ asked: { key, cells, id }, refused: new Set() }) : null
+      if (!next) {
+        putOnStage(null)
+        return { number: null }
+      }
+      const isOther = next.made.text !== staged?.made.text
+      putOnStage(next)
+      if (isOther) {
+        await allHere()
+        const version = places.version + 1
+        shadow.number(version, desk.page.added())
+        places = { ...places, version, files: { ...places.files, ...sampledAt() } }
+        tell('places', { version, files: sampledAt(), wears: {}, gone: gone.told((pattern) => shadow.like(pattern)) })
+        const problem = await run(version)
+        report(problem)
+        if (problem) return { number: null }
+      }
+      const { lacks, same } = staged?.made ?? {}
+      return staged ? { number: places.version, lacks, same } : { number: null }
+    }),
     reload: () => tell('reload'),
     send: tell,
     modules: () => [],
@@ -548,6 +607,8 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     },
     /** The app in the page goes on, but nothing new would come to it any more. */
     ended() {
+      // Nobody knows what it has stumbled over.
+      putOnStage(null)
       lost = runner.heard() || 'Flutter закончил работу сам. Откройте проект заново.'
       // One that stops each time would go on like this.
       if (isFrail) return tell('unbuilt', lack())

@@ -536,6 +536,23 @@ export function settingBy(thing, t) {
   return kind && !INNER.test(t.name) ? { name: t.name, kind, ...(choice && { values: choice.values }), optional: !t.required, fallback: fallbackOf(t.value), ...(t.note && { note: t.note }) } : null
 }
 
+/** What a button or a switch of Flutter is told to do. Without that it looks as if nobody could press it. */
+const DOES = /^(onPressed|onChanged|onSelected)$/
+/** By which name a widget is told to do nothing: what a button in it does it has been told itself. @param {object[]} own the widgets in it */
+function offIn(own, told) {
+  const mayBe = new Map(told.filter(({ kind }) => kind?.maybe).map((t) => [t.name, t]))
+  const handed = (node) => {
+    const e = bare(node)
+    if (e?.type === 'Choice') return handed(e.yes) ?? handed(e.no)
+    return e?.type === 'Name' ? e.name : e?.type === 'Member' && e.value.type === 'Name' && e.value.name === 'widget' ? e.name : null
+  }
+  for (const { node, thing } of own) {
+    if (!known.libraries.host.isFixed(thing.unit.path)) continue
+    for (const { name, value } of node.args?.list ?? []) if (DOES.test(name) && mayBe.has(handed(value))) return handed(value)
+  }
+  return null
+}
+
 /** What can be done with a widget of the project: its choices, what it is told, and what it holds. */
 export function about(component, mod) {
   const { libraries } = known
@@ -567,6 +584,7 @@ export function about(component, mod) {
     } : null,
     props, cva: null, asChild: false, takesClass: false,
     plain: !told.length && thing.ways.has(''), children: Boolean(holds), takesChildren: Boolean(holds),
+    off: offIn(own, told), ways: thing.isAbstract ? [] : [...thing.ways.keys()].filter((way) => !/^_|^from[A-Z]/.test(way)),
     needs: told.filter((t) => t.required && !props.some((p) => p.name === t.name) && t !== holds).map((t) => t.name),
   }
 }

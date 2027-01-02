@@ -3,12 +3,14 @@ import { test } from 'node:test'
 import './alias.js'
 
 const { copyOn, seenOf, toldLike } = await import('../src/lib/samples.ts')
-const { hasLooks, loneCell, openingOf, sectionsOf } = await import('../src/lib/stage.ts')
+const { hasLooks, lackOnScreen, loneCell, makesSamples, openingOf, sectionsOf, standsApart, whereToSee } = await import('../src/lib/stage.ts')
 const { fillOf } = await import('../src/lib/variants.ts')
 
 const group = (...names) => Object.fromEntries(names.map((name) => [name, null]))
 const flag = (name) => ({ name, kind: 'flag', optional: true })
-const component = (given) => ({ key: 'ui/button', name: 'Button', slot: null, cva: null, props: [], empty: false, ...given })
+const component = (given) => ({ key: 'ui/button', name: 'Button', slot: null, cva: null, props: [], empty: false, file: 'src/ui/button.tsx', usages: [], ...given })
+/** One of an app. */
+const widget = (given) => component({ key: 'lib/ui/app_button.dart#AppButton', name: 'AppButton', file: 'lib/ui/app_button.dart', exported: true, kind: 'reused', ...given })
 const shown = (c, look = {}) => sectionsOf(c, look).map(({ title, cells }) => [title, ...cells.map(({ label }) => label)])
 
 test('a component is shown in its states, variants and sizes, and not in what only orders its rows', () => {
@@ -25,6 +27,40 @@ test('one look alone is not compared with anything', () => {
   const [tabs, card, field] = [component({ cva }), component(), component({ props: [flag('disabled')] })]
   assert.deepEqual([tabs, card, field].map((c) => shown(c).map(([title]) => title)), [['Вариант'], ['Состояния'], ['Состояния']])
   assert.deepEqual([tabs, card, field].map(hasLooks), [true, false, true])
+})
+
+test('a widget is shown with each of its switches turned, in the ways to make it and in each of its choices', () => {
+  const cva = { groups: { kind: group('primary', 'quiet'), size: group('small', 'large') }, defaults: { kind: 'primary', size: 'large' } }
+  const turn = (name, fallback) => ({ ...flag(name), fallback })
+  const button = widget({ cva, off: 'onPressed', ways: ['', 'link'], props: [{ name: 'label', kind: 'text' }, turn('isBusy', false), turn('hasIcon', true), { name: 'isOpen', kind: 'flag' }] })
+  assert.deepEqual(shown(button, cva.defaults), [
+    ['Состояния', 'Обычное', 'Недоступно', 'Занято', 'Показать иконку: нет', 'Открыто'], ['Готовые варианты', 'Обычный', 'Как ссылка'], ['Вид', 'Главный', 'quiet'], ['Размер', 'Маленький', 'Большой'],
+  ])
+  const look = { kind: 'quiet', size: 'large' }
+  const [states, ways, kinds] = sectionsOf(button, look)
+  // What nobody has turned is as the code has it, also when the copy that the samples are like is another one just now. One that has to be told says nothing of itself.
+  const rest = { isBusy: false, hasIcon: true, ...look }
+  assert.deepEqual(states.cells.map(({ props }) => props), [rest, { ...rest, onPressed: null }, { ...rest, isBusy: true }, { ...rest, hasIcon: false }, { ...rest, isOpen: true }])
+  assert.deepEqual(ways.cells.map(({ way, props }) => [way, props]), [['', rest], ['link', rest]])
+  assert.deepEqual(kinds.cells.map(({ id, look, way }) => [id, look.kind, way]), [['kind|primary', 'primary', undefined], ['kind|quiet', 'quiet', undefined]])
+  // So many switches are no states any more.
+  assert.equal(sectionsOf(widget({ props: Array.from({ length: 20 }, (_, i) => turn(`is${i}`, false)) }), {})[0].cells.length, 9)
+  assert.deepEqual([widget(), widget({ cva }), widget({ ways: ['', 'link'] })].map((c) => shown(c).map(([title]) => title)), [['Состояния'], ['Вид', 'Размер'], ['Готовые варианты']])
+})
+
+test('a component of an app stands apart only where nothing else happens because of that, and otherwise it is said why', () => {
+  const model = (platform, given) => ({ platform, components: { one: { ...widget(), ...given } } })
+  assert.deepEqual(['flutter', 'vite', 'next'].map((platform) => makesSamples(model(platform))), [true, true, false])
+  // A widget of the design system may ask a server for something as well as any other.
+  assert.deepEqual([model('flutter', { still: true }), model('flutter', { system: true }), model('flutter', {}), model('vite', { system: true }), model('next', { still: true })].map((m) => standsApart(m, 'one')), [true, false, false, true, false])
+  assert.equal(standsApart(model('flutter', { still: true }), null), false)
+
+  assert.equal(whereToSee(widget()), 'AppButton сам загружает данные или открывает другие экраны, поэтому отдельно не показан')
+  assert.equal(whereToSee(widget({ usages: ['a'] })), 'AppButton сам загружает данные или открывает другие экраны, поэтому отдельно не показан. Откройте в приложении экран, на котором он стоит')
+  // What is there once, or is a page, has never been looked at for that.
+  for (const given of [{ kind: 'single' }, { page: true }, { exported: false }]) assert.equal(whereToSee(widget({ usages: ['a'], ...given })), 'Откройте в приложении экран, на котором стоит AppButton')
+  assert.equal(lackOnScreen(widget({ usages: ['a'] }), 'data'), 'Отдельно AppButton не показать: ему нужны данные экрана или блок, внутри которого он стоит. Откройте в приложении экран с ним.')
+  assert.equal(lackOnScreen(widget(), 'place'), 'Сам по себе AppButton ничего не показывает: он открывается поверх экрана или ждёт его данных.')
 })
 
 test('a sample gets words and numbers in the place of those of a page', () => {
