@@ -1,9 +1,10 @@
 name: Release
 
 # New notes in docs/releases build the Mac app, start it on both kinds of Mac and publish it.
+# The same on a branch named rehearsal/… does everything but the publishing.
 on:
   push:
-    branches: [main]
+    branches: [main, 'rehearsal/**']
     paths: ['docs/releases/**']
   workflow_dispatch:
 
@@ -121,7 +122,7 @@ jobs:
 
   publish:
     needs: [mac, intel]
-    # Started by hand on a branch, it is a rehearsal.
+    # Anywhere else it is a rehearsal.
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
