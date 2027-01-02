@@ -1,6 +1,9 @@
 /** Something the person can be told in so many words. */
 export class EditError extends Error {}
 
+/** Why a block cannot stand in another place as it is. */
+export const LACKS = 'Этот блок показывает данные, которых здесь нет.'
+
 /** An app cannot be made with such an edit. `said` is all that its tools tell of that, for Claude. */
 export class BuildError extends EditError {
   constructor(text, said) {

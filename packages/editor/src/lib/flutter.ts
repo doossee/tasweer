@@ -26,6 +26,8 @@ type Mirror = {
   dark(is: boolean | null): void
   readonly isDark: boolean | null
   seen: Seen
+  /** What the app shows a block with. Null where it cannot say that, or where that is too much for the code of a page. */
+  told(dom: Element, id: string): SeenWidget | null
   /** Closes the menu that is open, when what has been pressed is not in it. */
   leave(dom: Element | null, at: { x: number; y: number }): void
   /** Why the page does not show the code as it is, or what has failed in it. */
@@ -38,6 +40,8 @@ type Mirror = {
   behind: Behind | null
   reopen(): void
 }
+/** A widget as it is drawn: all that it `has` been told, by the names of its own fields, and what the functions among that have `built`. The editor only hands it on, see packages/tasweer/src/dart/spell.js. */
+export type SeenWidget = { is: 'widget'; id: string | null; of: string; has: Record<string, unknown>; built?: SeenWidget[] }
 export type Behind = 'opens' | 'closes'
 /**
  * An app `comes`, or it has `failed` before its first page over the `problem`, or it only `waits` for what does not come. One that is `unbuilt` could not be made with the code that is there, and it `builds` when

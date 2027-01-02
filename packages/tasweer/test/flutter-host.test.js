@@ -129,6 +129,39 @@ test('правка и изменения в папке приходят в пр�
   assert.deepEqual(lab.asked(), ['run', 'reload', 'reload', 'restart'])
 })
 
+test('виджет, который пришёл в файл вместе с блоком, и правки в нём приложение показывает без перезапуска', async (t) => {
+  const notes = `import 'package:flutter/material.dart';
+
+class NotesPage extends StatelessWidget {
+  const NotesPage({super.key});
+
+  @override
+  Widget build(BuildContext context) => Column(children: [const _Note('Чай'), const Text('конец')]);
+}
+
+class _Note extends StatelessWidget {
+  const _Note(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Text(text, style: const TextStyle(fontSize: 14));
+}
+`
+  const lab = await openShop(t, { files: { 'lib/pages/notes_page.dart': notes } })
+  const idOf = async (tag, file) => Object.values((await lab.call('model')).elements).find((one) => one.tag === tag && one.file === file).id
+  const pasted = await lab.call('paste', { place: { after: await lab.at('Text') }, clip: [await idOf('_Note', 'lib/pages/notes_page.dart')], name: 'Записка', title: 'вставка', page: '/' })
+  assert.equal(pasted.error, undefined)
+  assert.match(lab.shown(HOME), / _Note\('Чай'\)[^]*class _Note extends/)
+  const inside = Object.values((await lab.call('model')).elements).filter((one) => one.tag === 'Text' && one.file === HOME).at(-1)
+  assert.equal((await lab.call('edit', { edit: { type: 'class', target: inside.className.target, changes: { '/fontSize': 'text-20' } }, title: 'размер', page: '/' })).error, undefined)
+  assert.match(lab.shown(HOME), /fontSize: 20/)
+  await lab.call('undo', {})
+  await lab.call('undo', {})
+  assert.doesNotMatch(lab.shown(HOME), /_Note/)
+  assert.deepEqual([...new Set(lab.asked())], ['run', 'reload'])
+})
+
 test('правка, с которой приложение не собирается, в него не попадает', async (t) => {
   const lab = await openShop(t)
   const edit = async (value) => lab.call('edit', { edit: { type: 'text', id: await lab.at('Text'), index: 0, value }, title: 'текст', page: '/' })

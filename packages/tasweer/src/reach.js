@@ -1,7 +1,7 @@
 // What a block takes from the code around it, and whether another place has the same.
 import { reach as reachOfDart } from './dart/reach.js'
 import { langOf } from './dialect.js'
-import { EditError } from './errors.js'
+import { EditError, LACKS } from './errors.js'
 import { askedOfThis, homeOf, isSame, wayFrom } from './homes.js'
 import { indentAt } from './layout.js'
 import { freeNames, madeBy, namesOf, parts, references, topNames } from './names.js'
@@ -225,7 +225,7 @@ export function reach(from, node, to, place, { along = new Set(), lost } = {}) {
   const code = from.code.slice(node.start, node.end)
   // What a component of Astro is given, and the place for what is put into it, are there without a name of their own.
   if (langOf(from) === 'astro' && from.file !== to.file) missing.push(...(code.match(/\bAstro\.(props|slots|params)\b|<slot\b/g) ?? []).map((said) => said.replace('<slot', '<slot />')))
-  if (missing.length) lack(missing, 'Этот блок показывает данные, которых здесь нет.')
+  if (missing.length) lack(missing, LACKS)
 
   const held = guardsOf(to, way)
   for (const [guard, names] of guardsOf(from, here)) {
@@ -256,7 +256,7 @@ export function addHooks(s, mod, place, hooks = []) {
   if (!lines.length || body?.type !== 'BlockStatement') return
   if (mod.sfc) {
     const { setup, importEnd } = mod.sfc
-    if (!setup) throw new EditError('Этот блок показывает данные, которых здесь нет.')
+    if (!setup) throw new EditError(LACKS)
     const inner = mod.code.slice(setup.start, setup.end)
     const indent = inner.match(/^([ \t]*)\S/m)?.[1] ?? ''
     return void s.appendRight(importEnd ?? setup.start, lines.map((line) => `\n${indent}${line}${/;\s*$/m.test(inner) ? ';' : ''}`).join(''))

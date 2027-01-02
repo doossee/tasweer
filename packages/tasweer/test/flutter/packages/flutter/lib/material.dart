@@ -266,7 +266,7 @@ class TabController {
 }
 
 class DefaultTabController extends StatefulWidget {
-  const DefaultTabController({super.key, required this.length, required this.child});
+  const DefaultTabController({super.key, required this.length, this.initialIndex = 0, required this.child});
   final int length;
   final Widget child;
 }

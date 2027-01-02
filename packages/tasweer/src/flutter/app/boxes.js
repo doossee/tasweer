@@ -221,6 +221,7 @@
    * @typedef {object} Folded
    * @property {string[]} ids the blocks that the element is, from the outside in
    * @property {Widget[]} whole all widgets of these
+   * @property {Box[]} joined the boxes that it is made of, from the outside in
    * @property {number} [into] the box has no element of its own any more, and what is in it goes into that of this one
    * @property {Box} drawn the one that has the gaps between the blocks in it
    * @param {Box[]} boxes as `lend` has left them
@@ -247,7 +248,7 @@
     for (const box of boxes) for (const goal of new Set(box.widgets.map((widget) => inner.get(widget)))) if (goal) add(within, goal, box)
     const isPart = (widget) => inner.has(widget)
     return boxes.map((box) => {
-      const own = { ...box, ids: [], whole: box.widgets, drawn: box }
+      const own = { ...box, ids: [], whole: box.widgets, joined: [box], drawn: box }
       if (outer.has(box)) return { ...own, into: box.parent }
       // What a person writes in, or sees as a picture, stays what it is.
       if (box.widgets.length && box.widgets.every(isPart) && box.text === null && !box.glyph && !box.picture) return { ...own, into: inner.get(box.widgets.at(-1))?.key ?? box.parent }
@@ -263,7 +264,7 @@
       // One that is something else too has a look of its own.
       const parts = held.filter(({ widgets }) => isPart(widgets.at(-1)))
       return {
-        ...own, ids, whole: [...[...out, box].flatMap(({ widgets }) => widgets), ...held.flatMap(({ widgets }) => widgets.filter((widget) => inner.get(widget) === box))], drawn: box.spaces ? box : (parts.find(({ spaces }) => spaces) ?? box),
+        ...own, ids, whole: [...[...out, box].flatMap(({ widgets }) => widgets), ...held.flatMap(({ widgets }) => widgets.filter((widget) => inner.get(widget) === box))], joined: [...out, box, ...held], drawn: box.spaces ? box : (parts.find(({ spaces }) => spaces) ?? box),
         css: [...lookOf(box, out.map(wordsOf), parts.map(wordsOf)), ...(last.length ? [`--lent:${last.map((one) => one.join('/')).join(' ')}`] : [])].join(';'),
         margin: [...rooms, ...(box.margin ? [box.margin] : [])].reduce((sum, sides) => sum?.map((side, i) => side + sides[i]) ?? sides, null),
         // Whether a size can be had is a matter of where that is said.

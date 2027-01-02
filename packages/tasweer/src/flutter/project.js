@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { knowSteps, sizesOf, tokens } from '../classes.js'
 import { inHand, mayBeOn, namesOf, ownFor, sourceWith } from '../dart/along.js'
+import { asSeen } from '../dart/asis.js'
 import { blockOf, linesWith, unitsIn } from '../dart/change.js'
 import { fieldsIn } from '../dart/fields.js'
 import { stepOf } from '../dart/gaps.js'
@@ -836,6 +837,11 @@ export class FlutterProject extends Project {
     const lines = linesWith(live, along, block).map((line) => ({ ...line, code: inHand(line.code, id) }))
     const gone = namesOf(along)
     return { code: inHand(block.code(false), id), needs, lines, goes: { along: gone, was: sourceWith(live, whole, gone) } }
+  }
+
+  async still(live, id, seen, to, mods) {
+    const there = this.live(mods.get(fileOf(addressOf(to))))
+    return asSeen(live, standing(this.blockAt(live, id)), seen, { there, place: inCode(there, to) }, { colors: this.constants().colors, sets: () => [...this.iconSets().values()] })
   }
 
   /** What a name of one file is in another: nothing to bring when both know it, or the library that has it. */

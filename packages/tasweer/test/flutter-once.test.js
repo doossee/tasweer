@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { codeIn, Gone, isMadeOf, onceInData, wordsGone } from '../src/flutter/once.js'
+import { codeIn, Gone, isMadeOf, isOnceOther, onceInData, wordsGone } from '../src/flutter/once.js'
 import { shop } from './flutter.js'
 
 const SORTS = { Home: 'widget', HomeState: 'state' }
-const once = (code) => codeIn(code, (name) => SORTS[name] ?? null)?.once ?? null
+const read = (code) => codeIn(code, (name) => SORTS[name] ?? null)
 /** Whether an app that runs has to start again to show the second code instead of the first. */
-const isOther = (before, after) => once(before) !== once(after)
+const isOther = (before, after) => isOnceOther(read(before), read(after))
 
 test('то, что приложение сделало при запуске, отличают от того, что оно рисует заново', () => {
   const at = (body) => (size) => body.replaceAll('§', size)
@@ -30,10 +30,21 @@ test('слова и раскладка кода перезапуска не пр
   assert.ok(!isOther(`final names = ['Ржаной', 'Багет'];`, `final names = ['Бородинский', "Багет"];`))
   assert.ok(!isOther(`final names = ['Ржаной', 'Багет'];`, `final names = [\n  'Ржаной',\n  'Багет',\n];`))
   assert.ok(isOther(`final names = ['Ржаной', 'Багет'];`, `final names = ['Ржаной'];`))
-  assert.equal(once(`final names = [`), null)
+  assert.equal(read(`final names = [`), null)
   // By this word an item of a list is known, and what was chosen in it is kept by the app.
   const chosen = (value) => `class HomeState { String _sort = '${value}'; Widget build(c) => DropdownMenuItem(value: '${value}', child: Text('Цена')); }`
   assert.ok(isOther(chosen('price'), chosen('name')))
+})
+
+test('чего раньше не было, того приложение ещё не спрашивало, и перезапуск не нужен', () => {
+  const page = (more = '', lines = '') => `class HomeState { ${lines}Widget build(c) => Text('a'); }${more}`
+  for (const more of [`class Bread { final int price = 1; Bread() : super(); }`, `final prices = [1, 90];`, `class Row2 { Row2(this.title); final String title; }`]) {
+    assert.ok(!isOther(page(), page(more)), more)
+    assert.ok(!isOther(page(more), page()), more)
+  }
+  // A page that is open has begun without that.
+  assert.ok(isOther(page(), page('', 'int count = 1; ')))
+  assert.ok(isOther(`class HomeState {}`, `class HomeState { int count = 1; }`))
 })
 
 test('слова, которых в коде больше нет, помнятся с теми, что стоят вместо них', () => {

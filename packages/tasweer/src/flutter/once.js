@@ -58,7 +58,7 @@ function* partsOf(tree, sortOf) {
  * @param {string} code
  * @param {(name: string) => 'widget' | 'state' | null} sortOf
  * @param {(word: string) => boolean} [isShown] what is no words but the address of something that is shown: the app goes on with the old one
- * @returns {{ once: string, shared: Map<string, string> } | null} null for a file that cannot be read
+ * @returns {{ once: Map<string, string>, shared: Map<string, string>, names: Set<string> } | null} `once` by the class that it is in or by its own name, and `names` are all of these that the file has. Null for a file that cannot be read
  */
 export function codeIn(code, sortOf, isShown = isAddress) {
   let tree
@@ -82,14 +82,19 @@ export function codeIn(code, sortOf, isShown = isAddress) {
     }
     return plainly(out + code.slice(at, node.end))
   }
-  const once = []
+  const once = new Map()
   const shared = new Map()
-  for (const { name, node, isOnce, isShared } of partsOf(tree, sortOf)) {
-    if (isOnce) once.push(`${name} ${said(node)}`)
+  const names = new Set(tree.list.filter(({ type }) => type === 'Class').map(({ name }) => name))
+  for (const { name, home, node, isOnce, isShared } of partsOf(tree, sortOf)) {
+    const whole = home ?? name
+    names.add(whole)
+    if (isOnce) once.set(whole, `${once.get(whole) ?? ''}${name} ${said(node)}\n`)
     else if (isShared) shared.set(name, said(node))
   }
-  return { once: once.join('\n'), shared }
+  return { once, shared, names }
 }
+/** Whether something that has run once is another one in the second code. Nobody has asked yet for what only that one has, and nobody asks any more for what only the first one has. */
+export const isOnceOther = (was, is) => [...is.names].some((name) => was.names.has(name) && was.once.get(name) !== is.once.get(name))
 
 /**
  * Whether something that the app has made once is made of parts that are others now: a theme that is kept in a variable goes on with the colours that were there then.

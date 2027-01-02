@@ -83,7 +83,7 @@ test('новая доля пишется так, как размер экран�
     // Of several ways to say it the one that this file goes by.
     ['Row(children: [Container(width: 200), SizedBox(height: MediaQuery.of(context).size.height / 4)])', { '/w': 'w-50.vw' }, 'Row(children: [Container(width: MediaQuery.of(context).size.width * 0.5), SizedBox(height: MediaQuery.of(context).size.height / 4)])', { imports, tag: 'Container' }],
     // Here the name means something else.
-    ['Builder(builder: (size) => Container(width: 20))', { '/w': 'w-50.vw' }, 'Builder(builder: (size) => Container(width: MediaQuery.sizeOf(context).width * 0.5))', { before, tag: 'Container' }],
+    ['LayoutBuilder(builder: (context, size) => Container(width: 20))', { '/w': 'w-50.vw' }, 'LayoutBuilder(builder: (context, size) => Container(width: MediaQuery.sizeOf(context).width * 0.5))', { before, tag: 'Container' }],
   ]) {
     const { tag = nameOf(widget), ...about } = more
     const now = (await edited(widget, dress(tag, changes), { files, ...about })).code(PAGE)

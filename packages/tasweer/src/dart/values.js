@@ -97,7 +97,7 @@ export function isLiving(node, at) {
   const home = name && at.way.findLast((one) => one.type !== 'File' && madeBy(one).has(name))
   if (!home) return false
   const param = home.params?.list.find((p) => p.name === name)
-  if (param) return param.of?.name !== 'BuildContext' && name !== contextAt(at.way, false)
+  if (param) return param.of?.name !== 'BuildContext' && name !== contextAt(at, false)
   return !/^(Class|Block|CaseLines)$/.test(home.type) || (e.type === 'Member' && e.name === 'value') || turnedIn(home).has(name)
 }
 
@@ -108,7 +108,7 @@ export function isLiving(node, at) {
 function behindContext(node, at) {
   const e = bare(node)
   const of = e?.type === 'Member' ? bare(e.value) : null
-  const isAsked = at.ofContext ? e?.type === 'Name' || of?.type === 'This' : of?.type === 'Name' && of.name === contextAt(at.way, false)
+  const isAsked = at.ofContext ? e?.type === 'Name' || of?.type === 'This' : of?.type === 'Name' && of.name === contextAt(at, false)
   const said = isAsked ? at.libraries?.ofContext(at.scope).get(e.name) : null
   if (!said) return null
   const { code, node: value } = valueOf(said.value)
@@ -635,7 +635,7 @@ export function themed(parts, at) {
     return [best.name + (isOpen ? '!' : ''), ...wanted.slice(best.size)].join('.')
   }
   // Where there is no context, a file that asks GetX for the theme goes on like that.
-  const context = contextAt(at.way) ?? (hasGet(at) && /\bGet\.(theme|textTheme)\b/.test(at.code) ? null : contextFor(at))
+  const context = contextAt(at) ?? (hasGet(at) && /\bGet\.(theme|textTheme)\b/.test(at.code) ? null : contextFor(at))
   const [first, ...rest] = parts
   const given = isAdded(first) && (at.libraries?.find(at.scope, first) ?? at.abroad?.(first))?.of
   if (!context && (given || !hasGet(at))) throw new EditError('Здесь код не знает темы приложения. Выберите цвет или стиль, который не из неё.')

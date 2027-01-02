@@ -137,7 +137,8 @@ export function addImports(s, mod, wanted = [], more = []) {
     }
     const thing = libraries.named(libraries.where(uri, unit.path), name)
     const there = libraries.find(unit, name)
-    if (!isHidden && (isSame(there, thing) || (there && !thing))) continue
+    const isTwofold = !mod.names.has(name) && libraries.isTwofold(unit, name)
+    if (!isHidden && !isTwofold && (isSame(there, thing) || (there && !thing))) continue
     const known = head.imports.find((line) => line.as && isSame(libraries.gives({ path: head.path, imports: [line] }, name, line.as)?.thing, thing))
     if (known) {
       locals.set(name, `${known.as}.${name}`)
@@ -238,11 +239,13 @@ export function isUsedInside(libraries, line, file, mod) {
   return false
 }
 
-/** The files that are parts of this one, as the drafts make them. They have no imports of their own, and get all that they need by those here. */
-export function partsOf({ unit }) {
+/** The other files of the library that this one belongs to, as the drafts make them. What stands in one of them is known in all. */
+export function besideOf({ unit }) {
   const { libraries, nowIn } = librariesNow()
-  return unit.parts.length ? libraries.libraryOf(unit).slice(1).map((part) => nowIn?.(part) ?? { ast: treeOf(part), code: part.code }) : []
+  return libraries.libraryOf(unit).filter((one) => one.path !== unit.path).map((one) => nowIn?.(one) ?? { ast: treeOf(one), code: one.code })
 }
+/** Those that are parts of this one. They have no imports of their own, and get all that they need by those here. */
+export const partsOf = (mod) => (mod.unit.parts.length ? besideOf(mod) : [])
 /** Names that a file takes from others, and those that whole libraries go by in it. The lines that bring and give them, `import 'a.dart' show A`, use none themselves. */
 const takenIn = ({ ast }) => new Set(freeNames({ ...ast, list: ast.list.filter(({ type }) => !/^(Import|Export)$/.test(type)) }))
 

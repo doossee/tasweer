@@ -3,7 +3,7 @@ import { knowSteps, type MADE, type SizeKind } from 'tasweer/classes'
 
 import type { Away } from './dragged'
 import { RETURNED } from './frame'
-import type { Seen } from './asis'
+import type { Seen, SeenBlock } from './asis'
 import { turns } from './turns'
 
 /**
@@ -716,9 +716,9 @@ async function call<T>(name: string, body?: object): Promise<T> {
 }
 
 /** Keeps blocks on the server as they are now, to be pasted under this name. */
-export const copyBlocks = (ids: string[], clip: string, seen: (Seen | null)[]) => call<object>('copy', { ids, clip, seen })
+export const copyBlocks = (ids: string[], clip: string, seen: SeenBlock[]) => call<object>('copy', { ids, clip, seen })
 /** Why the drafts would not take this, or null when they would. `clip` is what was copied before, or the blocks as they are now, with what the page shows of them. */
-export const findRefusal = (query: { edit: EditInput[] } | { place: Place; clip: string } | { place: Place; clip: string[]; seen: (Seen | null)[] }) => call<{ why: string | null }>('fits', query).then(({ why }) => why)
+export const findRefusal = (query: { edit: EditInput[] } | { place: Place; clip: string } | { place: Place; clip: string[]; seen: SeenBlock[] }) => call<{ why: string | null }>('fits', query).then(({ why }) => why)
 export const lookAtGit = () => call<{ branches: Branch[] }>('git-look', {})
 /** What an update would bring, the newest first: from the branch itself, or from another one. */
 export const getNews = (from?: string) => call<{ changes: Change[] }>('git-news', { from })

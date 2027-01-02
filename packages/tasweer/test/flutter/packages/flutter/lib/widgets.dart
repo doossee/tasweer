@@ -1,5 +1,8 @@
 // A made-up Flutter for tests: what its widgets are told, and nothing that they do.
 
+import 'dart:math' as math;
+import 'dart:ui' as ui show ImageFilter;
+
 abstract class Key {
   const Key();
 }
@@ -17,6 +20,7 @@ abstract class BuildContext {}
 
 typedef VoidCallback = void Function();
 typedef WidgetBuilder = Widget Function(BuildContext context);
+typedef ValueChanged<T> = void Function(T value);
 
 abstract class Widget {
   const Widget({this.key});
@@ -85,9 +89,9 @@ class TextDecoration {
 
 class EdgeInsets {
   const EdgeInsets.fromLTRB(this.left, this.top, this.right, this.bottom);
-  const EdgeInsets.all(double value);
+  const EdgeInsets.all(double value) : left = value, top = value, right = value, bottom = value;
   const EdgeInsets.only({this.left = 0.0, this.top = 0.0, this.right = 0.0, this.bottom = 0.0});
-  const EdgeInsets.symmetric({double vertical = 0.0, double horizontal = 0.0});
+  const EdgeInsets.symmetric({double vertical = 0.0, double horizontal = 0.0}) : left = horizontal, top = vertical, right = horizontal, bottom = vertical;
   static const EdgeInsets zero = EdgeInsets.only();
   final double left;
   final double top;
@@ -162,46 +166,70 @@ class DecorationImage {
   final AlignmentGeometry alignment;
 }
 
-class Offset {
-  const Offset(double dx, double dy);
+abstract class OffsetBase {
+  const OffsetBase(this._dx, this._dy);
+  final double _dx;
+  final double _dy;
 }
 
-class Size {
-  const Size(double width, double height);
-  const Size.square(double dimension);
-  const Size.fromHeight(double height);
+class Offset extends OffsetBase {
+  const Offset(super.dx, super.dy);
+  Offset.fromDirection(double direction, [double distance = 1.0]) : super(distance * math.cos(direction), distance * math.sin(direction));
+  static const Offset zero = Offset(0.0, 0.0);
+}
+
+class Size extends OffsetBase {
+  const Size(super.width, super.height);
+  const Size.square(double dimension) : super(dimension, dimension);
+  const Size.fromHeight(double height) : super(double.infinity, height);
   static const Size infinite = Size(double.infinity, double.infinity);
 }
 
 class BoxConstraints {
   const BoxConstraints({this.minWidth = 0.0, this.maxWidth = double.infinity, this.minHeight = 0.0, this.maxHeight = double.infinity});
+  const BoxConstraints.tightFor({double? width, double? height}) : minWidth = width ?? 0.0, maxWidth = width ?? double.infinity, minHeight = height ?? 0.0, maxHeight = height ?? double.infinity;
   const BoxConstraints.expand({double? width, double? height}) : minWidth = width ?? double.infinity, maxWidth = width ?? double.infinity, minHeight = height ?? double.infinity, maxHeight = height ?? double.infinity;
   final double minWidth;
   final double maxWidth;
   final double minHeight;
   final double maxHeight;
+  BoxConstraints tighten({double? width, double? height}) => this;
 }
 
 class Radius {
-  const Radius.circular(double radius);
+  const Radius.circular(double radius) : this.elliptical(radius, radius);
+  const Radius.elliptical(this.x, this.y);
   static const Radius zero = Radius.circular(0);
+  final double x;
+  final double y;
 }
 
 class BorderRadius {
-  BorderRadius.circular(double radius);
-  const BorderRadius.all(Radius radius);
-  const BorderRadius.only({Radius topLeft, Radius topRight, Radius bottomLeft, Radius bottomRight});
-  const BorderRadius.vertical({Radius top, Radius bottom});
+  BorderRadius.circular(double radius) : this.all(Radius.circular(radius));
+  const BorderRadius.all(Radius radius) : this.only(topLeft: radius, topRight: radius, bottomLeft: radius, bottomRight: radius);
+  const BorderRadius.only({this.topLeft = Radius.zero, this.topRight = Radius.zero, this.bottomLeft = Radius.zero, this.bottomRight = Radius.zero});
+  const BorderRadius.vertical({Radius top = Radius.zero, Radius bottom = Radius.zero}) : this.only(topLeft: top, topRight: top, bottomLeft: bottom, bottomRight: bottom);
   static const BorderRadius zero = BorderRadius.all(Radius.zero);
+  final Radius topLeft;
+  final Radius topRight;
+  final Radius bottomLeft;
+  final Radius bottomRight;
 }
 
 class BorderSide {
-  const BorderSide({Color color = const Color(0xFF000000), double width = 1.0});
+  const BorderSide({this.color = const Color(0xFF000000), this.width = 1.0});
+  static const BorderSide none = BorderSide(width: 0.0);
+  final Color color;
+  final double width;
 }
 
 class Border {
-  const Border({BorderSide top, BorderSide right, BorderSide bottom, BorderSide left});
+  const Border({this.top = const BorderSide(), this.right = const BorderSide(), this.bottom = const BorderSide(), this.left = const BorderSide()});
   factory Border.all({Color color = const Color(0xFF000000), double width = 1.0}) => const Border();
+  final BorderSide top;
+  final BorderSide right;
+  final BorderSide bottom;
+  final BorderSide left;
 }
 
 class BoxShadow {
@@ -277,10 +305,15 @@ class DefaultTextStyle extends StatelessWidget {
   const DefaultTextStyle({super.key, required this.style, required this.child});
   final TextStyle style;
   final Widget child;
+
+  static Widget merge({Key? key, TextStyle? style, required Widget child}) {
+    return Builder(builder: (BuildContext context) => DefaultTextStyle(key: key, style: style!, child: child));
+  }
 }
 
 class Container extends StatelessWidget {
-  Container({super.key, this.alignment, this.padding, this.color, this.decoration, double? width, double? height, this.constraints, this.margin, this.child});
+  Container({super.key, this.alignment, this.padding, this.color, this.decoration, double? width, double? height, BoxConstraints? constraints, this.margin, this.child})
+      : constraints = (width != null || height != null) ? constraints?.tighten(width: width, height: height) ?? BoxConstraints.tightFor(width: width, height: height) : constraints;
   final Alignment? alignment;
   final EdgeInsets? padding;
   final Color? color;
@@ -362,6 +395,114 @@ class IntrinsicHeight extends Widget {
 class LayoutBuilder extends Widget {
   const LayoutBuilder({super.key, required this.builder});
   final Widget Function(BuildContext context, BoxConstraints constraints) builder;
+}
+
+class Builder extends StatelessWidget {
+  const Builder({super.key, required this.builder});
+  final WidgetBuilder builder;
+}
+
+abstract class Listenable {
+  const Listenable();
+}
+
+abstract class ValueListenable<T> extends Listenable {
+  const ValueListenable();
+  T get value;
+}
+
+abstract class Animation<T> extends ValueListenable<T> {
+  const Animation();
+}
+
+class AnimationController extends Animation<double> {
+  AnimationController({double? value, required Object vsync});
+}
+
+abstract class Notification {
+  const Notification();
+}
+
+class ScrollNotification extends Notification {
+  const ScrollNotification();
+}
+
+class NotificationListener<T extends Notification> extends StatelessWidget {
+  const NotificationListener({super.key, this.onNotification, required this.child});
+  final bool Function(T)? onNotification;
+  final Widget child;
+}
+
+class TextEditingController extends ValueListenable<String> {
+  TextEditingController({String? text});
+}
+
+class FocusNode extends Listenable {
+  FocusNode({String? debugLabel});
+}
+
+class ScrollController extends Listenable {
+  ScrollController({double initialScrollOffset = 0.0});
+}
+
+class AlwaysStoppedAnimation<T> extends Animation<T> {
+  const AlwaysStoppedAnimation(this.value);
+  @override
+  final T value;
+}
+
+class ValueNotifier<T> extends ValueListenable<T> {
+  ValueNotifier(this._value);
+  T _value;
+  @override
+  T get value => _value;
+  set value(T newValue) => _value = newValue;
+}
+
+class AsyncSnapshot<T> {
+  T? get data => throw '';
+  bool get hasData => throw '';
+}
+
+class StreamBuilder<T> extends StatefulWidget {
+  const StreamBuilder({super.key, this.stream, required this.builder});
+  final Object? stream;
+  final Widget Function(BuildContext context, AsyncSnapshot<T> snapshot) builder;
+}
+
+/// What it is told for its `position` it has by another name.
+class SlideTransition extends StatefulWidget {
+  const SlideTransition({super.key, required Animation<Offset> position, this.child}) : listenable = position;
+  final Listenable listenable;
+  final Widget? child;
+}
+
+class FadeTransition extends Widget {
+  const FadeTransition({super.key, required this.opacity, this.child});
+  final Animation<double> opacity;
+  final Widget? child;
+}
+
+class Matrix4 {
+  factory Matrix4.rotationZ(double radians) => Matrix4._();
+  factory Matrix4.zero() = Matrix4._;
+  Matrix4._() : _m4storage = Float64List(16);
+  final Float64List _m4storage;
+}
+
+class Transform extends Widget {
+  const Transform({super.key, required this.transform, this.child});
+  Transform.rotate({super.key, required double angle, this.child}) : transform = Matrix4.rotationZ(angle);
+  Transform.translate({super.key, required Offset offset, this.child}) : transform = Matrix4.rotationZ(0);
+  final Matrix4 transform;
+  final Widget? child;
+}
+
+class ImageFiltered extends Widget {
+  const ImageFiltered({super.key, required this.imageFilter, this.enabled = true, this.child});
+  final ui.ImageFilter imageFilter;
+  final bool enabled;
+  final Widget? child;
 }
 
 typedef TransitionBuilder = Widget Function(BuildContext context, Widget? child);
@@ -505,9 +646,33 @@ class SliverGridDelegateWithFixedCrossAxisCount extends SliverGridDelegate {
 }
 
 class GridView extends StatelessWidget {
-  GridView.builder({super.key, this.padding, required this.gridDelegate, required Widget Function(BuildContext context, int index) itemBuilder, int? itemCount});
+  GridView({super.key, this.padding, required this.gridDelegate, List<Widget> children = const <Widget>[]}) : childrenDelegate = SliverChildListDelegate(children);
+  GridView.builder({super.key, this.padding, required this.gridDelegate, required Widget Function(BuildContext context, int index) itemBuilder, int? itemCount}) : childrenDelegate = SliverChildBuilderDelegate(itemBuilder, childCount: itemCount);
   final EdgeInsets? padding;
   final SliverGridDelegate gridDelegate;
+  final SliverChildDelegate childrenDelegate;
+}
+
+abstract class SliverChildDelegate {
+  const SliverChildDelegate();
+}
+
+class SliverChildBuilderDelegate extends SliverChildDelegate {
+  const SliverChildBuilderDelegate(this.builder, {this.childCount});
+  final Widget? Function(BuildContext context, int index) builder;
+  final int? childCount;
+}
+
+class SliverChildListDelegate extends SliverChildDelegate {
+  const SliverChildListDelegate(this.children);
+  final List<Widget> children;
+}
+
+class SliverList extends Widget {
+  const SliverList({super.key, required this.delegate});
+  SliverList.builder({super.key, required Widget? Function(BuildContext context, int index) itemBuilder, int? itemCount}) : delegate = SliverChildBuilderDelegate(itemBuilder, childCount: itemCount);
+  SliverList.list({super.key, required List<Widget> children}) : delegate = SliverChildListDelegate(children);
+  final SliverChildDelegate delegate;
 }
 
 class ListView extends StatelessWidget {
@@ -528,10 +693,18 @@ class SingleChildScrollView extends StatelessWidget {
   final Widget? child;
 }
 
+class PageController {
+  PageController({this.initialPage = 0, this.viewportFraction = 1.0});
+  final int initialPage;
+  final double viewportFraction;
+}
+
 class PageView extends StatefulWidget {
-  PageView({super.key, this.scrollDirection = Axis.horizontal, this.children = const <Widget>[]});
+  PageView({super.key, this.scrollDirection = Axis.horizontal, this.controller, List<Widget> children = const <Widget>[]}) : childrenDelegate = SliverChildListDelegate(children);
+  PageView.builder({super.key, this.scrollDirection = Axis.horizontal, this.controller, required Widget? Function(BuildContext context, int index) itemBuilder, int? itemCount}) : childrenDelegate = SliverChildBuilderDelegate(itemBuilder, childCount: itemCount);
   final Axis scrollDirection;
-  final List<Widget> children;
+  final PageController? controller;
+  final SliverChildDelegate childrenDelegate;
 }
 
 class CustomScrollView extends StatelessWidget {

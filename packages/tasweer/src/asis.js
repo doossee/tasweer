@@ -1,5 +1,5 @@
 // A block the way the page shows it now. Such a copy of it can stand where nobody knows its data: what it says and how it looks is written right into its code.
-import { EditError } from './errors.js'
+import { EditError, LACKS } from './errors.js'
 import { askedOfThis } from './homes.js'
 import { quoteOf } from './imports.js'
 import { indentAt, step } from './layout.js'
@@ -16,7 +16,6 @@ import { homeIn } from './reach.js'
  * @typedef {{ is: 'block', id: string | null, told: Record<string, Told>, kids?: Told }} Seen
  */
 
-export const LACKS = 'Этот блок показывает данные, которых здесь нет.'
 /** Code that is longer is no block any more but a list of data. */
 const LONG = 12000
 /** A value that is wider goes on in the next lines. */

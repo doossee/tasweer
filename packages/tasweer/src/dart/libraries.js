@@ -6,9 +6,12 @@ import { read } from './syntax.js'
 /**
  * @typedef {{ name: string, prefix: string | null, args: Kind[], maybe: boolean, makes?: boolean, gives?: boolean, takes?: { name: string | null, kind: Kind | null }[] }} Kind the type of a value. `makes` is set for a function, and then the name is that of what it gives,
  *   `gives` tells whether that may be nothing, and `takes` is what the function is told, with null for the name of what is told by its place
- * @typedef {{ name: string, inside?: string, named: boolean, required: boolean, kind: Kind | null, value: string | null, note?: string }} Told what a constructor is told. `inside` is what its class calls that, where it is not the same
- * @typedef {{ name: string, isConst: boolean, told: Told[], hands?: string, asks?: string[] }} Way one way to make a thing. The usual one has the name '', `hands` is what it tells the class before: `super(code, fontFamily: 'Lucide')`,
- *   and `asks` is what has to be so with what it is told: `assert(text != null || icon != null)`
+ * @typedef {{ name: string, inside?: string, named: boolean, required: boolean, kind: Kind | null, value: string | null, note?: string, fields?: string[], goes?: Goes[] }} Told what a constructor is told. `inside` is what its class calls that, where it
+ *   is not the same, `fields` are those where the thing keeps it just as it is, and `goes` tells where else that is done
+ * @typedef {{ to?: Kind, isOwn?: boolean, way: string, as: string | number }} Goes what a constructor is told goes on to another one, and there it is told `as` this, or as the nth of those without a name. That one is of the class before it, of another class
+ *   that it stands for, or `isOwn`
+ * @typedef {{ name: string, isConst: boolean, told: Told[], hands?: string, asks?: string[], isFree?: boolean, to?: { kind: Kind, way: string } }} Way one way to make a thing. The usual one has the name '', `hands` is what it tells the class before:
+ *   `super(code, fontFamily: 'Lucide')`, and `asks` is what has to be so with what it is told: `assert(text != null || icon != null)`. A factory `isFree` to give whatever it likes, or stands for a constructor of another class: `factory Product(…) = _Product;`
  * @typedef {{
  *   sort: 'class' | 'enum' | 'extension' | 'function' | 'value' | 'type' | 'file', name: string, unit: Unit, parent?: Kind | null, also?: Kind[], isAbstract?: boolean, ways?: Map<string, Way>,
  *   values?: string[], fixed?: Map<string, { kind: Kind | null, value: string | null, isConst: boolean }>, kind?: Kind | null, value?: string | null, isConst?: boolean, note?: string,
@@ -48,11 +51,46 @@ function noteAbove(code, start) {
 }
 
 /** What a constructor is told. `this.title` has the type of the field, and `super.key` that of the same thing in the class before. */
-function toldBy(params, fields, code) {
+function toldBy(params, fields, code, kept = new Map()) {
   return params.list.map((p) => ({
     name: askedAs(p), ...(askedAs(p) !== p.name && { inside: p.name }), named: p.named, required: !p.optional, kind: kindOf(p.of) ?? (p.from === 'this' ? (fields.get(p.name)?.kind ?? null) : null),
-    value: sliceOf(code, p.value), ...(p.from === 'super' && { above: true }), note: noteAbove(code, p.start) ?? fields.get(p.name)?.note,
+    value: sliceOf(code, p.value), ...(p.from === 'super' && { above: true }), note: noteAbove(code, p.start) ?? fields.get(p.name)?.note, ...kept.get(p),
   }))
+}
+/** Which of these a piece of code hands on as it is, `title` or `title ?? ''`. */
+const handedOn = (params, value) => {
+  const e = value?.type === 'Binary' && value.sign === '??' ? value.left : value
+  return e?.type === 'Name' ? params.find((p) => p.name === e.name && !p.from) : undefined
+}
+/** The constructor that a factory stands for. `= Card.small` looks like a class of a library that goes by the name of Card. */
+function standsFor({ to, toWay }) {
+  if (!to) return null
+  const isWay = /^_*[A-Z]/.test(to.prefix ?? '')
+  return { kind: { ...kindOf(to), ...(isWay && { name: to.prefix, prefix: null }) }, way: isWay ? to.name : (toWay ?? '') }
+}
+/**
+ * Where a thing keeps what a constructor is told: in fields of its own, `this.title` or `: _title = title`, or wherever the one keeps it that it is handed on to.
+ * @returns {Map<object, { fields?: string[], goes?: Goes[] }>}
+ */
+function keptBy({ params: { list }, starts = [], ...way }) {
+  const kept = new Map()
+  const add = (p, sort, one) => p && kept.set(p, { ...kept.get(p), [sort]: [...(kept.get(p)?.[sort] ?? []), one] })
+  const nthOf = (one, all, isNamed) => all.filter((other) => !isNamed(other)).indexOf(one)
+  const asOf = (p, all) => (p.named ? askedAs(p) : nthOf(p, all, ({ named }) => named))
+  const other = standsFor(way)
+  if (other) {
+    for (const p of list) add(p, 'goes', { to: other.kind, way: other.way, as: asOf(p, list) })
+    return kept
+  }
+  const call = starts.map(({ value }) => value).find((value) => value?.type === 'Call' && /^(This|Super)$/.test((value.callee.value ?? value.callee).type))
+  const goal = { ...((call?.callee.value ?? call?.callee)?.type === 'This' && { isOwn: true }), way: call?.callee.type === 'Member' ? call.callee.name : '' }
+  const above = list.filter(({ from }) => from === 'super')
+  for (const p of list) if (p.from === 'this' || p.field) add(p, 'fields', p.name)
+  for (const p of above) add(p, 'goes', { ...goal, as: asOf(p, above) })
+  for (const { value } of starts) if (value?.type === 'Assign') add(handedOn(list, value.right), 'fields', value.left.name)
+  const all = call?.args.list ?? []
+  for (const arg of all) add(handedOn(list, arg.value), 'goes', { ...goal, as: arg.name ?? nthOf(arg, all, ({ name }) => name) })
+  return kept
 }
 
 const styles = new Map()
@@ -83,6 +121,28 @@ export const functionOf = (thing) => codeOf(thing, 'NamedFunction')
 /** A function that a class has for everybody, `Toast.show(…)`, or one that each of its things has. */
 export const methodOf = (thing, name, isShared = true) => codeOf(thing, 'Class')?.list.find((line) => line.type === 'Method' && line.name === name && line.words.has('static') === isShared) ?? null
 
+/**
+ * What each thing of a class keeps, also what it has for nobody else, without what the class before has.
+ * @returns {{ name: string, value: string | null, isFinal: boolean, isLate: boolean }[]} `value` is what such a field begins with
+ */
+export function keptIn(thing) {
+  const { code } = thing.unit
+  const { list = [], params } = codeOf(thing, 'Class') ?? {}
+  return [
+    ...(params?.list.filter((p) => p.field).map(({ name }) => ({ name, value: null, isFinal: true, isLate: false })) ?? []),
+    ...list.flatMap(({ type, words, list }) => (type === 'Field' && !words.has('static') ? list.map(({ name, value }) => ({ name, value: sliceOf(code, value), isFinal: words.has('final'), isLate: words.has('late') })) : [])),
+  ]
+}
+
+/**
+ * What one of the constructors of a class puts into the fields by itself, `: _type = _kMode`.
+ * @returns {Map<string, string>}
+ */
+export function setBy(thing, way) {
+  const { starts = [] } = codeOf(thing, 'Class')?.list.find((line) => line.type === 'Constructor' && (line.name ?? '') === way) ?? {}
+  return new Map(starts.flatMap(({ value }) => (value?.type === 'Assign' ? [[value.left.name, sliceOf(thing.unit.code, value.right)]] : [])))
+}
+
 /** The code of Flutter itself. Newer apps take Material from a package of its own, which has its version in its name. */
 export const OF_FLUTTER = /\/(packages\/flutter|(material|cupertino)_ui(-[\w.+-]+)?)\/lib\//
 
@@ -110,13 +170,15 @@ function classOf(node, code, unit) {
     }
   }
   const ways = new Map()
-  const add = (name, isConst, params, { starts = [], hands } = {}) => {
+  const add = (name, isConst, way) => {
+    const { params, starts = [] } = way
+    const [hands, to] = [way.type === 'Constructor' && handedBy(way), standsFor(way)]
     const asks = starts.filter((one) => one.type === 'Assert').map((one) => sliceOf(code, one.list[0].value))
-    ways.set(name, { name, isConst, told: toldBy(params, fields, code), ...(hands && { hands: sliceOf(code, hands) }), ...(asks.length && { asks }) })
+    ways.set(name, { name, isConst, told: toldBy(params, fields, code, keptBy(way)), ...(hands && { hands: sliceOf(code, hands) }), ...(asks.length && { asks }), ...(to ? { to } : way.words?.has('factory') && { isFree: true }) })
   }
-  if (node.params) add('', node.words.has('const'), node.params, { starts: node.list.find((m) => m.primary)?.starts })
-  for (const m of node.list) if (m.type === 'Constructor' && !m.primary) add(m.name ?? '', m.words.has('const'), m.params, { starts: m.starts, hands: handedBy(m) })
-  if (!ways.size && node.kind === 'class') add('', false, { list: [] })
+  if (node.params) add('', node.words.has('const'), { params: node.params, starts: node.list.find((m) => m.primary)?.starts })
+  for (const m of node.list) if (m.type === 'Constructor' && !m.primary) add(m.name ?? '', m.words.has('const'), m)
+  if (!ways.size && node.kind === 'class') add('', false, { params: { list: [] } })
   // `static Palette of(BuildContext context)`.
   const of = node.list.find((m) => m.type === 'Method' && m.name === 'of' && m.words.has('static') && /^BuildContext$/.test(m.params.list[0]?.of?.name ?? 'BuildContext') && m.params.list.filter((p) => !p.optional).length === 1)
   const also = [...node.mixed, ...node.keeps].map(kindOf).filter(Boolean)
@@ -154,6 +216,7 @@ export function unitOf(file, code, tree = read(code).file) {
 /** What a file has for others, and what it takes from them. What its functions do is no part of it. */
 const faceOf = ({ imports, exports, parts, of, things }) => JSON.stringify([imports, exports, parts, of, [...things.values()]], (key, value) => (key === 'unit' ? undefined : value instanceof Map ? [...value] : value))
 
+const OF_DART = /^dart:/
 /** Flutter has very much to look through, and no extension that an app would ask for. */
 const OWN = /^(dart:|package:(flutter|material_ui|cupertino_ui)\/)/
 
@@ -356,14 +419,23 @@ export class Libraries {
     }
     return this.heads.found.get(head) ?? null
   }
-  /** The line of imports that a name comes from. */
+  /** The line of imports that a name comes from. What Dart has itself stands back where another library has the same name: `TextStyle` is that of Flutter, also below `import 'dart:ui'`. */
   gives({ path: from, imports }, name, prefix = null) {
+    let found = null
     for (const line of imports) {
-      if ((line.as ?? null) !== prefix || !isLet(line, name)) continue
+      if ((line.as ?? null) !== prefix || !isLet(line, name) || (found && OF_DART.test(line.uri))) continue
       const thing = this.named(this.fileOf(line, from), name)
-      if (thing) return { line, thing }
+      if (thing) found = { line, thing }
+      if (thing && !OF_DART.test(line.uri)) break
     }
-    return null
+    return found
+  }
+
+  /** Whether two lines of imports bring different things by the same name. That is no matter until somebody asks for it there. */
+  isTwofold(scope, name) {
+    const { path: from, imports } = this.headOf(scope)
+    const all = imports.flatMap((line) => (line.as || OF_DART.test(line.uri) ? [] : (this.gives({ path: from, imports: [line] }, name)?.thing ?? [])))
+    return all.some((thing) => thing.unit.path !== all[0].unit.path)
   }
 
   /**
@@ -515,7 +587,7 @@ export class Libraries {
   }
 
   /** What a constructor is told, with what it only hands on to the class before. */
-  toldBy(thing, name = '') {
+  toldBy(thing, name = '', deep = 0) {
     const way = thing.ways?.get(name)
     return (way?.told ?? []).map((told) => {
       if (told.kind || !told.above) return told
@@ -523,8 +595,36 @@ export class Libraries {
         const same = [...(at.ways?.values() ?? [])].flatMap((w) => w.told).find((t) => t.name === told.name && t.kind)
         if (same) return { ...told, kind: same.kind }
       }
-      return told
+      // What goes up by its place only may be called otherwise there.
+      const { way, as } = told.goes?.find(({ to, isOwn }) => !to && !isOwn) ?? {}
+      const up = typeof as === 'number' && deep < 20 ? this.parentOf(thing) : null
+      const kind = up && this.toldBy(up, way, deep + 1).filter((one) => !one.named)[as]?.kind
+      return kind ? { ...told, kind } : told
     })
+  }
+  /**
+   * The names under which a thing has what one of its constructors is told, just as it is told.
+   * @param {Told} told one of those of `way`
+   * @returns {string[]}
+   */
+  fieldsFor(thing, told, deep = 0) {
+    const further = (deep < 20 && told.goes ? told.goes : []).flatMap(({ to, isOwn, way, as }) => {
+      const home = isOwn ? thing : to ? this.find(thing.unit, to.name, to.prefix) : this.parentOf(thing)
+      const theirs = home?.ways?.get(way)?.told ?? []
+      const next = typeof as === 'number' ? theirs.filter((one) => !one.named)[as] : theirs.find((one) => one.named && one.name === as)
+      return next ? this.fieldsFor(home, next, deep + 1) : []
+    })
+    return [...new Set([...(told.fields ?? []), ...further])]
+  }
+  /**
+   * The class of what a constructor makes. A factory may stand for one of another class, `const factory Product(…) = _Product;`.
+   * @returns {Thing | null} null where only the code of the factory knows it
+   */
+  madeBy(thing, name, deep = 0) {
+    const { to, isFree } = thing.ways.get(name) ?? { isFree: true }
+    if (!to) return isFree ? null : thing
+    const next = this.find(thing.unit, to.kind.name, to.kind.prefix)
+    return next?.ways?.has(to.way) && deep < 20 ? this.madeBy(next, to.way, deep + 1) : null
   }
   /** The enum behind the type of a value: what there is to choose from. */
   choicesOf(thing, kind) {

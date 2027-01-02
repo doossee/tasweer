@@ -1367,14 +1367,14 @@ class Reader {
       if (v === 'factory') words.add('factory')
       if (isOwn) {
         this.eat('.')
-        return this.constructorRest(start, words, notes, this.isName() || this.is('new') ? this.next().v : null)
+        return this.constructorRest(start, words, notes, null, this.isName() || this.is('new') ? this.next().v : null)
       }
-      this.next()
-      return this.constructorRest(start, words, notes, this.eat('.') ? this.next().v : null)
+      const at = this.next()
+      return this.constructorRest(start, words, notes, at, this.eat('.') ? this.next().v : null)
     }
     if (home && v === home && (next.v === '(' || (next.v === '.' && this.peek(2).t === NAME && this.peek(3).v === '('))) {
-      this.next()
-      return this.constructorRest(start, words, notes, this.eat('.') ? this.next().v : null)
+      const at = this.next()
+      return this.constructorRest(start, words, notes, at, this.eat('.') ? this.next().v : null)
     }
     const isAccess = (i) => (this.words[i].v === 'get' || this.words[i].v === 'set') && this.words[i].t === NAME && this.words[i + 1].t === NAME && !['=', ';', ','].includes(this.words[i + 2].v) || (this.words[i].v === 'get' && this.words[i + 1].t === NAME && ['=>', '{', ';', 'async', 'sync'].includes(this.words[i + 2].v))
     const isOperator = (i) => this.words[i].v === 'operator' && this.words[i].t === NAME && (OPERATORS.has(this.words[i + 1].v) && this.words[i + 1].t === SIGN)
@@ -1420,17 +1420,19 @@ class Reader {
     this.need(';')
     return this.node('Field', start, { words, of: returns, list, notes })
   }
-  constructorRest(start, words, notes, name) {
+  /** @param {object | null} at the word that says the name of the class there */
+  constructorRest(start, words, notes, at, name) {
     const params = this.params()
     const starts = this.initializers()
     let to = null
+    let toWay = null
     let body = null
     if (this.eat('=')) {
       to = this.type()
-      if (this.eat('.')) this.next()
+      if (this.eat('.')) toWay = this.next().v
       this.need(';')
     } else body = this.body()
-    return this.node('Constructor', start, { words, name, params, starts, to, body, notes })
+    return this.node('Constructor', start, { words, name, at: at && { start: at.s, end: at.e }, params, starts, to, toWay, body, notes })
   }
   /** `: size = 1, super(key: key)` */
   initializers() {

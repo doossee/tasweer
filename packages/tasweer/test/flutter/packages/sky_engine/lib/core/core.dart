@@ -28,7 +28,13 @@ class Duration {
 }
 
 class DateTime {
+  DateTime(int year, [int month = 1, int day = 1, int hour = 0, int minute = 0, int second = 0, int millisecond = 0, int microsecond = 0]);
+  DateTime.utc(int year, [int month = 1, int day = 1, int hour = 0, int minute = 0, int second = 0, int millisecond = 0, int microsecond = 0]);
   DateTime.now();
+}
+
+abstract interface class Uri {
+  static Uri parse(String uri) => throw '';
 }
 
 void print(Object? object) {}

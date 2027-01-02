@@ -1,21 +1,31 @@
 // What the code calls the thing that tells a widget where it stands, and how a function can get it that has none, `Widget _title() => …`: whoever calls it hands on its own.
 import { children } from '../nodes.js'
 import { homeOf, knowsItself, madeBy, membersOf, namedIn, typeAround } from './names.js'
+import { handedAs } from './narrow.js'
 
 /**
  * @typedef {{ way: object[], scope: object, libraries: import('./libraries.js').Libraries, codeOf?: (unit: object) => string }} Place what stands around a piece of the code. `codeOf` tells what is written in another file by now
- * @typedef {{ call: object, name: string }[]} Calls all calls of a function, and what each of them can call the context
+ * @typedef {{ use: object[], name: string }[]} Calls all places that ask for a function or a getter, as the ways there, and what each of them can call the context
  */
 
+const heard = new WeakMap()
+/** What a function is told as the context where only those who call it say so: `builder: (ctx) => …`. */
+function heardBy(way, { libraries, ...at }) {
+  const node = way.at(-1)
+  if (node.type !== 'Function' || !libraries) return undefined
+  if (heard.get(node)?.version !== libraries.version) heard.set(node, { version: libraries.version, own: node.params.list.find((p) => !p.of && !/^_+$/.test(p.name) && handedAs(p.name, { ...at, libraries, way })?.name === 'BuildContext') })
+  return heard.get(node).own
+}
 /**
  * What the code there calls the thing that tells a widget where it stands, or null where there is none.
- * @param {object[]} way
+ * @param {{ way: object[] } & Partial<Place>} at
  * @param {boolean} [isSure] false to name also one that may be missing, `BuildContext? context`: nothing new can count on that
  */
-export function contextAt(way, isSure = true) {
+export function contextAt(at, isSure = true) {
+  const { way } = at
   for (const [i, node] of [...way.entries()].reverse()) {
     const params = node.params?.list ?? []
-    const own = params.find((p) => p.of?.name === 'BuildContext') ?? params.find((p) => p.name === 'context')
+    const own = params.find((p) => p.of?.name === 'BuildContext') ?? params.find((p) => p.name === 'context') ?? heardBy(way.slice(0, i + 1), at)
     // A painter may call its canvas so, and what is around it goes by another name there.
     if (own?.of && own.of.name !== 'BuildContext') return null
     if (own && own.name !== '_') return isSure && own.of?.maybe ? null : own.name
@@ -25,9 +35,12 @@ export function contextAt(way, isSure = true) {
   return null
 }
 
+const CALLED = /^(NamedFunction|Method)$/
+/** A getter can be made a function, and so be told something as well. */
+const TOLD = /^(NamedFunction|Method|Getter)$/
 /** The function of a file or of a class that a place is in, by its number on the way. */
-export function outerIn(way) {
-  const i = way.findIndex(({ type }) => type === 'NamedFunction' || type === 'Method')
+export function outerIn(way, isIt = CALLED) {
+  const i = way.findIndex(({ type }) => isIt.test(type))
   return i > 0 && way[i + 1] === way[i].body && /^(File|Class)$/.test(way[i - 1].type) ? i : -1
 }
 const isOwn = (name) => name.startsWith('_')
@@ -115,6 +128,8 @@ export function callsOf(way, at) {
   const uses = usesOf(way, at)
   return uses?.every((use) => use.at(-2).type === 'Call' && use.at(-2).callee === use.at(-1)) ? uses : null
 }
+/** The same for a getter. Nobody gives a function a new value, and so one that is also set stays what it is. */
+const readsOf = (way, at) => (way.at(-2).list.some(({ type, name }) => type === 'Setter' && name === way.at(-1).name) ? null : usesOf(way, at))
 
 /**
  * The functions that have to be told the context so that a place knows it.
@@ -123,19 +138,19 @@ export function callsOf(way, at) {
  */
 export function hearersOf(at, found = new Map()) {
   const { way } = at
-  const i = outerIn(way)
+  const i = outerIn(way, TOLD)
   if (i < 0) return null
   if (found.has(way[i])) return found
   // Something else goes by that name there.
   if (homeOf(way, 'context') || !at.libraries?.find(at.scope, 'BuildContext')) return null
-  const uses = callsOf(way.slice(0, i + 1), { ...at, way })
+  const uses = (way[i].type === 'Getter' ? readsOf : callsOf)(way.slice(0, i + 1), { ...at, way })
   if (!uses?.length) return null
   const calls = []
   found.set(way[i], calls)
   for (const use of uses) {
-    const name = contextAt(use)
+    const name = contextAt({ ...at, way: use })
     if (!name && !hearersOf({ ...at, way: use }, found)) return null
-    calls.push({ call: use.at(-2), name: name ?? 'context' })
+    calls.push({ use, name: name ?? 'context' })
   }
   return found
 }
@@ -143,9 +158,9 @@ export function hearersOf(at, found = new Map()) {
 const kept = new WeakMap()
 /** What new code may call the context there: the name that it has, or the one that it gets when the function is told it. @param {Place} at @returns {string | null} */
 export function contextFor(at) {
-  const name = contextAt(at.way)
+  const name = contextAt(at)
   if (name || !at.libraries) return name
-  const fn = at.way[outerIn(at.way)]
+  const fn = at.way[outerIn(at.way, TOLD)]
   if (!fn || homeOf(at.way, 'context')) return null
   const { version } = at.libraries
   if (kept.get(fn)?.version !== version) kept.set(fn, { version, isHeard: Boolean(hearersOf(at)) })
@@ -156,7 +171,7 @@ export function contextFor(at) {
 export function askingIn(file) {
   const found = new Map()
   for (const way of namedIn('context', [file])) {
-    const i = way.at(-1).type === 'Name' ? outerIn(way) : -1
+    const i = way.at(-1).type === 'Name' ? outerIn(way, TOLD) : -1
     const key = i > 0 ? `${way[i - 1].name ?? way[i - 1].start} ${way[i].name}` : null
     if (key && !found.has(key) && !homeOf(way, 'context')) found.set(key, way)
   }
