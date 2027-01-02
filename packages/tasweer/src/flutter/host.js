@@ -23,7 +23,7 @@ import { Letters, LIST } from './letters.js'
 import { holdLine, LINE } from './lines.js'
 import { FILES } from './manifest.js'
 import { goOut, OUT } from './outside.js'
-import { codeIn, Gone, isMadeOf, onceInData } from './once.js'
+import { codeIn, Gone, isMadeOf, isOnceOther, onceInData } from './once.js'
 import { shelfOf } from './packages.js'
 import { FlutterProject, SCREEN, SVG } from './project.js'
 import { problemsIn, Runner } from './runner.js'
@@ -37,7 +37,7 @@ import { isWords } from './words.js'
 const NEWS = '/__tasweer/flutter/news'
 const scripts = (...names) => new Map(names.map((name) => [`/__tasweer/flutter/${name}.js`, fileURLToPath(new URL(`./app/${name}.js`, import.meta.url))]))
 /** What the page of the app begins with, and what it asks for later. */
-const SCRIPTS = scripts('flate', 'phone', 'boxes', 'shell', 'mirror', 'starts')
+const SCRIPTS = scripts('flate', 'phone', 'boxes', 'shell', 'told', 'mirror', 'starts')
 const LATER = scripts('shelf', 'bytes', 'book', 'longs', 'sqlite', 'sqflite', 'native', 'isar', 'isarbase', 'isarobject', 'isarquery', 'sorted', 'xxh3', 'objectbox', 'boxbase', 'boxmodel', 'boxobject', 'boxquery')
 /** The files of the database engine. */
 const ENGINE = /^\/__tasweer\/flutter\/sqlite\/([\w-]+\.(?:mjs|wasm))$/
@@ -201,10 +201,12 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
       return was !== null && is !== null && was !== is
     }
     const { libraries } = project
-    const { things } = libraries.unit(path.join(root, file)) ?? {}
+    const mod = project.isModule(file) ? project.readOrNull(file) : null
+    // A class may be there only since an edit has brought it.
+    const { things } = (mod ? project.shown(mod).unit : libraries.unit(path.join(root, file))) ?? {}
     const [was, is] = [before, after].map((text) => codeIn(text, (name) => libraries.sortOf(things?.get(name)), isShown))
     if (!was || !is) return false
-    if (was.once !== is.once) return true
+    if (isOnceOther(was, is)) return true
     const changed = [...is.shared].filter(([name, said]) => was.shared.has(name) && was.shared.get(name) !== said).map(([name]) => ({ file, name }))
     // Who takes what from a package beside the project nobody knows.
     return changed.length > 0 && (!project.isModule(file) || isMadeOf([...project.cache.values()].filter((mod) => mod.dart).map((mod) => project.shown(mod)), libraries, changed))
