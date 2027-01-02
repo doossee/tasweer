@@ -350,6 +350,21 @@ class CircleAvatar extends StatelessWidget {
   final double? radius;
 }
 
+class Chip extends StatelessWidget {
+  const Chip({super.key, this.avatar, required this.label, this.backgroundColor});
+  final Widget? avatar;
+  final Widget label;
+  final Color? backgroundColor;
+}
+
+class FloatingActionButton extends StatelessWidget {
+  const FloatingActionButton({super.key, this.child, this.backgroundColor, required this.onPressed});
+  const FloatingActionButton.extended({super.key, this.backgroundColor, required this.onPressed, required Widget label}) : child = label;
+  final Widget? child;
+  final Color? backgroundColor;
+  final VoidCallback? onPressed;
+}
+
 class Divider extends StatelessWidget {
   const Divider({super.key, this.height, this.color});
   final double? height;

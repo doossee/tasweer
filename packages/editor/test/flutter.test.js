@@ -96,7 +96,7 @@ test('the hint of a button is called that in its panel and in the list of change
 })
 
 test('a widget that Flutter has ready comes in kinds, and is called by its name in the list of changes', () => {
-  assert.deepEqual(model.ready.map(readyName), ['Кнопка', 'Кнопка с иконкой', 'Поле', 'Карточка', 'Строка списка', 'Аккордеон', 'Галочка', 'Аватар', 'Линия'])
+  assert.deepEqual(model.ready.map(readyName), ['Кнопка', 'Кнопка с иконкой', 'Поле', 'Карточка', 'Строка списка', 'Аккордеон', 'Галочка', 'Метка', 'Аватар', 'Линия'])
   const button = widget(BUTTON, 'FilledButton')
   const [kind, ...more] = choicesOf(button, null)
   assert.deepEqual([kind.name, kind.now, kind.values.map(valueName), more], ['variant', 'solid', ['Сплошной', 'Мягкий', 'С тенью', 'Контурный'], []])

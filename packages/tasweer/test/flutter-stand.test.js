@@ -106,7 +106,9 @@ test('во всю ширину ряда блок растягивает его �
   const wide = (tag) => dress(tag, { '/w': 'w-full' })
   const [noWidth, noHeight] = ['Ширина', 'Высота'].map((side) => ({ message: `${side} здесь ничем не ограничена, растягиваться некуда. Задайте её числом.` }))
   assert.equal(await shownBy(inList(`Row(children: [Container(child: Text('а')), Text('б')])`), wide('Container')), inList(`Row(children: [Expanded(child: Container(child: Text('а'))), Text('б')])`))
-  assert.equal(await shownBy(inList(`Row(children: [Container(width: 20, child: Text('а')), Text('б')])`), wide('Container')), inList(`Row(children: [Expanded(child: Container(child: Text('а'))), Text('б')])`))
+  // What is left of a box that has said nothing but its width is an empty one, and that goes.
+  assert.equal(await shownBy(inList(`Row(children: [Container(width: 20, child: Text('а')), Text('б')])`), wide('Container')), inList(`Row(children: [Expanded(child: Text('а')), Text('б')])`))
+  assert.equal(await shownBy(inList(`Row(children: [Container(width: 20, color: Colors.red, child: Text('а')), Text('б')])`), wide('Container')), inList(`Row(children: [Expanded(child: Container(color: Colors.red, child: Text('а'))), Text('б')])`))
   assert.equal(await shownBy(inBody(`Column(children: [Container(child: Text('а'))])`), dress('Container', { '/h': 'h-full' })), inBody(`Column(children: [Expanded(child: Container(child: Text('а')))])`))
   assert.equal(await shownBy(inList(`Container(child: Text('а'))`), wide('Container')), inList(`Container(width: double.infinity, child: Text('а'))`))
   await assert.rejects(edited(inList(`Container(child: Text('а'))`), dress('Container', { '/h': 'h-full' })), noHeight)

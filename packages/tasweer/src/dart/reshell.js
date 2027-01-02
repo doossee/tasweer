@@ -160,6 +160,9 @@ function isIdle(mod, block, element, changes) {
 /** What the look of a shell is told by. */
 const SAID = /^(alignment|padding|margin|color|decoration|width|height|constraints|borderRadius|opacity)$/
 
+/** What `Expanded` and `Positioned` say. */
+const AMONG = /^(stretch|position|top|right|bottom|left)$/
+
 /** The others in a block that have the same corners: one that cuts off what sticks out, and what is seen of a tap. */
 function cornersIn(block, own) {
   return block.members.filter((element) => element !== own && element.className?.can.includes('radius') && !argOf(element.node, 'customBorder') && (/\brounded\b/.test(element.className.classes) || isTap(element.tag)))
@@ -207,15 +210,17 @@ export function reshell(s, mod, element, d, changes) {
     const room = role === 'room' ? { p: d.room.m } : d.room
     return toBlock(role, redress(s, mod, { ...one.look, room, asks: one.className.asks, born: d.born }, one.way, words))
   }
-  const words = toShell(owner.role, told(own))
   const others = own.includes('radius') && !isAlone ? cornersIn(block, owner.element) : []
   const isGoing = (one, next) => !isAlone && isIdle(mod, block, one, next)
-  if (isGoing(owner.element, words)) {
+  // How a block stands among others is said around it, and stays there without this one.
+  const among = own.filter((property) => AMONG.test(property))
+  const inside = own.filter((property) => !among.includes(property))
+  if (inside.length && isGoing(owner.element, toShell(owner.role, told(inside)))) {
     const { node } = owner.element
     penOf(s, mod, owner.element).unwrap(node, argOf(node, 'child').value)
-    return told(rest)
+    return told([...rest, ...among])
   }
-  const left = write(owner, words)
+  const left = write(owner, toShell(owner.role, told(own)))
   // The corners of all of them change in one step, so that they stay one block.
   if (!others.length || left['/radius'] !== undefined) return { ...told(rest), ...left }
   const corner = { '/radius': look.get('radius') ?? null }

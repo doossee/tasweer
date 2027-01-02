@@ -91,6 +91,11 @@ test('виджет, которому больше нечего сказать о
   [`SafeArea(child: SizedBox(height: 80, child: 1 > 2 ? null : ${BUTTON}))`, 'SizedBox', { '/h': null }, `SafeArea(child: SizedBox(child: 1 > 2 ? null : ${BUTTON}))`],
   // A card is more than its look.
   [`Card(child: Padding(padding: const EdgeInsets.all(8), child: Text('а')))`, 'Text', { '/p': null }, `Card(child: Text('а'))`],
+  // All the width of a row is a share of it, and that is said around the block.
+  [`Row(children: [SizedBox(width: 90, child: ${BUTTON})])`, 'OutlinedButton', { '/w': 'w-full' }, `Row(children: [Expanded(child: ${BUTTON})])`],
+  [`Stack(children: [Positioned(left: 4, child: SizedBox(width: 90, child: Text('а')))])`, 'Text', { '/w': null, '/left': 'left-8' }, `Stack(children: [Positioned(left: 8, child: Text('а'))])`],
+  // What is round knows itself how large it is, and the words in it ask nothing of the row.
+  [`Row(children: [CircleAvatar(child: Text('а'))])`, 'Text', { '/w': 'w-full' }, `Row(children: [CircleAvatar(child: SizedBox(width: double.infinity, child: Text('а')))])`],
 ]))
 
 test('место содержимого в блоке и место самого блока', looks([

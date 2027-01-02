@@ -73,6 +73,13 @@ test('Tasweer знает, какой виджет не может стоять �
     ['LayoutBuilder(builder: (context, limits) => Text("а"))', 'worse worse'],
     ['Image.network("a.png")', 'worse worse'], ['Image.network("a.png", width: 20, height: 20)', 'fine fine'],
     ['GestureDetector(child: InkWell(child: TextField()))', 'stops fine'],
+    // What is round, or floats, knows itself how large it is.
+    ['CircleAvatar(child: SizedBox(width: double.infinity, height: double.infinity))', 'fine fine'],
+    ['CircleAvatar(minRadius: 10, child: SizedBox(width: double.infinity))', 'stops fine'],
+    ['FloatingActionButton(onPressed: null, child: SizedBox(width: double.infinity))', 'fine fine'],
+    ['FloatingActionButton.extended(onPressed: null, label: SizedBox(width: double.infinity))', 'stops fine'],
+    ['Chip(label: SizedBox(width: double.infinity))', 'stops fine'],
+    ['IconButton(onPressed: null, icon: SizedBox(height: double.infinity))', 'fine stops'],
   ]
   const fates = await fatesOf(table.map(([widget]) => widget))
   assert.equal(fates.length, table.length)
