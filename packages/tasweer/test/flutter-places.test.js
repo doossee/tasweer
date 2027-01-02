@@ -392,6 +392,26 @@ test('поле виджета, который сам постоянен, ост�
   assert.match(await put('', wrap('Text', 0, 'box')), /pages = \[Container\([^[\]]*child: const Text\('а'\),\s*\), const Text\('б'\)\];/)
 })
 
+test('компонент, который сам делит место в ряду или лежит поверх, остаётся там, где это что-то значит', async () => {
+  const component = (name, root) => `class ${name} extends StatelessWidget {\n  const ${name}({super.key});\n\n  @override\n  Widget build(BuildContext context) => ${root};\n}\n`
+  const files = { 'lib/shares.dart': `import 'package:flutter/material.dart';\n\n${component('Share', "const Expanded(child: Text('доля'))")}\n${component('More', 'const Share()')}\n${component('Seal', "const Positioned(right: 0, child: Text('печать'))")}` }
+  const page = `Column(children: [Row(children: [More(), Text('а')]), Stack(children: [Seal(), Text('б')]), Card(child: Column(children: [Text('в')]))])`
+  const put = async (makes) => (await shownBy(page, makes, { files, imports: `import 'shares.dart';\n` })).replaceAll(/\s+/g, ' ')
+
+  const held = (name) => ({ message: `${name} сам решает, где ему стоять среди соседей, поэтому обернуть его нельзя. Откройте его и оберните то, что внутри.` })
+  for (const name of ['More', 'Seal']) for (const direction of ['box', 'column']) await assert.rejects(put(wrap(name, 0, direction)), held(name))
+  assert.match(await put(wrap('More')), /Row\(children: \[Expanded\(child: Row\([^()]*children: \[More\(\)\]\)\), Text\('а'\)\]\)/)
+
+  const onlyIn = { More: { message: 'More делит место со своими соседями, поэтому стоять может только в ряду или в колонке.' }, Seal: { message: 'Seal встаёт поверх других блоков на своё место, поэтому стоять может только в слоях.' } }
+  await assert.rejects(put(move('More', 0, (at) => ({ after: at('Text', 1) }))), onlyIn.More)
+  await assert.rejects(put(move('Seal', 0, (at) => ({ after: at('Text', 0) }))), onlyIn.Seal)
+  await assert.rejects(put(move('Seal', 0, (at) => ({ after: at('Text', 2) }))), onlyIn.Seal)
+  assert.match(await put(copy('Seal')), /Stack\(children: \[Seal\(\), Seal\(\), Text\('б'\)\]\)/)
+  assert.match(await put(move('More', 0, (at) => ({ after: at('Text', 0) }))), /Row\(children: \[Text\('а'\), More\(\)\]\)/)
+  // Nothing else can be put around it either.
+  await assert.rejects(put(dress('More', { '/h': 'h-40' })), { message: 'Во Flutter у этого виджета такого вида нет.' })
+})
+
 test('копия не повторяет const, который уже сказан вокруг обеих', async () => {
   const both = (one, other = one) => `Column(mainAxisSize: MainAxisSize.min, children: [${one}, ${other}])`
   assert.equal(await shownBy(`Center(child: const Text('а'))`, copy('Text')), `Center(child: const ${both(`Text('а')`)})`)

@@ -39,7 +39,7 @@ import { inCode, joined, joinedLook, movesAs } from './shells.js'
 import { isLoose } from './spacing.js'
 import { isPiece, isSpan } from './spans.js'
 import { spotFor } from './spots.js'
-import { named, withRoom } from './stand.js'
+import { homeFor, named, withRoom } from './stand.js'
 import { standing } from './standing.js'
 import { copyOf, inSteps, pieceOf } from './steps.js'
 import { unsure } from './sure.js'
@@ -800,6 +800,9 @@ const change = {
     if (kind === 'Container' && !isAlone) throw new EditError('В блок с отступами кладут что-то одно. Сначала соберите эти блоки в ряд или в колонку.')
     if (!isAlone && own.some((el) => el.around.some((call) => madeIn(call).name === 'Positioned'))) throw new EditError('Эти блоки стоят поверх других, каждый на своём месте. В ряд их не собрать.')
     const parent = holderOf(mod, first)?.tag ?? null
+    // What the code says around a block can go around the new one, and what a component says itself cannot.
+    const led = own.find((el) => ({ row: kind !== parent, stack: true })[homeFor(mod, el)])
+    if (led) throw new EditError(`${led.tag} сам решает, где ему стоять среди соседей, поэтому обернуть его нельзя. Откройте его и оберните то, что внутри.`)
     // Nothing around the usual value of a setting says `const` for it, so the new one has to say that itself.
     const isBase = isUsual(up) && !fixedBy(up)
     if (isBase && kind === 'Container') throw unready()

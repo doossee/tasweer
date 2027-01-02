@@ -507,10 +507,20 @@ const RULES = rules(
 /** Whether something is kept over the others in a stack. */
 const isLifted = ({ node, site }) => {
   const e = bare(node)
-  if (e?.type === 'Call') return /^(Animated)?Positioned(Directional|Transition)?$/.test(madeIn(e)?.name)
-  const all = ways(e ?? {})
-  return all.length > 0 && all.every((one) => isLifted({ node: one, site }))
+  const all = (values) => values.length > 0 && values.every(isLifted)
+  if (e?.type !== 'Call') return all(ways(e ?? {}).map((one) => ({ node: one, site })))
+  if (/^(Animated)?Positioned(Directional|Transition)?$/.test(madeIn(e)?.name)) return true
+  // `class Badge … => Positioned(right: 0, child: …)` is one as well.
+  const found = widgetOf(e, site)
+  return Boolean(found) && !OF_FLUTTER.test(found.thing.unit.path) && follow(() => all(shownBy(found, e, site) ?? []), false)
 }
+/**
+ * What a widget can only stand in, as it says itself how it stands there: an `Expanded` is a share of its row, and a `Positioned` has its place in a stack. A component that gives such a one is one as well.
+ * Nothing may come between it and that row or stack, or it means nothing any more.
+ * @param {Value} value
+ * @returns {'row' | 'stack' | null}
+ */
+export const standsIn = (value) => (shareOf(value) ? 'row' : isLifted(value) ? 'stack' : null)
 
 /** What a widget with code of its own shows, or null when nobody can read that. @returns {Value[] | null} */
 function shownBy(widget, call, site) {

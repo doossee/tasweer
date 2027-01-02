@@ -7,7 +7,7 @@ import { redress } from './look.js'
 import { librariesNow } from './module.js'
 import { narrowAt } from './narrow.js'
 import { Pen } from './pen.js'
-import { fateOf, GONE, isEnded, isMeasured, isStretched, mainOf, siteOf, STOPS, UNKNOWN, WANTS, WHOLE, WORSE } from './room.js'
+import { fateOf, GONE, isEnded, isMeasured, isStretched, mainOf, siteOf, standsIn, STOPS, UNKNOWN, WANTS, WHOLE, WORSE } from './room.js'
 import { remove, rowOf } from './rows.js'
 import { standsFor } from './shells.js'
 import { isPiece } from './spans.js'
@@ -33,6 +33,26 @@ const shareOf = ({ around }) => around.findLast((call) => /^(Expanded|Flexible)$
 const isApp = (element) => Boolean(element) && !element.holds && element.way.some((node) => node.type === 'Call' && /^run(App|Widget)$/.test(node.callee.name))
 
 const valueIn = (mod, { node, way, look }) => ({ node, site: siteOf(way, { unit: mod.unit, abroad: look?.at.abroad }) })
+/** What a widget of the app can only stand in, by what it says of itself: a row, or a stack. */
+export const homeFor = (mod, element) => standsIn(valueIn(mod, element))
+/** These stand between a row and what they hold, and a share of that row means nothing in them. */
+const BOXES = /^(Row|Column|Flex|(Indexed)?Stack|Wrap|((Animated)?(Container|Padding|Align|Opacity))|Center|(Sized|Constrained|Colored|Decorated|Fitted|FractionallySized)Box|AspectRatio|Card|Material|Ink(Well|Response)?|GestureDetector|Clip\w+|SafeArea|Scaffold|ListView|GridView|SingleChildScrollView)$/
+const fitsIn = { row: isFlex, stack: ({ tag }) => /^(Indexed)?Stack$/.test(tag) }
+const isBox = ({ tag }) => BOXES.test(tag.split('.')[0])
+/** Whether a widget stands in a row or a stack by what it says of itself, in code that works as it is: in other boxes it would mean nothing, and a page stands in none. */
+export function isAtHome(mod, element) {
+  const parent = mod.elements.get(element.parent)
+  return !element.page && !(parent && isBox(parent) && !fitsIn.row(parent) && !fitsIn.stack(parent)) && homeFor(mod, element) !== null
+}
+/** What has come to stand in something by an edit has to be able to. */
+function checkHomes(before, now) {
+  for (const element of now.elements.values()) {
+    const [parent, was] = [now.elements.get(element.parent), before.elements.get(element.id)]
+    if (!parent || was?.parent === parent.id || !isBox(parent)) continue
+    const home = homeFor(now, element)
+    if (home && !fitsIn[home](parent)) throw new EditError(`${element.tag} ${home === 'row' ? 'делит место со своими соседями, поэтому стоять может только в ряду или в колонке.' : 'встаёт поверх других блоков на своё место, поэтому стоять может только в слоях.'}`)
+  }
+}
 export const endOf = (mod, element, axis) => isEnded(element.way.slice(0, -1), axis, { unit: mod.unit, isShare: isShare(element) })
 /** Whether there is an end where a widget stands that it can be stretched to: false where there is none, undefined when nobody can tell. */
 const hasEnd = (mod, element, axis) => {
@@ -220,6 +240,7 @@ export function withRoom(before, now, edit) {
   if (edit.type !== 'prop' && [edit.id, edit.place?.before, edit.place?.after].some((id) => isApp(before.elements.get(id)))) throw whole()
   const ids = new Set([...mod.elements.keys()].filter((id) => !before.elements.has(id) || asked.includes(id)))
   for (const element of mod.elements.values()) if (ids.has(element.id) && element.tag === 'Spacer' && element.parent && !isFlex(mod.elements.get(element.parent))) throw lone()
+  checkHomes(before, mod)
 
   const isNew = ({ id }) => !before.elements.has(id)
   const isFresh = (row) => isNew(row) || (isTurned && row.id === edit.target)

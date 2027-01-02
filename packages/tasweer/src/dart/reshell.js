@@ -10,7 +10,7 @@ import { byProperty } from './parts.js'
 import { alien, Pen } from './pen.js'
 import { isNone, joined, joinedLook, kindOf, placeOf, roomFor, saidBy, toBlock, toShell } from './shells.js'
 import { isPiece } from './spans.js'
-import { around, endOf, isNarrow } from './stand.js'
+import { around, endOf, isAtHome, isNarrow } from './stand.js'
 import { argOf, constAt, fixedBy, fixPoints, saysConst, textOf, unfix } from './values.js'
 
 /**
@@ -38,7 +38,7 @@ const placeIn = (mod, { way }) => ({ code: mod.code, scope: mod.unit, libraries:
 /** Whether a block may have more around it than it has. */
 function canHold(mod, block) {
   const [{ tag, thing }, core] = [block.members[0], block.core]
-  return !ALONE.test(core.tag) && !isGap(block) && !isPiece(core) && !tag.startsWith('Sliver') && !(thing.parent && librariesNow().isSliver?.(thing)) && !isNarrow(mod, block.members[0])
+  return !ALONE.test(core.tag) && !isGap(block) && !isPiece(core) && !tag.startsWith('Sliver') && !(thing.parent && librariesNow().isSliver?.(thing)) && !isNarrow(mod, block.members[0]) && !isAtHome(mod, block.members[0])
     // What is called on a widget may be there only for its own class, `Animate().toggle(…)`.
     && block.members.every((one) => calledOn(one, 'Container', placeIn(mod, one)) === one.node)
 }

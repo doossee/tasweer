@@ -187,6 +187,13 @@ extension Centered on Widget {
   Widget centered() => Center(child: this);
 }
 
+class Share extends StatelessWidget {
+  const Share({super.key});
+
+  @override
+  Widget build(BuildContext context) => const Expanded(child: Text('доля'));
+}
+
 class Tabs {
   final List<Tab> _all = [];
   Widget? last;
@@ -203,6 +210,8 @@ class Tabs {
   assert.ok((await makes('Spin().centered()')).includes('m'))
   assert.deepEqual(await makes('Spin().turned(times: 2)'), [])
   assert.deepEqual(await makes('Spin().turned().centered()'), [])
+  // One that takes a share of its row would lose that in a box.
+  assert.deepEqual(await makes('Row(children: [Share()])', '', 'Share'), [])
   // A list of tabs takes only tabs, also where another class has it.
   const set = (to) => makes(`Text('а')`, `    final tabs = Tabs();\n    ${to} = Tab(text: 'б');\n`, 'Tab')
   assert.deepEqual(await set('tabs.all[0]'), [])

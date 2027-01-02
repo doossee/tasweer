@@ -45,8 +45,12 @@ export const askedAs = ({ name, named, from, field }) => (named && (from === 'th
 export const comesTo = (body) => (body?.type === 'Gives' ? body.value : body?.type === 'Block' && body.list.length === 1 && body.list[0].type === 'Return' ? body.list[0].value : null)
 
 const own = new WeakMap()
+const NAMELESS = new Set()
+/** What may make names. Code is full of other things, and all of them are on the way out from a name. */
+const MAKERS = new Set(['File', 'Class', 'Function', 'NamedFunction', 'Method', 'Setter', 'Constructor', 'Block', 'CaseLines', 'For', 'ForElement', 'If', 'IfElement', 'Case', 'Catch', 'Alias', 'Shape'])
 /** Names that a function, a block, a loop or a class makes for what is inside it. */
 export function madeBy(node) {
+  if (!MAKERS.has(node.type)) return NAMELESS
   const known = own.get(node)
   if (known) return known
   const names = new Set()
