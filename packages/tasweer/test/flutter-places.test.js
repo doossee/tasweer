@@ -115,6 +115,21 @@ test('у вещи, которую код берёт из списка по но�
   assert.equal(await shownBy(pages, remove('Text')), `IndexedStack(index: count, children: <Widget>[const SizedBox.shrink(), Text('б')])`)
 })
 
+test('и то, что код держит по именам, остаётся тем же виджетом', async () => {
+  const noWrap = { message: 'Здесь в коде может стоять только Tab, поэтому обернуть его нельзя.' }
+  const kept = (line, asks = `tabs['а']!`) => classOf(`  final ${line};\n  bool isBig = true;\n\n${BUILD(`    return Column(children: [${asks}]);`)}`)
+  for (const code of [
+    kept(`tabs = <String, Tab>{'а': Tab(text: 'а')}`),
+    kept(`Map<String, Tab> tabs = {'а': Tab(text: 'а')}`),
+    kept(`Map<String, Tab> tabs = {if (1 > 0) 'а': Tab(text: 'а')}`),
+    kept(`Map<String, List<Tab>> tabs = {'а': [Tab(text: 'а')]}`, `...tabs['а']!`),
+    kept('tabs = <Tab>{Tab()}', '...tabs'),
+    kept('Set<Tab> tabs = {Tab()}', '...tabs'),
+  ]) await assert.rejects(edited(code, wrap('Tab')), noWrap)
+  const any = (widget) => kept(`Map<String, Widget> tabs = {'а': ${widget}}`)
+  assert.match((await edited(any('Tab()'), wrap('Tab'))).code(PAGE), /Map<String, Widget> tabs = \{'а': Row\(.*children: \[Tab\(\)\]\)\};/)
+})
+
 test('виджет, у которого только спрашивают размер, не блок страницы', async () => {
   const lab = await shop({ [PAGE]: pageWith(`Container(height: AppBar(title: Text('а')).preferredSize.height, child: Text('б'))`) })
   assert.deepEqual(Object.values((await lab.project.model()).elements).filter((e) => e.file === PAGE).map((e) => [e.tag, e.shells]), [['Text', ['Container']]])

@@ -185,6 +185,13 @@ function kindAt(way, i, at) {
       const asked = up.types ? typed(up.types.list[0], at.scope) : inside(plain(kindAt(way, i - 1, at), at))
       return asked && up.types ? { ...asked, list: up } : asked
     }
+    case 'Entry': return node === up.value ? kindAt(way, i - 1, at) : null
+    // A set holds things of its one type, and a map has two: that of its keys comes first.
+    case 'Table': {
+      if (up.types) return typed(up.types.list.at(-1), at.scope)
+      const asked = plain(kindAt(way, i - 1, at), at)
+      return asked?.kind.args.length && !asked.kind.makes ? { kind: asked.kind.args.at(-1), unit: asked.unit } : null
+    }
     // What is called on a list gives most often another one with the same things: `[…].toList()`.
     case 'Member': return way[i - 2]?.type === 'Call' && way[i - 2].callee === up && !OTHER.test(up.name) ? kindAt(way, i - 2, at) : null
     case 'Arg': return toldTo(way, i, at)
