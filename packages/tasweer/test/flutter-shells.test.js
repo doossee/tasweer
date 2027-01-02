@@ -10,8 +10,8 @@ const BUTTON = `OutlinedButton(onPressed: () {}, child: Text('а'))`
 
 const lab = await shop()
 /** Puts a widget on the page, and gives its blocks as the editor is told of them. */
-async function blocksOf(widget) {
-  lab.put(FILE, pageWith(widget))
+async function blocksOf(widget, more) {
+  lab.put(FILE, pageWith(widget, more))
   lab.project.load({ edits: [], sources: {} })
   const { elements } = await lab.project.model()
   return Object.values(elements).filter(({ file }) => file === FILE)
@@ -86,6 +86,9 @@ test('виджет, которому больше нечего сказать о
   [`Opacity(opacity: 0.5, child: Text('а'))`, 'Text', { '/opacity': null }, `Text('а')`],
   [`ClipRRect(borderRadius: BorderRadius.circular(8), child: Image.asset('a.png'))`, 'Image.asset', { '/radius': null }, `Image.asset('a.png')`],
   [`Center(child: Text('а'))`, 'Text', { '/selfAt': null }, `Text('а')`],
+  [`SafeArea(child: SizedBox(height: 80, child: ${BUTTON}))`, 'OutlinedButton', { '/h': null }, `SafeArea(child: ${BUTTON})`],
+  // Something has to stand there also when there is nothing in it.
+  [`SafeArea(child: SizedBox(height: 80, child: 1 > 2 ? null : ${BUTTON}))`, 'SizedBox', { '/h': null }, `SafeArea(child: SizedBox(child: 1 > 2 ? null : ${BUTTON}))`],
   // A card is more than its look.
   [`Card(child: Padding(padding: const EdgeInsets.all(8), child: Text('а')))`, 'Text', { '/p': null }, `Card(child: Text('а'))`],
 ]))
@@ -139,6 +142,18 @@ test('чего у такого блока во Flutter не бывает, тог
 ]))
 
 /** The blocks of a page, one line for each: the widgets around it, itself, and its look. */
+test('где стоит содержимое виджета из пакета, знает он сам', async () => {
+  const imports = `import 'package:placed_boxes/placed_boxes.dart';\n`
+  const box = async (widget) => (await blocksOf(widget, { imports })).find(({ tag }) => !/^(Row|Text)$/.test(tag)).className
+  const own = await box(`BottomBox(child: Row(children: [Text('а')]))`)
+  assert.deepEqual([own.classes, own.can.includes('innerAt'), own.busy], ['', false, ['innerAt']])
+  // This one may be told another place, and where it is without that nobody can tell.
+  const open = await box(`TopBox(child: Row(children: [Text('а')]))`)
+  assert.deepEqual([open.classes, open.can.includes('innerAt'), open.busy], ['', true, ['innerAt']])
+  const said = await box(`TopBox(alignment: Alignment.bottomRight, child: Row(children: [Text('а')]))`)
+  assert.deepEqual([said.classes, said.can.includes('innerAt'), said.busy], ['place-right-bottom', true, []])
+})
+
 const told = (blocks) => blocks.map(({ tag, shells = [], className }) => `${[...shells, tag].join(' > ')}: ${className?.classes || '—'}`)
 
 test('редактор узнаёт о блоках, а не о каждом виджете, из которых они собраны', async () => {

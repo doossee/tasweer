@@ -187,12 +187,13 @@ const within = (() => {
   const own = spot('innerAt', 'place', ['alignment'])
   return { ...own, read: (d) => (argOf(d.call, 'child') || argOf(d.call, 'children') ? own.read(d) : { classes: [], can: [] }) }
 })()
-/** The same for those that do nothing else. Without a word of it that is the middle, and `Center` cannot be told another place. */
+/** The same for those that do nothing else. Without a word of it that is the middle, and `Center` cannot be told another place. What a package makes of them, `TopLeft`, knows its place itself. */
 const placed = {
   props: ['innerAt'],
   read(d) {
     const { classes, can, busy } = within.read(d)
-    return classes.length || busy ? { classes, can, busy } : { classes: ['place-center'], can: ['innerAt'] }
+    if (classes.length || busy) return { classes, can, busy }
+    return madeIn(d.call).name === d.tag ? { classes: ['place-center'], can: ['innerAt'] } : { classes: [], can, busy: ['innerAt'] }
   },
   write(pen, d, look) {
     if (!look.get('innerAt')) throw needed()

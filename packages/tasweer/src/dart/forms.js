@@ -49,8 +49,11 @@ function isLeftOut(node) {
   for (let one = node; one; one = one.type === 'Call' ? one.callee : /^(Member|Index|Sure|Typed)$/.test(one.type) ? one.value : null) if (one.sign === '?.' || (one.type === 'Index' && one.maybe)) return true
   return false
 }
-/** Whether a value may turn out to be nothing, as far as the code says it. */
-function isOpen(node, at) {
+/**
+ * Whether a value may turn out to be nothing, as far as the code says it.
+ * @returns {boolean}
+ */
+export function isOpen(node, at) {
   if (isLeftOut(node)) return true
   switch (node?.type) {
     case 'Null': return true

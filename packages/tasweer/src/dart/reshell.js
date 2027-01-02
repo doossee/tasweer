@@ -2,6 +2,7 @@
 // behind a text. And one that has nothing left to say goes again, so that the code never has more than the block needs.
 import { changeClasses, MADE } from '../classes.js'
 import { EditError } from '../errors.js'
+import { isOpen } from './forms.js'
 import { markOf } from './lex.js'
 import { redress } from './look.js'
 import { librariesNow } from './module.js'
@@ -151,6 +152,8 @@ function isIdle(mod, block, element, changes) {
   // What others may set stays there for them, and only the usual value of it goes.
   const { asks = {} } = element.className
   if (!said.size || ![...said.keys()].every((property) => gone(property) && !(property in asks)) || Object.values(changes).some((cls) => cls && !isNone(cls))) return false
+  // `SizedBox(child: isDark ? null : Banner())` holds its place where there is nothing in it.
+  if (isOpen(held.value, placeIn(mod, element))) return false
   return element.node.args.list.every(({ name, value }) => (EMPTY[name] ? EMPTY[name](mod.code.slice(value.start, value.end)) : SAID.test(name)))
 }
 /** What the look of a shell is told by. */
