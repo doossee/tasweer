@@ -341,8 +341,8 @@ const nameFor = (property, { sort }, box) => {
  * Where a widget can be put that says what none of a block can, so that all the others stay what they are to it.
  * @param {Block} block
  * @param {string} property
- * @returns {{ name: string, of: object, role: Role | 'core', isTurned?: boolean, isInside?: boolean } | null} `of` is the widget to put it around, or the one that becomes it itself when it `isTurned`. What
- *   stands in a box goes right into that, and `of` is the box then
+ * @returns {{ name: string, of: object, role: Role | 'core', isTurned?: boolean, isInside?: boolean, isNoBox?: boolean } | null} `of` is the widget to put it around, or the one that becomes it itself when it
+ *   `isTurned`. What stands in a box goes right into that, and `of` is the box then. One that `isNoBox` is not seen as such before it is turned into one
  */
 export function roomFor(block, property) {
   const kind = kindOf(property)
@@ -354,20 +354,22 @@ export function roomFor(block, property) {
   const more = [[property, null]]
   const name = nameFor(property, block, box)
   const canSay = !/^(m|opacity)$/.test(kind) && name !== 'ClipRRect' && !(box === 'Ink' && (kind === 'at' || name === 'ConstrainedBox'))
+  const fresh = { name, said: new Map([[kind === 'm' ? askedOf('room', property) : kind === 'at' ? 'innerAt' : property, null]]), isClear: false, isPadding: name === 'Padding', isPlacer: name === 'Align' }
+  const wanted = kind === 'm' ? 'room' : kind === 'opacity' ? 'clear' : 'box'
+  /** Whether the new one is what it is meant to be right around so many of the shells, and all of them stay what they are. */
+  const fitsAround = (many) => {
+    const roles = rolesOf(startOf(core), shells.map((one) => one.shell).toSpliced(many, 0, fresh))
+    return roles[many] === wanted && isSame(roles.toSpliced(many, 1), before)
+  }
   if (canSay) {
     if (sort === 'box' && canBe(box, core) && argOf(core.node, 'child') && isSame(rolesOf(startOf(core, more), shells.map((one) => one.shell)), before)) return { name: box, of: core, role: 'core', isTurned: true }
     // What is painted goes around as much as it can, and all else stays close to the block.
     const all = [...shells.entries()]
     for (const [i, { element, role, shell }] of kind === 'paint' ? all.toReversed() : all) {
-      if (role === 'box' && canBe(box, element) && isSame(rolesOf(startOf(core), shells.map((one, n) => (n === i ? { ...shell, name: box, said: new Map([...shell.said, ...more]), isPadding: false, isPlacer: false } : one.shell))), before)) return { name: box, of: element, role, isTurned: true }
+      if (role === 'box' && canBe(box, element) && isSame(rolesOf(startOf(core), shells.map((one, n) => (n === i ? { ...shell, name: box, said: new Map([...shell.said, ...more]), isPadding: false, isPlacer: false } : one.shell))), before)) return { name: box, of: element, role, isTurned: true, isNoBox: kind === 'at' && !fitsAround(i) }
     }
   }
   if (kind === 'at' && sort === 'box') return argOf(core.node, 'child') ? { name: 'Align', of: core, role: 'core', isInside: true } : null
-  const fresh = { name, said: new Map([[kind === 'm' ? askedOf('room', property) : kind === 'at' ? 'innerAt' : property, null]]), isClear: false, isPadding: name === 'Padding', isPlacer: name === 'Align' }
-  const wanted = kind === 'm' ? 'room' : kind === 'opacity' ? 'clear' : 'box'
-  for (let i = 0; i <= shells.length; i++) {
-    const roles = rolesOf(startOf(core), shells.map((one) => one.shell).toSpliced(i, 0, fresh))
-    if (roles[i] === wanted && isSame(roles.toSpliced(i, 1), before)) return { name, of: i ? shells[i - 1].element : core, role: wanted }
-  }
+  for (let i = 0; i <= shells.length; i++) if (fitsAround(i)) return { name, of: i ? shells[i - 1].element : core, role: wanted }
   return null
 }

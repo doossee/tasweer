@@ -98,6 +98,8 @@ test('место содержимого в блоке и место самого
   // Told a place of its own, a container takes all the width that there is. The block is to stay as wide as it was.
   [`Container(height: 96, color: Colors.white, child: Text('а'))`, 'Text', { '/innerAt': 'place-center' }, `Container(height: 96, color: Colors.white, child: Center(widthFactor: 1, child: Text('а')))`],
   [`Container(height: 96, color: Colors.white, child: Text('а'))`, 'Text', { '/innerAt': 'place-left' }, `Container(height: 96, color: Colors.white, child: Align(alignment: Alignment.centerLeft, widthFactor: 1, child: Text('а')))`],
+  // A mere padding is no box: in one the whole block would get a place, and not what is in it.
+  [`Column(children: [${PADDED}])`, 'Text', { '/innerAt': 'place-center' }, `Column(children: [Container(padding: const EdgeInsets.all(8), child: Center(widthFactor: 1, child: Text('а')))])`],
   // The page knows that the width is given from around.
   [`Container(height: 96, color: Colors.white, child: Text('а'))`, 'Text', { '/innerAt': 'place-left' }, `Container(height: 96, color: Colors.white, alignment: Alignment.centerLeft, child: Text('а'))`, { fixed: { x: true, y: true } }],
   [`Container(height: 96, color: Colors.white, child: const Center(child: Text('а')))`, 'Text', { '/innerAt': 'place-left' }, `Container(height: 96, color: Colors.white, child: const Align(alignment: Alignment.centerLeft, child: Text('а')))`],

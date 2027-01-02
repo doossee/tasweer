@@ -123,9 +123,10 @@ function stand(s, mod, block, util, d) {
   if (own && !(loose.length && /Container$/.test(own.element.tag))) return false
   const spot = own ? { of: own.element, isInside: true } : canHold(mod, block) ? roomFor(block, 'innerAt') : null
   if (!spot) throw alien()
-  if (spot.isTurned && !loose.length) {
+  // In a mere padding it would be the block that has a place, and not what is in it.
+  if (spot.isTurned && (!loose.length || spot.isNoBox)) {
     asBox(s, mod, spot.of, spot.name)
-    d.made.set('innerAt', { id: spot.of.id, role: spot.role })
+    if (!loose.length) d.made.set('innerAt', { id: spot.of.id, role: spot.role })
     return true
   }
   const held = spot.isInside || spot.isTurned ? argOf(spot.of.node, 'child') : null
