@@ -267,7 +267,19 @@
     const gaps = spaces ? (gap === undefined ? [] : [[isAcross ? 'column-gap' : 'row-gap', gap]]) : said
     return gaps.map(([name, size]) => `;--tasweer-${name}:${typeof size === 'number' ? n(size) : size}`).join('')
   }
+  const isPlaced = (worn) => /"(margin-\w+|(min-|max-)?(width|height))":/.test(worn ?? '')
+  /** Puts an element where the app has drawn it last. @returns {boolean} whether it was somewhere else */
+  function place(one) {
+    if (!one.at || (typed && (typed.one === one || typed.whole === one))) return false
+    const css = standing(one, ...one.at) + drawnGaps(one, one.at[0])
+    if (one.css === css) return false
+    one.rule.style.cssText = css
+    one.css = css
+    return true
+  }
   let moves = 0
+  /** Rules change without a sign, and the editor looks at this one. */
+  const tellOfMoves = () => root.style.setProperty('--moved', ++moves)
   function show(json, version, isNew = version !== last[1]) {
     if (version !== last[1]) since = Date.now()
     last = [json, version]
@@ -303,7 +315,7 @@
         places.set(box.key, places.get(box.into) ?? places.get(0))
         dom.remove()
         dom.removeAttribute('style')
-        one.kept = one.looks = null
+        one.kept = one.looks = one.at = null
         continue
       }
       const holder = places.get(box.parent) ?? places.get(0)
@@ -322,12 +334,8 @@
       if (typed && (typed.one === one || typed.whole === one)) continue
       const own = `${box.css};${box.margin}`
       if (one.over) keep(one, own, isNew)
-      const css = standing(one, box, holder) + drawnGaps(one, box)
-      if (one.css !== css) {
-        hasMoved = true
-        one.rule.style.cssText = css
-        one.css = css
-      }
+      one.at = [box, holder]
+      if (place(one)) hasMoved = true
       // How a thing looks is told apart from where it is: the editor waits for the first.
       const look = `${own};${one.kept?.css};${box.glyph};${box.picture}`
       if (one.look !== look) {
@@ -356,8 +364,7 @@
     }
     for (const one of [...known.values()]) if (!seen.has(one)) drop(one)
     if (!root.isConnected) document.body?.append(root)
-    // Rules change without a sign, and the editor follows those of the style.
-    if (hasMoved) root.style.setProperty('--moved', ++moves)
+    if (hasMoved) tellOfMoves()
     if (scrolls.length) scrollBack()
     const old = behind()
     if (wrong.old !== old) flag('old', old)
@@ -548,7 +555,10 @@
     const all = { ...one.kept?.worn, ...wornBy(triedNow(one)) }
     const worn = Object.keys(all).length ? JSON.stringify(all) : null
     if (one.worn === worn && !isAgain) return
+    const was = one.worn
     one.worn = worn
+    // Where the app could not do what was asked for nothing has moved, and then it does not say once more where all of it is.
+    if (isPlaced(was) && !isPlaced(worn) && place(one)) tellOfMoves()
     const shares = new Map([one, ...one.lent].map((to) => [to, null]))
     for (const [name, value] of Object.entries(all)) {
       const { keys = [], as } = one.lends.find(({ test }) => test.test(name)) ?? {}

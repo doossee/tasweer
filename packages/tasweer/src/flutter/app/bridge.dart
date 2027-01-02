@@ -1539,8 +1539,9 @@ class _Look {
       if (e.mounted) _restore(e);
     }
     if (tried.outer case final RenderObjectElement e when e.mounted && tried.look.keys.any(_isPlace)) _replace(e);
-    if (identical(tried.container?.widget, tried.worn)) return;
-    tried.worn = null;
+    // The app may have let go of it in the meantime, and then there is nothing to ask.
+    final Element? c = tried.container;
+    if (c == null || !c.mounted || !identical(c.widget, tried.worn)) tried.worn = null;
   }
 
   static bool _isPlace(String name) => name.startsWith('flex-') || const ['top', 'right', 'bottom', 'left'].contains(name);
@@ -1588,7 +1589,10 @@ class _Look {
 
   /// What is left of a look is for the words in it. A button has one colour for them and for its icons, unless it is told another one for those.
   void _putAround(_Tried tried, _Rest left) {
-    final Color? had = tried.letters == null ? null : (_ownOf(tried.letters!) as DefaultTextStyle).style.color;
+    final Color? had = switch (tried.letters) {
+      final _Double letters when letters.element.mounted => (_ownOf(letters) as DefaultTextStyle).style.color,
+      _ => null,
+    };
     Color? ink;
     _double(tried.letters, !left.has(_ofLetters) ? null : (Widget own) {
       final DefaultTextStyle was = own as DefaultTextStyle;
