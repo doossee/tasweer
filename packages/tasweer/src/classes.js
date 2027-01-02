@@ -67,6 +67,7 @@ const RULES = [
   ['aspect', /^aspect-/],
   ['fit', /^object-(cover|contain|fill|none|scale-down)$/],
   ['fitAt', /^object-/],
+  ...[['innerAt', 'place'], ['selfAt', 'stand']].map(([property, name]) => [property, new RegExp(`^${name}-(center|(left|right|top|bottom)(-(left|right|top|bottom))?|\\[-?[\\d.]+%_-?[\\d.]+%\\])$`)]),
   ['overflow', /^overflow-(hidden|clip|visible|auto|scroll)$/],
   ['display', /^(block|inline-block|inline|flex|inline-flex|grid|inline-grid|hidden)$/],
   ['direction', /^flex-(row|col)(-reverse)?$/],
@@ -200,6 +201,13 @@ function isShared(one, other) {
   if (kinOf(one) !== kinOf(other)) return false
   const [a, b] = [one, other].map((property) => property.match(/^[pm]([xytrbl]?)$/)?.[1]).map((side) => SIDES_OF[side] ?? side)
   return a && b ? [...a].some((side) => b.includes(side)) : one === other || PART_OF[one] === other || PART_OF[other] === one
+}
+
+const ROOM = ['', 'x', 'y', ...SIDES]
+/** What a block of an app can have where none of its widgets says it so far, by what it is about: one that does is put there when a person asks for it. */
+export const MADE = {
+  paint: ['bg', 'borderWidth', 'borderColor', 'shadow'], radius: ['radius'], p: ROOM.map((side) => `p${side}`), m: ROOM.map((side) => `m${side}`),
+  size: ['w', 'h', 'minW', 'maxW', 'minH', 'maxH'], opacity: ['opacity'], at: ['innerAt'],
 }
 
 /** "primary/90" and "primary/[0.04]" are the token "primary" with some transparency. */

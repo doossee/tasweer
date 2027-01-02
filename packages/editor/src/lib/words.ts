@@ -268,7 +268,7 @@ function describe(model: Model, e: Edit): string {
       return `Текст: ${quote(e.value)}`
     case "prop": {
       const el = model.elements[e.id]
-      const { label = propName(e.name), words } = (el?.chart && settingsOfPart(el).find((p) => p.name === e.name)) || {}
+      const { as = e.name, label = propName(as), words } = (el?.chart ? settingsOfPart(el) : el?.settings)?.find((p) => p.name === e.name) ?? {}
       const word = words?.[String(e.value)]
       return `${label}: ${word ? lowered(word) : toldOf(e.value)}`
     }

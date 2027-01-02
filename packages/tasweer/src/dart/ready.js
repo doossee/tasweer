@@ -41,6 +41,7 @@ const SETTINGS = new Map(
     'TabBar': 'isScrollable',
     'NavigationBar': 'labelBehavior',
     'Badge': 'isLabelVisible',
+    'Tooltip': 'message',
     'AspectRatio': 'aspectRatio',
     'FractionallySizedBox': 'widthFactor heightFactor',
   }).flatMap(([tags, names]) => tags.split(' ').map((tag) => [tag, names.split(' ')]))
@@ -51,8 +52,8 @@ const WITHIN = new Map(['labelText', 'hintText', 'helperText', 'prefixText', 'su
 const USUAL = new Map(Object.entries({ enabled: true, dense: false, isThreeLine: false }))
 /** Phones do not agree on what is usual here, so it is not a switch, but a choice of yes and no. */
 const OPEN = new Set(['centerTitle'])
-/** A switch says of itself only that it has a value. */
-const MEANT = [[/Checkbox/, 'checked'], [/Switch/, 'enabled']]
+/** What a setting is for the widget, where its name does not say that: a switch only has a value. @type {Record<string, [RegExp, string][]>} */
+const MEANT = { value: [[/Checkbox/, 'checked'], [/Switch/, 'enabled']], message: [[/^Tooltip$/, 'tooltip']] }
 
 const tagOf = ({ thing, how }) => (how ? `${thing.name}.${how}` : thing.name)
 /** The class of a kind, and the way to make it. Null where the app has no such class. */
@@ -103,7 +104,7 @@ export function settingsOf(mod, element) {
     if (own) {
       const setting = settingBy(thing, own)
       if (!setting) continue
-      const as = name === 'value' ? MEANT.find(([kind]) => kind.test(thing.name))?.[1] : null
+      const as = MEANT[name]?.find(([kind]) => kind.test(thing.name))?.[1]
       settings.push({ ...setting, ...(OPEN.has(name) && { kind: 'choice', values: [true, false] }), fallback: setting.fallback ?? USUAL.get(name) ?? null, ...(as && { as }) })
       if (name in props) now[name] = props[name]
       continue

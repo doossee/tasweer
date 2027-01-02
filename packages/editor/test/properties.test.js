@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import './alias.js'
 
-const { acting, alignIn, describeChange, given, goOn, isTyped, laidAgain, letterStep, nearestTo, nextTo, paintNow, shownNow, spotAt, stepBy, stepFor, stepsOf, stepsWith, stronger, themeFor, toCome, variesNow } = await import('../src/lib/properties.ts')
+const { acting, alignIn, describeChange, given, goOn, isTyped, laidAgain, letterStep, nearestTo, nextTo, paintNow, sharesOf, shownNow, spotAt, stepBy, stepFor, stepsOf, stepsWith, stronger, themeFor, toCome, variesNow } = await import('../src/lib/properties.ts')
 const { propertyOf } = await import('tasweer/classes')
 
 test('a size of its own is told the closest step, and only when it is close', () => {
@@ -88,6 +88,23 @@ test('which part of a picture is seen has names for its ends, and shares for the
   assert.deepEqual(told('bgAt', 12, 80), ['bg-[position:12%_80%]', '12% слева, 80% сверху'])
   assert.equal(stepBy('fitAt', 'object-top-left', {}).name, 'Слева сверху', 'the newer name of a corner')
   for (const [cls, property] of Object.entries({ 'object-cover': 'fit', 'bg-cover': null, 'bg-red-500': 'bg', 'bg-[#fff]': 'bg', 'bg-[url(/a.jpg)]': null })) assert.equal(propertyOf(cls), property, cls)
+})
+
+test('where a block of an app stands, and what is in it, has nine names, and shares for the rest', () => {
+  const told = (property, x, y) => {
+    const { util, name } = spotAt(property, x, y)
+    assert.deepEqual([propertyOf(util), sharesOf(stepBy(property, util, {}).css)], [property, [x, y]])
+    return [util, name]
+  }
+  assert.deepEqual(told('innerAt', 50, 50), ['place-center', 'Середина'])
+  assert.deepEqual(told('innerAt', 100, 100), ['place-right-bottom', 'Справа снизу'])
+  assert.deepEqual(told('selfAt', 0, 50), ['stand-left', 'Левый край'])
+  // In Flutter a place may be anywhere between them, and beyond the edge too.
+  assert.deepEqual(told('selfAt', 20, 30), ['stand-[20%_30%]', '20% слева, 30% сверху'])
+  assert.deepEqual(told('innerAt', -10, 50)[0], 'place-[-10%_50%]')
+  assert.deepEqual([sharesOf('auto'), sharesOf('')], [null, null])
+  // A site says that in other words, and has classes of its own that begin like these.
+  assert.equal(propertyOf('place-self-center') === 'selfAt' || propertyOf('place-items-center') === 'innerAt', false)
 })
 
 test('an edit is told in small letters, and a name of the code the way it is written there', () => {

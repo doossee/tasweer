@@ -1,5 +1,5 @@
 import { AT_ONCE } from 'tasweer/atonce'
-import { knowSteps, type SizeKind } from 'tasweer/classes'
+import { knowSteps, type MADE, type SizeKind } from 'tasweer/classes'
 
 import type { Away } from './dragged'
 import { RETURNED } from './frame'
@@ -10,9 +10,9 @@ import { turns } from './turns'
  * Where classes are written. `parts` are there when the code picks from several looks: words that stand always, and lists of those that
  * it picks from, with null for one that comes from elsewhere. `picked` says which of them the page shows, and null is one that is not known.
  * `coded` are the classes on the page that come from elsewhere. Where only some properties can be changed, `can` names them, and `busy` those that the code picks itself.
- * `units` tell what new sizes are counted in there, when that is not pixels.
+ * `units` tell what new sizes are counted in there, when that is not pixels. `makes` are the parts of a look that a widget around the block will say, and the code gets that with the first change of them.
  */
-export type Slot = { target: string; classes: string; parts?: (string | (string | null)[])[]; picked?: (number | null)[]; coded?: string; can?: string[]; busy?: string[]; /** Sides where something in it keeps the room, `pl`, as an icon at the beginning of a field does. */ taken?: string[]; /** Settings of the component that a property goes by: a copy can say it itself, and has to where that is `busy`. */ asks?: Record<string, string[]>; /** Those that the copy on the page does say. */ own?: Record<string, string[]>; units?: Units; /** The empty boxes that are the gaps of a row in an app, where they are not all alike. Null for one that has none. */ boxes?: (string | null)[] }
+export type Slot = { target: string; classes: string; parts?: (string | (string | null)[])[]; picked?: (number | null)[]; coded?: string; can?: string[]; busy?: string[]; makes?: (keyof typeof MADE)[]; /** Sides where something in it keeps the room, `pl`, as an icon at the beginning of a field does. */ taken?: string[]; /** Settings of the component that a property goes by: a copy can say it itself, and has to where that is `busy`. */ asks?: Record<string, string[]>; /** Those that the copy on the page does say. */ own?: Record<string, string[]>; units?: Units; /** The empty boxes that are the gaps of a row in an app, where they are not all alike. Null for one that has none. */ boxes?: (string | null)[] }
 /** What sizes are counted in, by their kinds: an app may have `16.w`, which grows with the screen. */
 export type Units = Partial<Record<SizeKind, string>>
 
@@ -149,6 +149,8 @@ export type ElementInfo = {
   /** In a list where something only keeps the blocks apart: an empty box between two of them. `gap` is set for that, and `nth` tells which of the others a block is. */
   gap?: true
   nth?: number
+  /** The widgets that are one block with it, from the outside in: what it stands in, and what stands in that only for the sake of how it looks. */
+  shells?: string[]
   /** What a widget that Flutter has ready can be told. For those of the project `ComponentInfo` has that. */
   settings?: Prop[]
   /** Small things that it has a place for beside what it says, by `smallName`: the start of a row of a list, the inside of a field, the buttons of a header. */
@@ -375,9 +377,9 @@ export type EditInput =
   | (Pick<Shown, 'ids' | 'lines'> & Photo & { type: 'picture'; drawn: Standing })
   /**
    * `alone`: only the state on the page changes, and the others keep what they had of these classes, which are those from before.
-   * `room` is how much an app shows inside and outside of a widget that is told none of it.
+   * `room` is how much an app shows inside and outside of a widget that is told none of it, and `fixed` whether what is around one says how wide and how high it is.
    */
-  | { type: 'class'; target: string; picked?: Slot['picked']; changes: Changes; alone?: string; room?: Partial<Record<'p' | 'm', Partial<Record<'t' | 'r' | 'b' | 'l', number>>>> }
+  | { type: 'class'; target: string; picked?: Slot['picked']; changes: Changes; alone?: string; room?: Partial<Record<'p' | 'm', Partial<Record<'t' | 'r' | 'b' | 'l', number>>>>; fixed?: { x: boolean; y: boolean } }
   | { type: 'replace'; id: string; componentKey: string; props: Record<string, string | number | boolean | null> }
   | { type: 'variant'; cva: string; group: string; name: string; classes: string }
   /** Another colour of the whole site, or other corners. `name` is what it is called there, and `also` are other places that say the same. */

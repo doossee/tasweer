@@ -4,10 +4,11 @@ import { classKey, isToken, propertyOf, splitClass, tokens } from "tasweer/class
 
 import { ColorField } from "@/components/ColorField"
 import { Field } from "@/components/Field"
+import { SpotPad, SpotSign } from "@/components/SpotPad"
 import { ListFoot, StepField, StepList } from "@/components/StepField"
 import { Button } from "@/components/ui/button"
 import { PanelNote } from "@/components/ui/panel"
-import { Popover, PopoverTrigger } from "@/components/ui/popover"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Segmented, SegmentedItem } from "@/components/ui/segmented"
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select"
 import type { Changes, Slot, Theme } from "@/lib/api"
@@ -86,6 +87,38 @@ export function ClassControl({ property, util, shown, faint, now, fresh, kept, n
     )
   const steps = stepsOf(property, theme)
   const step = stepBy(property, util, theme)
+  if (def.isPad) {
+    const faint = step ? null : (steps.find((one) => one.name === shown) ?? null)
+    const pick = (chosen: Step | null) => {
+      setOpen(false)
+      onChange(chosen?.util ?? null)
+    }
+    const pad = <SpotPad label={title} steps={steps} step={step} faint={faint} kept={kept} onPreview={show} onChange={pick} />
+    if (look === "field")
+      return (
+        <div className="flex items-center gap-2.5">
+          {pad}
+          <span className={cn("min-w-0 text-xs text-pretty", !step && "text-muted-foreground")}>{step?.name ?? (shown || "—")}</span>
+        </div>
+      )
+    return (
+      <Popover
+        open={open}
+        onOpenChange={(on) => {
+          setOpen(on)
+          if (!on) paint()
+        }}
+      >
+        <PopoverTrigger asChild>
+          <Button variant="ghost" size="sm" className="gap-1 px-2" aria-label={def.label} title={[title, step?.name ?? shown].filter(Boolean).join(": ")}>
+            <SpotSign step={step ?? faint} />
+            <ChevronDown className="size-3.5 text-muted-foreground" />
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent className="w-auto">{pad}</PopoverContent>
+      </Popover>
+    )
+  }
   // What a style looks like is changed for the whole app at once, as a colour is.
   const style = util.replace(/^textstyle-/, "")
   const foot =

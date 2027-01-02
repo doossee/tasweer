@@ -115,6 +115,14 @@ function classOf(node, at, deep = 0) {
   const own = name && deep < 5 ? madeOnce(name, at) : null
   return own ? classOf(own.node, { ...at, way: own.way }, deep + 1) : null
 }
+/** What a thing has by a name, `provider.tabs`, where its class says of what type that is. @returns {Asked | null} */
+function hadBy({ value, name }, at) {
+  for (let thing = classOf(value, at), n = 0; thing && n < 5; thing = at.libraries.parentOf(thing), n++) {
+    const kind = at.libraries.fieldOf(thing, name)
+    if (kind) return { kind, unit: thing.unit }
+  }
+  return null
+}
 /** What a list of the code around holds: `tabs.add(Tab(…))` and `tabs[1] = Tab(…)`, where it was made as `<Tab>[]`. */
 function listedIn(name, at) {
   const list = bare(madeOnce(name, at)?.node)
@@ -177,6 +185,13 @@ function kindAt(way, i, at) {
       const asked = up.types ? typed(up.types.list[0], at.scope) : inside(plain(kindAt(way, i - 1, at), at))
       return asked && up.types ? { ...asked, list: up } : asked
     }
+    case 'Entry': return node === up.value ? kindAt(way, i - 1, at) : null
+    // A set holds things of its one type, and a map has two: that of its keys comes first.
+    case 'Table': {
+      if (up.types) return typed(up.types.list.at(-1), at.scope)
+      const asked = plain(kindAt(way, i - 1, at), at)
+      return asked?.kind.args.length && !asked.kind.makes ? { kind: asked.kind.args.at(-1), unit: asked.unit } : null
+    }
     // What is called on a list gives most often another one with the same things: `[…].toList()`.
     case 'Member': return way[i - 2]?.type === 'Call' && way[i - 2].callee === up && !OTHER.test(up.name) ? kindAt(way, i - 2, at) : null
     case 'Arg': return toldTo(way, i, at)
@@ -189,8 +204,9 @@ function kindAt(way, i, at) {
     case 'Assign': {
       const { left } = up
       const to = left.type === 'Index' ? left.value : left
-      if (up.right !== node || !(to.type === 'Name' || (to.type === 'Member' && to.value.type === 'This'))) return null
+      if (up.right !== node || !/^(Name|Member)$/.test(to.type)) return null
       const near = { ...at, way: way.slice(0, i) }
+      if (to.type === 'Member' && to.value.type !== 'This') return to === left ? hadBy(to, near) : inside(plain(hadBy(to, near), at))
       return to === left ? typed(typeAround(to.name, near), at.scope) : listedIn(to.name, near)
     }
   }
@@ -312,6 +328,24 @@ export function narrowAt(way, at) {
   const found = narrow(asked, at)
   const word = found && wordOf(asked, way, at)
   return word ? { ...found, word } : found
+}
+/**
+ * What of a widget goes into a new one around it: the widget itself, or that with what is called on it. `Text('a').center()` asks an extension for all widgets, and the new one can be asked as well.
+ * Not so with `Animate().toggle()`, which is only for that one, and with `Text('a').padding(all: 8)` in a box, which has a padding of its own.
+ * @param {string} kind the class of the new widget
+ * @param {import('./values.js').Place} at
+ */
+export function calledOn({ node, way }, kind, { libraries, scope }) {
+  const isAsked = (i, piece) => way[i - 1]?.type === 'Member' && way[i - 1].value === piece && way[i - 2]?.callee === way[i - 1]
+  let i = way.indexOf(node)
+  if (!isAsked(i, node)) return node
+  const thing = libraries.find(scope, kind)
+  const own = new Set(thing ? libraries.toldBy(thing).map(({ name }) => name) : [])
+  const added = libraries.extensionsFor(scope).filter(({ on }) => on?.name === 'Widget')
+  const isForAll = (name) => !own.has(name) && added.some(({ members }) => members.includes(name))
+  let piece = node
+  for (; isAsked(i, piece) && !isForAll(way[i - 1].name); i -= 2) piece = way[i - 2]
+  return piece
 }
 /** Lets something else stand there, or says why it cannot. */
 export function widen(s, { name, word }) {

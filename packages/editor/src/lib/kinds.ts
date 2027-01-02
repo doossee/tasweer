@@ -1,5 +1,5 @@
 // What an element is, as far as its look goes, and what is changed most often in one like it.
-import { propertyOf, splitClass, tokens } from "tasweer/classes"
+import { MADE, propertyOf, splitClass, tokens } from "tasweer/classes"
 
 import type { ComponentInfo, ElementInfo, Model, Slot, Theme } from "@/lib/api"
 import { ownOf } from "@/lib/copies"
@@ -20,8 +20,13 @@ export const isAfloat = (dom: Element | undefined) => [dom, dom?.firstElementChi
 export const isDeaf = (model: Model, el: ElementInfo) => (isFlutter(model) ? !el.className : !el.hasClassName && el.component !== null && !model.components[el.component].takesClass)
 /** A copy of a widget that is told its look right where it stands, `AppButton(color: …)`. A component of a site has that inside, one for all of its copies. */
 export const hasOwnLook = (model: Model, el: ElementInfo) => isFlutter(model) && [...(el.className?.can ?? []), ...(el.className?.busy ?? [])].some((property) => !PLACING.includes(property))
+/** What nothing in the code says of a block of Flutter yet, and what it can have all the same: the background of a text, the width of a button. */
+const madeFor = ({ makes = [] }: Slot): string[] => makes.flatMap((kind) => MADE[kind])
 /** The properties that a place decides about, where those are not all of them. A widget of Flutter knows itself what it has, and what of that its code picks. */
-export const onlyIn = ({ can, busy, classes }: Slot, isInstance: boolean): string[] | undefined => (can ? [...can, ...(busy ?? [])] : isInstance ? [...PLACING, ...ownLook(classes)] : undefined)
+export const onlyIn = (slot: Slot, isInstance: boolean): string[] | undefined => {
+  const { can, busy = [], classes } = slot
+  return can ? [...new Set([...can, ...busy, ...madeFor(slot)])] : isInstance ? [...PLACING, ...ownLook(classes)] : undefined
+}
 /** The same for several of them together: what one of them has and another does not is no business of all. */
 export function onlyInAll(slots: Slot[], areInstances: boolean, isOneKind: boolean): string[] | undefined {
   const [first, ...others] = slots.map((slot) => (slot.can ? onlyIn(slot, false)! : null))
@@ -109,8 +114,12 @@ const isLine = (dom: Element | undefined) => Boolean(dom?.parentElement?.closest
 /** A box and words in one. */
 const BUTTON = ["bg", "color", "fontSize", "radius"]
 /** Where only some of the look can be changed, those that count most go first. Sizes are for what has little else. */
-const FIRST = ["fontSize", "weight", "size", "cols", "direction", "gap", "gapX", "gapY", "items", "bg", "color", "align", "p", "radius", "fit", "opacity", "aspect"]
+const FIRST = ["fontSize", "weight", "size", "cols", "direction", "gap", "gapX", "gapY", "items", "bg", "color", "innerAt", "align", "p", "radius", "fit", "opacity", "aspect"]
 const SIZES = ["w", "h", "maxW"]
+/** What each block has on a site, and a person looks for first. */
+const DRESS = ["bg", "radius"]
+/** With one of these a block may be larger than what is in it, and that has a place there. */
+const ROOMY = ["w", "h", "size", "minW", "minH", "aspect", "stretch"]
 const USUAL = ["typo", "fontSize", "weight", "color", "align", "size", "cols", "direction", "items", "justify", "gap", "gapX", "gapY", "bg", "radius", "fit", "opacity", "aspect"]
 /** So many have room in the bar. */
 const FEW = 4
@@ -142,8 +151,13 @@ export function quickOf(el: ElementInfo, dom: Element | undefined): string[] {
 
 /** What the panel shows even while nothing is set. `pair`: the design system has one class for the width and the height. */
 export function usualOf(el: ElementInfo, dom: Element | undefined, pair: boolean): string[] {
-  const can = el.className?.can
-  if (can) return [...USUAL, ...(can.includes("bg") ? [] : SIZES)].filter((property) => can.includes(property))
+  const { can, classes = "" } = el.className ?? {}
+  if (can) {
+    const may = [...can, ...madeFor(el.className!)]
+    // A row or a column says itself where its blocks stand.
+    const isRoomy = !can.includes("direction") && (tokens(classes) as string[]).some((cls) => ROOMY.includes(propertyOf(cls) ?? ""))
+    return [...new Set([...[...USUAL, ...(can.includes("bg") ? [] : SIZES)].filter((property) => can.includes(property)), ...[...DRESS, ...(isRoomy ? ["innerAt"] : [])].filter((property) => may.includes(property))])]
+  }
   const { grid, flex, text, picture, has } = kindOf(el, dom)
   if (isLine(dom)) return []
   if (isDrawing(el, dom)) return [...(pair && !has("w", "h") ? ["size"] : ["w", "h"]), "color"]

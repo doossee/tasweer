@@ -20,6 +20,8 @@ import { reach, wayToPlace } from '../dart/reach.js'
 import { readyCode, readyIn, settingsOf } from '../dart/ready.js'
 import { wideIn } from '../dart/room.js'
 import { roundAt } from '../dart/rounds.js'
+import { makesOf } from '../dart/reshell.js'
+import { holderIn, inCode, isPartOf, joined, joinedLook, movesAs, standsFor } from '../dart/shells.js'
 import { apartBy, thingsIn } from '../dart/spacing.js'
 import { isBar, spotFor, spotsOf } from '../dart/spots.js'
 import { asShares } from '../dart/stand.js'
@@ -36,7 +38,7 @@ import { slotsOf } from '../icu.js'
 import { missing, unmarked } from '../ids.js'
 import { readLocales } from '../locales.js'
 import { parseModule } from '../parse.js'
-import { hash, newId, Project } from '../project.js'
+import { hash, lineOnDisk, newId, Project } from '../project.js'
 import { fileOf } from '../renames.js'
 import { isSameWay } from '../skin.js'
 import { isPicture } from '../sources.js'
@@ -81,6 +83,8 @@ const LARGE = 2e6
 const addressOf = (place) => place.into ?? place.before ?? place.after
 /** A package with more sets of icons than that has collected those of others, and nobody wants to look through them all. */
 const KIN = 8
+/** Edits that are about a block of a page, and so about all the widgets that it is made of. */
+const OF_BLOCKS = /^(class|move|remove|duplicate|wrap|insert|prop)$/
 const WRAPS = { row: 'flex flex-row gap-', column: 'flex flex-col gap-', box: 'p-' }
 const ROOM = 16
 
@@ -101,7 +105,7 @@ const headOf = (file) => file.replace(/\.dart$/, '').split('/').map((part) => pa
 const firsts = new WeakMap()
 /** The empty boxes that keep the blocks of a row apart, by their ids, when each of them has a size of its own. Null where there is none, and where only a name stands for one. */
 function boxesIn(mod, { look, className }) {
-  if (!tokens(className?.classes).some((util) => util.startsWith('gap-[') && sizesOf(util))) return undefined
+  if (!tokens(className?.classes ?? '').some((util) => util.startsWith('gap-[') && sizesOf(util))) return undefined
   // Of what stands in one place of a list the outer widget is the first.
   if (!firsts.has(mod)) firsts.set(mod, new Map([...mod.elements.values()].map(standing).reverse().map(({ unitNode, id }) => [unitNode, id])))
   return thingsIn(look).map((thing) => (thing && firsts.get(mod).get(thing)) ?? null)
@@ -259,7 +263,12 @@ export class FlutterProject extends Project {
   }
   /** How the sizes of the whole project are counted. */
   counts() {
-    return sumOf([...this.cache.values()].filter((mod) => mod.dart).map(countsOf))
+    let [n, isSame] = [0, true]
+    for (const mod of this.cache.values()) if (mod.dart && this.sum?.mods[n++] !== mod) isSame = false
+    if (isSame && this.sum?.mods.length === n) return this.sum.value
+    const mods = [...this.cache.values()].filter((mod) => mod.dart)
+    this.sum = { mods, value: sumOf(mods.map(countsOf)) }
+    return this.sum.value
   }
 
   /** All places in the files where a widget of the project is used. One of them may be read as it is now, with its drafts. */
@@ -298,24 +307,69 @@ export class FlutterProject extends Project {
     return file && this.isModule(file) ? `${file}#${thing.name}` : null
   }
 
+  /** Several widgets around one another are one block, and the editor knows it by the innermost of them: see ../dart/shells.js. */
+  blocksIn(mod) {
+    return [...mod.elements.values()].filter((element) => !isPartOf(mod, element))
+  }
+  blockAt(mod, id) {
+    const element = mod.elements.get(id)
+    return element && movesAs(mod, element)
+  }
+  lookAt(mod, element) {
+    const block = joined(mod, element)
+    return block.members.some(({ className }) => className) ? { target: block.core.id, ...joinedLook(block) } : null
+  }
+  classesAt(mod, edit) {
+    const element = mod.elements.get(edit.target)
+    return edit.joined && element && !isPartOf(mod, element) ? (this.lookAt(mod, element)?.classes ?? '') : super.classesAt(mod, edit)
+  }
+  /** The block that a widget belongs to by now, by its id. */
+  coreOf(id) {
+    const { live, element } = this.find(id)
+    return element ? joined(live, element).core.id : null
+  }
+
   /** What only the server needs to know of a widget leads from one thing to the next without an end. */
   async infoOf(element, mod, mods) {
     const { thing, how, told, around, cover, top, words, pieces, nameAt, at, way, holds, look, asked, stand, steps, ...el } = standing(element)
-    const info = await super.infoOf(el, mod, mods)
-    const { can, busy, asks } = el.className ?? {}
+    const block = joined(mod, element)
+    const coreOf = (id) => (mod.elements.has(id) ? joined(mod, mod.elements.get(id)).core.id : id)
+    // Where a block stands, the outermost of its widgets says, and what is in it, the innermost.
+    const [head, outer, shells] = [standing(movesAs(mod, element)), standing(block.members[0]), block.members.slice(0, -1)]
+    const { list, unit, moves, loop, alone, page, pages } = head
+    const info = await super.infoOf({ ...el, list, unit, moves, loop, alone, page, pages, parent: coreOf(outer.parent) }, mod, mods)
     const { thing: set } = shownIn(mod, element, this.libraries) ?? {}
     const component = this.keyOfThing(thing)
+    const grip = gripOf(block.members[0]) ?? gripOf(element)
+    const ready = this.toldTo(mod, block, component)
     // One of several choices is a matter of the look of a widget from elsewhere, and a picture is chosen in its own way.
     const isChosen = (name) => Boolean(this.libraries.choicesOf(thing, told.find((t) => t.name === name)?.kind))
-    const ready = component ? null : settingsOf(mod, element)
-    const props = component ? info.props : { ...Object.fromEntries(Object.entries(info.props).filter(([name, value]) => typeof value !== 'string' || !(isAddress(value) || isChosen(name)))), ...ready.props }
+    const own = component ? info.props : Object.fromEntries(Object.entries(info.props).filter(([name, value]) => typeof value !== 'string' || !(isAddress(value) || isChosen(name))))
+    const makes = page ? [] : makesOf(mod, block)
+    const worn = this.lookAt(mod, element) ?? (makes.length ? { target: element.id, classes: '', can: [], busy: [] } : null)
     return {
-      ...info, props, settings: ready?.settings.length ? ready.settings : undefined, className: info.className && { ...info.className, can, busy, asks, units: unitsIn(mod) ?? undefined, boxes: boxesIn(mod, element) }, component, icon: (set && this.addressOfSet(set)) || undefined,
-      apart: (el.listNode && isLone(mod, { listNode: el.listNode, way })) || undefined,
+      ...info, line: lineOnDisk(outer), props: { ...own, ...ready.props }, settings: ready.settings.length ? ready.settings : undefined, component, icon: (set && this.addressOfSet(set)) || undefined,
+      className: worn && { target: worn.target, classes: worn.classes, can: worn.can, busy: worn.busy, asks: worn.asks, units: unitsIn(mod) ?? undefined, boxes: boxesIn(mod, element), makes: makes.length ? makes : undefined },
+      takes: el.takes || Boolean(holderIn(mod, block)),
+      shells: shells.length ? shells.map(({ tag }) => tag) : undefined,
+      apart: (head.listNode && isLone(mod, head)) || undefined,
       spots: spotsOf(element),
-      ...gripOf(element),
-      ...stepOf(mod, element),
+      ...(grip && { ...grip, grip: coreOf(grip.grip) }),
+      ...stepOf(mod, head),
     }
+  }
+  /** What a person can tell a block beside its look, and what it is told now. What a hint says is told to a widget around the block, and so is which kind of a card it is. */
+  toldTo(mod, { core, members }, component) {
+    const [own, ...beside] = members.toReversed().map((one) => (one === core && component ? { settings: [], props: {} } : settingsOf(mod, one)))
+    // The look has a word for that already.
+    const more = beside.flatMap(({ settings, props }) => settings.filter(({ name }) => name !== 'aspectRatio').map((setting) => ({ setting, value: props[setting.name] })))
+    const found = { settings: [...own.settings], props: { ...own.props } }
+    for (const { setting, value } of more) {
+      if (setting.name in core.props || found.settings.some(({ name }) => name === setting.name)) continue
+      found.settings.push(setting)
+      if (value !== undefined) found.props[setting.name] = value
+    }
+    return found
   }
 
   /** How the code gets a set of icons: `package:flutter/material.dart#Icons`. */
@@ -668,7 +722,10 @@ export class FlutterProject extends Project {
     const model = await super.model()
     const used = Object.fromEntries([...this.cache.values()].flatMap((mod) => [...this.tried(mod).colors].filter(([, value]) => value)))
     const stands = (name) => Object.values(model.elements).some(({ tag }) => tag.split('.')[0] === name)
-    return { ...model, colorValues: { ...used, ...model.colorValues }, icons: [...this.iconSets().keys()], ready: readyIn(stands('CupertinoApp') && !stands('MaterialApp')), onPhone: usedOn(this.root).isOnPhone }
+    /** An older edit may be about a widget that only says more of a block. */
+    const named = (id) => (id && !model.elements[id] && this.coreOf(id)) || id
+    const told = (edit) => ({ ...edit, ...Object.fromEntries(['id', 'target', 'last'].flatMap((name) => (edit[name] ? [[name, named(edit[name])]] : []))) })
+    return { ...model, edits: model.edits.map((edit) => (OF_BLOCKS.test(edit.type) ? told(edit) : edit)), colorValues: { ...used, ...model.colorValues }, icons: [...this.iconSets().keys()], ready: readyIn(stands('CupertinoApp') && !stands('MaterialApp')), onPhone: usedOn(this.root).isOnPhone }
   }
 
   /**
@@ -677,7 +734,7 @@ export class FlutterProject extends Project {
    */
   async stage(input) {
     if (input.type === 'font') return stageFont(this, input)
-    if (input.type !== 'style') return super.stage(input)
+    if (input.type !== 'style') return OF_BLOCKS.test(input.type) ? this.stageBlock(input) : super.stage(input)
     const { type, name, theme, changes, also = [] } = input
     const spots = [input, ...also].map(({ file, way }) => ({ file, way }))
     const before = this.edits
@@ -695,6 +752,16 @@ export class FlutterProject extends Project {
       throw error
     }
   }
+  /** The editor knows blocks, and not the widgets that they are made of. So what an edit says is about all of these, and what is selected after it is a block as well. */
+  async stageBlock(input) {
+    const { live, element } = input.type === 'class' ? this.find(input.target) : {}
+    const members = element ? joined(live, element).members : []
+    const done = await super.stage({ joined: true, ...input })
+    if (done.select) return { ...done, select: this.coreOf(done.select) ?? done.select }
+    // The widget that a block went by may be gone with its look, or have another one in it that says more.
+    const core = members.toReversed().map(({ id }) => this.coreOf(id)).find(Boolean)
+    return core && core !== input.target ? { ...done, select: core } : done
+  }
   /** How a style begins at a place that has its letters from a library. */
   lettersAt({ file, way }) {
     const values = this.skin().styles.flatMap((style) => Object.values(style.values))
@@ -703,7 +770,8 @@ export class FlutterProject extends Project {
 
   async prepare(edit, live, mods) {
     if (edit.type === 'style') return void Object.assign(edit, edit.changes['/radius'] ? { was: roundAt(live, edit.way, this.libraries) } : { was: styleAt(live, edit.way, this.libraries), font: this.lettersAt(edit) })
-    if (edit.type === 'class' && live.elements.has(edit.target)) edit.changes = asShares(live, live.elements.get(edit.target), edit.changes)
+    if (edit.type === 'class' && live.elements.has(edit.target)) edit.changes = asShares(live, standsFor(live, live.elements.get(edit.target)), edit.changes)
+    const place = edit.place && inCode(live, edit.place)
     if (edit.type === 'text') edit.was = live.elements.get(edit.id)?.texts.find((t) => t.index === edit.index)?.value
     if (edit.type === 'wrap') {
       if (!Object.hasOwn(WRAPS, edit.direction)) throw new EditError('Неизвестное направление.')
@@ -711,13 +779,13 @@ export class FlutterProject extends Project {
     }
     // A block that comes from another place is ready.
     if (edit.type !== 'insert' || edit.needs) return
-    if (edit.icon) return void Object.assign(edit, this.iconCode(edit.icon, live.elements.get(edit.place.into)))
+    if (edit.icon) return void Object.assign(edit, this.iconCode(edit.icon, live.elements.get(place.into)))
     edit.needs = []
-    if (edit.block) edit.code = (/^(text|heading)$/.test(edit.block) && itemFor(live, edit.place)) || this.block(edit.block, live, wayToPlace(live, edit.place))
+    if (edit.block) edit.code = (/^(text|heading)$/.test(edit.block) && itemFor(live, place)) || this.block(edit.block, live, wayToPlace(live, place))
     else if (edit.componentKey) {
       const [file, name] = edit.componentKey.split('#')
       const component = mods.get(file)?.components.get(name)
-      const goal = live.elements.get(addressOf(edit.place))
+      const goal = live.elements.get(addressOf(place))
       if (component && file === live.file && name === goal?.owner) throw new EditError(`${name} нельзя положить внутрь него самого.`)
       edit.code = component && this.sample(component.thing)
       edit.needs.push({ component: name, importPath: file === live.file ? null : this.uriOf(file) })
@@ -750,13 +818,14 @@ export class FlutterProject extends Project {
     }[kind]?.() ?? readyCode(kind, { style, size: (px, of) => sized(this.nameOfRoom(px), of) })
   }
 
-  async packed(live, id, place, mods, { bare = false } = {}) {
-    const element = standing(live.elements.get(id))
+  async packed(live, id, to, mods, { bare = false } = {}) {
+    const element = standing(this.blockAt(live, id))
     if (!element) throw missing(id)
-    const target = fileOf(addressOf(place))
+    const target = fileOf(addressOf(to))
     const home = mods.get(target)
     if (!home) throw new EditError('Файл не найден в проекте.')
     const there = this.live(home)
+    const place = inCode(there, to)
     const goal = there.elements.get(addressOf(place))
     if (!goal) throw missing(addressOf(place))
     const whole = (!bare && element.whole) || element.top

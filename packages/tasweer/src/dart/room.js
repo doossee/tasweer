@@ -362,10 +362,11 @@ const alongIn = (d, name, usual) => ({ horizontal: 'x', vertical: 'y' })[d.chose
 const rules = (...list) => new Map(list.flatMap(([names, make]) => names.split(/\s+/).map((name) => [name, make])))
 const always = (x, y) => (d, axis) => (axis === 'x' ? x : y)
 /** What a widget holds is told by one of these names. */
-const inside = (d, axis) => {
-  const name = ['child', 'builder'].find((one) => d.value(one))
+const inside = (d, axis, names = ['child', 'builder']) => {
+  const name = names.find((one) => d.value(one))
   return name ? without(d.value(name), axis) : FINE
 }
+const insideOf = (name) => (d, axis) => inside(d, axis, [name])
 
 /** @returns {'tight' | 'loose' | null} how a widget stands in its row: it takes a share of the room, or may have one */
 function shareOf({ node, site }, seen = new Map()) {
@@ -503,14 +504,28 @@ const RULES = rules(
   ['Text SelectableText AutoSizeText RichText', spoken],
   ['Image FadeInImage RawImage CachedNetworkImage ExtendedImage', pictured], ['SvgPicture VectorGraphic', drawn],
   ['FilledButton ElevatedButton OutlinedButton TextButton', pressed],
+  ['Chip ActionChip ChoiceChip FilterChip InputChip', insideOf('label')], ['IconButton', insideOf('icon')],
+  // They know themselves how large they are, whatever is in them.
+  ['CircleAvatar', (d, axis) => (d.value('minRadius') && !d.value('radius') && !d.value('maxRadius') ? inside(d, axis) : FINE)],
+  ['FloatingActionButton', (d, axis) => (d.how === 'extended' ? inside(d, axis, ['label']) : FINE)],
 )
 /** Whether something is kept over the others in a stack. */
 const isLifted = ({ node, site }) => {
   const e = bare(node)
-  if (e?.type === 'Call') return /^(Animated)?Positioned(Directional|Transition)?$/.test(madeIn(e)?.name)
-  const all = ways(e ?? {})
-  return all.length > 0 && all.every((one) => isLifted({ node: one, site }))
+  const all = (values) => values.length > 0 && values.every(isLifted)
+  if (e?.type !== 'Call') return all(ways(e ?? {}).map((one) => ({ node: one, site })))
+  if (/^(Animated)?Positioned(Directional|Transition)?$/.test(madeIn(e)?.name)) return true
+  // `class Badge … => Positioned(right: 0, child: …)` is one as well.
+  const found = widgetOf(e, site)
+  return Boolean(found) && !OF_FLUTTER.test(found.thing.unit.path) && follow(() => all(shownBy(found, e, site) ?? []), false)
 }
+/**
+ * What a widget can only stand in, as it says itself how it stands there: an `Expanded` is a share of its row, and a `Positioned` has its place in a stack. A component that gives such a one is one as well.
+ * Nothing may come between it and that row or stack, or it means nothing any more.
+ * @param {Value} value
+ * @returns {'row' | 'stack' | null}
+ */
+export const standsIn = (value) => (shareOf(value) ? 'row' : isLifted(value) ? 'stack' : null)
 
 /** What a widget with code of its own shows, or null when nobody can read that. @returns {Value[] | null} */
 function shownBy(widget, call, site) {

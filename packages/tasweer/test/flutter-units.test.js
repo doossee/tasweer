@@ -162,6 +162,11 @@ test('новый блок и обёртка считают размеры так
   assert.match(await does({ type: 'insert', block: 'column', place: { after: id } }), /spacing: \d+\.h,/)
   assert.match(await does({ type: 'wrap', direction: 'row', id }), /Row\(mainAxisSize: MainAxisSize\.min, spacing: \d+\.w, children: \[Text\('б'\)\]\)/)
   assert.match(await does({ type: 'wrap', direction: 'box', id }), /Container\(padding: EdgeInsets\.all\(\d+\.w\), child: Text\('б'\)\)/)
+  // A second icon takes a row for both of them. Its gap is known only on the screen, so what stands around it is not made once for the whole app any more.
+  lab.put('lib/two.dart', pageWith(`const Center(child: Icon(Icons.home))`))
+  await lab.project.model()
+  await lab.project.stage({ type: 'duplicate', id: lab.at('lib/two.dart', 'Icon') })
+  assert.match(lab.code('lib/two.dart'), /return Center\(child: Row\(\n\s+mainAxisSize: MainAxisSize\.min,\n\s+spacing: \d+\.w,\n\s+children: \[\n\s+const Icon\(Icons\.home\),\n\s+const Icon\(Icons\.home\),\n/)
 })
 
 test('блок, который уходит в другой файл, берёт с собой и то, что дописывает числам и контексту другой файл', async () => {

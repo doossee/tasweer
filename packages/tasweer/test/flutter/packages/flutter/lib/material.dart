@@ -330,11 +330,12 @@ class ScaffoldMessengerState extends State<ScaffoldMessenger> {
 }
 
 class Card extends StatelessWidget {
-  const Card({super.key, this.color, this.elevation, this.margin, this.child});
-  const Card.filled({super.key, this.color, this.elevation, this.margin, this.child});
-  const Card.outlined({super.key, this.color, this.elevation, this.margin, this.child});
+  const Card({super.key, this.color, this.elevation, this.shape, this.margin, this.child});
+  const Card.filled({super.key, this.color, this.elevation, this.shape, this.margin, this.child});
+  const Card.outlined({super.key, this.color, this.elevation, this.shape, this.margin, this.child});
   final Color? color;
   final double? elevation;
+  final ShapeBorder? shape;
   final EdgeInsets? margin;
   final Widget? child;
 }
@@ -347,6 +348,21 @@ class CircleAvatar extends StatelessWidget {
   final Color? backgroundColor;
   final Color? foregroundColor;
   final double? radius;
+}
+
+class Chip extends StatelessWidget {
+  const Chip({super.key, this.avatar, required this.label, this.backgroundColor});
+  final Widget? avatar;
+  final Widget label;
+  final Color? backgroundColor;
+}
+
+class FloatingActionButton extends StatelessWidget {
+  const FloatingActionButton({super.key, this.child, this.backgroundColor, required this.onPressed});
+  const FloatingActionButton.extended({super.key, this.backgroundColor, required this.onPressed, required Widget label}) : child = label;
+  final Widget? child;
+  final Color? backgroundColor;
+  final VoidCallback? onPressed;
 }
 
 class Divider extends StatelessWidget {
@@ -423,9 +439,29 @@ class Tooltip extends StatelessWidget {
   final Widget? child;
 }
 
+class Material extends StatefulWidget {
+  const Material({super.key, this.elevation = 0.0, this.color, this.borderRadius, this.shape, this.child});
+  final double elevation;
+  final Color? color;
+  final BorderRadius? borderRadius;
+  final ShapeBorder? shape;
+  final Widget? child;
+}
+
+class Ink extends StatefulWidget {
+  Ink({super.key, this.padding, this.color, this.decoration, this.width, this.height, this.child});
+  final EdgeInsets? padding;
+  final Color? color;
+  final BoxDecoration? decoration;
+  final double? width;
+  final double? height;
+  final Widget? child;
+}
+
 class InkWell extends StatelessWidget {
-  const InkWell({super.key, this.onTap, this.child});
+  const InkWell({super.key, this.onTap, this.borderRadius, this.child});
   final VoidCallback? onTap;
+  final BorderRadius? borderRadius;
   final Widget? child;
 }
 

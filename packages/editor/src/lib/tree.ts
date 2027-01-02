@@ -492,11 +492,19 @@ export function aroundAll(model: Model, node: TreeNode, entered: string | null):
   return found
 }
 
+/** An empty box between two blocks of an app. It is the gap of their row, and the row itself says how large that is. A line between them is there to be seen, and room before the first or behind the last is no gap. */
+export function isGap(model: Model, node: TreeNode): boolean {
+  const el = model.elements[node.id]
+  if (!el?.gap || /Divider$/.test(el.tag) || /(^| )bg-/.test(el.className?.classes ?? "")) return false
+  const beside = (node.parent?.children ?? []).flatMap(({ id }) => (model.elements[id]?.list === el.list && !model.elements[id].gap ? [model.elements[id].unit] : []))
+  return beside.some((unit) => unit < el.unit) && beside.some((unit) => unit > el.unit)
+}
+
 /** One step through the page from the keyboard: into the block, or along its row. */
 export function step(model: Model, tree: Tree, node: TreeNode, entered: string | null, way: 'in' | 'next' | 'previous'): TreeNode | null {
   const parent = around(model, node, entered)[0] ?? null
   const holder = way === 'in' ? node : parent
-  const row = tree.all.filter((n) => reachable(model, n, entered) === n && (around(model, n, entered)[0] ?? null) === holder && rectOf([n]))
+  const row = tree.all.filter((n) => (n === node || !isGap(model, n)) && reachable(model, n, entered) === n && (around(model, n, entered)[0] ?? null) === holder && rectOf([n]))
   if (way === 'in') return row[0] ?? null
   return row[row.indexOf(node) + (way === 'next' ? 1 : -1)] ?? null
 }

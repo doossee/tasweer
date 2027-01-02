@@ -31,10 +31,13 @@ export async function shop(files = {}) {
   const project = new FlutterProject({ root, options: {}, base: '/__tasweer', publicDir: '', resolve: async () => null })
   await project.loadPalette()
   const elements = (file) => [...project.live(project.read(file)).elements.values()]
+  const widget = (file, tag, nth = 0) => elements(file).filter((el) => el.tag === tag)[nth].id
   return {
     root, project, put, elements,
-    /** The id of a widget: the nth with this name in the file, as the code is now. */
-    at: (file, tag, nth = 0) => elements(file).filter((el) => el.tag === tag)[nth].id,
+    /** The id of a widget in the code: the nth with this name in the file, as it is now. */
+    widget,
+    /** The id by which the editor knows a widget: that of the block which it is, or is a part of. */
+    at: (file, tag, nth) => project.coreOf(widget(file, tag, nth)),
     /** The code with the drafts, as it would be written. */
     code: (file) => project.drafted().find((d) => d.file === file)?.code ?? fs.readFileSync(path.join(root, file), 'utf8'),
     onDisk: (file) => fs.readFileSync(path.join(root, file), 'utf8'),

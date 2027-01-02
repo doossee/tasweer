@@ -1,7 +1,7 @@
 // The page as a list of its blocks, and where a line of that list may be put.
 import type { Model, Place } from "@/lib/api"
 import { smallName } from "@/lib/flutter"
-import { chainOf, hasSpot, homeOf, homesOf, isBefore, isBox, isDressed, isOpenNode, isPassage, wholeOf, type Tree, type TreeNode } from "@/lib/tree"
+import { chainOf, hasSpot, homeOf, homesOf, isBefore, isBox, isDressed, isGap, isOpenNode, isPassage, wholeOf, type Tree, type TreeNode } from "@/lib/tree"
 import { isComponent } from "@/lib/words"
 
 /** A block that repeats has one line for all its copies: they are the same code. */
@@ -16,7 +16,7 @@ export function layerRows(model: Model, tree: Tree | undefined, entered: string 
   const rows: LayerRow[] = []
   const shown = (node: TreeNode, open: (string | null)[], above: ReadonlySet<string>) => {
     const el = model.elements[node.id]
-    if (!el || isPassage(model, node)) return false
+    if (!el || isPassage(model, node) || isGap(model, node)) return false
     // What a page hands to the frame around it, its title say, makes the same block of both.
     if (above.has(node.id) && el.owner !== el.component) return false
     return open.some((home) => isOpenNode(model, node, home)) && !(el.component && !isComponent(model, el)) && !isDressed(model, node)

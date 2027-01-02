@@ -20,7 +20,7 @@ import { COMPLAINING, complaintIn, FAULT, faultIn, isPosed } from "@/lib/complai
 import { openingAt, partOf, seenPart, type Seen } from "@/lib/cuts"
 import { groundIn, isMade, lineOf, ownAt, standsOut, wears, type Design } from "@/lib/design"
 import { distances } from "@/lib/distances"
-import { type Condition, comingOf, isApp, isPiece, mirrorOf, type Wait } from "@/lib/flutter"
+import { type Condition, comingOf, isApp, isPiece, isUnnamed, mirrorOf, type Wait } from "@/lib/flutter"
 import { canReplace, isDrawing } from "@/lib/drawings"
 import { addressIn, pageOf, useReturn } from "@/lib/frame"
 import { useCut } from "@/lib/framing"
@@ -945,7 +945,14 @@ export function DeviceFrame(props: Props) {
     setIcon(icon)
     setButton(isPressable(doc()!.elementFromPoint(x, y)) ? { x, y } : null)
   }
-  const ownText = ({ doms }: TreeNode) => (doms.flatMap((dom) => [...dom.childNodes]).find((n) => n.nodeType === 3 && n.nodeValue!.trim()) as Text | undefined) ?? null
+  const ownText = ({ doms }: TreeNode) => {
+    const wordsIn = (dom: Element): Text | null => {
+      const nodes = [...dom.childNodes]
+      const said = nodes.find((n) => n.nodeType === 3 && n.nodeValue!.trim())
+      return (said as Text | undefined) ?? (nodes.length === 1 && nodes[0].nodeType === 1 && isUnnamed(nodes[0] as Element) ? wordsIn(nodes[0] as Element) : null)
+    }
+    return doms.map(wordsIn).find(Boolean) ?? null
+  }
 
   const onDoubleClick = (e: React.MouseEvent) => {
     if (!e.shiftKey && !e.altKey) dive(point(e))

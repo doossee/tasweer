@@ -226,7 +226,8 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
   const settled = settledIn(icon?.icon, el, Boolean(slot))
   const painted = paintsIn(model, el)
   const told = toldFor(model, el)
-  const props = propsOf(told, instance?.props ?? el.settings).filter((p) => !(p.name in look) && !told.dynamic.includes(p.name) && !settled.includes(p.name) && !painted.includes(p.name))
+  // What dresses a copy in an app may have settings too: a hint that comes up over it.
+  const props = propsOf(told, instance?.props ? [...instance.props, ...(el.settings ?? [])] : el.settings).filter((p) => !(p.name in look) && !told.dynamic.includes(p.name) && !settled.includes(p.name) && !painted.includes(p.name))
   /** Words of a component stand with its content once there are any. Until then they are one more thing to add to its settings. */
   const words = props.filter((p) => p.kind === "text")
   const spoken = el.texts.length > 0 || words.some((p) => p.name in el.props)

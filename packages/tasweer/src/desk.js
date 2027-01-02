@@ -164,7 +164,7 @@ export async function openDesk(host, settings = {}) {
   const locate = (id, from = project) => {
     const file = id.replace(/:[^:]+:\d+$/, '')
     const mod = from.isModule(file) && from.live(from.read(file))
-    const element = mod && mod.elements.get(id)
+    const element = mod && from.blockAt(mod, id)
     if (!element) return null
     const plain = from.drafted().find((d) => d.file === file)?.code ?? mod.code
     const code = unmarked(mod.code.slice(element.node.start, element.node.end))

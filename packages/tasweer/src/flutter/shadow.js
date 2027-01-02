@@ -6,6 +6,7 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { MARKED } from '../dart/lex.js'
 import { isDart, librariesNow } from '../dart/module.js'
+import { faceOf, joined, joinedLook } from '../dart/shells.js'
 import { apartBy } from '../dart/spacing.js'
 import { isPiece } from '../dart/spans.js'
 import { wornBy } from '../dart/uses.js'
@@ -368,6 +369,10 @@ function homeOf(way) {
  * @property {true} [apart] such boxes keep the widgets in it apart, and not a gap that it has itself
  * @property {string[]} [words] those that it is told, apart from its text
  * @property {(string | null)[]} [said] its text in pieces: `null` for one that the code puts in
+ * @property {string} [block] the block of the page that it is a part of, where that is made of several widgets: the id of the innermost one
+ * @property {import('../dart/shells.js').Role | 'core'} [role] what it is to that block
+ * @property {true} [isFace] the block is as large on the page as this one of its widgets
+ * @property {string[]} [owns] what the look of the block has from this one, where that is not the face
  */
 
 /**
@@ -452,9 +457,18 @@ export function placesOf(mod) {
       at: movedBy(marks, ...placeOf(at)), id, tag,
       sum: sumOf(unmarked(code.slice(node.start, node.end))), own: sumOf(unmarked(own + code.slice(from, node.end))), inside: inside.length ? sumOf(inside.join()) : '',
       home: isLater ? -homes.get(home) : homes.get(home), ...(row ? { row } : apartBy(mod, el)), ...(isOurs(thing) ? { of: nameOf(thing, how) } : {}),
-      ...(words.length ? { words } : {}), ...(pieces?.length ? { said: pieces.map((piece) => piece.words ?? null) } : {}),
+      ...(words.length ? { words } : {}), ...(pieces?.length ? { said: pieces.map((piece) => piece.words ?? null) } : {}), ...partOf(mod, el),
     }
   })
+}
+/** What a widget is to the block that it is a part of, where that is made of several. The page has one element for all of them, see app/boxes.js. @returns {Partial<Place>} */
+function partOf(mod, el) {
+  if (!mod.elements.has(el.id)) return {}
+  const block = joined(mod, el)
+  const { core, members, roles } = block
+  if (members.length < 2) return {}
+  const owns = [...joinedLook(block).owners].flatMap(([property, voice]) => (voice.element === el ? property : []))
+  return { block: core.id, role: roles[members.indexOf(el)], ...(faceOf(block) === el ? { isFace: true } : owns.length ? { owns } : {}) }
 }
 
 const isOurs = (thing) => Boolean(thing?.unit.path.startsWith(`${librariesNow().root}/`))
