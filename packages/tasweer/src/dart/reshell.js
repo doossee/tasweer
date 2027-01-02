@@ -5,6 +5,7 @@ import { EditError } from '../errors.js'
 import { markOf } from './lex.js'
 import { redress } from './look.js'
 import { librariesNow } from './module.js'
+import { calledOn } from './narrow.js'
 import { byProperty } from './parts.js'
 import { alien, Pen } from './pen.js'
 import { isNone, joined, joinedLook, kindOf, placeOf, roomFor, saidBy, toBlock, toShell } from './shells.js'
@@ -33,10 +34,13 @@ import { argOf, constAt, fixedBy, fixPoints, saysConst, textOf, unfix } from './
 const ALONE = /^(Spacer|TableCell|LayoutId|KeepAlive|(Animated)?Positioned(Directional|Transition)?|RelativePositionedTransition|(Cupertino(Page|Tab)?)?Scaffold|\w*App)$/
 /** An empty box that only keeps others apart is none that anybody would paint. */
 const isGap = ({ core, members }) => members.length === 1 && /^(SizedBox(\.\w+)?|Gap|MaxGap)$/.test(core.tag) && !argOf(core.node, 'child')
+const placeIn = (mod, { way }) => ({ code: mod.code, scope: mod.unit, libraries: librariesNow().libraries, way })
 /** Whether a block may have more around it than it has. */
 function canHold(mod, block) {
   const [{ tag, thing }, core] = [block.members[0], block.core]
   return !ALONE.test(core.tag) && !isGap(block) && !isPiece(core) && !tag.startsWith('Sliver') && !(thing.parent && librariesNow().isSliver?.(thing)) && !isNarrow(mod, block.members[0])
+    // What is called on a widget may be there only for its own class, `Animate().toggle(…)`.
+    && block.members.every((one) => calledOn(one, 'Container', placeIn(mod, one)) === one.node)
 }
 
 const makes = new WeakMap()
@@ -62,7 +66,6 @@ function findMakes(block) {
 
 const penOf = (s, mod, { way, look }) => new Pen(s, mod, way, look)
 const isTap = (tag) => /^Ink(Well|Response)$/.test(tag)
-const placeIn = (mod, { way }) => ({ code: mod.code, scope: mod.unit, libraries: librariesNow().libraries, way })
 
 /** What the code says of a widget stays as it is, but the widget is a box from now on. */
 function asBox(s, mod, { node, way, look, tag }, name, more = {}) {

@@ -380,6 +380,18 @@ test('значение по умолчанию остаётся известны
   for (const nth of [0, 1]) await assert.rejects(put(loader("const Text('а')"), wrap('Text', nth, 'box')), { message: /^В этом месте кода может стоять только то, что известно ещё до запуска приложения/ })
 })
 
+test('поле виджета, который сам постоянен, остаётся известным до запуска', async () => {
+  const tabs = (constructor, pages, empty) => `import 'package:flutter/material.dart';\n\nclass Tabs extends StatelessWidget {\n  ${constructor}Tabs({super.key});\n  final List<Widget> pages = ${pages};\n  final Widget empty = ${empty};\n\n  @override\n  Widget build(BuildContext context) => Column(children: [...pages, empty]);\n}\n`
+  const put = async (constructor, makes) => (await edited(tabs(constructor, "const [Text('а'), Text('б')]", "const Text('в')"), makes)).code(PAGE)
+  const only = { message: /^В этом месте кода может стоять только то, что известно ещё до запуска приложения/ }
+  // A box is made by the app each time anew, and a widget that is made once for the whole app cannot have one from the start.
+  for (const nth of [0, 2]) await assert.rejects(put('const ', wrap('Text', nth, 'box')), only)
+  await assert.rejects(put('const ', dress('Text', { '/maxW': 'max-w-120' }, 2)), only)
+  assert.equal(await put('const ', dress('Text', { '/opacity': 'opacity-50' }, 2)), tabs('const ', "const [Text('а'), Text('б')]", "const Opacity(opacity: 0.5, child: Text('в'))"))
+  assert.equal(await put('', dress('Text', { '/maxW': 'max-w-120' }, 2)), tabs('', "const [Text('а'), Text('б')]", "ConstrainedBox(constraints: const BoxConstraints(maxWidth: 120), child: const Text('в'))"))
+  assert.match(await put('', wrap('Text', 0, 'box')), /pages = \[Container\([^[\]]*child: const Text\('а'\),\s*\), const Text\('б'\)\];/)
+})
+
 test('копия не повторяет const, который уже сказан вокруг обеих', async () => {
   const both = (one, other = one) => `Column(mainAxisSize: MainAxisSize.min, children: [${one}, ${other}])`
   assert.equal(await shownBy(`Center(child: const Text('а'))`, copy('Text')), `Center(child: const ${both(`Text('а')`)})`)

@@ -22,7 +22,7 @@ import { isLone, isPicking, isSideways } from './lone.js'
 import { redress } from './look.js'
 import { CONTENT, librariesNow, parseDart } from './module.js'
 import { freeNames, references, renames } from './names.js'
-import { isTyped, narrowAt, narrowIn, thingIn, widen } from './narrow.js'
+import { calledOn, isTyped, narrowAt, narrowIn, thingIn, widen } from './narrow.js'
 import { withOwn } from './own.js'
 import { isLed, withPairs } from './pairs.js'
 import { Pen } from './pen.js'
@@ -526,22 +526,6 @@ function boxedIn(mod, element) {
   return inner ? boxedIn(mod, inner) : element
 }
 
-/**
- * What of a block goes into a new widget around it: the block itself, or that with what is called on it. `Text('a').center()` asks an extension for all widgets, and the new one can be asked as well.
- * Not so with `Animate().toggle()`, which is only for that one, and with `Text('a').padding(all: 8)` in a box, which has a padding of its own.
- * @param {string} kind the class of the new widget
- */
-function calledOn(mod, { node, way }, kind) {
-  const { libraries } = librariesNow()
-  const thing = libraries.find(mod.unit, kind)
-  const own = new Set(thing ? libraries.toldBy(thing).map(({ name }) => name) : [])
-  const added = libraries.extensionsFor(mod.unit).filter(({ on }) => on?.name === 'Widget')
-  const isForAll = (name) => !own.has(name) && added.some(({ members }) => members.includes(name))
-  let piece = node
-  for (let i = way.indexOf(node); way[i - 1]?.type === 'Member' && way[i - 1].value === piece && way[i - 2]?.callee === way[i - 1] && !isForAll(way[i - 1].name); i -= 2) piece = way[i - 2]
-  return piece
-}
-
 /** Whether a condition still has something to show when this block is gone. */
 const shows = (e, node) => e !== node && !isNothing(bare(e)) && (!ways(e).length || ways(e).some((way) => shows(way, node)))
 
@@ -805,7 +789,7 @@ const change = {
     const kind = /\bflex-col\b/.test(edit.classes) ? 'Column' : /\bflex\b/.test(edit.classes) ? 'Row' : 'Container'
     const id = bornId(mod.file, edit.uid)
     const name = `${kind}${markOf(id)}`
-    const items = isAlone ? [calledOn(mod, first, kind)] : run(movable(mod, edit.id), movable(mod, edit.last))
+    const items = isAlone ? [calledOn(first, kind, placeIn(mod, first.way))] : run(movable(mod, edit.id), movable(mod, edit.last))
     const own = isAlone ? [first] : [...mod.elements.values()].filter((el) => items.includes(standing(el).whole))
     if (own.some(isSliver)) throw new EditError('Части прокручиваемой страницы в ряд не собрать.')
     const up = above(first.way, items[0])

@@ -766,10 +766,16 @@ export function canBeConst(node, at) {
   return false
 }
 
-/** The usual value of a setting stands where a component or a function says what it is told, and has to be known there before the app runs. What a function does in there is done later. */
+/** Whether a class can be made once for the whole app. All that its fields have from the start is known before the app runs then. */
+const isOfConstants = ({ kind, list }) => kind === 'enum' || list.some(({ type, words }) => type === 'Constructor' && words.has('const') && !words.has('factory'))
+/**
+ * The usual value of a setting stands where a component or a function says what it is told, and has to be known there before the app runs. What a function does in there is done later.
+ * The same goes for what a field has from the start, `final screens = const [Home(), Cart()]` in a widget that is `const` itself.
+ */
 export function isUsual(way) {
   const near = way.slice(way.findLastIndex(({ type }) => type === 'Function') + 1)
-  return near.some(({ type }, i) => type === 'Param' || (type === 'Start' && near[i - 1]?.words.has('const')))
+  return near.some(({ type, words }, i) => type === 'Param' || (type === 'Start' && near[i - 1]?.words.has('const'))
+    || (type === 'Field' && near[i - 1]?.type === 'Class' && !words.has('static') && !words.has('late') && isOfConstants(near[i - 1])))
 }
 export const unready = () => new EditError('В этом месте кода может стоять только то, что известно ещё до запуска приложения, а это собирается на экране. Попросите Claude.')
 /**

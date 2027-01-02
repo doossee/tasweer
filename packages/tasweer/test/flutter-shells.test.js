@@ -172,6 +172,43 @@ test('что блоку можно задать, собрано со всех е
   assert.ok(!text.takes)
 })
 
+test('вокруг того, что код ждёт именно таким, ничего не появляется', async () => {
+  lab.put('lib/spin.dart', `import 'package:flutter/material.dart';
+
+class Spin extends StatelessWidget {
+  const Spin({super.key});
+  Widget turned({int times = 1}) => this;
+
+  @override
+  Widget build(BuildContext context) => const Text('оборот');
+}
+
+extension Centered on Widget {
+  Widget centered() => Center(child: this);
+}
+
+class Tabs {
+  final List<Tab> _all = [];
+  Widget? last;
+  List<Tab> get all => _all;
+}
+`)
+  const makes = async (widget, before = '', tag = widget.match(/^\w+/)[0]) => {
+    lab.put(FILE, pageWith(widget, { imports: `import 'spin.dart';\n`, before }))
+    lab.project.load({ edits: [], sources: {} })
+    return Object.values((await lab.project.model()).elements).find((el) => el.file === FILE && el.tag === tag).className?.makes ?? []
+  }
+  assert.ok((await makes('Spin()')).includes('m'))
+  // What is called on it is there for all widgets, or only for its own class.
+  assert.ok((await makes('Spin().centered()')).includes('m'))
+  assert.deepEqual(await makes('Spin().turned(times: 2)'), [])
+  assert.deepEqual(await makes('Spin().turned().centered()'), [])
+  // A list of tabs takes only tabs, also where another class has it.
+  const set = (to) => makes(`Text('а')`, `    final tabs = Tabs();\n    ${to} = Tab(text: 'б');\n`, 'Tab')
+  assert.deepEqual(await set('tabs.all[0]'), [])
+  assert.ok((await set('tabs.last')).includes('m'))
+})
+
 test('то, что говорят виджету рядом с его видом, собрано со всего блока и пишется на своё место', async () => {
   const [card] = await blocksOf(`Card.outlined(child: Padding(padding: const EdgeInsets.all(8), child: Column(children: [Text('а')])))`)
   assert.deepEqual(card.settings.map(({ name }) => name), ['variant'])
