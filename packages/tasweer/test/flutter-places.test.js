@@ -224,7 +224,7 @@ test('условие идёт за блоком и пишется так, как
 })
 
 test('чего может не быть, то в списке стоит под условием', async () => {
-  const files = { 'lib/item.dart': `import 'package:flutter/material.dart';\n\nclass Item {\n  const Item({this.badge, required this.title, this.more = const {}, this.next});\n  final Widget? badge;\n  final Widget title;\n  final Map<String, Widget> more;\n  final Item? next;\n  Widget card(BuildContext context) => title;\n  Widget? stamp(BuildContext context) => badge;\n}\n` }
+  const files = { 'lib/item.dart': `import 'package:flutter/material.dart';\n\ntypedef MarkBuilder = Widget? Function(BuildContext context);\n\nclass Item {\n  const Item({this.badge, required this.title, required this.mark, required this.face, this.more = const {}, this.next});\n  final MarkBuilder mark;\n  final Widget Function(BuildContext context) face;\n  final Widget? badge;\n  final Widget title;\n  final Map<String, Widget> more;\n  final Item? next;\n  Widget card(BuildContext context) => title;\n  Widget? stamp(BuildContext context) => badge;\n}\n` }
   const page = (value) => `import 'package:flutter/material.dart';\n\nimport 'item.dart';\n\nclass Page extends StatelessWidget {\n  const Page({super.key, required this.item, required this.items, this.child});\n  final Item item;\n  final List<Item> items;\n  final Widget? child;\n\n  @override\n  Widget build(BuildContext context) {\n    final Widget? own = child;\n    return Column(children: [Center(child: ${value}), Text('а')]);\n  }\n}\n`
   for (const [value, inside] of [
     // Dart follows what is said of a name that only this function has, and not of what others may change.
@@ -236,6 +236,9 @@ test('чего может не быть, то в списке стоит под 
     ["item.more['а']", "item.more['а'] ?? const SizedBox.shrink()"],
     ['item.card(context)', 'item.card(context)'],
     ['item.stamp(context)', 'item.stamp(context) ?? const SizedBox.shrink()'],
+    // So it is with a function that somebody has told.
+    ['item.mark(context)', 'item.mark(context) ?? const SizedBox.shrink()'],
+    ['item.face(context)', 'item.face(context)'],
     // Without the next one nothing is left of all that comes behind it, however sure that is by itself.
     ['item.next?.card(context)', 'item.next?.card(context) ?? const SizedBox.shrink()'],
     ['item.next?.title', 'item.next?.title ?? const SizedBox.shrink()'],
