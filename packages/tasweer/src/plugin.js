@@ -144,6 +144,9 @@ export default function tasweer(given = {}, chosen = false, site = null) {
           plugins.splice(first, 0, plugin)
         }
         spare = plugins.find((p) => p.name === 'tasweer') !== plugin
+        // Places are counted in the code as it is in the file, and others put marks of their own into it: the tools of TanStack do so before all the rest.
+        const early = plugins.findIndex((p) => p.transform?.order === 'pre')
+        if (!spare && plugins[early] !== plugin) plugins.splice(early, 0, ...plugins.splice(plugins.indexOf(plugin), 1))
         if (!isMain(resolved)) return
         config = resolved
         root = site?.root ?? resolved.root
@@ -261,8 +264,10 @@ export default function tasweer(given = {}, chosen = false, site = null) {
         // The page has to hear of a change in one of them, though it is made of a copy.
         for (const part of whole?.puts.length ? whole.parts : []) this.addWatchFile(part)
         const its = whole?.puts.length ? { code: whole.code, map: null } : undefined
-        // With `?inline` a sheet is asked for as text, such as for the head of a page that a server makes.
-        if (query && !/^(t|v)=/.test(query) && !(isSheet(file) && /^inline\b/.test(query))) return its
+        // With `?inline` a sheet is asked for as text, such as for the head of a page that a server makes, and with `?direct` by a link in a page. And some take
+        // a file in parts, by a word of their own, out of the whole of it: TanStack Router has what a page shows come after the rest, as `?tsr-split=component`.
+        const isWhole = () => (isSheet(file) ? /(^|&)(inline|direct)\b/.test(query) : project.isSource(path.normalize(file)) && code === project.disk(project.rel(file)))
+        if (query && !/^(t|v)=/.test(query) && !isWhole()) return its
         const version = isSheet(file) ? tailwindOf(code, path.normalize(file), root) : null
         if (version) sheets.add(path.normalize(file))
         if (version === 4) return { code: withSource(its?.code ?? code, file, { classFile, touchFile }), map: null }
