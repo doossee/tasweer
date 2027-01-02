@@ -27,6 +27,7 @@ import { apartBy, thingsIn } from '../dart/spacing.js'
 import { isBar, spotFor, spotsOf } from '../dart/spots.js'
 import { asShares } from '../dart/stand.js'
 import { standing } from '../dart/standing.js'
+import { stirring } from '../dart/stirring.js'
 import { styleAt } from '../dart/styles.js'
 import { colorAt, skinIn } from '../dart/theme.js'
 import { countsOf, sizedAs, sumOf } from '../dart/units.js'
@@ -48,7 +49,7 @@ import { fetchFont, findFonts, fontsNow, lettersOf, stageFont, withFiles } from 
 import { families } from './google.js'
 import { FlutterImages } from './images.js'
 import { movedIn, packagesOf } from './packages.js'
-import { sampleOf } from './samples.js'
+import { freshIn } from './samples.js'
 import { entryOf, usedOn } from './shadow.js'
 import { constantsOf, rareIn, rolesOf, rolesUsed, stockIn, STYLES, themeOf } from './tokens.js'
 import { detach } from './twins.js'
@@ -86,6 +87,8 @@ const addressOf = (place) => place.into ?? place.before ?? place.after
 const KIN = 8
 /** Edits that are about a block of a page, and so about all the widgets that it is made of. */
 const OF_BLOCKS = /^(class|move|remove|duplicate|wrap|insert|prop)$/
+/** These are a page by themselves, or lie over one. */
+const APART = /(Dialog|Sheet|Drawer|Overlay|Popup|Page|Screen|Route|Provider|Scope|Layout|Scaffold|Shell)$/
 const WRAPS = { row: 'flex flex-row gap-', column: 'flex flex-col gap-', box: 'p-' }
 const ROOM = 16
 
@@ -602,17 +605,30 @@ export class FlutterProject extends Project {
       [...mod.components.values()].flatMap(({ name, thing }) => {
         const key = `${mod.file}#${name}`
         const { system, kind, usages, exported } = components[key]
-        if (!exported || (!system && kind !== 'reused') || !this.sample(thing)) return []
-        return [{ key, name, system, uses: usages.length }]
+        if (!exported || (!system && kind !== 'reused') || this.isUnseen(thing)) return []
+        const fresh = this.sample(thing)
+        // One that gets its data by itself would ask for something that is not there.
+        if (!fresh || (fresh.isMadeUp && (APART.test(name) || this.stirring()({ file: mod.file, name })))) return []
+        return [{ key, name, system, uses: usages.length, ...(fresh.isMadeUp && { isMadeUp: true }) }]
       })
     )
   }
+  /** A fresh one of a component, see samples.js. */
   sample(thing) {
     const { version } = this.libraries
-    if (this.samples?.version !== version) this.samples = { version, of: new Map() }
-    const { of } = this.samples
-    if (!of.has(thing)) of.set(thing, sampleOf(thing, this.libraries))
+    if (this.samples?.version !== version) this.samples = { version, of: new Map(), make: freshIn(this) }
+    const { of, make } = this.samples
+    if (!of.has(thing)) of.set(thing, make(thing))
     return of.get(thing)
+  }
+  /** Whether a widget only tells others something, `InheritedWidget`. Nobody sees such a one. */
+  isUnseen(thing) {
+    const teller = this.drawn('InheritedWidget')
+    return Boolean(teller && this.libraries.isKindOf(thing, teller))
+  }
+  /** Whether something comes with Flutter or with Dart. */
+  isFlutters({ unit }) {
+    return OF_FLUTTER.test(unit.path) || this.libraries.host.isFixed(unit.path) && /\/(dart-sdk|sky_engine)\//.test(unit.path)
   }
 
   async loadPalette() {
@@ -718,9 +734,30 @@ export class FlutterProject extends Project {
     }
   }
 
+  /** Which components do something by themselves, see dart/stirring.js. That goes by the code on the disk, since no edit changes what a widget does. @returns {(component: { file: string, name: string }) => boolean} */
+  stirring() {
+    const mods = [...this.cache.values()].filter((mod) => mod.unit)
+    if (mods.length !== this.stirred?.mods.length || mods.some((mod, i) => mod !== this.stirred.mods[i])) {
+      const byPath = new Map(mods.map((mod) => [mod.unit.path, mod]))
+      this.stirred = { mods, does: stirring(this.libraries, ({ path }) => byPath.get(path) ?? null) }
+    }
+    const { does } = this.stirred
+    return ({ file, name }) => {
+      const thing = this.cache.get(file)?.components.get(name)?.thing
+      return Boolean(thing && does(thing))
+    }
+  }
+
   /** What is behind the colours that the pages use, whether or not the project has a name for them. */
   async model() {
     const model = await super.model()
+    const stirs = this.stirring()
+    for (const c of Object.values(model.components)) {
+      const { off, ways, thing } = this.live(this.cache.get(c.file)).components.get(c.name)
+      if (!c.exported || c.page || c.kind === 'single' || thing.isAbstract || this.isUnseen(thing)) continue
+      // Whether there is anything that it can be told is found out when somebody wants to see it.
+      Object.assign(c, { ...(!stirs(c) && { still: true }), ...(off && { off }), ...(ways.length > 1 && { ways }) })
+    }
     const used = Object.fromEntries([...this.cache.values()].flatMap((mod) => [...this.tried(mod).colors].filter(([, value]) => value)))
     const stands = (name) => Object.values(model.elements).some(({ tag }) => tag.split('.')[0] === name)
     /** An older edit may be about a widget that only says more of a block. */
@@ -788,8 +825,9 @@ export class FlutterProject extends Project {
       const component = mods.get(file)?.components.get(name)
       const goal = live.elements.get(addressOf(place))
       if (component && file === live.file && name === goal?.owner) throw new EditError(`${name} нельзя положить внутрь него самого.`)
-      edit.code = component && this.sample(component.thing)
-      edit.needs.push({ component: name, importPath: file === live.file ? null : this.uriOf(file) })
+      const fresh = component && this.sample(component.thing)
+      edit.code = fresh?.code
+      edit.needs.push({ component: name, importPath: file === live.file ? null : this.uriOf(file) }, ...(fresh?.needs ?? []).map(({ component, importPath, file }) => ({ component, importPath: file === live.file ? null : importPath })))
     }
     if (!edit.code) throw new EditError('Это нельзя вставить само по себе. Попросите Claude.')
     // A project may have a card of its own by the name that Flutter has for one.

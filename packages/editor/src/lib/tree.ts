@@ -166,15 +166,6 @@ export function readTree(doc: Document, model?: Model): Tree {
     }
   }
 
-  if (samples) {
-    walk(reactIn(samples), null, [])
-    return seenFirst(tree)
-  }
-  // An app may be the whole page.
-  for (const at of [doc, ...doc.querySelectorAll('body, body > :not(astro-island)')]) walk(reactIn(at), null, [])
-  for (const root of vueRoots(doc)) walk(root, null, [])
-  walk(markedRoot(doc, model), null, [])
-
   const plant = (holder: Element, parent: TreeNode | null) => {
     for (const dom of holder.children) {
       let node = parent
@@ -184,6 +175,14 @@ export function readTree(doc: Document, model?: Model): Tree {
     }
   }
   const mirror = mirrorRoot(doc)
+  if (samples) {
+    mirror ? plant(samples, null) : walk(reactIn(samples), null, [])
+    return seenFirst(tree)
+  }
+  // An app may be the whole page.
+  for (const at of [doc, ...doc.querySelectorAll('body, body > :not(astro-island)')]) walk(reactIn(at), null, [])
+  for (const root of vueRoots(doc)) walk(root, null, [])
+  walk(markedRoot(doc, model), null, [])
   if (mirror) plant(mirror, null)
   return seenFirst(tree)
 }

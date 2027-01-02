@@ -1,54 +1,59 @@
 // Code of a fresh widget of a project, with all that it has to be told before it can stand on a page.
+import { maker } from '../dart/madeup.js'
+import { attempt } from '../dart/spell.js'
+import { addressesOf, pictures } from './sampled.js'
 
-/** Words for what a widget says, by the name that it is told them by. The first line that fits is the one. */
-const WORDS = [
-  [/(url|uri|image|photo|asset|path|route|link|href|id|key|code|email|phone)$/i, null],
-  [/^(label|text|title|child)$/i, 'Кнопка', /Button$/], [/^(label|text|title)$/i, 'Метка', /(Badge|Chip|Tag|Pill)$/],
-  [/sub(title|heading|header)|secondary/i, 'Подзаголовок'], [/title|heading|header|headline/i, 'Заголовок'], [/label|caption/i, 'Подпись'], [/hint|placeholder|tooltip/i, 'Подсказка'],
-  [/description|body|message|content|details|text|note/i, 'Текст'], [/name|user|author/i, 'Имя'], [/date/i, '12 мая'], [/time/i, '10:30'], [/price|amount|total|cost|sum/i, '1 200 ₽'],
-]
-/** Values of kinds that come with Flutter. */
-const VALUES = {
-  bool: 'false', int: '1', double: '1', num: '1', Widget: "Text('Текст')", Color: 'Colors.blue', IconData: 'Icons.star', TextStyle: 'TextStyle()', Duration: 'Duration(seconds: 1)', DateTime: 'DateTime.now()',
-  EdgeInsets: 'EdgeInsets.all(16)', EdgeInsetsGeometry: 'EdgeInsets.all(16)', BorderRadius: 'BorderRadius.circular(12)', Object: "''", dynamic: 'null', void: 'null',
-}
-
-/** A function that does nothing, of the kind that is wanted. */
-function idle(kind, scope, say) {
-  // What is told by its name has a name of its own here too, and nobody can make up a good one.
-  if (kind.takes.some(({ name }) => name !== null)) return null
-  const params = `(${kind.takes.map((_, i) => '_'.repeat(i + 1)).join(', ')})`
-  if (kind.name === 'void') return `${params} {}`
-  if (/^Future(Or)?$/.test(kind.name)) return kind.args[0]?.name === 'void' ? `${params} async {}` : null
-  const value = kind.gives ? 'null' : say({ ...kind, makes: false, maybe: false }, scope)
-  return value && `${params} => ${value}`
-}
+/** A picture of somebody else that is there to be used like this, for a project that has none on the web itself. The guide of Flutter shows it too. */
+const PICTURE = 'https://picsum.photos/400/300'
+const ON_WEB = /(['"])(https?:\/\/[^'"$\s\\]+\.(?:png|jpe?g|webp|gif)(?:\?[^'"$\s\\]*)?)\1/
+/** These say what something is, and words alone do not. */
+const DATA = /^(int|double|num|DateTime|List|Iterable|Map|Set|Uri|Duration|Object|dynamic)$/
 
 /**
- * @param {import('../dart/libraries.js').Thing} thing a widget
- * @param {import('../dart/libraries.js').Libraries} libraries
- * @returns {string | null} null when it needs something that only the code knows
+ * @typedef {{ code: string, needs: { component: string, importPath: string, file: string | null }[], isMadeUp: boolean }} Fresh `needs` is what the code takes from elsewhere, beside what comes with Flutter. `file` is the one of the
+ * project that has it. `isMadeUp` tells that the widget shows data, and that these are nobody's.
  */
-export function sampleOf(thing, libraries) {
-  const say = (kind, scope, name = '', deep = 0) => {
-    if (!kind || deep > 4) return null
-    if (kind.makes) return idle(kind, scope, say)
-    const found = Object.hasOwn(VALUES, kind.name) || kind.name === 'String' ? null : libraries.find(scope, kind.name, kind.prefix)
-    // `typedef VoidCallback = void Function();`
-    if (found?.sort === 'type') return say(found.kind, found.unit, name, deep + 1)
-    if (kind.maybe) return 'null'
-    if (kind.name === 'String') {
-      const [, words] = WORDS.find(([names, , owner]) => names.test(name) && (!owner || owner.test(thing.name))) ?? [null, 'Текст']
-      return words && `'${words}'`
-    }
-    if (kind.name === 'List') return kind.args[0]?.name === 'Widget' ? `[${VALUES.Widget}]` : '[]'
-    if (kind.name === 'Map' || kind.name === 'Set') return '{}'
-    if (found?.sort === 'enum') return found.values.length ? `${kind.name}.${found.values[0]}` : null
-    return Object.hasOwn(VALUES, kind.name) ? VALUES[kind.name] : null
+
+/**
+ * @param {import('./project.js').FlutterProject} project
+ * @returns {(thing: import('../dart/libraries.js').Thing) => Fresh | null} null for a widget that needs something which only the code knows
+ */
+export function freshIn(project) {
+  const { libraries } = project
+  const addressOf = addressesOf(project)
+  const files = () => [...project.cache.values()].filter((mod) => mod.unit).map((mod) => project.live(mod))
+  let web
+  const onWeb = () => (web ??= files().map(({ code }) => ON_WEB.exec(code)?.[2]).find(Boolean) ?? PICTURE)
+  /** What the code names, each by the name that it has where it comes from. */
+  const named = new Map()
+  const nameOf = (thing) => {
+    if (!thing.name || thing.name.startsWith('_') || (named.has(thing.name) && named.get(thing.name) !== thing)) return null
+    named.set(thing.name, thing)
+    return thing.name
   }
-  if (thing.isAbstract || !thing.ways.has('')) return null
-  const told = libraries.toldBy(thing).filter((t) => t.required || /^(child|children)$/.test(t.name))
-  const values = told.map((t) => ({ ...t, code: say(t.required ? t.kind : t.kind && { ...t.kind, maybe: false }, thing.unit, t.name) }))
-  if (values.some((t) => t.code === null && t.required)) return null
-  return `${thing.name}(${values.filter((t) => t.code !== null).sort((a, b) => /^child/.test(a.name) - /^child/.test(b.name)).map((t) => (t.named ? `${t.name}: ${t.code}` : t.code)).join(', ')})`
+  const tool = maker(libraries, { nameOf, files, drawn: (name) => project.drawn(name), isSpare: true, picture: pictures(project, files, onWeb) })
+  const isOwn = ({ unit }) => project.isInside(unit.path)
+  const isData = ({ required, kind }, { unit }) => {
+    if (!required || !kind || kind.makes) return false
+    if (DATA.test(kind.name)) return kind.args[0]?.name !== 'Widget'
+    const thing = libraries.find(unit, kind.name, kind.prefix)
+    return thing?.sort === 'class' && isOwn(thing) && libraries.sortOf(thing) !== 'widget'
+  }
+
+  return (thing) => {
+    if (thing.isAbstract || !thing.ways.has('')) return null
+    named.clear()
+    const before = tool.guessed()
+    const told = libraries.toldBy(thing)
+    // What holds others shows that.
+    const held = told.filter(({ name, required }) => !required && /^(child|children)$/.test(name)).flatMap((t) => {
+      const text = attempt(() => tool.make(t.kind && { ...t.kind, maybe: false }, thing.unit, { hint: '', owner: thing }))
+      return text ? [[t.name, text]] : []
+    })
+    const code = attempt(() => tool.callOf(thing, '', new Map(held)))
+    if (!code) return null
+    const isIn = ({ sort, name, members = [] }) => (sort === 'extension' ? members.some((one) => new RegExp(`\\.${one}\\b`).test(code)) : new RegExp(`(?<![\\w$.])${name}\\b`).test(code))
+    const needs = [...named.values()].filter((one) => one !== thing && isIn(one) && !project.isFlutters(one)).map((one) => ({ component: one.name, importPath: addressOf(one), file: isOwn(one) ? project.rel(one.unit.path) : null }))
+    return needs.some(({ importPath }) => !importPath) ? null : { code, needs, isMadeUp: tool.guessed() > before && told.some((t) => isData(t, thing)) }
+  }
 }

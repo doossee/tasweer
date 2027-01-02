@@ -5,7 +5,7 @@ import { lookOf } from './tree'
 import { everyLook, fillOf, given } from './variants'
 
 /** `more` is what it is told in the place of what it would get from a page. Without that it may do better. */
-export type Cell = { id: string; component: string; props: Record<string, unknown>; more?: Record<string, unknown>; children: string | null; icon?: boolean; label?: string }
+export type Cell = { id: string; component: string; /** The constructor that makes it, where it is a widget. */ way?: string; props: Record<string, unknown>; more?: Record<string, unknown>; children: string | null; icon?: boolean; label?: string }
 export type Match = { props: Record<string, string>; score: number; differs: string[] }
 /** One that is less like it would look another way there, and is not offered at every press. */
 export const isLike = (match: Match | null) => !match || match.score >= 0.6

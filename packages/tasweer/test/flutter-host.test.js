@@ -65,6 +65,8 @@ async function openShop(t, { files, during, packages = [] } = {}) {
     goes: () => fs.writeFileSync(go, ''),
     /** Lets the tool hang up on the next one who asks for a file. */
     hangs: () => fs.writeFileSync(path.join(copy, '.dart_tool', 'hangs.txt'), ''),
+    /** From now on a line with these words is code that cannot be made into an app. */
+    refuses: (words) => fs.writeFileSync(path.join(copy, '.dart_tool', 'refuses.txt'), words),
     /** Lets the tool end by itself when it is asked the next time. */
     dies: () => fs.writeFileSync(path.join(copy, '.dart_tool', 'dies.txt'), ''),
     /** Changes a file of the project, as somebody does it in another program. */
@@ -499,6 +501,74 @@ test('библиотека шрифтов, которой нельзя ниче�
   await sleep(300)
   assert.deepEqual(await listed(), [])
   close()
+})
+
+/** The code of the component that the editor shows by itself. */
+const SAMPLES = 'lib/tasweer_bridge/sampled.dart'
+const BUTTON = 'lib/widgets/app_button.dart#AppButton'
+const LOOKS = [{ id: 'usual', props: { tone: 'primary' } }, { id: 'quiet', props: { tone: 'quiet' } }, { id: 'again', props: { tone: 'primary' } }]
+
+test('компонент, который смотрят сам по себе, приложение собирает рядом со своим кодом, а в проект из этого ничего не идёт', async (t) => {
+  const lab = await openShop(t)
+  const { told, isHere, close } = await lab.page('one')
+  const none = lab.shown(SAMPLES)
+  assert.match(none, /get ways => \{\};/)
+  const ask = (more) => lab.call('samples', { key: BUTTON, cells: LOOKS, id: null, ...more })
+  assert.deepEqual(await ask(), { number: 1, lacks: [], same: ['again'] })
+  await isHere()
+  assert.match(lab.shown(SAMPLES), /'usual': \[\n.*AppButton\(label: 'Открыть корзину', onPressed: \(\) \{\}, tone: \w+\.ButtonTone\.primary\)/)
+  // The page knows each of them as the place of the code that it is like.
+  const { version, files } = told('places').at(-1)
+  assert.deepEqual([version, Object.keys(files)], [1, ['tasweer_bridge/sampled.dart']])
+  const all = Object.values((await lab.call('model')).elements).filter(({ tag }) => tag === 'AppButton').map(({ id }) => id)
+  assert.deepEqual([...new Set(files['tasweer_bridge/sampled.dart'].map(({ id, tag }) => `${tag} ${all.includes(id)} ${id}`))].toSorted(), all.map((id) => `AppButton true ${id}`).toSorted())
+  // Asked for the same once more, it has them already.
+  assert.deepEqual(await ask(), { number: 1, lacks: [], same: ['again'] })
+  assert.deepEqual(lab.asked(), ['run', 'reload'])
+
+  // What is edited meanwhile comes into them as well.
+  assert.equal((await lab.call('edit', { edit: { type: 'prop', id: await lab.at('AppButton', 1), name: 'label', value: 'Взять' }, title: 'слова', page: '/' })).error, undefined)
+  await isHere()
+  assert.match(lab.shown(SAMPLES), /'usual': \[\n.*AppButton\(label: 'Взять'/)
+  assert.deepEqual([await ask(), lab.asked()], [{ number: 2, lacks: [], same: ['again'] }, ['run', 'reload', 'reload']])
+
+  // And then the page has itself back.
+  assert.deepEqual(await ask({ key: null }), { number: null })
+  assert.equal(lab.shown(SAMPLES), none)
+  assert.deepEqual(await ask({ key: 'lib/widgets/app_button.dart#Nobody' }), { number: null })
+  assert.deepEqual([lab.asked().length, (await lab.call('model')).edits.length, (await lab.call('apply', {})).written], [3, 1, [HOME]])
+  close()
+})
+
+test('образец, с которым приложение не собирается, остаётся в стороне, и больше ни на чём это не сказывается', async (t) => {
+  const lab = await openShop(t)
+  const { told, isHere, problems, close } = await lab.page('one')
+  lab.refuses('.ButtonTone.quiet')
+  assert.deepEqual(await lab.call('samples', { key: BUTTON, cells: LOOKS, id: null }), { number: 1, lacks: ['quiet'], same: ['again'] })
+  await isHere()
+  assert.match(lab.shown(SAMPLES), /'quiet': \[\n {2}\],/)
+  assert.match(lab.shown(SAMPLES), /'usual': \[\n.*AppButton\(label: 'Открыть корзину'/)
+  assert.equal(new Set(lab.asked().slice(1)).size, 1)
+  assert.deepEqual(problems(), [])
+  // The page knows only those that are left.
+  assert.equal(told('places').at(-1).files['tasweer_bridge/sampled.dart'].length, lab.shown(SAMPLES).match(/^ {4}\(context\) => /gm).length)
+
+  // An edit that cannot be made leaves the samples as they were.
+  const shown = lab.shown(SAMPLES)
+  const text = async (value) => lab.call('edit', { edit: { type: 'prop', id: await lab.at('AppButton', 1), name: 'label', value }, title: 'слова', page: '/' })
+  assert.match((await text('BROKEN')).error, /^С этой правкой приложение не собирается, поэтому её здесь нет\. Flutter пишет: Not found: 'BROKEN'\./)
+  assert.equal(lab.shown(SAMPLES), shown)
+  assert.equal((await text('Взять')).error, undefined)
+  assert.match(lab.shown(SAMPLES), /'usual': \[\n.*AppButton\(label: 'Взять'/)
+  close()
+})
+
+test('приложение, которое не собралось, образцов не показывает', async (t) => {
+  const lab = await openShop(t, { files: { 'lib/prices.dart': 'final prices = [BROKEN];\n' } })
+  const none = lab.shown(SAMPLES)
+  assert.deepEqual(await lab.call('samples', { key: BUTTON, cells: LOOKS, id: null }), { number: null })
+  assert.equal(lab.shown(SAMPLES), none)
+  assert.deepEqual(lab.asked(), ['run'])
 })
 
 test('Flutter, который бросил трубку, спрашивают ещё раз', async (t) => {

@@ -199,6 +199,10 @@ export type ComponentInfo = {
   stubs?: Record<string, unknown>
   /** It is put together in the project, and only shows what it is told: a sample of it can stand on any page. */
   still?: boolean
+  /** A widget that can be made in several ways, `Button.small(…)`. The usual one has no name. */
+  ways?: string[]
+  /** What a widget is told to do when it is pressed. Without that it looks as if nobody could. */
+  off?: string
   /** The block that it starts with and hands all that it is told on to. */
   hands?: string
   /** Those deeper in it that it hands all on to as well. */
@@ -215,8 +219,8 @@ export type ComponentInfo = {
   byName?: string[]
 }
 
-/** Something the insert menu offers: a component alone or a family that works together. */
-export type Insertable = { key: string; name: string; system: boolean; uses: number }
+/** Something the insert menu offers: a component alone or a family that works together. `isMadeUp` is for a widget that shows data: the code of a new one has some that are nobody's. */
+export type Insertable = { key: string; name: string; system: boolean; uses: number; isMadeUp?: true }
 
 type PhraseAt = { space: string; path: string[]; file: string }
 /**
@@ -774,6 +778,11 @@ export type Shape =
 export type Shapes = Record<string, Shape & { optional?: boolean }>
 /** What components can be told, by the types of their props, or null for one whose types say nothing of that. `parts` are those that are nothing without the whole: an item of a menu. */
 export const findShapes = (keys: string[]) => call<{ shapes: Record<string, Shapes | null>; parts: string[] }>('shapes', { keys })
+/**
+ * Has an app make some looks of one of its components. `number` is that of the code which has them, `lacks` are those that nothing could be made up for, and those that are the `same` look like the first one.
+ * Without a number there are none, and without a key nobody wants any more of them.
+ */
+export const makeSamples = (asked: { key: string | null; cells?: { id: string; props: Record<string, unknown>; way?: string }[]; id?: string | null }) => call<{ number: number | null; lacks?: string[]; same?: string[] }>('samples', asked)
 /** Addresses that the site's router knows: "/tenants/:id" among them. With a file, only of the pages that it is seen on, the closest first, and `all` of them beside. */
 export const getPages = (file?: string) => call<{ pages: string[]; all: string[] }>('pages', { file })
 /** Where the code of the site says something. The pages closest to that place come first, and `ids` are the blocks that say it. */

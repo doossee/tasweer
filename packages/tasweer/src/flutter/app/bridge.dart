@@ -16,6 +16,7 @@ import 'package:flutter/services.dart' show FontLoader;
 import 'package:flutter/widgets.dart';
 
 import 'place.dart';
+import 'samples.dart';
 import 'shell.dart';
 import 'told.dart';
 
@@ -29,6 +30,7 @@ extension type _Mirror._(JSObject _) implements JSObject {
   external void fault(JSString? message);
   external void failed(String text, String stack, bool isEnd);
   external void said(String line);
+  external void sampled(JSString news);
   external set app(JSObject app);
   external bool? get isDark;
 }
@@ -52,6 +54,7 @@ class _App {
   void close(int key) => _look.close(key);
   void forget() => _look.forget();
   void turn() => _look.turn();
+  void sample(String? wanted) => _look.samples.show(wanted);
   String seen() => _look.seen();
 
   /// Letters that have come since the app began. It asks only then which ones there are.
@@ -85,12 +88,13 @@ typedef Fielded = ({Widget Function(dynamic was, dynamic decoration, dynamic sty
 
 /// Begins before the app does. [version] tells which code runs, [home] is the folder that it is in, and [phone] is what the app is used on.
 /// An app may count its sizes in something that grows with the screen, and [units] tell how many pixels one of each is. What it adds to its theme is read by [added], and [given] is there for
-/// what it keeps beside that.
+/// what it keeps beside that. [sampled] is what the code for the samples of a component has.
 /// Drawings of lines come with a package, and [drawn] is there when the app has that. So is [fielded] when it has fields of Material.
-void begin(int Function() version, String home, {required TargetPlatform phone, bool isOnlyThere = false, Map<String, num Function()> units = const {}, Added Function()? added, Given Function()? given, Drawn? drawn, Fielded? fielded}) {
+void begin(int Function() version, String home, {required TargetPlatform phone, bool isOnlyThere = false, required Made Function() sampled, Map<String, num Function()> units = const {}, Added Function()? added, Given Function()? given, Drawn? drawn, Fielded? fielded}) {
   _look
     ..version = version
     ..home = home
+    ..samples = Samples(sampled, version)
     ..units = units
     ..added = added
     ..given = given
@@ -102,6 +106,7 @@ void begin(int Function() version, String home, {required TargetPlatform phone, 
   _mirror?.app = createJSInteropWrapper(_App());
   final FlutterExceptionHandler? before = FlutterError.onError;
   FlutterError.onError = (FlutterErrorDetails details) {
+    if (_look.samples.owns(details)) return;
     _look.failed(details);
     before?.call(details);
   };
@@ -589,6 +594,7 @@ String _four(double top, double right, double bottom, double left) => '${_px(top
 class _Look {
   late int Function() version;
   late String home;
+  late Samples samples;
   Map<String, num Function()> units = const {};
   Added Function()? added;
   Given Function()? given;
@@ -715,11 +721,13 @@ class _Look {
     _over.clear();
     _inks.clear();
     try {
+      samples.settle(root);
       _visit(root, const _Way());
       _askPage();
       _followInk(last);
       _said.removeWhere((int key, String text) => !_boxes.containsKey(key));
       page.show(jsonEncode([..._boxes.values]).toJS, code.toJS);
+      if (samples.news() case final String news) page.sampled(news.toJS);
     } catch (error, stack) {
       // The app is in the middle of something, and the next frame tells the rest.
       _boxes = last;
@@ -783,12 +791,15 @@ class _Look {
 
   int _keyOf(Object thing) => _keys[thing] ??= ++_count;
 
+  /// What stands around the samples is nothing of the project.
+  static const String _around = '/tasweer_bridge/samples.dart';
+
   /// Where the code of the project has made this widget: `pages/home.dart:12:7`, with the number of the code and its name.
   String? _placeOf(Widget widget) {
     final String? known = _made[widget];
     if (known != null) return known.isEmpty ? null : known;
     final (String, int, int)? at = placeOf(widget);
-    final String? file = at == null ? null : _files.putIfAbsent(at.$1, () => at.$1.startsWith(home) ? at.$1.substring(home.length + 1) : null);
+    final String? file = at == null ? null : _files.putIfAbsent(at.$1, () => at.$1.startsWith(home) && !at.$1.endsWith(_around) ? at.$1.substring(home.length + 1) : null);
     final String place = file == null ? '' : '${version()} $file:${at!.$2}:${at.$3} ${widget.runtimeType}';
     _made[widget] = place;
     return file == null ? null : place;
@@ -818,8 +829,12 @@ class _Look {
 
   void _visit(Element e, _Way way) {
     final Widget widget = e.widget;
-    if (_isHidden(e) || (e is RenderObjectElement && _isLost(e.renderObject))) return;
-    final String? place = _placeOf(widget);
+    if (_isHidden(e) || widget is SampleNote || (e is RenderObjectElement && _isLost(e.renderObject))) return;
+    final String? place = switch (widget) {
+      SampleSheet() => 'sheet',
+      SampleCell() => 'cell ${widget.id}',
+      _ => _placeOf(widget),
+    };
     _Way next = way;
     if (place != null) next = next.with_(place: place, holder: e);
     if (place != null && _isPaged) _page ??= e;

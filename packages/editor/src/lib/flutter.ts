@@ -39,7 +39,13 @@ type Mirror = {
   /** A window over the page was opened before the last edit of what is in it, and cannot show it. It can be opened again, or only be closed. */
   behind: Behind | null
   reopen(): void
+  /** Has the app show samples of a component over its page, or its page again. */
+  sample(spec: SampleSpec | null): void
+  /** What has come of them, as soon as all are there: those that lack something, and those of which nothing is seen. */
+  readonly samples: { version: number; lacks: string[]; blanks: string[] } | null
 }
+/** `number` is that of the code which has them, `paper` what they are to stand on, and `width` is how wide the component is where it stands. */
+export type SampleSpec = { number: number; rows: { title: string; cells: { id: string; label: string; look: string }[] }[]; paper: number | null; width: number | null }
 /** A widget as it is drawn: all that it `has` been told, by the names of its own fields, and what the functions among that have `built`. The editor only hands it on, see packages/tasweer/src/dart/spell.js. */
 export type SeenWidget = { is: 'widget'; id: string | null; of: string; has: Record<string, unknown>; built?: SeenWidget[] }
 export type Behind = 'opens' | 'closes'

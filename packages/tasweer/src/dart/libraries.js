@@ -118,6 +118,10 @@ const codeOf = (thing, type) => {
   return codes.get(thing)
 }
 export const functionOf = (thing) => codeOf(thing, 'NamedFunction')
+/** The letters that a class has for types that only whoever makes one knows: `T` of `Pick<T>`. */
+export const lettersOf = (thing) => codeOf(thing, 'Class')?.makes?.list.map(({ name }) => name) ?? []
+/** What a letter of a class has to be at least: `Enum` for `T extends Enum`. */
+export const leastOf = (thing, letter) => kindOf(codeOf(thing, 'Class')?.makes?.list.find(({ name }) => name === letter)?.bound)
 /** A function that a class has for everybody, `Toast.show(…)`, or one that each of its things has. */
 export const methodOf = (thing, name, isShared = true) => codeOf(thing, 'Class')?.list.find((line) => line.type === 'Method' && line.name === name && line.words.has('static') === isShared) ?? null
 

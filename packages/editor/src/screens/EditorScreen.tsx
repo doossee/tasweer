@@ -5,6 +5,7 @@ import { strongly, tokens } from "tasweer/classes"
 import type { Say, Send, ToastAct } from "@/App"
 import { AboutPanel } from "@/components/AboutPanel"
 import { ApplyButton } from "@/components/ApplyButton"
+import { AppSamples } from "@/components/AppSamples"
 import { LEFT, useBranch } from "@/components/BranchHead"
 import { ChangesPanel, retell } from "@/components/ChangesPanel"
 import { CarriedName } from "@/components/CarriedName"
@@ -94,7 +95,7 @@ import { shootPage } from "@/lib/shot"
 import { withRoom } from "@/lib/sides"
 import { askedBy, FONT, IN_SKIN, paintSkin, SkinContext, type Trial } from "@/lib/skin"
 import { isGliding, useGlide, useMovingSite } from "@/lib/glide"
-import { hasLooks, standsApart, useStage, type Look } from "@/lib/stage"
+import { hasLooks, lackOnScreen, makesSamples, standsApart, useStage, whereToSee, type Look } from "@/lib/stage"
 import { calledOf, itemOf, listEdit, nameOfThing, stepsOf, thingAt, useThings } from "@/lib/things"
 import { canDetach, canMark, HERE, isWorn, PARTLY, reachIn, sayReach, sharing, SITEWIDE, wayTo } from "@/lib/twins"
 import { keepState, ORDER, STATES, type PageState } from "@/lib/states"
@@ -404,9 +405,9 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const [sampled, setSampled] = useState(COMING)
   /** What they are made after. */
   const nearby = useRef<Element | null>(null)
-  const makesSamples = model.platform === "vite"
-  /** Where it cannot make any, the component stands on a page of its own. */
-  const staged = (makesSamples && sampled.state !== "none") || !apart?.system ? null : apart
+  const isOwnSample = makesSamples(model)
+  /** Where it cannot make any, the component stands on a page of its own. An app has no other page than its own. */
+  const staged = (isOwnSample && sampled.state !== "none") || isFlutter(model) || !apart?.system ? null : apart
   /** The page itself, also while the samples of a component lie over it. */
   const ground = useRef<Tree>(undefined)
   if (frame && !frame.tree.samples) ground.current = frame.tree
@@ -547,7 +548,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   /** From where a component stands on the page to all that it can look like, and back. */
   const toStage = (on: boolean) => {
     if (on) {
-      nearby.current = design.scope?.doms[0] ?? null
+      nearby.current = (design.scope ?? chosen)?.doms[0] ?? null
       setOpen((now) => ({ ...now, stage: true }))
       return setSelected(null)
     }
@@ -680,7 +681,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       const isHere = own.length > 0 || copies.length > 0
       const isApart = stage ? standsApart(model, key) : !isHere && canStand
       // One that is put together of others for some place is seen only there.
-      if (!isHere && !isApart && frame && !isFlutter(model) && model.components[key].usages.length) return void actions.find(key)
+      if (!isHere && !isApart && frame && (isFlutter(model) || model.components[key].usages.length)) return void actions.find(key)
       // It starts with the copy that was selected, and in it with what was pressed.
       const hit = dom && !isApart ? blockOf(frame?.tree, dom) : null
       const near = chosen ? copies.filter((n) => chainOf(n).includes(chosen) || chainOf(chosen).includes(n)) : []
@@ -719,6 +720,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       pickIn(node, dom, { key: null, mark })
     },
     async find(key) {
+      // Nobody knows how an app gets to its pages.
+      if (isFlutter(model)) return say(whereToSee(model.components[key]))
       const usages = sharing(model, model.components[key]).map((id) => model.elements[id])
       const files = [...new Set(usages.map((el) => el.file))].slice(0, FILES)
       const turn = ++seeking.current
@@ -908,8 +911,9 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   /** Without a `key` it is a copy of blocks as they are now, and what the clipboard has stays there. */
   const putInto = async (place: Place, piece: Piece | Clip | (Pick<Clip, "ids" | "nth" | "name"> & { key: null })) => {
     if (!("key" in piece)) {
+      const isMadeUp = "componentKey" in piece && (Object.keys(piece.told ?? {}).length > 0 || model.insertable.some((one) => one.key === piece.componentKey && one.isMadeUp))
       const next = await actions.stage({ type: "insert", place, ...piece } as EditInput)
-      if (next && "told" in piece && Object.keys(piece.told ?? {}).length)
+      if (next && isMadeUp)
         say("Данные здесь придуманы. Впишите свои двойным нажатием", false, { label: "Связать с данными", run: () => askClaude("Свяжи этот блок с настоящими данными. Сейчас они придуманы и записаны прямо в коде.") })
       return next
     }
@@ -942,7 +946,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   // One without a look of its own has nothing in the panel to begin with, so its first part is selected, as it is on a page.
   useEffect(() => {
     if (!apart) begun.current = null
-    if (!apart || apart.system || apart.slot || begun.current === apart.key || current || sampled.state !== "on" || !frame?.tree.samples) return
+    if (!apart || (apart.system && !isFlutter(model)) || apart.slot || begun.current === apart.key || current || sampled.state !== "on" || !frame?.tree.samples) return
     if (apart.cva && (apart.cva.base || Object.values(apart.cva.groups).some((looks) => Object.values(looks).some(Boolean)))) return
     const first = frame.tree.all.find((n) => n.doms.length && model.elements[n.id]?.owner === apart.key)
     if (!first) return
@@ -1061,7 +1065,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   }, [sought])
   useEffect(() => void (current && setSought((now) => (now && "id" in now && now.id === current ? now : null))), [current])
   // Those that are put together in the project may show nothing with data that is made up for them, and are looked at where they stand.
-  const isBare = apart && !apart.system && (sampled.lack || sampled.state === "none") ? apart.key : null
+  const isBare = apart && !apart.system && !isFlutter(model) && (sampled.lack || sampled.state === "none") ? apart.key : null
   useEffect(() => {
     if (!isBare) return
     bare.current.add(isBare)
@@ -2713,10 +2717,13 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                   />
                 ))}
             </div>
-            {apart && makesSamples && Object.entries(frames).map(([id, { doc }]) => <PageSamples key={id} doc={doc} model={model} component={apart} look={cell} near={nearby.current} onChange={id === devices[0].id ? setSampled : ignore} />)}
-            {apart?.system && !staged && sampled.lack && (
-              <StageNote act={apart.usages.length > 0 && <Button size="sm" onClick={() => toStage(false)}>Показать на странице</Button>}>
-                {sampled.lack === "data" ? `Отдельно ${apart.name} не показать: ему нужны данные страницы или блок, внутри которого он стоит.` : `Сам по себе ${apart.name} ничего не показывает: он открывается поверх страницы или ждёт её данных.`}
+            {apart && isOwnSample && Object.entries(frames).map(([id, { doc }]) => {
+              const about = { doc, model, component: apart, look: cell, near: nearby.current, onChange: id === devices[0].id ? setSampled : ignore }
+              return isFlutter(model) ? <AppSamples key={id} {...about} page={ground.current} /> : <PageSamples key={id} {...about} />
+            })}
+            {(apart?.system || (apart && isFlutter(model))) && !staged && sampled.lack && (
+              <StageNote act={apart.usages.length > 0 && !isFlutter(model) && <Button size="sm" onClick={() => toStage(false)}>Показать на странице</Button>}>
+                {isFlutter(model) ? lackOnScreen(apart, sampled.lack) : sampled.lack === "data" ? `Отдельно ${apart.name} не показать: ему нужны данные страницы или блок, внутри которого он стоит.` : `Сам по себе ${apart.name} ничего не показывает: он открывается поверх страницы или ждёт её данных.`}
               </StageNote>
             )}
             {staged && <ComponentStage key={staged.key} component={staged} platform={model.platform} look={cell} onPick={setCell} onReady={paintPages} />}

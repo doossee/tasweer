@@ -44,6 +44,13 @@ function typeOfValue(node, at) {
   const kind = libraries.fieldOf(thing, e.name)
   return kind && { kind, scope: thing.unit }
 }
+/** Whether a function that the code only has a name for may give nothing: with `final NullableIndexedWidgetBuilder rowFor` it may. */
+function mayGiveNone(node, at) {
+  const of = at.libraries ? typeOfValue(node, at) : null
+  const meant = of && !of.kind.makes ? at.libraries.find(of.scope, of.kind.name, of.kind.prefix) : null
+  const kind = meant?.sort === 'type' ? meant.kind : of?.kind
+  return Boolean(kind?.makes && kind.gives)
+}
 /** Whether nothing is left of a value without what it comes from: of `user?.badge(context)` where there is no user. */
 function isLeftOut(node) {
   for (let one = node; one; one = one.type === 'Call' ? one.callee : /^(Member|Index|Sure|Typed)$/.test(one.type) ? one.value : null) if (one.sign === '?.' || (one.type === 'Index' && one.maybe)) return true
@@ -64,7 +71,7 @@ export function isOpen(node, at) {
     case 'Name': return (typeAround(node.name, at) ?? handedAs(node.name, at))?.maybe ?? isOpen(madeOnce(node.name, at)?.node, at)
     case 'Member': return Boolean(typeOfValue(node, at)?.kind.maybe)
     case 'Index': return typeOfValue(node, at)?.kind.maybe ?? (node.value.type === 'Name' && bare(madeOnce(node.value.name, at)?.node)?.type === 'Table')
-    case 'Call': return Boolean(givenIn(node, at)?.maybe)
+    case 'Call': return givenIn(node, at)?.maybe ?? mayGiveNone(node.callee, at)
   }
   return false
 }
