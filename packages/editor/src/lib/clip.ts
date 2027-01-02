@@ -4,7 +4,7 @@ import type { Say } from "@/App"
 import { copyBlocks, type ElementInfo, type Model } from "@/lib/api"
 import { nameAll, nthIn, type Block } from "@/lib/blocks"
 import { codeOf, isDrawing } from "@/lib/drawings"
-import type { Seen } from "@/lib/asis"
+import type { SeenBlock } from "@/lib/asis"
 import { firstWords, type Tree } from "@/lib/tree"
 
 /** Blocks that were copied. Their code is kept by the server, and the clipboard only says which they are: whatever is copied after them takes their place. */
@@ -29,7 +29,7 @@ type Options = {
   open: boolean
   say: Say
   /** What the page shows of these blocks. */
-  seen(blocks: Block[]): (Seen | null)[]
+  seen(blocks: Block[]): SeenBlock[]
   onCut(): void
   onPaste(clip: Clip): void
   onThing(clip: ThingClip): void

@@ -28,7 +28,7 @@ const ASIDE = new Set(['lib', 'web', 'build', 'pubspec.yaml', 'pubspec.lock', 'a
 /** The folder in `lib` with what Tasweer adds. */
 export const OWN = 'tasweer_bridge'
 const PARTS = fileURLToPath(new URL('./app/', import.meta.url))
-const FILES = ['bridge', 'shell', 'phone', 'answers', 'known', 'bases', 'views', 'threads', 'line', 'longs', 'trust'].map((name) => `${name}.dart`)
+const FILES = ['bridge', 'shell', 'told', 'phone', 'answers', 'known', 'bases', 'views', 'threads', 'line', 'longs', 'trust'].map((name) => `${name}.dart`)
 /** The package that parts of plugins for browsers tell of themselves. */
 const REGISTRAR = 'flutter_web_plugins'
 /** A project may have begun years ago and be written in the Dart of that time, but what is added here is not. */

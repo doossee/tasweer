@@ -118,6 +118,20 @@ test('место вокруг блока в его элемент не вход�
   `)
 })
 
+test('элемент страницы знает рамки всех виджетов, из которых он собран, снаружи внутрь', async () => {
+  const { made, names } = await boxesOf(`Center(child: Padding(padding: EdgeInsets.all(8), child: Container(color: Colors.red, child: Row(children: [Text('Чай')]))))`, `
+    Center | is:0 0 390 800;offset-anchor:50% 50%
+      Padding | is:100 300 190 200;padding:8px 8px 8px 8px
+        Container | is:108 308 174 184;background-color:red
+          Row | is:108 308 174 184;display:flex;flex-direction:row
+            Text | font-size:12px | Чай
+  `)
+  const joined = ({ joined }) => joined.map(({ widgets }) => widgets.map(({ id }) => names.get(id)).join(' '))
+  const blockOf = (name) => made.find((box) => box.into === undefined && box.whole.some(({ id }) => names.get(id) === name))
+  assert.deepEqual(joined(blockOf('Row')), ['Center', 'Padding', 'Container', 'Row'])
+  assert.deepEqual(joined(blockOf('Text')), ['Text'])
+})
+
 test('у кнопки, которой размер задаёт другой виджет, одна рамка', async () => {
   await shows(`SizedBox(width: double.infinity, child: FilledButton(onPressed: () {}, child: Text('В корзину')))`, `
     SizedBox | min-width:358px;max-width:358px;fixed:2

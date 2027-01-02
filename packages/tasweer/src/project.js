@@ -16,6 +16,7 @@ import { isMute, isSheet, readCss, tailwindColors, tailwindIn } from './styles.j
 import { applyPatch, createTwoFilesPatch } from 'diff'
 import { bornId, fold, foldText, output, play } from './draft.js'
 import { kindOf } from './drawings.js'
+import { LACKS } from './errors.js'
 import { entryOf, findGate } from './gate.js'
 import { HEAD } from './head.js'
 import { apartIn, changeIconIn, findIcon, fromSet, hasFiles, iconOf, isSet, knowPackages, needOf, setsOf, tagOf } from './icons.js'
@@ -1773,7 +1774,7 @@ export class Project {
     const extra = bare ? (branch?.by ?? star) : node === element.node ? (loop ?? star) : null
     // `@if (user(); as one)` gives a name to what it asks about.
     const given = bare && isAngular ? freeNames({ ...element.node }).filter((name) => params.some((p) => p.name === name)) : []
-    if (given.length) throw new EditError('Этот блок показывает данные, которых здесь нет.')
+    if (given.length) throw new EditError(LACKS)
     const said = extra && live.code.slice(extra.start, extra.end).split(/\s+/).map((piece) => piece.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+')
     const whole = unmarked(cut(live, node, startOf(live, element.listNode, node)))
     const text = said ? whole.replace(new RegExp(`\\s+${said}`), '') : whole
@@ -1823,7 +1824,7 @@ export class Project {
       const mod = mods.get(fileOf(id))
       const live = mod && this.live(mod)
       if (!live?.elements.has(id)) throw missing(id)
-      return { id, live, seen: live.sfc || live.dart ? null : seen[i], ...(langOf(live) === 'angular' && { helps: helpsIn(live, live.elements.get(id)) }) }
+      return { id, live, seen: live.sfc ? null : seen[i], ...(langOf(live) === 'angular' && { helps: helpsIn(live, live.elements.get(id)) }) }
     })
   }
 

@@ -17,6 +17,7 @@ import 'package:flutter/widgets.dart';
 
 import 'place.dart';
 import 'shell.dart';
+import 'told.dart';
 
 @JS('tasweerMirror')
 external _Mirror? get _mirror;
@@ -46,6 +47,7 @@ class _App {
   void wear(int key, String? look) => _look.wear(key, look);
   void draw(int key, String? glyph) => _look.draw(key, glyph);
   String room(int key) => _look.room(key);
+  String? told(int key, String made) => _look.told(key, made);
   String leave(int key) => _look.leave(key).name;
   void close(int key) => _look.close(key);
   void forget() => _look.forget();
@@ -790,6 +792,28 @@ class _Look {
     final String place = file == null ? '' : '${version()} $file:${at!.$2}:${at.$3} ${widget.runtimeType}';
     _made[widget] = place;
     return file == null ? null : place;
+  }
+
+  /// What the app tells of a block that somebody copies. [made] says which of the widgets that make this box it is, whatever code has made that.
+  String? told(int key, String made) {
+    final _Box? box = _boxes[key];
+    if (box == null || !box.element.mounted) return null;
+    String whereOf(String place) => place.substring(place.indexOf(' '));
+    bool isIt(String? place) => place != null && whereOf(place) == whereOf(made);
+    String? tell(Element e, [InlineSpan? piece]) => Teller(e, placeOf: _placeOf, placeOfPiece: _placeOfPiece).tell(piece);
+    final InlineSpan? text = box.way == null ? null : _piecesOf(box.element);
+    if (text != null) {
+      final InlineSpan piece = _spanAt(text, box.way!);
+      if (isIt(_placeOfPiece(piece))) return tell(box.element, piece);
+    }
+    Element? found;
+    bool look(Element e) {
+      if (isIt(_placeOf(e.widget))) found = e;
+      return found == null;
+    }
+
+    if (look(box.element)) box.element.visitAncestorElements(look);
+    return found == null ? null : tell(found!);
   }
 
   void _visit(Element e, _Way way) {

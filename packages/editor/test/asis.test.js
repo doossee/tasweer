@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import './alias.js'
 
-const { reads, toldOf } = await import('../src/lib/asis.ts')
+const { reads, seenOf, toldOf } = await import('../src/lib/asis.ts')
 
 const element = (type, props = {}) => ({ $$typeof: Symbol.for('react.element'), type, props })
 const FRAGMENT = Symbol.for('react.fragment')
@@ -33,4 +33,18 @@ test('too much is not read: a list of data is nothing to be written into the cod
   const loop = {}
   loop.self = loop
   assert.ok(JSON.stringify(toldOf({ loop })).length < 300)
+})
+
+test('a block of an app is told by the app itself, once for as long as it stands', () => {
+  const asked = []
+  const shown = { is: 'widget', id: 'lib/home.dart:12:7', of: 'Text', has: { data: 'Чай' } }
+  const dom = { ownerDocument: { defaultView: { tasweerMirror: { told: (...one) => asked.push(one) && shown } } } }
+  const node = { id: 'lib/home.dart:12:7', doms: [dom] }
+  assert.equal(seenOf(node), shown)
+  assert.equal(seenOf(node), shown)
+  assert.deepEqual(asked, [[dom, 'lib/home.dart:12:7']])
+  // Nothing is known of one that is not on the page, and of a page in another language.
+  assert.equal(seenOf({ id: 'lib/home.dart:12:7', doms: [] }), null)
+  assert.equal(seenOf({ id: 'src/Home.vue:12:7', doms: [dom] }), null)
+  assert.equal(seenOf(undefined), null)
 })

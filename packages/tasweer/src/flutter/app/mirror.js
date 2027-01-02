@@ -314,7 +314,7 @@
       const { dom } = one
       // Something else may wear what is tried on by now.
       if (one.worn && (box.into !== undefined || String(one.lends.map(({ keys }) => keys)) !== String(box.lends.map(({ keys }) => keys)))) others.push(one)
-      Object.assign(one, { over: box.over, widgets: box.whole, spaces: box.spaces ?? [], isAcross: box.isAcross, lends: box.lends, isPiece: Boolean(box.lines) })
+      Object.assign(one, { over: box.over, widgets: box.whole, joined: box.joined, spaces: box.spaces ?? [], isAcross: box.isAcross, lends: box.lends, isPiece: Boolean(box.lines) })
       // Another element stands for it, and what was tried on here is over.
       if (box.into !== undefined) {
         places.set(box.key, places.get(box.into) ?? places.get(0))
@@ -918,6 +918,23 @@
     /** All colours that the app has painted its page with, and the fonts of its words. */
     get seen() {
       return JSON.parse(app?.seen() ?? '{ "grounds": [], "inks": [], "lines": [], "fonts": [] }')
+    },
+    /**
+     * What the app tells of a block, see told.dart, with the ids of the widgets that the code has.
+     * @param {Element} dom the element of the block
+     * @param {string} id
+     */
+    told(dom, id) {
+      for (const { key, made, text, over } of oneOf(dom)?.joined ?? []) {
+        const place = made.find((place) => {
+          const widget = widgetAt(place, text, over)
+          return widget && (widget.block ?? widget.id) === id
+        })
+        if (!place) continue
+        const idAt = (place) => (place ? (widgetAt(place, null, over)?.id ?? null) : null)
+        return JSON.parse(app?.told(key, place) ?? 'null', (_, one) => (one?.is === 'widget' ? { ...one, at: undefined, id: idAt(one.at) } : one))
+      }
+      return null
     },
     fault,
     /** An app calls its pages what it likes, and not all of that is an address of this one: `//cart` would be the page of another server. */
