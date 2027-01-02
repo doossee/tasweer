@@ -242,8 +242,11 @@
     const { x, y, width, height, margin, fixed } = box
     const [up, , , left] = margin ?? NONE
     const still = one.still ?? box
-    const [w, h] = ['width', 'height'].map((name) => triedOn(one, name, null))
-    /** How large the browser makes it by all that is tried on. */
+    /** How large the browser makes it by all that is tried on. What takes all the room has as much of it as there is by now. */
+    const [w, h] = [['width', 'clientWidth'], ['height', 'clientHeight']].map(([name, room]) => {
+      const size = triedOn(one, name, null)
+      return size === '100%' ? holder.dom[room] : size
+    })
     const asked = (name, size) => Math.max(triedOn(one, `min-${name}`, 0), Math.min(triedOn(one, `max-${name}`, Infinity), size))
     const shrunk = [[asked('width', w ?? width), width], [asked('height', h ?? height), height]].map(([wanted, is]) => (wanted > 0 && Math.abs(wanted - is) > 1 ? is / wanted : 1))
     return [
@@ -549,9 +552,10 @@
   /** The editor writes a look that is not in the code yet straight on an element. */
   const triedNow = ({ dom }) => {
     const style = getComputedStyle(dom)
-    return [...dom.style].filter((name) => !name.startsWith('transition')).map((name) => [name, style.getPropertyValue(name)])
+    return [...dom.style].filter((name) => !name.startsWith('transition')).map((name) => [name, style.getPropertyValue(name), dom.style.getPropertyValue(name)])
   }
-  const wornBy = (tried) => Object.fromEntries(tried.map(([name, value]) => [name, valueOf(value)]))
+  /** As wide as there is room is a number here, and in the app it may be another one: there it goes by what the code is going to say. */
+  const wornBy = (tried) => Object.fromEntries(tried.map(([name, value, said]) => [name, said === '100%' && /^(width|height)$/.test(name) ? said : valueOf(value)]))
   /** The app shows it on the canvas. */
   function wear(one, isAgain = false) {
     const all = { ...one.kept?.worn, ...wornBy(triedNow(one)) }

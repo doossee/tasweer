@@ -484,6 +484,12 @@ class _Tried {
 
   /// A box around it that the code does not have yet.
   Shell? shell;
+
+  /// What stands among the others. A container is another one inside with every look.
+  Element? get top => container ?? outer;
+
+  /// What is going to have a share of a row: that, or something around it that is a part of the same block.
+  Element? sharer;
 }
 
 /// The boxes that are only tried on, by the render boxes that answer for them.
@@ -1483,8 +1489,8 @@ class _Look {
   void _restore(RenderObjectElement e) => (e.widget as RenderObjectWidget).updateRenderObject(e, e.renderObject);
 
   /// The same for how a thing stands among others: `Expanded` and `Positioned` say that from outside.
-  void _replace(RenderObjectElement e) {
-    final RenderObject ro = e.renderObject;
+  void _replace(Element e) {
+    final RenderObject ro = e.renderObject!;
     switch (ro.parentData) {
       case final FlexParentData data:
         data
@@ -1515,12 +1521,52 @@ class _Look {
     if (box == null) return;
     final _Tried tried = _tried[key] ??= _Tried(box);
     _takeOff(tried);
-    tried.look = jsonDecode(look) as Map<String, Object?>;
+    tried.sharer = null;
+    tried.look = _filled(tried, jsonDecode(look) as Map<String, Object?>);
     // The letter that an icon is grows with its box.
-    if (tried.isIcon && tried.look['width'] is num) tried.look['font-size'] ??= tried.look['width'];
+    if (tried.look['width'] case final num size when tried.isIcon && size.isFinite) tried.look['font-size'] ??= size;
     _put(tried);
     _putBack(tried.element);
   }
+
+  /// What takes all the room that there is has no size of its own, and neither will it have one in the code. Among others in a row that is a share of what
+  /// they leave, and where the room has no end nothing can take all of it.
+  Map<String, Object?> _filled(_Tried tried, Map<String, Object?> look) {
+    final Map<String, Object?> next = {};
+    for (final MapEntry(:String key, :Object? value) in look.entries) {
+      if (value == '100%') {
+        final Element? e = tried.top;
+        if (e == null || !e.mounted || e.renderObject is! RenderBox) continue;
+        final Axis axis = key.endsWith('width') ? Axis.horizontal : Axis.vertical;
+        final Element? sharer = _sharerOf(e, axis);
+        if (sharer == null) {
+          if (_hasEnd((e.renderObject! as RenderBox).constraints, axis)) next[key] = double.infinity;
+        } else if (_hasEnd((sharer.renderObject!.parent! as RenderBox).constraints, axis)) {
+          tried.sharer = sharer;
+          next.addAll(const {'flex-grow': 1, 'flex-basis': '0%'});
+        }
+      } else {
+        next[key] = value;
+      }
+    }
+    return next;
+  }
+
+  /// The outermost of what is right around a widget in a row, when the row leaves it as large as it wants. Null where something else says how large it is.
+  Element? _sharerOf(Element e, Axis axis) {
+    Element at = e;
+    Element? found;
+    e.visitAncestorElements((Element up) {
+      if (up is! RenderObjectElement) return true;
+      final RenderObject ro = up.renderObject;
+      if (ro is RenderFlex && ro.direction == axis && ((at.renderObject!.parentData! as FlexParentData).flex ?? 0) == 0) found = at;
+      at = up;
+      return up is SingleChildRenderObjectElement && !(ro is RenderConstrainedBox && _hasEnd(ro.additionalConstraints, axis)) && ro is! RenderLimitedBox;
+    });
+    return found;
+  }
+
+  static bool _hasEnd(BoxConstraints room, Axis axis) => axis == Axis.horizontal ? room.hasBoundedWidth : room.hasBoundedHeight;
 
   void _undress(int key) {
     final _Tried? tried = _tried.remove(key);
@@ -1548,7 +1594,7 @@ class _Look {
     for (final RenderObjectElement e in [...tried.parts, ?tried.keeper, ?tried.written, if (tried.way != null) tried.element as RenderObjectElement]) {
       if (e.mounted) _restore(e);
     }
-    if (tried.outer case final RenderObjectElement e when e.mounted && tried.look.keys.any(_isPlace)) _replace(e);
+    if (tried.sharer ?? tried.top case final Element e when e.mounted && tried.look.keys.any(_isPlace)) _replace(e);
     // The app may have let go of it in the meantime, and then there is nothing to ask.
     final Element? c = tried.container;
     if (c == null || !c.mounted || !identical(c.widget, tried.worn)) tried.worn = null;
@@ -1585,7 +1631,7 @@ class _Look {
       }
     }
     if (tried.written != null) _putField(tried, left);
-    if (tried.outer case final RenderObjectElement e when e.mounted) _place(e.renderObject, left);
+    if (tried.sharer ?? tried.top case final Element e when e.mounted && e.renderObject != null) _place(e.renderObject!, left);
     if (tried.keeper case final RenderObjectElement e when e.mounted && left.has(_sidesOf('margin'))) {
       final RenderPadding ro = e.renderObject as RenderPadding;
       ro.padding = left.sides('margin', ro.padding.resolve(ro.textDirection ?? TextDirection.ltr));
@@ -1601,7 +1647,7 @@ class _Look {
 
   /// What the code has no widget for yet. It is going to get one around this one, and until then this one answers for both.
   void _shelter(_Tried tried, _Rest left) {
-    final Element? e = tried.container ?? tried.outer;
+    final Element? e = tried.top;
     final RenderObject? ro = e != null && e.mounted ? e.renderObject : null;
     if (tried.shell case final Shell shell when left.isEmpty || !identical(shell.box, ro)) {
       shell.leave();

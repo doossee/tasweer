@@ -21,11 +21,13 @@
      */
     put(box, hand) {
       const size = inClass(box, 'size')
-      if (!size?.get || !size.set || !ASKED.every((name) => typeof inClass(box, name)?.value === 'function')) return null
+      const room = inClass(box, 'constraints')
+      if (!size?.get || !size.set || !room?.get || !ASKED.every((name) => typeof inClass(box, name)?.value === 'function')) return null
       /** As long as the box is busy with itself it knows nothing of what is around it. */
       let inside = 0
-      /** How large it is for everybody else. */
+      /** For everybody else it is as large as this, and has got the room that they gave it. A row on a line of letters asks for that once more. */
       let whole = null
+      let given = null
       const own = (name, ...told) => {
         inside++
         try {
@@ -35,7 +37,7 @@
         }
       }
       const answers = {
-        layout: (room) => void (whole = hand.layout(room)),
+        layout: (room) => void (whole = hand.layout((given = room))),
         performLayout: () => own('performLayout'),
         performResize: () => own('performResize'),
         paint: (context, at) => hand.paint(context, at),
@@ -47,6 +49,7 @@
       }
       for (const name of ASKED) Object.defineProperty(box, name, { value: answers[name], configurable: true })
       Object.defineProperty(box, 'size', { configurable: true, get: () => (inside || !whole ? size.get.call(box) : whole), set: (next) => size.set.call(box, next) })
+      Object.defineProperty(box, 'constraints', { configurable: true, get: () => (inside || !given ? room.get.call(box) : given) })
       return {
         layout: (room) => (own('layout', room, { parentUsesSize: true }), size.get.call(box)),
         paint: (context, at) => own('paint', context, at),
@@ -58,7 +61,7 @@
     },
     /** The box speaks for itself again. */
     take(box) {
-      for (const name of [...ASKED, 'size']) delete box[name]
+      for (const name of [...ASKED, 'size', 'constraints']) delete box[name]
     },
   }
 })()
