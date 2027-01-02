@@ -374,6 +374,8 @@ const sizeOf = (dom: Element, rect: Rect, way: Way) => (way === "x" ? rect.right
 
 /** A side that hardly moves cannot be led by the hand. */
 const DEAD = 0.3
+/** So much of a nudge is all of it, but for what the browser rounds. */
+const ALL_OF_IT = 0.95
 /** Finds the sides that go after the hand. A block that is as wide as its place lets it be has none. */
 export function edgesOf(subject: Subject): Edges {
   const { dom, shown, can } = subject
@@ -383,13 +385,18 @@ export function edgesOf(subject: Subject): Edges {
   const page = pageOf(dom)
   const edges: Edges = {}
   const moves = (property: string) => {
-    const now = sizeOf(dom, rect, isTall(property) ? "y" : "x")
+    const way = isTall(property) ? "y" : "x"
+    const now = sizeOf(dom, rect, way)
+    let found: { by: Rect; far: number } | null = null
+    // Close to the least or the most that it may have a block goes only a part of the way, and then the other way tells more.
     for (const nudge of [-NUDGE, NUDGE]) {
       const next = tried([dom], sized(property, px(Math.max(0, now + nudge))), () => rectOf(dom))
       const by = Object.fromEntries((Object.keys(next) as (keyof Rect)[]).map((side) => [side, (next[side] - rect[side]) / nudge])) as Rect
-      if (Object.values(by).some((n) => Math.abs(n) > DEAD)) return by
+      const far = Math.abs((sizeOf(dom, next, way) - now) / nudge)
+      if (Object.values(by).some((n) => Math.abs(n) > DEAD) && far > (found?.far ?? -1)) found = { by, far }
+      if (found && found.far > ALL_OF_IT) break
     }
-    return null
+    return found?.by ?? null
   }
   const [wide, tall] = [sizedBy(subject, "x"), sizedBy(subject, "y")]
   // Words are as high as they are, and more room under them is a padding.
@@ -412,6 +419,15 @@ function placeOf(dom: Element): number | null {
   const { paddingLeft, paddingRight } = lookOf(out)
   return out.clientWidth - number(paddingLeft) - number(paddingRight)
 }
+/** How high the blocks in one of an app are together, with the room around them. */
+function heldIn(dom: Element): number {
+  const style = lookOf(dom)
+  const sum = (all: Element[]) => all.reduce((high, kid) => high + kid.getBoundingClientRect().height, 0)
+  const kids = blocksIn(dom)
+  const apart = [...dom.children].filter(isApart)
+  const high = style.flexDirection === "column" && /flex/.test(style.display) ? sum(kids) + (apart.length ? sum(apart) : Math.max(0, kids.length - 1) * number(style.rowGap)) : Math.max(0, ...kids.map((kid) => sum([kid])))
+  return high + [style.paddingTop, style.paddingBottom, style.borderTopWidth, style.borderBottomWidth].reduce((all, one) => all + number(one), 0) - beyond(dom, "y")
+}
 /** So close to a part of the place, a half or a third of it, that part is meant. */
 const NEAR = 6
 
@@ -425,8 +441,8 @@ function pulling(subject: Subject, side: Side, { property, by }: { property: str
     return /^w-(\d\/\d|full)$/.test(step.util) ? [{ step, size: (place * Number(one)) / Number(all) }] : []
   }) : []
   const { steps, one } = countedBy(subject, property === PAIR ? "w" : property)
-  /** Nothing gets lower than what is in it. */
-  const least = property === "minH" ? tried([dom], { minHeight: "0px" }, () => dom.getBoundingClientRect().height - beyond(dom, "y")) : 0
+  /** Nothing gets lower than what is in it. An app tells of each block how high it is, and not why. */
+  const least = property !== "minH" ? 0 : theme.plain ? heldIn(dom) : tried([dom], { minHeight: "0px" }, () => dom.getBoundingClientRect().height - beyond(dom, "y"))
   return (hand: Point, wish: Wish): Pulled => {
     const size = now + hand[WAY[side]] * by
     const part = !wish.exact && parts.map((p) => ({ ...p, far: Math.abs(p.size - size) * shown })).filter((p) => p.far < NEAR).sort((a, b) => a.far - b.far)[0]

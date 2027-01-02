@@ -3,7 +3,8 @@
 (() => {
   /**
    * @typedef {object} Widget what the project knows of one, see `Place` in ../shadow.js
-   * @typedef {{ test: RegExp, keys: number[], as?: [string, string] }} Lent something of a look that is tried on at a box, and the boxes that wear it. `as` turns the name of it into the one that they have for it
+   * @typedef {{ test: RegExp, keys: number[], as?: [string, string], isNew?: boolean }} Lent something of a look that is tried on at a box, and the boxes that wear it. `as` turns the name of it into the one
+   *   that they have for it. Of something that `isNew` the code knows nothing yet, and a box around that one is going to say it
    */
   /**
    * @typedef {object} Box
@@ -85,13 +86,18 @@
 
   /** What each property of a look is in a style, the way that the app tells it and the way that the editor tries it on. */
   const BORDER = 'border(-(top|right|bottom|left))?(-(width|color|style))?'
+  const CORNER = 'border-(\\w+-\\w+-)?radius'
   const STYLE = Object.fromEntries(Object.entries({
-    bg: 'background-color', bgAt: 'background-position', color: 'color', radius: 'border-(\\w+-\\w+-)?radius', borderWidth: BORDER, borderColor: BORDER, shadow: 'box-shadow', opacity: 'opacity',
+    bg: 'background-color', bgAt: 'background-position', color: 'color', radius: CORNER, borderWidth: BORDER, borderColor: BORDER, shadow: 'box-shadow', opacity: 'opacity',
     p: 'padding(-\\w+)?|--taken', m: 'margin(-\\w+)?', w: 'width', h: 'height', size: 'width|height', minW: 'min-width', maxW: 'max-width', minH: 'min-height', maxH: 'max-height', aspect: 'aspect-ratio',
     typo: 'font-(family|size|weight|style)|line-height|letter-spacing', fontSize: 'font-size|line-height', weight: 'font-weight', leading: 'line-height', tracking: 'letter-spacing', italic: 'font-style', line: 'text-decoration-line', align: 'text-align',
     gap: '(row|column)-gap', direction: 'flex-direction', justify: 'justify-content', items: 'align-items', fit: 'object-fit', fitAt: 'object-position', innerAt: 'offset-anchor', selfAt: 'offset-position',
     stretch: 'flex(-(grow|shrink|basis))?', top: 'top', right: 'right', bottom: 'bottom', left: 'left',
   }).map(([property, names]) => [property, new RegExp(`^(${names})$`)]))
+  /** The same for all that a box around a widget may say, by the kinds of it that `lacks` names. Where a block has a part of them, the others stand there by their own names. */
+  const MADE = Object.fromEntries(Object.entries({
+    paint: `background-color|box-shadow|${BORDER}`, radius: CORNER, clip: CORNER, p: 'padding(-\\w+)?', m: 'margin(-\\w+)?', size: '((min|max)-)?(width|height)', opacity: 'opacity', at: 'offset-anchor',
+  }).map(([kind, names]) => [kind, new RegExp(`^(${names})$`)]))
   /** `color:red;background-image:url("a;b")` → each name with all that is said of it */
   const saidIn = (css) => (css.match(/(?:[^;"]|"(?:[^"\\]|\\.)*")+/g) ?? []).map((one) => [one.slice(0, one.indexOf(':')), one])
   /** Which boxes wear what is tried on at one. */
@@ -199,6 +205,8 @@
     }
     return all
   }
+  /** What no widget of a box says yet. Corners that are going to be cut off have a name of their own. @returns {Lent[]} */
+  const lacksOf = ({ key, widgets }) => widgets.flatMap(({ lacks }) => (lacks ?? '').split(' ').filter(Boolean).map((kind) => ({ test: MADE[kind] ?? STYLE[kind], keys: [key], isNew: true, ...(kind === 'clip' ? { as: ['border', 'clip'] } : {}) })))
   /** What is tried on at the element of a block goes to those of its widgets that say it. @returns {Lent[]} */
   const lendsOf = ({ parts }, goal) => parts.filter(({ box }) => box !== goal).flatMap(({ box, widget }) => (widget.owns ?? []).flatMap((property) => {
     const [test, as] = [STYLE[property], AS[widget.role]]
@@ -260,7 +268,7 @@
         margin: [...rooms, ...(box.margin ? [box.margin] : [])].reduce((sum, sides) => sum?.map((side, i) => side + sides[i]) ?? sides, null),
         // Whether a size can be had is a matter of where that is said.
         fixed: (mine[0]?.parts.find(({ widget }) => /^(box|core)$/.test(widget.role))?.box ?? box).fixed,
-        lends: [...mine.flatMap((chain) => lendsOf(chain, box)), ...out.flatMap(({ lends }) => lends), ...box.lends],
+        lends: [...mine.flatMap((chain) => lendsOf(chain, box)), ...out.flatMap(({ lends }) => lends), ...box.lends, ...[...out, box, ...held].flatMap(lacksOf)],
       }
     })
   }

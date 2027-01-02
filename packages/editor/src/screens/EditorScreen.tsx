@@ -68,7 +68,7 @@ import { faceOf, iconIn, rowOf, sizesIcons, swapsFor, told as toldTo, tryIcon, u
 import { useKept } from "@/lib/kept"
 import { type Condition, conditionNow, forgetPast, isApp, isFlutter, isHolder, isPiece, mirrorOf, plainTrouble, smallName, spotWords, type Start, WELL } from "@/lib/flutter"
 import { codeName, isOfDart } from "@/lib/glyphs"
-import { fixedLook, isStaged, onlyIn, propsIn, rootOf, slotOf } from "@/lib/kinds"
+import { fixedLook, inHand, isStaged, propsIn, rootOf, slotOf } from "@/lib/kinds"
 import type { Area, List } from "@/lib/list"
 import { CHAT, chosenModel, type Chat } from "@/lib/chat"
 import { attend, CLOSED, hide, inSight, show as put, toggle, type Dock, type Tab } from "@/lib/dock"
@@ -2650,7 +2650,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                       own && !thing?.inner && !thing?.outer && !choosingNow && !staged && !model.showOriginal && device.id === barOn
                         ? (view) => <Handles key={`${current} ${copy} ${own.isAll}`} view={view} slot={own.slot} theme={own.theme} width={own.width} only={own.only.filter((property) => !own.slot.own?.[property])} onPreview={onOwn.preview} onChange={onOwn.give} />
                         : slot && !staged && !model.showOriginal && device.id === barOn
-                        ? (view) => <Handles key={`${current} ${copy}`} view={view} slot={slot} theme={model.theme} width={device.width} only={(slot.can ?? onlyIn(slot, isComponent(model, target!) && loose !== current))?.filter((property) => !slot.own?.[property]) ?? null} onPreview={actions.preview} onChange={(changes) => actions.stage({ type: "class", target: slot.target, picked: slot.picked, changes })} />
+                        ? (view) => <Handles key={`${current} ${copy}`} view={view} slot={slot} theme={model.theme} width={device.width} only={inHand(model, slot, isComponent(model, target!) && loose !== current, chosen?.doms[0])} onPreview={actions.preview} onChange={(changes) => actions.stage({ type: "class", target: slot.target, picked: slot.picked, changes })} />
                         : undefined
                     }
                     menu={menu}

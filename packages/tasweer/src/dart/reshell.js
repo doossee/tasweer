@@ -44,23 +44,45 @@ function canHold(mod, block) {
     && block.members.every((one) => calledOn(one, 'Container', placeIn(mod, one)) === one.node)
 }
 
-const makes = new WeakMap()
+/** @type {WeakMap<Block, Map<keyof typeof MADE, { name: string, of: object, isTurned?: boolean, isInside?: boolean, left: string[] }>>} */
+const spots = new WeakMap()
+/** What a block can be told that none of its widgets says now, by what it is about, and where a widget would go that does. Of some things only a part is `left`: a picture knows its width, and not the least of it. */
+function spotsIn(mod, block) {
+  if (!spots.has(block)) spots.set(block, new Map(canHold(mod, block) ? findSpots(block) : []))
+  return spots.get(block)
+}
+function findSpots(block) {
+  const { owners } = joinedLook(block)
+  return Object.keys(MADE).flatMap((kind) => {
+    const left = MADE[kind].filter((property) => !owners.has(property))
+    const spot = left.length ? roomFor(block, left[0]) : null
+    return spot ? [[kind, { ...spot, left }]] : []
+  })
+}
 /**
  * What else a block can be told than what its widgets can say now.
  * @param {object} mod
  * @param {Block} block
  * @returns {(keyof typeof MADE)[]} by what it is about
  */
-export function makesOf(mod, block) {
-  if (!makes.has(block)) makes.set(block, canHold(mod, block) ? findMakes(block) : [])
-  return makes.get(block)
-}
-function findMakes(block) {
-  const { owners } = joinedLook(block)
-  return Object.keys(MADE).filter((kind) => {
-    const left = MADE[kind].find((property) => !owners.has(property))
-    return left && roomFor(block, left)
-  })
+export const makesOf = (mod, block) => [...spotsIn(mod, block).keys()]
+
+/** How deep in a box each of the things is that it can say, and what those say that can become one. */
+const DEEP = { m: 0, size: 1, paint: 2, radius: 2, p: 3, at: 4 }
+const SAYS = { SizedBox: 'size', ConstrainedBox: 'size', ColoredBox: 'paint', Padding: 'p', Align: 'at', Center: 'at' }
+/**
+ * The same for the page, which shows a look on trial before the code has the widget for it: right around which of the widgets of a block that would be seen. Corners are a `clip` where something has to be cut
+ * off for them, a picture or a ground that is painted already. Of what a block has in part the others are named one by one.
+ * @returns {Map<object, string[]>}
+ */
+export function lacksIn(mod, block) {
+  const found = new Map()
+  for (const [kind, { name, of, isTurned, isInside, left }] of spotsIn(mod, block)) {
+    const isIn = isInside || (isTurned && DEEP[kind] > DEEP[SAYS[of.tag]])
+    const at = isIn ? block.members[block.members.indexOf(of) + 1] : of
+    if (at) found.set(at, [...(found.get(at) ?? []), ...(name === 'ClipRRect' || (kind === 'radius' && SAYS[of.tag] === 'paint') ? ['clip'] : left.length === MADE[kind].length ? [kind] : left)])
+  }
+  return found
 }
 
 // --- Changes ----------------------------------------------------------------------------------------------------------------------

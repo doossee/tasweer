@@ -37,7 +37,7 @@ import { isWords } from './words.js'
 const NEWS = '/__tasweer/flutter/news'
 const scripts = (...names) => new Map(names.map((name) => [`/__tasweer/flutter/${name}.js`, fileURLToPath(new URL(`./app/${name}.js`, import.meta.url))]))
 /** What the page of the app begins with, and what it asks for later. */
-const SCRIPTS = scripts('flate', 'phone', 'boxes', 'mirror', 'starts')
+const SCRIPTS = scripts('flate', 'phone', 'boxes', 'shell', 'mirror', 'starts')
 const LATER = scripts('shelf', 'bytes', 'book', 'longs', 'sqlite', 'sqflite', 'native', 'isar', 'isarbase', 'isarobject', 'isarquery', 'sorted', 'xxh3', 'objectbox', 'boxbase', 'boxmodel', 'boxobject', 'boxquery')
 /** The files of the database engine. */
 const ENGINE = /^\/__tasweer\/flutter\/sqlite\/([\w-]+\.(?:mjs|wasm))$/

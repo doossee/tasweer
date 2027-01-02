@@ -134,6 +134,13 @@ test('the side of a block follows the hand, also where the block grows both ways
   assert.deepEqual(edgesOf(subject(block({}, () => ({ width: 300, height: 200 })), 'w-full')), {})
 })
 
+test('close to its least size a block still follows the hand', () => {
+  const button = (most) => subject(block({}, (style) => ({ width: Math.min(most, Math.max(64, pixels(style.width) ?? 66)), height: Math.max(40, pixels(style.height) ?? 48) }), { kids: [] }), '', { can: (property) => property !== 'minH' })
+  assert.deepEqual([pull(button(900), 'edge-b', { y: 15 }, { exact: true }), pull(button(900), 'edge-r', { x: 31 }, { exact: true })], ['h-[63px]', 'w-[97px]'])
+  // It can hardly go either way.
+  assert.deepEqual(edgesOf(button(70)).r, { property: 'w', by: 2.5 })
+})
+
 test('a block whose size does not count the room in it follows the hand just as well', () => {
   const look = { boxSizing: 'content-box', paddingLeft: '20px', paddingRight: '20px', borderLeftWidth: '1px', borderRightWidth: '1px', paddingTop: '8px', paddingBottom: '8px' }
   const inside = [block({}, () => ({ width: 0, height: 0 }))]
@@ -178,6 +185,19 @@ function rowOf(way, things, look = {}) {
   return block({ display: 'flex', flexDirection: way === 'x' ? 'row' : 'column', ...look }, () => ({ width: 400, height: 400 }), { kids })
 }
 const app = { any: true, plain: true, spacing: { 0: 0, 1: 1, 4: 4, 8: 8, 'Gaps.md': 12, 16: 16, 24: 24 }, radius: {}, maxW: {}, screens: {} }
+
+test('a block of an app gets no lower than what is in it, and as low as that by steps', () => {
+  /** The app tells how high the block is in all, whatever is tried on below that. */
+  const high = (kids, look) => subject(block({ display: 'flex', flexDirection: 'column', ...look }, (style) => ({ width: 200, height: Math.max(200, pixels(style.minHeight) ?? 200) }), { kids }), 'min-h-200', { theme: app })
+  const words = () => block({}, () => ({ width: 100, height: 40 }))
+  const gap = block({}, () => ({ width: 200, height: 12 }), { ids: ['gap'] })
+  const spaced = { rowGap: '12px', paddingTop: '8px', paddingBottom: '8px' }
+  for (const of of [high([words(), words()], spaced), high([words(), gap, words()], spaced)]) {
+    assert.deepEqual([pull(of, 'edge-b', { y: -30 }), pull(of, 'edge-b', { y: -91 }), pull(of, 'edge-b', { y: -92 })], ['min-h-170', 'min-h-109', ''])
+  }
+  // What stands side by side is as high as the highest of them.
+  assert.deepEqual([pull(high([words(), words()], { flexDirection: 'row' }), 'edge-b', { y: -159 }), pull(high([words(), words()], { flexDirection: 'row' }), 'edge-b', { y: -160 })], ['min-h-41', ''])
+})
 const gapsOf = (of) => gripsOf(of, {}).filter(({ kind }) => kind === 'gap')
 
 test('empty boxes of an app that are all alike are the gap of their row', () => {
