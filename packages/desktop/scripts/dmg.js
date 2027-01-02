@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { signing } from './signing.js'
 
 const DMGBUILD = 'dmgbuild==2.0.0'
 
@@ -13,6 +14,7 @@ const { version } = JSON.parse(fs.readFileSync(path.join(desktop, 'package.json'
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'tasweer-dmg-'))
 const run = (file, ...args) => execFileSync(file, args, { stdio: 'inherit' })
 
+const certificate = await signing()
 const python = path.join(temp, 'python')
 run('python3', '-m', 'venv', python)
 run(path.join(python, 'bin/pip'), 'install', '--quiet', '--disable-pip-version-check', DMGBUILD)
@@ -34,6 +36,13 @@ for (const [arch, kind] of [['arm64', 'apple-silicon'], ['x64', 'intel']]) {
     run('codesign', '--verify', '--deep', '--strict', copy)
   } finally {
     run('hdiutil', 'detach', '-quiet', '-force', volume)
+  }
+  if (certificate) {
+    const { identity, keychain, api } = certificate
+    run('codesign', '--sign', identity, '--keychain', keychain, '--timestamp', image)
+    run('xcrun', 'notarytool', 'submit', image, '--wait', '--key', api.appleApiKey, '--key-id', api.appleApiKeyId, '--issuer', api.appleApiIssuer)
+    // Fails when Apple has found something wrong.
+    run('xcrun', 'stapler', 'staple', image)
   }
   console.log(`ok  ${path.basename(image)}, ${Math.round(fs.statSync(image).size / 1e6)} МБ`)
 }

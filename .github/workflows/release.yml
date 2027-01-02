@@ -18,13 +18,19 @@ jobs:
     runs-on: macos-latest
     outputs:
       tag: ${{ steps.version.outputs.tag }}
-    timeout-minutes: 20
+    # Apple looks at four files, mostly for a few minutes each.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
+      # An app with the certificate does not update to one without it.
+      - name: The certificate is there
+        env:
+          APPLE_SIGNING: ${{ secrets.APPLE_SIGNING }}
+        run: test -n "$APPLE_SIGNING" || { echo "::error::No secret APPLE_SIGNING. Make it with scripts/certificate.js"; exit 1; }
       - run: npm ci
       - name: The version has notes and is not out yet
         id: version
@@ -43,16 +49,25 @@ jobs:
           key: whisper-${{ hashFiles('packages/desktop/scripts/whisper.js') }}
       - name: Build the speech recogniser
         run: node packages/desktop/scripts/whisper.js
-      - run: npm run package -w @tasweer/desktop
+      - name: Build the apps, sign them and have Apple check them
+        env:
+          APPLE_SIGNING: ${{ secrets.APPLE_SIGNING }}
+        run: npm run package -w @tasweer/desktop
       - name: Check the signatures
         run: |
           for app in packages/desktop/out/*/Tasweer.app; do
             codesign --verify --deep --strict --verbose=2 "$app"
+            spctl --assess --type execute --verbose=2 "$app"
+            xcrun stapler validate "$app"
             test -x "$app/Contents/Resources/whisper-cli"
           done
       - name: Start the app and open a project in it
+        env:
+          APPLE_SIGNING: ${{ secrets.APPLE_SIGNING }}
         run: npm run smoke -w @tasweer/desktop
       - name: Make the disk images
+        env:
+          APPLE_SIGNING: ${{ secrets.APPLE_SIGNING }}
         run: npm run dmg -w @tasweer/desktop
       - if: always()
         uses: actions/upload-artifact@v7
@@ -93,6 +108,7 @@ jobs:
           ditto -x -k packages/desktop/out/*-intel.zip packages/desktop/out/Tasweer-darwin-x64
           test "$(uname -m)" = x86_64
           codesign --verify --deep --strict packages/desktop/out/Tasweer-darwin-x64/Tasweer.app
+          spctl --assess --type execute --verbose=2 packages/desktop/out/Tasweer-darwin-x64/Tasweer.app
       - name: Start the app and open a project in it
         run: npm run smoke -w @tasweer/desktop
       - if: always()
@@ -105,6 +121,8 @@ jobs:
 
   publish:
     needs: [mac, intel]
+    # Started by hand on a branch, it is a rehearsal.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

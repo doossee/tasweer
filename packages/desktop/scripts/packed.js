@@ -11,10 +11,13 @@ const shots = path.join(desktop, 'out/smoke')
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'tasweer-smoke-'))
 fs.mkdirSync(shots, { recursive: true })
 
+/** The program of the packed app on a Mac. */
+export const program = path.join(desktop, `out/Tasweer-darwin-${process.arch}/Tasweer.app/Contents/MacOS/Tasweer`)
+
 // The app itself on a Mac; elsewhere the same files run by the Electron from node_modules.
 const launch =
   process.platform === 'darwin'
-    ? { executablePath: path.join(desktop, `out/Tasweer-darwin-${process.arch}/Tasweer.app/Contents/MacOS/Tasweer`), args: [] }
+    ? { executablePath: program, args: [] }
     : { args: ['--no-sandbox', path.join(desktop, 'out/app')] }
 // Finder gives an app next to nothing, so neither does this.
 const env = { HOME: os.homedir(), USER: os.userInfo().username, SHELL: process.env.SHELL ?? '/bin/bash', PATH: '/usr/bin:/bin', TMPDIR: os.tmpdir(), TASWEER_HOME: home, TASWEER_USER_DATA: path.join(home, 'app') }
