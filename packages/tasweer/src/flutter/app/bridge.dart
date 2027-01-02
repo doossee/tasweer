@@ -831,7 +831,16 @@ class _Look {
     if (name == 'VectorGraphic') next = next.with_(picture: next.picture ?? _addressOf((widget as dynamic).loader) ?? '');
     if (name == '_MenuPanel') _panel = e;
     if (widget is RichText && identical(next.box?.element, e) && next.box!.kind == 'span' && _isInPieces(widget.text)) return _visitPieces(e as RenderObjectElement, next);
-    e.debugVisitOnstageChildren((Element child) => _visit(child, next));
+    _asFarAs(() => e.debugVisitOnstageChildren((Element child) => _asFarAs(() => _visit(child, next))));
+  }
+
+  /// What the app has failed to lay out cannot say where it is, and all else on the page can. Without a failure the app is only in the middle of something.
+  void _asFarAs(void Function() goes) {
+    try {
+      goes();
+    } catch (_) {
+      if (_fault == null) rethrow;
+    }
   }
 
   bool _isMadeBy<T extends Widget>(Element e) {
